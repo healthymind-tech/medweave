@@ -10,7 +10,7 @@
   {% if log.is_empty() %}
   {% call ds::empty_state(i18n.t("bulk-import-log-empty"), "", "info", true) %}{% endcall %}
   {% else %}
-  {% call ds::card_body() %}<pre class="detail__code">{% for line in log %}{{ line.at }}  {{ line.message }}
+  {% call ds::card_body() %}<pre class="ds-detail__code">{% for line in log %}{{ line.at }}  {{ line.message }}
 {% endfor %}</pre>{% endcall %}
   {% endif %}
 {% endcall %}

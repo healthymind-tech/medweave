@@ -11,7 +11,7 @@ export class SearchParametersPage {
   }
 
   get railSearch(): Locator {
-    return this.page.locator(".filter-rail__search input[name=q]");
+    return this.page.locator(".ds-filter-rail__search input[name=q]");
   }
   get railList(): Locator {
     return this.page.locator("#sp-rail-list");
@@ -31,10 +31,10 @@ export class SearchParametersPage {
   }
 
   facetChip(label: RegExp | string): Locator {
-    return this.page.locator(".facets a.chip", { hasText: label });
+    return this.page.locator(".facets a.ds-chip", { hasText: label });
   }
   get rows(): Locator {
-    return this.page.locator("table.data-table tbody tr");
+    return this.page.locator("table.ds-table tbody tr");
   }
   get rowLinks(): Locator {
     return this.page.locator("a.row-link");
@@ -43,6 +43,6 @@ export class SearchParametersPage {
     return this.page.locator("nav.pagination");
   }
   get detailTitle(): Locator {
-    return this.page.locator(".detail .detail__title");
+    return this.page.locator(".ds-detail .ds-detail__title");
   }
 }

@@ -20,7 +20,7 @@
   }
 
   // The Bulk Export builder's form (the SQL export builder shares the class).
-  onPage("bulk-export-form", 'form.bulk-export-form[action$="/bulk-export"]', function (form) {
+  onPage("bulk-export-form", 'form.ds-bulk-export-form[action$="/bulk-export"]', function (form) {
 
     var allTypes = form.querySelector('input[name="all_types"]');
     var types = Array.prototype.slice.call(form.querySelectorAll('input[name="types"]'));
@@ -34,7 +34,7 @@
     var untilInput = form.querySelector('input[name="until"]');
     var untilError = form.querySelector("#bulk-export-until-error");
     var scopeRadios = Array.prototype.slice.call(form.querySelectorAll('input[name="scope"]'));
-    var patientCombobox = form.querySelector(".combobox--scope-patient");
+    var patientCombobox = form.querySelector(".ds-combobox--scope-patient");
     var validationStarted = form.getAttribute("data-validation-started") === "true";
 
     function setFieldError(input, error, invalid) {
@@ -193,7 +193,7 @@
       if (!allTypes) return;
       // All Resources folds the 140-type grid away (G3-23); unchecking it
       // (or Clear) brings the grid back to choose from.
-      var grid = form.querySelector(".typegrid");
+      var grid = form.querySelector(".ds-typegrid");
       if (grid) grid.hidden = allTypes.checked;
       types.forEach(function (type) {
         if (allTypes.checked) {

@@ -25,16 +25,16 @@
           {%- endif %}
           <div class="ds-auth-actions">
             {%- if show_sign_out && sign_out_primary %}
-            <form method="post" action="/ui/logout" class="ds-auth-actions__form">{{ csrf_html|safe }}<button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="console-sign-out" data-busy-label="{{ i18n.t("auth-signing-out") }}">{% include "icons/logout.svg" %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>
+            <form method="post" action="/ui/logout" class="ds-auth-actions__form">{{ csrf_html|safe }}<button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="console-sign-out" data-busy-label="{{ i18n.t("auth-signing-out") }}">{% include "icons/logout.svg" %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>
             {%- endif %}
             {%- if let Some(href) = end_session_href %}
-            <a class="btn btn--primary ds-btn ds-btn--block" href="{{ href }}" id="console-end-session">{{ i18n.t("console-sign-out-idp") }}</a>
+            <a class="ds-btn ds-btn--primary ds-btn--block" href="{{ href }}" id="console-end-session">{{ i18n.t("console-sign-out-idp") }}</a>
             {%- endif %}
             {%- if let Some(href) = back_href %}
-            <a class="btn ds-btn ds-btn--block{% if !sign_out_primary && end_session_href.is_none() %} btn--primary{% endif %}" href="{{ href }}" id="console-back">{{ back_label }}</a>
+            <a class="ds-btn ds-btn--block{% if !sign_out_primary && end_session_href.is_none() %} ds-btn--primary{% endif %}" href="{{ href }}" id="console-back">{{ back_label }}</a>
             {%- endif %}
             {%- if show_sign_out && !sign_out_primary %}
-            <form method="post" action="/ui/logout" class="ds-auth-actions__form">{{ csrf_html|safe }}<button class="btn ds-btn ds-btn--block" type="submit" id="console-sign-out">{% include "icons/logout.svg" %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>
+            <form method="post" action="/ui/logout" class="ds-auth-actions__form">{{ csrf_html|safe }}<button class="ds-btn ds-btn--block" type="submit" id="console-sign-out">{% include "icons/logout.svg" %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>
             {%- endif %}
           </div>
 {% endblock %}

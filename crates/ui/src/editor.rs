@@ -348,7 +348,7 @@ pub struct EditorBody {
 /// only wants the form half re-rendered on every keystroke. Carries the same hidden-state
 /// contract as [`EditorBody`] (`partials/editor-hidden-form.html`, shared by
 /// both templates) plus the form card, minus the JSON pane and
-/// `.editor__grid`.
+/// `.ds-editor__grid`.
 #[derive(Template)]
 #[template(path = "partials/editor-form-fragment.html")]
 pub struct EditorFormPane {

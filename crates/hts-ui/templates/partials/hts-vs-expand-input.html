@@ -7,7 +7,7 @@
   the advanced parameters sit in a three-column grid behind a disclosure,
   sentence-case labels with the FHIR parameter name as the hint.
 -#}
-<form id="hts-workbench-input"
+<form class="ds-hts-workbench-input" id="hts-workbench-input"
       method="post"
       action="{{ crate::paths::ui() }}/value-sets/{{ self.id }}/expand"
       hx-post="{{ crate::paths::ui() }}/value-sets/{{ self.id }}/expand"
@@ -34,13 +34,13 @@
     {% call ds::field_input(chrome.i18n.t("hts-vs-expand-use-supplement-legend"), "useSupplement", "", "text", chrome.i18n.t("hts-vs-expand-l-supplement-hint"), "", false, chrome.i18n.t("hts-vs-expand-use-supplement-placeholder"), false, true, "expand-use-supplement") %}{% endcall %}
     {% call ds::field_input(chrome.i18n.t("hts-vs-expand-property-legend"), "property", "", "text", chrome.i18n.t("hts-vs-expand-l-property-hint"), "", false, chrome.i18n.t("hts-vs-expand-property-placeholder"), false, true, "expand-property") %}{% endcall %}
   {% endcall %}
-  <details class="disclosure" id="expand-advanced">
-    <summary class="disclosure__summary"
+  <details class="ds-disclosure" id="expand-advanced">
+    <summary class="ds-disclosure__summary"
              title="{{ chrome.i18n.t_arg("hts-vs-expand-ceiling-tooltip", "ceiling", *ceiling) }}">
-      <span class="icon disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
+      <span class="icon ds-disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
       {{ chrome.i18n.t("hts-vs-expand-advanced-summary") }}
     </summary>
-    <div class="disclosure__body">
+    <div class="ds-disclosure__body">
     {% call ds::grid(3) %}
       {% call ds::field_input(chrome.i18n.t("hts-vs-expand-date"), "date", "", "text", "date", "", false, chrome.i18n.t("hts-vs-expand-date-placeholder"), false, false, "expand-date") %}{% endcall %}
       {% call ds::field_input(chrome.i18n.t("hts-vs-expand-l-tx-resource"), "tx-resource", "", "text", "tx-resource", "", false, chrome.i18n.t("hts-vs-expand-tx-resource-placeholder"), false, true, "expand-tx-resource") %}{% endcall %}

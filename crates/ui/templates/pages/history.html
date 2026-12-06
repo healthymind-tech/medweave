@@ -39,7 +39,7 @@
        the back button always describe what is on screen. -->
   {% call ds::card() %}
     {% call ds::card_body() %}
-  <form class="history__locate" id="history-locate" method="get" action="/ui/history">
+  <form class="ds-history__locate" id="history-locate" method="get" action="/ui/history">
     <div class="ds-cluster ds-gap-sm ds-align-end">
       <div class="ds-field">
         <label class="ds-field__label" for="history-type">{{ i18n.t("history-type-label") }}</label>
@@ -50,7 +50,7 @@
         <input class="ds-field__control ds-mono" id="history-id" name="id" value="{{ resource_id }}" placeholder="{{ i18n.t("history-id-placeholder") }}"
                spellcheck="false" required autocomplete="off">
       </div>
-      <button class="btn btn--primary ds-btn" type="submit">{{ i18n.t("history-load") }}</button>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ i18n.t("history-load") }}</button>
     </div>
   </form>
     {% endcall %}
@@ -72,7 +72,7 @@
     {% call ds::table_live(feed_cols, i18n.t("history-tab-type"), "history-feed-rows", false, true) %}{% endcall %}
     <p class="ds-empty ds-empty--compact" id="history-feed-status" hidden></p>
     {% call ds::card_foot() %}
-      <button type="button" class="btn ds-btn" id="history-feed-more" hidden>{{ i18n.t("history-feed-more") }}</button>
+      <button type="button" class="ds-btn" id="history-feed-more" hidden>{{ i18n.t("history-feed-more") }}</button>
     {% endcall %}
   {% endcall %}
   </div>
@@ -84,8 +84,8 @@
     {% call ds::card(dense=true) %}
       {% call ds::card_head(i18n.t("history-versions-label"), id="history-subject") %}{% endcall %}
       {% call ds::card_body(true) %}
-      <div class="history__rail-path ds-mono" id="history-path"></div>
-      <div class="history__versions" id="history-versions"></div>
+      <div class="ds-history__rail-path ds-mono" id="history-path"></div>
+      <div class="ds-history__versions" id="history-versions"></div>
       {% endcall %}
     {% endcall %}
 
@@ -98,7 +98,7 @@
           <label class="ds-field__label" id="history-from-label" for="history-from">{{ i18n.t("history-from") }}</label>
           <select class="ds-field__control ds-field__select" id="history-from" aria-labelledby="history-from-label" data-combobox-select></select>
         </div>
-        <span class="history__arrow" aria-hidden="true">→</span>
+        <span class="ds-history__arrow" aria-hidden="true">→</span>
         <div class="ds-field">
           <label class="ds-field__label" id="history-to-label" for="history-to">{{ i18n.t("history-to") }}</label>
           <select class="ds-field__control ds-field__select" id="history-to" aria-labelledby="history-to-label" data-combobox-select></select>

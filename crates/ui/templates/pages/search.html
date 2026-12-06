@@ -26,7 +26,7 @@
   <aside class="filter-rail ds-rail" aria-label="{{ i18n.t("queries-rail-heading") }}" hx-boost="false"
          data-selected-type="{{ selected_type }}">
     <div class="filter-rail__heading">{{ i18n.t("queries-rail-heading") }}</div>
-    <div class="filter-rail__search">
+    <div class="ds-filter-rail__search">
       <span class="icon">{% include "icons/search.svg" %}</span>
       <input type="search" id="type-rail-filter"
              placeholder="{{ i18n.t("queries-rail-filter") }}"
@@ -34,7 +34,7 @@
     </div>
     {% call recent::group("type-rail-recent", "type-rail-list", rail_page, max_recent, i18n.t("sp-rail-recent"), recent_entries, rail_counts_approximate) %}{% endcall %}
     <div class="filter-rail__divider" aria-hidden="true"></div>
-    <div class="filter-rail__heading filter-rail__heading--group">{{ i18n.t("rail-all-types-heading") }}</div>
+    <div class="filter-rail__heading ds-filter-rail__heading--group">{{ i18n.t("rail-all-types-heading") }}</div>
     <div class="filter-rail__list" id="type-rail-list">
       {% call rail::rail_items(rail_entries, rail_counts_approximate) %}{% endcall %}
     </div>
@@ -42,7 +42,7 @@
 {% endblock %}
 
 {% block toolbar %}
-    <div class="search-page query-form-card ds-pg-band" data-mode="{% if nl.configured %}nl{% else %}builder{% endif %}">
+    <div class="ds-search-page ds-query-form-card ds-pg-band" data-mode="{% if nl.configured %}nl{% else %}builder{% endif %}">
       {% if nl.configured %}
       <!--
         Two modes over one query (Figma "Search V1.0"): describe it, or build
@@ -51,12 +51,12 @@
         Real buttons with aria-pressed; the toggle only exists when the
         translator does, and builder mode needs no JavaScript at all.
       -->
-      <div class="seg" role="group" aria-label="{{ i18n.t("search-mode-label") }}">
-        <button type="button" class="seg__btn" data-mode-btn="nl" aria-pressed="true">
+      <div class="ds-seg" role="group" aria-label="{{ i18n.t("search-mode-label") }}">
+        <button type="button" class="ds-seg__btn" data-mode-btn="nl" aria-pressed="true">
           <span class="icon">{% include "icons/sparkle.svg" %}</span>
           {{ i18n.t("search-mode-nl") }}
         </button>
-        <button type="button" class="seg__btn" data-mode-btn="builder" aria-pressed="false">
+        <button type="button" class="ds-seg__btn" data-mode-btn="builder" aria-pressed="false">
           <span class="icon">{% include "icons/grid.svg" %}</span>
           {{ i18n.t("search-mode-builder") }}
         </button>
@@ -69,28 +69,28 @@
         silent translation, and auth/tenancy/audit stay on the path we already
         trust.
       -->
-      <div class="nl-pane" id="nl-pane"
+      <div class="ds-nl-pane" id="nl-pane"
            data-msg-error="{{ i18n.t("error-generic") }}"
            data-msg-unsupported="{{ i18n.t("search-nl-unsupported") }}"
            data-msg-caveats="{{ i18n.t("search-nl-caveats") }}"
            data-msg-working="{{ i18n.t("search-nl-working") }}">
-        <div class="nl-input">
-          <span class="icon nl-input__spark">{% include "icons/sparkle.svg" %}</span>
+        <div class="ds-nl-input">
+          <span class="icon ds-nl-input__spark">{% include "icons/sparkle.svg" %}</span>
           <input type="text" id="nl-text" maxlength="500" autocomplete="off"
                  placeholder="{{ i18n.t("search-nl-placeholder") }}"
                  aria-label="{{ i18n.t("search-nl-label") }}">
-          <button class="btn btn--primary ds-btn--busy-slot" type="button" id="nl-submit">
+          <button class="ds-btn ds-btn--primary ds-btn--busy-slot" type="button" id="nl-submit">
             <span class="icon">{% include "icons/search.svg" %}</span>
             {{ i18n.t("action-search") }}
           </button>
         </div>
-        <p class="nl-pane__hint">{{ i18n.t("search-nl-hint") }}</p>
-        <div class="nl-examples">
-          <button type="button" class="chip" data-nl-example>{{ i18n.t("search-nl-example-1") }}</button>
-          <button type="button" class="chip" data-nl-example>{{ i18n.t("search-nl-example-2") }}</button>
-          <button type="button" class="chip" data-nl-example>{{ i18n.t("search-nl-example-3") }}</button>
+        <p class="ds-nl-pane__hint">{{ i18n.t("search-nl-hint") }}</p>
+        <div class="ds-nl-examples">
+          <button type="button" class="ds-chip" data-nl-example>{{ i18n.t("search-nl-example-1") }}</button>
+          <button type="button" class="ds-chip" data-nl-example>{{ i18n.t("search-nl-example-2") }}</button>
+          <button type="button" class="ds-chip" data-nl-example>{{ i18n.t("search-nl-example-3") }}</button>
         </div>
-        <div class="nl-answer" id="nl-answer" hidden></div>
+        <div class="ds-nl-answer" id="nl-answer" hidden></div>
       </div>
       {% else %}
       <!--
@@ -100,17 +100,17 @@
       -->
       {#- A one-line, collapsed hint (G1-43/G3-28): not a card inside the
           card, and the how-to link is secondary — Run stays the one primary. -#}
-      <details class="nl-setup ds-hint-disclosure" id="nl-setup">
-        <summary class="nl-setup__head">
+      <details class="ds-nl-setup ds-hint-disclosure" id="nl-setup">
+        <summary class="ds-nl-setup__head">
           <span class="icon">{% include "icons/sparkle.svg" %}</span>
           <span class="ds-field__hint">{{ i18n.t("search-setup-heading") }}</span>
-          <span class="nl-setup__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
+          <span class="ds-nl-setup__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
         </summary>
         <p>{{ i18n.t("search-setup-body") }}</p>
-        <pre class="nl-setup__env"><code>HFS_NL_SEARCH_API_KEY=&lt;{{ i18n.t("search-setup-key-placeholder") }}&gt;
+        <pre class="ds-nl-setup__env"><code>HFS_NL_SEARCH_API_KEY=&lt;{{ i18n.t("search-setup-key-placeholder") }}&gt;
 HFS_NL_SEARCH_MODEL={{ nl.model }}</code></pre>
-        <p class="nl-setup__note">{{ i18n.t("search-setup-disable") }}</p>
-        <a class="btn ds-btn" href="{{ docs_url }}" target="_blank" rel="noopener">
+        <p class="ds-nl-setup__note">{{ i18n.t("search-setup-disable") }}</p>
+        <a class="ds-btn" href="{{ docs_url }}" target="_blank" rel="noopener">
           {{ i18n.t("search-setup-docs") }}
         </a>
       </details>

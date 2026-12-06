@@ -10,12 +10,12 @@
 {% block head_title %}{{ row.name }}{% endblock %}
 {% block head_actions %}
   {% if active %}
-  <form method="post" action="/ui/sync/{{ row.id }}/cancel">{% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="btn ds-btn" type="submit">{% call ui::icon("stop-circle") %}{% endcall %}<span>{{ i18n.t("sync-action-cancel") }}</span></button></form>
+  <form method="post" action="/ui/sync/{{ row.id }}/cancel">{% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="ds-btn" type="submit">{% call ui::icon("stop-circle") %}{% endcall %}<span>{{ i18n.t("sync-action-cancel") }}</span></button></form>
   {% else %}
-  {% if retryable %}<form method="post" action="/ui/sync/{{ row.id }}/retry">{% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="btn ds-btn" type="submit"><span>{{ i18n.t("sync-action-retry") }}</span></button></form>{% endif %}
-  <form method="post" action="/ui/sync/{{ row.id }}/run">{% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="btn btn--primary ds-btn" type="submit">{% call ui::icon("sync") %}{% endcall %}<span>{{ i18n.t("sync-action-run") }}</span></button></form>
+  {% if retryable %}<form method="post" action="/ui/sync/{{ row.id }}/retry">{% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="ds-btn" type="submit"><span>{{ i18n.t("sync-action-retry") }}</span></button></form>{% endif %}
+  <form method="post" action="/ui/sync/{{ row.id }}/run">{% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="ds-btn ds-btn--primary" type="submit">{% call ui::icon("sync") %}{% endcall %}<span>{{ i18n.t("sync-action-run") }}</span></button></form>
   {% endif %}
-  <form method="post" action="/ui/sync/{{ row.id }}/delete" data-confirm="{{ i18n.t("sync-delete-confirm") }}">{% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="btn btn--danger ds-btn" type="submit">{% call ui::icon("trash") %}{% endcall %}<span>{{ i18n.t("sync-action-delete") }}</span></button></form>
+  <form method="post" action="/ui/sync/{{ row.id }}/delete" data-confirm="{{ i18n.t("sync-delete-confirm") }}">{% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="ds-btn ds-btn--danger" type="submit">{% call ui::icon("trash") %}{% endcall %}<span>{{ i18n.t("sync-action-delete") }}</span></button></form>
 {% endblock %}
 {% block head_sub %}
 {% call ds::page_meta() %}

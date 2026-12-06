@@ -54,7 +54,7 @@
         {% call ds::dl_row(chrome.i18n.t("hts-cm-detail-publisher")) %}{% if summary.publisher.is_empty() %}&mdash;{% else %}{{ summary.publisher }}{% endif %}{% endcall %}
         {% if let Some(n) = summary.group_count %}{% call ds::dl_row(chrome.i18n.t("hts-cm-detail-group-count")) %}{{ chrome.i18n.num(*n) }}{% endcall %}{% endif %}
         {% if !summary.purpose.is_empty() %}{% call ds::dl_row(chrome.i18n.t("hts-cm-detail-purpose")) %}{{ summary.purpose }}{% endcall %}{% endif %}
-      {% if !self.lede().is_empty() %}<div class="ds-dl__row detail__field--wide"><dt>{{ chrome.i18n.t("hts-detail-description") }}</dt><dd>{{ self.lede() }}</dd></div>{% endif %}
+      {% if !self.lede().is_empty() %}<div class="ds-dl__row ds-detail__field--wide"><dt>{{ chrome.i18n.t("hts-detail-description") }}</dt><dd>{{ self.lede() }}</dd></div>{% endif %}
   {% endcall %}
 {% endif %}
 {% endblock %}

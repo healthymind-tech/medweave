@@ -8,7 +8,7 @@
   | Macro | Renders |
   |---|---|
   | icon(name) | an inline icon by name (`partials/shell/icon.html` set) |
-  | page_header(title, lede) + caller | `<header class="page-head">` with an actions slot |
+  | page_header(title, lede) + caller | `<header class="ds-page-head">` with an actions slot |
   | pill(badge) | status / mode pill from a `manager::view::Badge` (icon + text) |
   | pill_raw(tone, icon, text) | the same from loose values |
   | form_section(id, title, desc) + caller | a titled card of form fields |
@@ -89,30 +89,30 @@
     markup (ds::page_head, ds::badge, ds::empty_state) so every page that
     still calls them looks like a migrated one (Phase B step 2). -#}
 {% macro page_header(title, lede="") %}
-<header class="page-head ds-page-head">
+<header class="ds-page-head">
   <div class="ds-page-head__row">
     <h1 class="page-head__title ds-page-head__title">{{ title }}</h1>
     <div class="ds-page-head__actions">{{ caller() }}</div>
   </div>
   {%- if !lede.is_empty() %}
-  <p class="page-head__lede ds-page-head__lede">{{ lede }}</p>
+  <p class="ds-page-head__lede">{{ lede }}</p>
   {%- endif %}
 </header>
 {% endmacro %}
 
 {% macro pill(b) %}
-<span class="tag tag--{{ b.tone }} ds-badge ds-badge--{{ b.tone }}">{% call icon(b.icon) %}{% endcall %}<span class="ds-badge__text">{{ i18n.t(b.key) }}</span>{% if b.inherited %}<span class="ds-badge__note" title="{{ i18n.t("mgr-server-default") }}">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
+<span class="ds-badge ds-badge--{{ b.tone }}">{% call icon(b.icon) %}{% endcall %}<span class="ds-badge__text">{{ i18n.t(b.key) }}</span>{% if b.inherited %}<span class="ds-badge__note" title="{{ i18n.t("mgr-server-default") }}">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
 {%- endmacro %}
 
 {% macro pill_raw(tone, icon_name, text) %}
-<span class="tag tag--{{ tone }} ds-badge ds-badge--{{ tone }}">{% call icon(icon_name) %}{% endcall %}<span class="ds-badge__text">{{ text }}</span></span>
+<span class="ds-badge ds-badge--{{ tone }}">{% call icon(icon_name) %}{% endcall %}<span class="ds-badge__text">{{ text }}</span></span>
 {%- endmacro %}
 
 {#- form_section: the settings layout (ds::settings_section): title and
     description on the left (240 px), the fields on the right, stacked
     below 900 px (audit X10). -#}
 {% macro form_section(id, title, desc="") %}
-<section class="card ds-settings" aria-labelledby="{{ id }}-title" id="{{ id }}">
+<section class="ds-card ds-settings" aria-labelledby="{{ id }}-title" id="{{ id }}">
   <div class="ds-settings__intro">
     <h2 class="ds-settings__title" id="{{ id }}-title">{{ title }}</h2>
     {%- if !desc.is_empty() %}<p class="ds-settings__desc">{{ desc }}</p>{% endif %}
@@ -122,9 +122,9 @@
 {% endmacro %}
 
 {% macro field_text(label, name, value, error="", hint="", kind="text", required=false, placeholder="", disabled=false, mono=false, autocomplete="off") %}
-<div class="ds-field ds-field{% if !error.is_empty() %} ds-field--error ds-field--error{% endif %}">
+<div class="ds-field{% if !error.is_empty() %} ds-field--error{% endif %}">
   <label class="ds-field__label" for="f-{{ name }}">{{ label }}{% if required %} <span class="ds-field__req" aria-hidden="true">*</span>{% endif %}</label>
-  <input class="ds-field__control ds-field__control{% if mono %} ds-field__input--mono ds-mono{% endif %}" id="f-{{ name }}" name="{{ name }}" type="{{ kind }}" value="{{ value }}"
+  <input class="ds-field__control{% if mono %} ds-field__input--mono ds-mono{% endif %}" id="f-{{ name }}" name="{{ name }}" type="{{ kind }}" value="{{ value }}"
          autocomplete="{{ autocomplete }}"
          {%- if required %} required aria-required="true"{% endif %}
          {%- if !placeholder.is_empty() %} placeholder="{{ placeholder }}"{% endif %}
@@ -137,9 +137,9 @@
 {% endmacro %}
 
 {% macro field_area(label, name, value, error="", hint="", rows=4, placeholder="", disabled=false, mono=true) %}
-<div class="ds-field ds-field{% if !error.is_empty() %} ds-field--error ds-field--error{% endif %}">
+<div class="ds-field{% if !error.is_empty() %} ds-field--error{% endif %}">
   <label class="ds-field__label" for="f-{{ name }}">{{ label }}</label>
-  <textarea class="ds-field__area ds-field__control ds-field__area{% if mono %} ds-field__input--mono ds-mono{% endif %}" id="f-{{ name }}" name="{{ name }}" rows="{{ rows }}"
+  <textarea class="ds-field__area ds-field__control{% if mono %} ds-field__input--mono ds-mono{% endif %}" id="f-{{ name }}" name="{{ name }}" rows="{{ rows }}"
             {%- if !placeholder.is_empty() %} placeholder="{{ placeholder }}"{% endif %}
             {%- if disabled %} disabled{% endif %}
             {%- if !error.is_empty() %} aria-invalid="true"{% endif %}
@@ -214,7 +214,7 @@
 {% endmacro %}
 
 {% macro copy_field(value, label) %}
-<span class="ds-copy" title="{{ value }}"><code class="ds-copy__value">{{ value }}</code><button type="button" class="btn btn--ghost btn--icon ds-btn ds-copy__btn" data-copy="{{ value }}" aria-label="{{ label }}" title="{{ label }}">{% call icon("copy") %}{% endcall %}</button></span>
+<span class="ds-copy" title="{{ value }}"><code class="ds-copy__value">{{ value }}</code><button type="button" class="ds-btn ds-btn--ghost ds-btn--icon ds-copy__btn" data-copy="{{ value }}" aria-label="{{ label }}" title="{{ label }}">{% call icon("copy") %}{% endcall %}</button></span>
 {%- endmacro %}
 
 {#
@@ -229,7 +229,7 @@
     page_meta): "All endpoints / <endpoint>", the title (the endpoint's name
     on its home, the sidebar entry — Settings, Activity — on sectioned
     pages, whose route tab names the page), the facts row. -#}
-<nav class="crumbs ds-crumbs" aria-label="{{ i18n.t("mgr-breadcrumb") }}">
+<nav class="ds-crumbs" aria-label="{{ i18n.t("mgr-breadcrumb") }}">
   <ol class="ds-crumbs__list">
     <li class="ds-crumbs__item"><a href="/ui">{{ i18n.t("mgr-all-endpoints") }}</a></li>
     {%- if is_home %}
@@ -239,19 +239,19 @@
     {%- endif %}
   </ol>
 </nav>
-<header class="page-head ds-page-head">
+<header class="ds-page-head">
   <div class="ds-page-head__row">
     <h1 class="page-head__title ds-page-head__title">{{ title }}</h1>
     {%- if actions %}
     <div class="ds-page-head__actions">
-      <a class="btn btn--ghost ds-btn" href="/ui/e/{{ head.name }}/data/resources">{% call icon("layers") %}{% endcall %}<span>{{ i18n.t("mgr-action-browse-data") }}</span></a>
+      <a class="ds-btn ds-btn--ghost" href="/ui/e/{{ head.name }}/data/resources">{% call icon("layers") %}{% endcall %}<span>{{ i18n.t("mgr-action-browse-data") }}</span></a>
       {%- if can_admin %}
       {%- if head.is_default || head.env_managed %}
       {#- One action only: a plain button, not a one-item ⋮ menu (G2-46). -#}
-      <a class="btn btn--ghost ds-btn" href="/ui/e/{{ head.name }}/duplicate">{% call icon("duplicate") %}{% endcall %}<span>{{ i18n.t("mgr-action-duplicate") }}</span></a>
+      <a class="ds-btn ds-btn--ghost" href="/ui/e/{{ head.name }}/duplicate">{% call icon("duplicate") %}{% endcall %}<span>{{ i18n.t("mgr-action-duplicate") }}</span></a>
       {%- else %}
       <details class="menu menu--actions">
-        <summary class="btn btn--ghost btn--icon" aria-label="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}" title="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}">{% call icon("dots-vertical") %}{% endcall %}</summary>
+        <summary class="ds-btn ds-btn--ghost ds-btn--icon" aria-label="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}" title="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}">{% call icon("dots-vertical") %}{% endcall %}</summary>
         <div class="menu__panel">
           <a class="menu__option" href="/ui/e/{{ head.name }}/duplicate">{% call icon("duplicate") %}{% endcall %}<span class="menu__option-text">{{ i18n.t("mgr-action-duplicate") }}</span></a>
           <form method="post" action="/ui/e/{{ head.name }}/status" class="ds-inline-form">
@@ -273,11 +273,11 @@
     {%- endif %}
   </div>
   {%- if is_home && !head.description.is_empty() %}
-  <p class="page-head__lede ds-page-head__lede">{{ head.description }}</p>
+  <p class="ds-page-head__lede">{{ head.description }}</p>
   {%- endif %}
 </header>
 <div class="ds-page-meta">
-  <span class="ds-state ds-state--{{ head.status.tone }}"><span class="dot dot--{{ head.status.tone }}" aria-hidden="true"></span>{{ i18n.t(head.status.key) }}</span>
+  <span class="ds-state ds-state--{{ head.status.tone }}"><span class="ds-dot ds-dot--{{ head.status.tone }}" aria-hidden="true"></span>{{ i18n.t(head.status.key) }}</span>
   <span class="ds-copy-inline" title="{{ head.base_url }}"><code class="ds-copy-inline__value">{{ head.base_url }}</code><button type="button" class="ds-copy-inline__btn" data-copy="{{ head.base_url }}" aria-label="{{ i18n.t("mgr-copy-base-url") }}" title="{{ i18n.t("mgr-copy-base-url") }}">{% call icon("copy") %}{% endcall %}</button></span>
   <span title="{{ i18n.t("mgr-field-fhir-version") }}">FHIR {{ head.fhir_version }}</span>
   <span>{{ i18n.t(head.auth.key) }}{% if head.auth.inherited %}<span class="meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
@@ -290,7 +290,7 @@
 {#- The endpoint head as page-template slots (DESIGN.md § 6): ep_context in
     head_context, ep_actions in head_actions, ep_meta in head_sub. -#}
 {% macro ep_context(head, is_home=false) %}
-<nav class="crumbs ds-crumbs" aria-label="{{ i18n.t("mgr-breadcrumb") }}">
+<nav class="ds-crumbs" aria-label="{{ i18n.t("mgr-breadcrumb") }}">
   <ol class="ds-crumbs__list">
     <li class="ds-crumbs__item"><a href="/ui">{{ i18n.t("mgr-all-endpoints") }}</a></li>
     {%- if !is_home %}
@@ -301,14 +301,14 @@
 {% endmacro %}
 
 {% macro ep_actions(head, can_admin=false) %}
-      <a class="btn btn--ghost ds-btn" href="/ui/e/{{ head.name }}/data/resources">{% call icon("layers") %}{% endcall %}<span>{{ i18n.t("mgr-action-browse-data") }}</span></a>
+      <a class="ds-btn ds-btn--ghost" href="/ui/e/{{ head.name }}/data/resources">{% call icon("layers") %}{% endcall %}<span>{{ i18n.t("mgr-action-browse-data") }}</span></a>
       {%- if can_admin %}
       {%- if head.is_default || head.env_managed %}
       {#- One action only: a plain button, not a one-item ⋮ menu (G2-46). -#}
-      <a class="btn btn--ghost ds-btn" href="/ui/e/{{ head.name }}/duplicate">{% call icon("duplicate") %}{% endcall %}<span>{{ i18n.t("mgr-action-duplicate") }}</span></a>
+      <a class="ds-btn ds-btn--ghost" href="/ui/e/{{ head.name }}/duplicate">{% call icon("duplicate") %}{% endcall %}<span>{{ i18n.t("mgr-action-duplicate") }}</span></a>
       {%- else %}
       <details class="menu menu--actions">
-        <summary class="btn btn--ghost btn--icon" aria-label="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}" title="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}">{% call icon("dots-vertical") %}{% endcall %}</summary>
+        <summary class="ds-btn ds-btn--ghost ds-btn--icon" aria-label="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}" title="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}">{% call icon("dots-vertical") %}{% endcall %}</summary>
         <div class="menu__panel">
           <a class="menu__option" href="/ui/e/{{ head.name }}/duplicate">{% call icon("duplicate") %}{% endcall %}<span class="menu__option-text">{{ i18n.t("mgr-action-duplicate") }}</span></a>
           <form method="post" action="/ui/e/{{ head.name }}/status" class="ds-inline-form">
@@ -330,7 +330,7 @@
 
 {% macro ep_meta(head) %}
 <div class="ds-page-meta">
-  <span class="ds-state ds-state--{{ head.status.tone }}"><span class="dot dot--{{ head.status.tone }}" aria-hidden="true"></span>{{ i18n.t(head.status.key) }}</span>
+  <span class="ds-state ds-state--{{ head.status.tone }}"><span class="ds-dot ds-dot--{{ head.status.tone }}" aria-hidden="true"></span>{{ i18n.t(head.status.key) }}</span>
   <span class="ds-copy-inline" title="{{ head.base_url }}"><code class="ds-copy-inline__value">{{ head.base_url }}</code><button type="button" class="ds-copy-inline__btn" data-copy="{{ head.base_url }}" aria-label="{{ i18n.t("mgr-copy-base-url") }}" title="{{ i18n.t("mgr-copy-base-url") }}">{% call icon("copy") %}{% endcall %}</button></span>
   <span title="{{ i18n.t("mgr-field-fhir-version") }}">FHIR {{ head.fhir_version }}</span>
   <span>{{ i18n.t(head.auth.key) }}{% if head.auth.inherited %}<span class="meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
@@ -350,7 +350,7 @@
 {% macro verify_panel(id, action, watch, intro_key, run_key, with_token, auto) %}
 <section class="ds-verify" id="{{ id }}" data-verify data-verify-watch="{{ watch }}"{% if auto %} data-verify-auto{% endif %} aria-labelledby="{{ id }}-run">
   <div class="ds-verify__head">
-    <button type="button" class="btn ds-btn verify__run" id="{{ id }}-run" data-verify-run
+    <button type="button" class="ds-btn verify__run" id="{{ id }}-run" data-verify-run
             hx-post="{{ action }}" hx-include="closest form{% if with_token %}, #{{ id }}-token{% endif %}"
             hx-target="#{{ id }}-result" hx-swap="innerHTML" hx-disabled-elt="this" hx-indicator="#{{ id }}"
             hx-sync="this:replace" data-busy="off">{% call icon("activity") %}{% endcall %}<span>{{ i18n.t(run_key) }}</span></button>

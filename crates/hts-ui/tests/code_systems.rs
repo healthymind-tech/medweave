@@ -154,7 +154,7 @@ async fn browser_rejects_over_max_count_partial_shape_too() {
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
     assert!(
-        html.contains("ds-alert--warn") || html.contains("notice--warn"),
+        html.contains("ds-alert--warn") || html.contains("ds-alert--warn"),
         "rows fragment over-max _count must render the outcome partial",
     );
 }
@@ -278,7 +278,7 @@ async fn lookup_input_hx_returns_full_page_for_region_swap() {
         html.contains("<!doctype html>") || html.contains("<!DOCTYPE html>"),
         "htmx tab load now returns the full page so htmx can hx-select the region",
     );
-    // The degraded banner now wears the shared `.notice.notice--warn`
+    // The degraded banner now wears the shared `.ds-alert.notice--warn`
     // skin (the old `.hts-degraded*` hooks had no rule in app.css), so
     // match on that or on the outcome partial's own class.
     assert!(
@@ -322,9 +322,9 @@ async fn lookup_run_without_code_renders_invalid_input_outcome() {
 // The browser used to be a two-column `.filter-layout--two` with a sticky
 // left `.filter-rail`. It is now a horizontal filter strip over a
 // full-width table: a `.toolbar` of `.toolbar__search` inputs plus a
-// `.facets.facets--bare` status chip row, inside one `.card.table-card`.
+// `.facets.facets--bare` status chip row, inside one `.ds-card.table-card`.
 // These tests pin the shell, the chip semantics, and the fact that no
-// invented CSS hook (`.hts-degraded`, `.btn--ghost`, `.content--wide`)
+// invented CSS hook (`.hts-degraded`, `.ds-btn--ghost`, `.content--wide`)
 // creeps back in — every class on these pages must have a real rule in
 // `crates/ui/assets/app.css`.
 
@@ -346,12 +346,12 @@ async fn browser_renders_v2_top_strip_shell() {
     // "Filters", the status as ds::segmented) → table → pagination foot.
     for hook in [
         r#"data-page-type="list""#,
-        r#"class="card ds-card ds-card--flush ds-pg-card ds-pg-list__card""#,
+        r#"class="ds-card ds-card--flush ds-pg-card ds-pg-list__card""#,
         r#"class="ds-toolbar""#,
         r#"class="ds-search__input""#,
         r#"name="sort""#,
-        r#"class="segmented ds-segmented""#,
-        r#"class="segmented__item""#,
+        r#"class="ds-segmented""#,
+        r#"class="ds-segmented__item""#,
         r#"class="ds-more""#,
     ] {
         assert!(
@@ -392,7 +392,7 @@ async fn browser_degraded_banner_uses_the_shared_notice_primitive() {
     let html = body_text(response).await;
     assert!(
         html.contains(r#"class="ds-alert ds-alert--warn""#),
-        "the degraded banner must use the shared `.notice.notice--warn` skin",
+        "the degraded banner must use the shared `.ds-alert.notice--warn` skin",
     );
     assert!(
         html.contains("Terminology backend not fully available"),
@@ -423,7 +423,7 @@ async fn status_chips_mark_the_active_facet_and_carry_text_filters() {
         "the active status chip must carry aria-current=\"true\"",
     );
     assert_eq!(
-        html.matches(r#"class="segmented__item" href"#).count(),
+        html.matches(r#"class="ds-segmented__item" href"#).count(),
         5,
         "five chips: any + draft/active/retired/unknown",
     );
@@ -576,7 +576,7 @@ async fn row_link_percent_encodes_the_id_path_segment() {
         "canonical URLs render in a one-line mono cell with the full URL as tooltip",
     );
     assert!(
-        html.contains(r#"<span class="tag tag--muted ds-badge ds-badge--muted">"#),
+        html.contains(r#"<span class="ds-badge ds-badge--muted">"#),
         "status renders as a ds::badge with its semantic tone (retired → muted)",
     );
 }
@@ -611,7 +611,7 @@ fn strip_template_comments(template: &str) -> String {
 /// pass ships zero new CSS, so a class with no rule is either a typo or a
 /// reintroduced HTS-only style hook.
 ///
-/// Interpolated values (`class="tag tag--{{ summary.ds-state }}"`) are
+/// Interpolated values (`class="ds-badge ds-badge--{{ summary.ds-state }}"`) are
 /// skipped: the concrete status tokens are enumerated in app.css, but the
 /// template source cannot be matched literally.
 #[test]
@@ -676,8 +676,8 @@ fn cs_detail_templates_only_use_classes_that_exist_in_app_css() {
 /// The detail page follows the console's detail-page pattern (CQL library,
 /// package detail): a `.ds-page-head--row` with a `.page-head__back` link and
 /// `.ds-ws-actions`, then `.detail-split` — the work area beside one
-/// `.card.panel` of facts (`.kv-grid--facts`, every field visible) — and the
-/// operation tabs on the console's in-page tab control (`.batch-tabs`).
+/// `.ds-card.panel` of facts (`.kv-grid--facts`, every field visible) — and the
+/// operation tabs on the console's in-page tab control (`.ds-batch-tabs`).
 #[test]
 fn cs_detail_page_uses_the_console_detail_shape() {
     const PAGE: &str = include_str!("../templates/pages/cs-detail.html");
@@ -712,7 +712,7 @@ fn cs_detail_page_uses_the_console_detail_shape() {
         "row-link",
         "page-head--back-link",
         "facets--bare",
-        r#"<details class="disclosure">"#,
+        r#"<details class="ds-disclosure">"#,
         r#"<nav class="tabs""#,
     ] {
         assert!(
@@ -727,11 +727,11 @@ fn cs_detail_page_uses_the_console_detail_shape() {
 // Three defects, all reproduced on `$lookup` and all fixed in the shared
 // `partials/hts-raw-fold.html`:
 //
-// 1. The fold had no expand affordance — `<summary class="field__label">`
+// 1. The fold had no expand affordance — `<summary class="ds-field__label">`
 //    sets `display: block`, and a `<summary>` only draws the native
 //    disclosure marker at `display: list-item`, so the triangle was gone in
 //    every engine and the cursor never changed. (#806 fixed this for every
-//    HTS fold with the shared `.disclosure` idiom; the shared partial takes
+//    HTS fold with the shared `.ds-disclosure` idiom; the shared partial takes
 //    the same shape.)
 // 2. The payload was an unhighlighted `<pre>` blob.
 // 3. On a failed lookup there was no response JSON at all — `raw_body` was
@@ -828,17 +828,17 @@ async fn raw_fold_reads_as_a_control_and_highlights_both_payloads() {
     .await;
     let html = run_lookup(&base, "code=001").await;
 
-    // 1. The card-shaped JSON fold idiom (#898): a `.card .json-fold` with
-    //    `.card-head` summary carrying a chevron icon.
+    // 1. The card-shaped JSON fold idiom (#898): a `.ds-card .ds-json-fold` with
+    //    `.ds-card__head` summary carrying a chevron icon.
     assert!(
-        html.contains(r#"<details class="card ds-json-fold""#)
-            && html.contains(r#"<summary class="card-head">"#)
+        html.contains(r#"<details class="ds-card ds-json-fold""#)
+            && html.contains(r#"<summary class="ds-card__head">"#)
             && html.contains(r#"<span class="icon">"#),
         "the fold must render the card json-fold idiom; got:\n{html}",
     );
     assert!(
-        !html.contains(r#"<summary class="field__label">"#),
-        "`.field__label` on a summary is what removed the disclosure marker",
+        !html.contains(r#"<summary class="ds-field__label">"#),
+        "`.ds-field__label` on a summary is what removed the disclosure marker",
     );
 
     // 2. Two incremental JSON panes (#898): one for the POSTed Parameters,
@@ -910,7 +910,7 @@ async fn a_failed_lookup_still_shows_the_response_payload() {
         "the structured outcome must still render above the fold",
     );
     assert!(
-        html.contains(r#"<details class="card ds-json-fold""#),
+        html.contains(r#"<details class="ds-card ds-json-fold""#),
         "a failed lookup must still render the fold; got:\n{html}",
     );
     assert!(
@@ -942,20 +942,20 @@ async fn a_submit_rejected_before_sending_renders_no_fold() {
     let html = body_text(response).await;
 
     assert!(
-        !html.contains(r#"<details class="card ds-json-fold""#),
+        !html.contains(r#"<details class="ds-card ds-json-fold""#),
         "got:\n{html}"
     );
 }
 
 /// Regression guard for #806 / #898: no CodeSystem-surface fold may go back to
-/// `<summary class="field__label">`. `.field__label` is `display: block`,
+/// `<summary class="ds-field__label">`. `.ds-field__label` is `display: block`,
 /// which strips the native `::marker` (a `<summary>` only draws one at
 /// `display: list-item`) and sets no `cursor`, so such a fold renders as an
 /// inert grey label with no disclosure affordance at all.
 ///
 /// There are two fold types in the CodeSystem surface:
-/// - Fact-set folds (`.disclosure` pattern) for collapsing CodeSystem metadata
-/// - Raw JSON folds (`.card .json-fold` pattern, #898) for raw response payloads
+/// - Fact-set folds (`.ds-disclosure` pattern) for collapsing CodeSystem metadata
+/// - Raw JSON folds (`.ds-card .ds-json-fold` pattern, #898) for raw response payloads
 ///
 /// Both must ship an explicit chevron. The raw fold template must use the
 /// card-shaped json-fold pattern.
@@ -987,25 +987,25 @@ fn cs_detail_folds_never_reuse_the_markerless_field_label_summary() {
     for (name, template, fold_type) in templates {
         let body = strip_template_comments(template);
         assert!(
-            !body.contains(r#"<summary class="field__label""#),
-            "{name} must not use markerless `<summary class=\"field__label\">`",
+            !body.contains(r#"<summary class="ds-field__label""#),
+            "{name} must not use markerless `<summary class=\"ds-field__label\">`",
         );
         match *fold_type {
             Some("disclosure") => {
-                // Fact-set fold: expects `.disclosure` pattern with chevron
+                // Fact-set fold: expects `.ds-disclosure` pattern with chevron
                 assert!(
-                    body.contains(r#"<summary class="disclosure__summary">"#),
-                    "{name} must render the shared `.disclosure__summary` fold",
+                    body.contains(r#"<summary class="ds-disclosure__summary">"#),
+                    "{name} must render the shared `.ds-disclosure__summary` fold",
                 );
                 assert!(
-                    body.contains(r#"class="icon disclosure__chevron""#),
-                    "{name}'s fold must render the explicit `.disclosure__chevron`",
+                    body.contains(r#"class="icon ds-disclosure__chevron""#),
+                    "{name}'s fold must render the explicit `.ds-disclosure__chevron`",
                 );
             }
             Some("json-fold") => {
-                // Raw JSON fold: expects card `.json-fold` pattern (#898)
+                // Raw JSON fold: expects card `.ds-json-fold` pattern (#898)
                 assert!(
-                    body.contains(r#"<summary class="card-head">"#),
+                    body.contains(r#"<summary class="ds-card__head">"#),
                     "{name} must render the card-head summary for the json-fold",
                 );
                 assert!(

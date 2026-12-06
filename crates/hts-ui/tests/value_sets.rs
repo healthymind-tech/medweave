@@ -638,7 +638,7 @@ async fn expand_tab_htmx_returns_full_page_for_region_swap() {
         "htmx tab load now returns the full page so htmx can hx-select the region",
     );
     assert!(
-        html.contains("ds-alert--warn") || html.contains("notice--warn"),
+        html.contains("ds-alert--warn") || html.contains("ds-alert--warn"),
         "closed-loopback upstream must surface the degraded banner (Connect) or outcome banner (NotFound)",
     );
 }
@@ -675,19 +675,19 @@ async fn expand_input_shows_advanced_details_and_threshold_field() {
     );
     // The V3 layout pass dropped every `hts-*` class hook (none of them had
     // a rule in app.css); the Advanced disclosure is now addressed by id and
-    // takes the shared `.disclosure` pattern from app.css (#806).
+    // takes the shared `.ds-disclosure` pattern from app.css (#806).
     assert!(
-        html.contains(r#"<details class="disclosure" id="expand-advanced">"#),
-        "Advanced <details> must render as a `.disclosure` with its stable id",
+        html.contains(r#"<details class="ds-disclosure" id="expand-advanced">"#),
+        "Advanced <details> must render as a `.ds-disclosure` with its stable id",
     );
-    // Affordance guard (#806): a bare `<summary class="field__label">` has no
+    // Affordance guard (#806): a bare `<summary class="ds-field__label">` has no
     // marker and no pointer cursor, so the fold reads as an inert label.
     assert!(
-        html.contains(r#"<summary class="disclosure__summary""#),
+        html.contains(r#"<summary class="ds-disclosure__summary""#),
         "the Advanced summary must carry `disclosure__summary`",
     );
     assert!(
-        html.contains(r#"<span class="icon disclosure__chevron" aria-hidden="true">"#),
+        html.contains(r#"<span class="icon ds-disclosure__chevron" aria-hidden="true">"#),
         "the Advanced summary must render the disclosure chevron",
     );
     assert!(
@@ -824,7 +824,7 @@ async fn expand_flat_renders_load_more_when_total_exceeds_page() {
         html.contains("hts-vs-expand-load-more") || html.contains(">Load more<"),
         "flat mode with expansion.total > offset+len must render [Load more]",
     );
-    // Tree and flat now share one `.data-table`; depth is the only
+    // Tree and flat now share one `.ds-table`; depth is the only
     // difference and it is expressed as an inline `padding-left` on the
     // Code cell. A flat window has no depth, so no row may be indented.
     // Matched on the cell rather than the bare property: since #803 the raw
@@ -856,7 +856,7 @@ async fn expand_tree_hides_pager_and_labels_total_leaves() {
         .await
         .unwrap();
     let html = body_text(response).await;
-    // §7.4.1 F10 realized as an indented `.data-table` (the agreed
+    // §7.4.1 F10 realized as an indented `.ds-table` (the agreed
     // zero-CSS shape) rather than a `<ul role="tree">`: the flattened
     // rows carry their depth as an inline `padding-left` on the Code
     // cell. The tree fixture is one root with two children, so the
@@ -1094,11 +1094,11 @@ async fn browser_renders_v2_top_strip_shell() {
 
     for hook in [
         r#"data-page-type="list""#,
-        r#"class="card ds-card ds-card--flush ds-pg-card ds-pg-list__card""#,
+        r#"class="ds-card ds-card--flush ds-pg-card ds-pg-list__card""#,
         r#"class="ds-toolbar""#,
         r#"class="ds-search__input""#,
-        r#"class="segmented ds-segmented""#,
-        r#"class="segmented__item""#,
+        r#"class="ds-segmented""#,
+        r#"class="ds-segmented__item""#,
         r#"class="ds-more""#,
     ] {
         assert!(
@@ -1122,7 +1122,7 @@ async fn browser_renders_v2_top_strip_shell() {
     }
     assert!(
         html.contains(r#"class="ds-alert ds-alert--warn""#),
-        "the degraded banner must use the shared `.notice.notice--warn` skin",
+        "the degraded banner must use the shared `.ds-alert.notice--warn` skin",
     );
 }
 
@@ -1147,7 +1147,7 @@ async fn status_chips_mark_the_active_facet_and_carry_text_filters() {
         "the active status chip must carry aria-current=\"true\"",
     );
     assert_eq!(
-        html.matches(r#"class="segmented__item" href"#).count(),
+        html.matches(r#"class="ds-segmented__item" href"#).count(),
         5,
         "five chips: any + draft/active/retired/unknown",
     );
@@ -1231,14 +1231,14 @@ fn vs_detail_templates_only_use_classes_that_exist_in_app_css() {
 }
 
 /// #806 / #898 regression guard: no ValueSet detail template may fold content
-/// behind a `<summary class="field__label">`. `.field__label` is
+/// behind a `<summary class="ds-field__label">`. `.ds-field__label` is
 /// `display:block`, and a `<summary>` only paints its native ::marker at
 /// `display:list-item` — so such a fold renders as an inert grey label with
 /// no triangle and no pointer cursor.
 ///
 /// There are two fold patterns:
-/// - `.disclosure__summary` for fact-set folds (collapsing metadata)
-/// - `.card-head` for raw JSON folds (#898, card-shaped json-fold)
+/// - `.ds-disclosure__summary` for fact-set folds (collapsing metadata)
+/// - `.ds-card__head` for raw JSON folds (#898, card-shaped json-fold)
 ///
 /// Both carry explicit chevrons, so either class is acceptable.
 #[test]
@@ -1267,17 +1267,17 @@ fn vs_detail_templates_never_fold_behind_a_bare_field_label_summary() {
     for (name, template) in templates {
         let body = strip_template_comments(template);
         assert!(
-            !body.contains(r#"<summary class="field__label""#),
-            "{name} still folds content behind `<summary class=\"field__label\"`; \
+            !body.contains(r#"<summary class="ds-field__label""#),
+            "{name} still folds content behind `<summary class=\"ds-field__label\"`; \
              use a fold pattern with an explicit chevron",
         );
         for chunk in body.split("<summary").skip(1) {
             let open = chunk.split('>').next().unwrap_or_default();
-            // Accept either fold pattern: .disclosure__summary (fact-set) or
-            // .card-head (raw JSON fold, #898)
+            // Accept either fold pattern: .ds-disclosure__summary (fact-set) or
+            // .ds-card__head (raw JSON fold, #898)
             assert!(
-                open.contains(r#"class="disclosure__summary""#)
-                    || open.contains(r#"class="card-head""#),
+                open.contains(r#"class="ds-disclosure__summary""#)
+                    || open.contains(r#"class="ds-card__head""#),
                 "a <summary> in {name} must carry `disclosure__summary` or `card-head`, \
                  got `<summary{open}>`",
             );
@@ -1293,8 +1293,8 @@ fn vs_detail_templates_never_fold_behind_a_bare_field_label_summary() {
 /// The detail page follows the console's detail-page pattern (CQL library,
 /// package detail): a `.ds-page-head--row` with a `.page-head__back` link and
 /// `.ds-ws-actions`, then `.detail-split` — the work area beside one
-/// `.card.panel` of facts (`.kv-grid--facts`, every field visible) — and the
-/// operation tabs on the console's in-page tab control (`.batch-tabs`).
+/// `.ds-card.panel` of facts (`.kv-grid--facts`, every field visible) — and the
+/// operation tabs on the console's in-page tab control (`.ds-batch-tabs`).
 #[test]
 fn vs_detail_page_uses_the_console_detail_shape() {
     const PAGE: &str = include_str!("../templates/pages/vs-detail.html");
@@ -1328,7 +1328,7 @@ fn vs_detail_page_uses_the_console_detail_shape() {
         "row-link",
         "page-head--back-link",
         "facets--bare",
-        r#"<details class="disclosure">"#,
+        r#"<details class="ds-disclosure">"#,
         r#"<nav class="tabs""#,
     ] {
         assert!(
@@ -1374,7 +1374,7 @@ async fn vs_detail_renders_the_console_detail_head_from_a_live_summary() {
         );
     }
     let head = html
-        .find(r#"class="page-head ds-page-head ds-pg-head""#)
+        .find(r#"class="ds-page-head ds-pg-head""#)
         .expect("page head present");
     let workbench = html
         .find(r#"id="hts-workbench-input""#)

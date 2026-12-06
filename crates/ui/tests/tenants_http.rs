@@ -1002,8 +1002,9 @@ async fn the_default_tenant_cannot_be_deleted() {
     let (_, html) = get(&router, "/ui/tenants/rows").await;
     assert!(!html.contains(r#"id="tenant-delete-default""#), "{html}");
     assert!(
-        html.contains(r#"<span class="tag tag--muted" title="The server&#39;s default tenant"#)
-            || html.contains("tag tag--muted\" title=\"The server"),
+        html.contains(
+            r#"<span class="ds-badge ds-badge--muted" title="The server&#39;s default tenant"#
+        ) || html.contains("ds-badge ds-badge--muted\" title=\"The server"),
         "{html}"
     );
 
@@ -1235,7 +1236,7 @@ async fn a_count_only_failure_keeps_the_roster() {
     assert_eq!(row_ids(&settled), ["acme"], "the roster stays");
     assert_eq!(cell_state(&settled, "acme").as_deref(), Some("unavailable"));
     let dom = Dom::page(&settled);
-    assert_eq!(dom.count(".alert"), 0, "no registry banner: {settled}");
+    assert_eq!(dom.count(".ds-alert"), 0, "no registry banner: {settled}");
     assert_eq!(
         dom.count("[data-counts-poll]"),
         0,
@@ -1375,7 +1376,7 @@ async fn deregistration_keeps_leftover_data_as_an_unregistered_row() {
         .into_iter()
         .find(|row| row.text().contains("acme"))
         .expect("the data keeps the row");
-    assert_eq!(row.one(".tag--muted").text(), "unregistered");
+    assert_eq!(row.one(".ds-badge--muted").text(), "unregistered");
     assert_eq!(
         row.one("td.col-num").attr("data-count-state"),
         Some("number")

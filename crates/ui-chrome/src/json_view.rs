@@ -109,7 +109,7 @@ pub fn try_lines(
     Ok(ctx.lines)
 }
 
-/// Renders [`JsonLine`]s into the shared `.json-view` markup.
+/// Renders [`JsonLine`]s into the shared `.ds-json-view` markup.
 ///
 /// `id` is the element id the caller's JavaScript addresses the view by —
 /// empty when nothing needs to find it. `paths` emits the `data-jpath`

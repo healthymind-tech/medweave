@@ -4932,7 +4932,7 @@ pub struct TerminologyCapabilitiesView {
     pub expansion_paging: Option<bool>,
     pub expansion_incomplete: Option<bool>,
     /// `expansion.parameter[].name` — the parameters `$expand` accepts.
-    /// Rendered as `.tag` chips, the same primitive HFS uses for its
+    /// Rendered as `.ds-badge` chips, the same primitive HFS uses for its
     /// system-interaction list.
     pub expansion_parameters: Vec<String>,
     /// `validateCode.translations`.
@@ -5714,7 +5714,7 @@ impl ConceptIdentity {
         }
     }
 
-    /// `.tag--*` modifier for the activity chip. `unreported` is deliberately
+    /// `.ds-badge--*` modifier for the activity chip. `unreported` is deliberately
     /// `unknown` rather than `matched`: a server that did not send `inactive`
     /// has not told us the concept is active.
     pub fn status_tag(&self) -> &'static str {

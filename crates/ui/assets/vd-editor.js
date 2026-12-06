@@ -1546,7 +1546,7 @@
        * editor-pair.js, a fragment without the pane) reads as 0. */
       var chipErrorCount = function () {
         if (!grid) return 0;
-        var chip = grid.querySelector(".editor-validity");
+        var chip = grid.querySelector(".ds-editor-validity");
         if (!chip || !chip.dataset || chip.dataset.errorCount == null) return 0;
         var n = parseInt(chip.dataset.errorCount, 10);
         return isNaN(n) || n < 0 ? 0 : n;

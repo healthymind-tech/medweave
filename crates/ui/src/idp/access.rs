@@ -817,7 +817,7 @@ pub(crate) async fn card(
     let table = match table(r, I18n::new(locale), c, rec, user, q.clone(), edit).await {
         Ok(t) => t.render().unwrap_or_default(),
         Err(e) => format!(
-            "<p class=\"notice notice--danger\">{}</p>",
+            "<p class=\"ds-alert ds-alert--danger\">{}</p>",
             askama_escape(&e.message)
         ),
     };

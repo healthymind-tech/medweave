@@ -100,7 +100,7 @@ for (const theme of THEMES) {
     await expect(page.locator("dialog#bulk-import-create-dialog")).toBeVisible();
     await expectNoViolations(page, "the New Submission dialog open");
 
-    await page.locator(".disclosure__summary", { hasText: "Advanced options" }).click();
+    await page.locator(".ds-disclosure__summary", { hasText: "Advanced options" }).click();
     await expect(page.locator('textarea[name="file_request_headers"]')).toBeVisible();
     await expectNoViolations(page, "the New Submission dialog's Advanced options unfolded");
     await page.keyboard.press("Escape");
@@ -284,7 +284,7 @@ for (const theme of THEMES) {
       await waitSearchable(request, "Patient", id);
       await page.goto(`/ui/resources?type=Patient&url=${encodeURIComponent(`/Patient?_id=${id}`)}`, { waitUntil: "networkidle" });
       await resources.results.waitDone();
-      await page.locator("#query-results-body a.result-id").first().click();
+      await page.locator("#query-results-body a.ds-result-id").first().click();
       await resources.modal.waitOpen();
       await resources.modal.showHistory();
       await expect(resources.modal.history.toTrigger).toHaveAccessibleName("To v2");
@@ -351,7 +351,7 @@ test("terminal export delete menu and shared dialog are accessible and viewport-
   await form.locator('input[name="name"]').fill(exportName);
   await form.locator('input[name="scope"][value="system"]').check();
   await form.getByRole("button", { name: "Start Export" }).click();
-  let card = page.locator(".job-card").filter({ hasText: exportName });
+  let card = page.locator(".ds-job-card").filter({ hasText: exportName });
   await card.getByRole("button", { name: "Cancel" }).click();
 
   for (const viewport of [
@@ -360,8 +360,8 @@ test("terminal export delete menu and shared dialog are accessible and viewport-
   ]) {
     await page.setViewportSize(viewport);
     await page.goto("/ui/bulk-export", { waitUntil: "networkidle" });
-    card = page.locator(".job-card").filter({ hasText: exportName });
-    const disclosure = card.locator("details.job-card__delete");
+    card = page.locator(".ds-job-card").filter({ hasText: exportName });
+    const disclosure = card.locator("details.ds-job-card__delete");
     expect((await new AxeBuilder({ page }).withTags(WCAG).analyze()).violations).toEqual([]);
 
     // Menu open: axe, then the shared dialog open: axe and viewport fit.
@@ -435,7 +435,7 @@ for (const theme of THEMES) {
       expect((await request.patch("/_user/settings", { data: { bulkExport: { jobs } } })).ok()).toBe(true);
       await chrome.seedTheme(theme);
       await page.goto("/ui/bulk-export/active/a11y-detail", { waitUntil: "networkidle" });
-      await expect(page.locator("table.data-table a[download]")).toHaveCount(2);
+      await expect(page.locator("table.ds-table a[download]")).toHaveCount(2);
       expect((await new AxeBuilder({ page }).withTags(WCAG).analyze()).violations).toEqual([]);
     } finally {
       await request.patch("/_user/settings", { data: { bulkExport: null } });
@@ -464,7 +464,7 @@ for (const theme of THEMES) {
     await page.keyboard.press("Escape");
     await expect(confirmDialog(page)).toHaveCount(0);
     await expect(trigger).toBeFocused();
-    await expect(page.locator("#vd-editor-form .tag--unsaved")).toBeVisible();
+    await expect(page.locator("#vd-editor-form .ds-badge--unsaved")).toBeVisible();
   });
 
   for (const kind of ["bulk-export", "sql-export"]) {

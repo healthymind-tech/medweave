@@ -767,14 +767,14 @@ async fn favicon_link_resolves_under_the_hts_mount() {
 
 #[test]
 fn workbench_input_group_wrappers_all_carry_the_field_class() {
-    // `.field` (`display: block; margin-bottom: 14px` in the shared app.css)
+    // `.ds-field` (`display: block; margin-bottom: 14px` in the shared app.css)
     // is what gives a form group its trailing gap. A `role="group"` wrapper
     // without it contributes no margin of its own and inherits whatever its
     // last child happens to leave behind — in the case this pins (#807) that
-    // was a `.field` whose own bottom margin collapsed out through the
+    // was a `.ds-field` whose own bottom margin collapsed out through the
     // unstyled wrapper, so the rendered geometry happened to match. That is a
     // coincidence of margin collapsing, not a design: give such a group a
-    // non-`.field` last child (a `.facets--bare` row, say, as the Direction
+    // non-`.ds-field` last child (a `.facets--bare` row, say, as the Direction
     // group above it has) or put padding on the wrapper, and its spacing
     // silently drops to zero.
     //
@@ -812,7 +812,7 @@ fn workbench_input_group_wrappers_all_carry_the_field_class() {
             // direct child — group wrappers included — the field rhythm;
             // a group wrapper is a ds field or one of the validate halves.
             assert!(
-                tag.contains("ds-field") || tag.contains("validate-mode-panel"),
+                tag.contains("ds-field") || tag.contains("ds-validate-mode-panel"),
                 "a `role=\"group\"` wrapper in {path} is neither a `ds-field` nor a \
                  validate half, so it has no place in the form's rhythm:\n\n<{tag}>",
             );
@@ -918,6 +918,6 @@ async fn json_view_js_is_served_under_hts_assets() {
     let js = body_text(response).await;
     assert!(
         js.contains("[data-fold]"),
-        "json-view.js must bind the `.json-line__arrow[data-fold]` controls",
+        "json-view.js must bind the `.ds-json-line__arrow[data-fold]` controls",
     );
 }

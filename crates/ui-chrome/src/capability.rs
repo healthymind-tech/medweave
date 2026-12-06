@@ -17,7 +17,7 @@
 //! The practical cost was that every improvement had to be made twice and
 //! never was: #797 (version-correct documentation links) and the interaction
 //! colour coding both landed on HFS only, and the HTS page rendered bare
-//! `<span class="tag">` chips and no links at all.
+//! `<span class="ds-badge">` chips and no links at all.
 //!
 //! So the projection lives here once, and both products render it through the
 //! card functions below. Same reasoning as [`crate::user_menu`]: a structure
@@ -481,10 +481,10 @@ pub fn safe_canonical_href(canonical: &str) -> Option<String> {
 pub fn interaction_tag_class(code: &str) -> &'static str {
     match code {
         "read" | "vread" | "search-type" | "search-system" | "history-instance"
-        | "history-type" | "history-system" => "tag--member",
-        "create" | "update" | "patch" | "batch" | "transaction" => "tag--config",
-        "delete" => "tag--excluded",
-        _ => "tag--muted",
+        | "history-type" | "history-system" => "ds-badge--member",
+        "create" | "update" | "patch" | "batch" | "transaction" => "ds-badge--config",
+        "delete" => "ds-badge--excluded",
+        _ => "ds-badge--muted",
     }
 }
 
@@ -512,7 +512,7 @@ pub struct ResourceFilter<'a> {
 ///
 /// Construct with [`CapabilityCards::new`] and adjust the handful of fields
 /// where the two pages genuinely differ. Each `card` method returns one
-/// complete `<section class="card">`, ready to splice into a page template
+/// complete `<section class="ds-card">`, ready to splice into a page template
 /// with `|safe` — every value reaching the output has been through Askama's
 /// HTML escaper first.
 ///
@@ -562,7 +562,7 @@ impl<'a> CapabilityCards<'a> {
     ///
     /// This is what makes HTS's per-card degradation possible without a
     /// second copy of the card headings: one upstream fetch fails, its cards
-    /// render their own `notice--warn`, and the cards fed by the other fetch
+    /// render their own `ds-alert--warn`, and the cards fed by the other fetch
     /// are untouched.
     pub fn notice(mut self, notice: Option<&'a str>) -> Self {
         self.notice = notice;
@@ -795,12 +795,12 @@ mod tests {
         assert!(
             view.interactions
                 .iter()
-                .any(|i| i.code == "transaction" && i.tag_class == "tag--config")
+                .any(|i| i.code == "transaction" && i.tag_class == "ds-badge--config")
         );
         assert!(
             view.interactions
                 .iter()
-                .any(|i| i.code == "batch" && i.tag_class == "tag--config")
+                .any(|i| i.code == "batch" && i.tag_class == "ds-badge--config")
         );
         assert_eq!(
             view.operations[0].definition_href,
@@ -927,10 +927,10 @@ mod tests {
                 .map(|interaction| interaction.tag_class)
                 .unwrap()
         };
-        assert_eq!(class("transaction"), "tag--config");
-        assert_eq!(class("read"), "tag--member");
-        assert_eq!(class("delete"), "tag--excluded");
-        assert_eq!(class("future-code"), "tag--muted");
+        assert_eq!(class("transaction"), "ds-badge--config");
+        assert_eq!(class("read"), "ds-badge--member");
+        assert_eq!(class("delete"), "ds-badge--excluded");
+        assert_eq!(class("future-code"), "ds-badge--muted");
     }
 
     #[test]
@@ -967,13 +967,13 @@ mod tests {
             "history-type",
             "history-system",
         ] {
-            assert_eq!(interaction_tag_class(code), "tag--member", "{code}");
+            assert_eq!(interaction_tag_class(code), "ds-badge--member", "{code}");
         }
         for code in ["create", "update", "patch", "batch", "transaction"] {
-            assert_eq!(interaction_tag_class(code), "tag--config", "{code}");
+            assert_eq!(interaction_tag_class(code), "ds-badge--config", "{code}");
         }
-        assert_eq!(interaction_tag_class("delete"), "tag--excluded");
-        assert_eq!(interaction_tag_class("future-code"), "tag--muted");
+        assert_eq!(interaction_tag_class("delete"), "ds-badge--excluded");
+        assert_eq!(interaction_tag_class("future-code"), "ds-badge--muted");
     }
 
     #[test]
@@ -1151,12 +1151,12 @@ mod tests {
         let view = sample_view();
         let html = CapabilityCards::new(&Labels, &view).summary().unwrap();
         // The design-system suite asserts a card body holding one `.kv-grid`
-        // of exactly seven `.detail__field` children; the grid's responsive
+        // of exactly seven `.ds-detail__field` children; the grid's responsive
         // column rules key off that shape.
-        assert!(html.contains(r#"<div class="card__body ds-card__body">"#));
+        assert!(html.contains(r#"<div class="ds-card__body">"#));
         assert!(html.contains(r#"<div class="kv-grid kv-grid--flush ds-facts">"#));
-        assert_eq!(html.matches(r#"class="detail__field"#).count(), 7);
-        assert_eq!(html.matches("detail__field--wide").count(), 2);
+        assert_eq!(html.matches(r#"class="ds-detail__field"#).count(), 7);
+        assert_eq!(html.matches("ds-detail__field--wide").count(), 2);
         assert!(html.contains("Helios"));
         assert!(html.contains("http://x/"));
     }
@@ -1173,9 +1173,9 @@ mod tests {
         let view = sample_view();
         let html = CapabilityCards::new(&Labels, &view).interactions().unwrap();
         assert!(html.contains(
-            r#"<a class="tag tag--config ds-badge ds-badge--link" href="https://hl7.org/fhir/R4/http.html#transaction""#
+            r#"<a class="ds-badge ds-badge--config ds-badge--link" href="https://hl7.org/fhir/R4/http.html#transaction""#
         ));
-        assert!(html.contains(r#"<span class="tag tag--excluded ds-badge">delete</span>"#));
+        assert!(html.contains(r#"<span class="ds-badge ds-badge--excluded">delete</span>"#));
     }
 
     #[test]
@@ -1232,16 +1232,14 @@ mod tests {
             !CapabilityCards::new(&Labels, &view)
                 .operations()
                 .unwrap()
-                .contains("data-table__empty")
+                .contains("ds-table__empty")
         );
         assert!(
             CapabilityCards::new(&Labels, &view)
                 .operations_empty_key(Some("no-operations"))
                 .operations()
                 .unwrap()
-                .contains(
-                    r#"<tr class="data-table__empty"><td colspan="2">no-operations</td></tr>"#
-                )
+                .contains(r#"<tr class="ds-table__empty"><td colspan="2">no-operations</td></tr>"#)
         );
     }
 
@@ -1272,7 +1270,7 @@ mod tests {
         ));
         assert!(
             html.contains(
-                r#"<abbr class="tag tag--member ds-badge ds-glyph" title="read">R</abbr>"#
+                r#"<abbr class="ds-badge ds-badge--member ds-glyph" title="read">R</abbr>"#
             )
         );
         assert!(
@@ -1322,7 +1320,7 @@ mod tests {
         ] {
             assert!(html.contains(heading), "the heading survives: {heading}");
             assert!(
-                html.contains(r#"<p class="notice notice--warn">upstream is unreachable</p>"#),
+                html.contains(r#"<p class="ds-alert ds-alert--warn">upstream is unreachable</p>"#),
                 "the body degrades to the notice: {heading}",
             );
             assert!(!html.contains("<table"), "no stale table: {heading}");
@@ -1378,8 +1376,8 @@ mod tests {
             )
             .unwrap();
 
-        assert!(html.contains(r#"<section class="card ds-capability-raw-card ds-card""#));
-        assert!(!html.contains("<details class=\"card ds-json-fold\""));
+        assert!(html.contains(r#"<section class="ds-card ds-capability-raw-card""#));
+        assert!(!html.contains("<details class=\"ds-card ds-json-fold\""));
         assert!(html.contains(r#"<h2 id="capability-json-heading">"#));
         assert!(html.contains(r#"data-capability-json-actions hidden"#));
         assert!(html.contains(r#"role="region""#));
@@ -1400,8 +1398,8 @@ mod tests {
             )
             .unwrap();
 
-        assert!(html.contains(r#"<section class="card ds-capability-raw-card ds-card""#));
-        assert!(html.contains(r#"<pre class="detail__code">"#));
+        assert!(html.contains(r#"<section class="ds-card ds-capability-raw-card""#));
+        assert!(html.contains(r#"<pre class="ds-detail__code">"#));
         assert!(!html.contains("data-capability-json-actions"));
         assert!(!html.contains("data-capability-json-expand-all"));
         assert!(!html.contains("data-capability-json-body"));

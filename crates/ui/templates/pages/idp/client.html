@@ -32,7 +32,7 @@
 
 {% block main %}
 {% call ds::card(id="scope-chips") %}
-  {% call ds::card_head(i18n.t("idps-effective"), i18n.t("idps-effective-desc"), "scope-chips-title") %}<a class="btn btn--ghost ds-btn" href="#smart-how" data-smart-how>{{ i18n.t("idps-how-link") }}</a>{% endcall %}
+  {% call ds::card_head(i18n.t("idps-effective"), i18n.t("idps-effective-desc"), "scope-chips-title") %}<a class="ds-btn ds-btn--ghost" href="#smart-how" data-smart-how>{{ i18n.t("idps-how-link") }}</a>{% endcall %}
   {% call ds::card_body(dense=true) %}
   {% if chips.is_empty() %}
   <p class="ds-page-meta__muted">{{ i18n.t("idps-effective-none") }}</p>
@@ -75,9 +75,9 @@
   {#- The scope builder folds away: the summary card above lists what the
       app can get (G5-12); it opens on a scope error or a #smart-how link. -#}
   {% call ds::card() %}
-    <details class="disclosure ds-idp-add" id="client-scopes"{% if !sb.error.is_empty() %} open{% endif %}>
-      <summary class="disclosure__summary">{% call ds::icon("sliders") %}{% endcall %}<span>{{ i18n.t("idpc-client-scopes-edit") }}</span></summary>
-      <div class="disclosure__body">{% include "partials/idp/scope-builder.html" %}</div>
+    <details class="ds-disclosure ds-idp-add" id="client-scopes"{% if !sb.error.is_empty() %} open{% endif %}>
+      <summary class="ds-disclosure__summary">{% call ds::icon("sliders") %}{% endcall %}<span>{{ i18n.t("idpc-client-scopes-edit") }}</span></summary>
+      <div class="ds-disclosure__body">{% include "partials/idp/scope-builder.html" %}</div>
     </details>
   {% endcall %}
   {% call ds::settings_section("client-generic", i18n.t("idpc-generic-title"), i18n.t("idpc-generic-desc")) %}
@@ -92,11 +92,11 @@
 {% call ds::settings_section("danger", i18n.t("idpc-danger")) %}
   {% if confidential_secret %}
   {% call ds::action_row(i18n.t("idpc-client-reset-secret"), i18n.t("idpc-client-reset-secret-detail")) %}
-    <form method="post" action="{{ head.href(self.client_path()) }}/reset-secret"><button type="submit" class="btn btn--danger ds-btn" data-confirm="{{ i18n.t("idpc-client-reset-secret-confirm") }}">{{ i18n.t("idpc-client-reset-secret") }}</button></form>
+    <form method="post" action="{{ head.href(self.client_path()) }}/reset-secret"><button type="submit" class="ds-btn ds-btn--danger" data-confirm="{{ i18n.t("idpc-client-reset-secret-confirm") }}">{{ i18n.t("idpc-client-reset-secret") }}</button></form>
   {% endcall %}
   {% endif %}
   {% call ds::action_row(i18n.t("idpc-client-delete"), i18n.t("idpc-client-delete-detail")) %}
-    <form method="post" action="{{ head.href(self.client_path()) }}/delete"><button type="submit" class="btn btn--danger ds-btn" data-confirm="{{ i18n.t_arg("idpc-client-delete-confirm", "client", client_id.clone()) }}">{% call ds::icon("trash") %}{% endcall %}<span>{{ i18n.t("idpc-client-delete") }}</span></button></form>
+    <form method="post" action="{{ head.href(self.client_path()) }}/delete"><button type="submit" class="ds-btn ds-btn--danger" data-confirm="{{ i18n.t_arg("idpc-client-delete-confirm", "client", client_id.clone()) }}">{% call ds::icon("trash") %}{% endcall %}<span>{{ i18n.t("idpc-client-delete") }}</span></button></form>
   {% endcall %}
 {% endcall %}
 {% endblock %}

@@ -29,8 +29,8 @@
     <td data-label="{{ i18n.t("idpc-api-ttl") }}">{% if r.ttl.is_empty() %}{{ i18n.t("idpc-api-ttl-realm") }}{% else %}{{ r.ttl }} s{% endif %}</td>
     {% if r.clients.is_empty() %}<td data-label="{{ i18n.t("idpc-api-clients") }}">—</td>{% else %}{% call ds::td_trunc(r.clients.clone(), i18n.t("idpc-api-clients"), true) %}{% endcall %}{% endif %}
     {% call ds::td_actions(i18n.t("idpc-api-actions")) %}
-      <a class="btn btn--ghost ds-btn" href="{{ head.href("/apis") }}?edit={{ r.index }}#api-form" aria-label="{{ i18n.t_arg("idpc-api-edit", "name", r.name.clone()) }}">{{ i18n.t("idpc-edit") }}</a>
-      <form method="post" action="{{ head.href("/apis") }}/{{ r.index }}/delete"><input type="hidden" name="revision" value="{{ revision }}"><button type="submit" class="btn btn--ghost btn--icon ds-btn" aria-label="{{ i18n.t_arg("idpc-api-delete", "name", r.name.clone()) }}" title="{{ i18n.t_arg("idpc-api-delete", "name", r.name.clone()) }}" data-confirm="{{ i18n.t_arg("idpc-api-delete-confirm", "name", r.name.clone()) }}">{% call ds::icon("trash") %}{% endcall %}</button></form>
+      <a class="ds-btn ds-btn--ghost" href="{{ head.href("/apis") }}?edit={{ r.index }}#api-form" aria-label="{{ i18n.t_arg("idpc-api-edit", "name", r.name.clone()) }}">{{ i18n.t("idpc-edit") }}</a>
+      <form method="post" action="{{ head.href("/apis") }}/{{ r.index }}/delete"><input type="hidden" name="revision" value="{{ revision }}"><button type="submit" class="ds-btn ds-btn--ghost ds-btn--icon" aria-label="{{ i18n.t_arg("idpc-api-delete", "name", r.name.clone()) }}" title="{{ i18n.t_arg("idpc-api-delete", "name", r.name.clone()) }}" data-confirm="{{ i18n.t_arg("idpc-api-delete-confirm", "name", r.name.clone()) }}">{% call ds::icon("trash") %}{% endcall %}</button></form>
     {% endcall %}
   </tr>{% endfor %}
   {% endcall %}

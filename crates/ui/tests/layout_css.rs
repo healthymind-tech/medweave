@@ -4,7 +4,12 @@
 //! measures the rendered console; these checks keep the rules it found
 //! missing from being dropped again in a later stylesheet edit.
 
-const CSS: &str = include_str!("../assets/app.css");
+// Rules moved into ds.css (C7) are found there: both sheets, app.css first.
+const APP: &str = include_str!("../assets/app.css");
+const CSS: &str = concat!(
+    include_str!("../assets/app.css"),
+    include_str!("../assets/ds.css")
+);
 
 /// The body of the last top-level rule whose selector list contains `selector`.
 fn rule(selector: &str) -> &'static str {
@@ -27,7 +32,7 @@ fn form_controls_use_the_console_font() {
 #[test]
 fn name_cells_keep_tags_beside_a_truncating_url() {
     // The ICD-10-CM zh-Hant "supplement" tag was painted over its URL.
-    let url = rule(".data-table .col-name .url");
+    let url = rule(".ds-table .col-name .url");
     for decl in [
         "display: block",
         "overflow: hidden",
@@ -55,9 +60,11 @@ fn disclosures_share_one_style() {
     // Card disclosures keep the card-head padding (the import job's
     // "Raw result" label sat on the pill's left edge) and drop the head's
     // bottom rule while closed.
-    assert!(rule("details.card > summary.card-head").contains("padding: 12px 14px"));
     assert!(
-        rule("details.card:not([open]) > summary.card-head")
+        rule("details.ds-card > summary.ds-card__head").contains("padding: var(--s3) var(--s3)")
+    );
+    assert!(
+        rule("details.ds-card:not([open]) > summary.ds-card__head")
             .contains("border-bottom-color: transparent")
     );
 }
@@ -67,8 +74,8 @@ fn stacked_cards_are_spaced() {
     // Cards after a wrapper (htmx target, two-column grid) or inside a
     // classless wrapper (job detail, jobs list) touched each other.
     assert!(
-        rule(".content:not(.content--app) > div:not([class]) > :is(.card, details.card) ~ :is(.card, details.card)")
-            .contains("margin-top: 20px")
+        rule(".content:not(.content--app) > div:not([class]) > :is(.ds-card, details.ds-card) ~ :is(.ds-card, details.ds-card)")
+            .contains("margin-top: var(--ds-card-pad-roomy)")
     );
 }
 
@@ -112,11 +119,11 @@ fn workspace_rail_is_narrower_and_collapses() {
 
 #[test]
 fn collapsed_sidebar_is_a_64px_rail_that_never_moves_on_hover() {
-    let at = CSS
+    let at = APP
         .find("Collapsible console sidebar (hm/vd-layout)")
         .expect("sidebar collapse block");
-    let at = CSS[..at].rfind("/*").expect("the block's header comment");
-    let block = &CSS[at..];
+    let at = APP[..at].rfind("/*").expect("the block's header comment");
+    let block = &APP[at..];
     assert!(block.contains(r#":root[data-sb="collapsed"] {"#));
     assert!(block.contains("--sidebar-w: 64px;"));
     // Hover only ever changes colours: no width/padding/transform under :hover.
@@ -160,10 +167,10 @@ fn first_paint_boot_stamps_the_layout_preferences() {
 
 /// The last block of app.css whose header comment names `marker`.
 fn block(marker: &str) -> &'static str {
-    let at = CSS
+    let at = APP
         .rfind(marker)
         .unwrap_or_else(|| panic!("no {marker} block in app.css"));
-    &CSS[at..]
+    &APP[at..]
 }
 
 #[test]
@@ -176,7 +183,7 @@ fn master_detail_shows_no_detail_column_until_selected() {
     // search-parameters moved onto it and were dropped in C7.
     let css = block("Master-detail: detail column only when selected (hm/md-detail)");
     assert!(
-        css.contains("[data-md] > [data-md-list] > .card {\n  container: md-list / inline-size;")
+        rule("[data-md] > [data-md-list] > .ds-card").contains("container: md-list / inline-size")
     );
     for (width, col) in [
         ("720px", ".md-col-expr"),

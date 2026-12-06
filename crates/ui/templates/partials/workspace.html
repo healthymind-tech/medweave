@@ -57,12 +57,12 @@
 
 {#- JSON only / both / form only, for the stretch pairing `grid_id`. -#}
 {% macro pane_switch(grid_id) %}
-<div class="seg ds-ws-seg" role="group" aria-label="{{ i18n.t("ws-pane-label") }}" data-ws-view-for="{{ grid_id }}">
-  <button type="button" class="seg__btn" data-ws-view="json" aria-pressed="false">
+<div class="ds-seg ds-ws-seg" role="group" aria-label="{{ i18n.t("ws-pane-label") }}" data-ws-view-for="{{ grid_id }}">
+  <button type="button" class="ds-seg__btn" data-ws-view="json" aria-pressed="false">
 {{ i18n.t("ws-pane-json") }}
   </button>
-  <button type="button" class="seg__btn ds-ws-seg__both" data-ws-view="both" aria-pressed="true">{{ i18n.t("ws-pane-both") }}</button>
-  <button type="button" class="seg__btn" data-ws-view="form" aria-pressed="false">
+  <button type="button" class="ds-seg__btn ds-ws-seg__both" data-ws-view="both" aria-pressed="true">{{ i18n.t("ws-pane-both") }}</button>
+  <button type="button" class="ds-seg__btn" data-ws-view="form" aria-pressed="false">
 {{ i18n.t("ws-pane-form") }}
   </button>
 </div>

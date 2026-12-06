@@ -64,7 +64,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.locator("#run-notice")).toContainText("Waiting for a value for :min_height");
       expect(await parameterValues(form, "param")).toEqual([[""], ["30"], [BIG_INTEGER]]);
       await amount.fill("-150.5");
-      await expect(page.locator("#run-results .data-table")).toBeVisible();
+      await expect(page.locator("#run-results .ds-table")).toBeVisible();
       await expect(page.locator("#run-results")).toContainText(f.patient);
       expect(await parameterValues(form, "param")).toEqual([["-150.5"], ["30"], [BIG_INTEGER]]);
       await days.fill("-2");
@@ -74,11 +74,11 @@ for (const theme of ["light", "dark"] as const) {
       await days.fill("");
       await expect(page.locator("#run-notice")).toContainText("Waiting for a value for :min_height");
       // The previous successful table remains available while the run waits.
-      await expect(page.locator("#run-results .data-table")).toBeVisible();
+      await expect(page.locator("#run-results .ds-table")).toBeVisible();
       expect(await parameterValues(form, "param")).toEqual([[""], [""], [BIG_INTEGER]]);
       await amount.fill("150.5");
       await expect(page.locator("#run-notice")).not.toContainText("Waiting for a value");
-      await expect(page.locator("#run-results .data-table tbody tr:not(.data-table__empty)")).toHaveCount(0);
+      await expect(page.locator("#run-results .ds-table tbody tr:not(.ds-table__empty)")).toHaveCount(0);
       // Keyboard stepping remains native and useful after the visual arrows go.
       await days.fill("30");
       await days.focus();

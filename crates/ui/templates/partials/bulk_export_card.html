@@ -7,7 +7,7 @@
    Run again, Delete, confirmed in the shared dialog with JavaScript and
    inline inside the menu without it). In-progress rows poll their own
    fragment every 5s and are replaced whole (outerHTML). #}
-<tr id="job-{{ card.id }}" class="job-card"{% if card.status == "in-progress" %}
+<tr id="job-{{ card.id }}" class="ds-job-card"{% if card.status == "in-progress" %}
     hx-get="/ui/bulk-export/active/{{ card.id }}/card"
     hx-trigger="every 5s"
     hx-swap="outerHTML"{% endif %}>
@@ -16,18 +16,18 @@
   <td class="ds-progress-cell" data-label="{{ i18n.t("bulk-export-col-progress") }}">
     {% call ds::progress(card.progress_pct, card.status_label, card.tone()) %}{% endcall %}
   {% if card.status == "in-progress" %}
-  <span class="ds-cell-sub job-card__meta">{{ card.progress_label }}</span>
+  <span class="ds-cell-sub ds-job-card__meta">{{ card.progress_label }}</span>
   {% if !card.error.is_empty() %}
-  <span class="ds-cell-sub job-card__meta job-card__refusal" role="status">{{ i18n.t("bulk-export-cancel-refused") }} {{ card.error }}</span>
+  <span class="ds-cell-sub ds-job-card__meta ds-job-card__refusal" role="status">{{ i18n.t("bulk-export-cancel-refused") }} {{ card.error }}</span>
   {% endif %}
   {% endif %}
   {% if card.status == "complete" %}
-  <span class="ds-cell-sub job-card__meta">
+  <span class="ds-cell-sub ds-job-card__meta">
     {{ i18n.t_arg("bulk-export-files-count", "count", card.file_count) }}{% if !card.elapsed.is_empty() %}&nbsp;·&nbsp;{{ i18n.t("bulk-export-finished-in") }} {{ card.elapsed }}{% endif %}
   </span>
   {% endif %}
   {% if card.status == "failed" %}
-  <span class="ds-cell-sub job-card__meta">{{ card.error }}</span>
+  <span class="ds-cell-sub ds-job-card__meta">{{ card.error }}</span>
   {% endif %}
   </td>
   <td class="ds-num" data-label="{{ i18n.t("bulk-export-col-files") }}">{% if card.status == "complete" %}{{ card.file_count }}{% else %}—{% endif %}</td>
@@ -47,7 +47,7 @@
       {% endif %}
       {% if card.can_delete || card.status == "complete" || card.status == "cancelled" %}
       <details class="menu">
-        <summary class="btn btn--icon btn--ghost" aria-label="{{ i18n.t("bulk-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
+        <summary class="ds-btn ds-btn--icon ds-btn--ghost" aria-label="{{ i18n.t("bulk-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
         <div class="menu__panel menu__panel--right menu__panel--compact">
           {% if card.status == "complete" || card.status == "cancelled" %}
           <form method="post" action="/ui/bulk-export/active/{{ card.id }}/rerun">
@@ -55,17 +55,17 @@
           </form>
           {% endif %}
           {% if card.can_delete %}
-          <details class="job-card__delete"
+          <details class="ds-job-card__delete"
                    data-confirm="{{ i18n.t_arg("bulk-export-delete-warning", "name", card.name.clone()) }}"
                    data-confirm-label="{{ i18n.t("bulk-export-delete-confirm") }}"
                    data-confirm-danger>
             <summary class="menu__option menu__option--danger"
                      aria-label="{{ i18n.t_arg("bulk-export-delete-aria", "name", card.name.clone()) }}">{{ i18n.t("bulk-export-delete") }}</summary>
-            <div class="job-card__delete-confirm">
+            <div class="ds-job-card__delete-confirm">
               <p>{{ i18n.t_arg("bulk-export-delete-warning", "name", card.name.clone()) }}</p>
               <form method="post" action="/ui/bulk-export/active/{{ card.id }}/delete">
-                <button type="submit" class="btn btn--danger">{{ i18n.t("bulk-export-delete-confirm") }}</button>
-                <a class="btn" href="/ui/bulk-export">{{ i18n.t("bulk-export-delete-cancel") }}</a>
+                <button type="submit" class="ds-btn ds-btn--danger">{{ i18n.t("bulk-export-delete-confirm") }}</button>
+                <a class="ds-btn" href="/ui/bulk-export">{{ i18n.t("bulk-export-delete-cancel") }}</a>
               </form>
             </div>
           </details>

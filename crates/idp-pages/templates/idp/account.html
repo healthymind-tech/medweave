@@ -22,14 +22,14 @@
             <ul class="idp-facts" id="idp-acc-facts">
               <li>{{ shell.i18n.t("idp-username") }}: <strong id="idp-acc-username">{{ username }}</strong></li>
               <li>{{ shell.i18n.t("idp-email") }}: <strong id="idp-acc-email">{% if email.is_empty() %}—{% else %}{{ email }}{% endif %}</strong>
-                {%- if !email.is_empty() %}<span class="tag tag--muted ds-badge ds-badge--muted" id="idp-acc-email-state"><span class="ds-badge__text">{% if email_verified %}{{ shell.i18n.t("idp-acc-verified") }}{% else %}{{ shell.i18n.t("idp-acc-unverified") }}{% endif %}</span></span>{% endif %}</li>
+                {%- if !email.is_empty() %}<span class="ds-badge ds-badge--muted" id="idp-acc-email-state"><span class="ds-badge__text">{% if email_verified %}{{ shell.i18n.t("idp-acc-verified") }}{% else %}{{ shell.i18n.t("idp-acc-unverified") }}{% endif %}</span></span>{% endif %}</li>
               {%- if !roles.is_empty() %}<li>{{ shell.i18n.t("idp-acc-roles") }}: <span id="idp-acc-roles">{% for r in roles %}{{ r }}{% if !loop.last %}, {% endif %}{% endfor %}</span></li>{% endif %}
               {%- if !groups.is_empty() %}<li>{{ shell.i18n.t("idp-acc-groups") }}: <span id="idp-acc-groups">{% for g in groups %}{{ g }}{% if !loop.last %}, {% endif %}{% endfor %}</span></li>{% endif %}
             </ul>
             {%- if can_verify %}
             <form method="post" action="/idp/{{ realm_name }}/account/verify-email">
               <input type="hidden" name="csrf" value="{{ csrf }}">
-              <button class="btn" type="submit" id="idp-acc-verify">{{ shell.i18n.t("idp-acc-send-verify") }}</button>
+              <button class="ds-btn" type="submit" id="idp-acc-verify">{{ shell.i18n.t("idp-acc-send-verify") }}</button>
             </form>
             {%- endif %}
             {%- if edit_profile %}
@@ -49,7 +49,7 @@
                 <label class="ds-field__label" for="idp-acc-email-in">{{ shell.i18n.t("idp-email") }}</label>
                 <input class="ds-field__input ds-field__control" id="idp-acc-email-in" type="email" name="email" value="{{ email }}" autocomplete="email" maxlength="254">
               </div>
-              <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-acc-profile-save">{{ shell.i18n.t("idp-acc-save") }}</button>
+              <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-acc-profile-save">{{ shell.i18n.t("idp-acc-save") }}</button>
             </form>
             {%- endif %}
           </section>
@@ -73,13 +73,13 @@
                   <label class="ds-field__label" for="idp-acc-pw-confirm">{{ shell.i18n.t("idp-pw-confirm") }}</label>
                   <input class="ds-field__input ds-field__control" id="idp-acc-pw-confirm" type="password" name="confirm" autocomplete="new-password" required minlength="{{ min_length }}" maxlength="256">
                 </div>
-                <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-acc-pw-save">{{ shell.i18n.t("idp-acc-change-password") }}</button>
+                <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-acc-pw-save">{{ shell.i18n.t("idp-acc-change-password") }}</button>
               </form>
             </details>
             {%- if mfa_available %}
             <div class="idp-acc-row" id="idp-acc-mfa">
               <div class="idp-acc-row__body">
-                <span class="idp-acc-row__name">{{ shell.i18n.t("idp-acc-2fa") }}{% if mfa_required %}<span class="tag tag--muted ds-badge ds-badge--muted"><span class="ds-badge__text">{{ shell.i18n.t("idp-acc-required") }}</span></span>{% endif %}</span>
+                <span class="idp-acc-row__name">{{ shell.i18n.t("idp-acc-2fa") }}{% if mfa_required %}<span class="ds-badge ds-badge--muted"><span class="ds-badge__text">{{ shell.i18n.t("idp-acc-required") }}</span></span>{% endif %}</span>
                 {%- if factors.is_empty() %}
                 <span class="idp-acc-row__meta" id="idp-acc-mfa-state">{{ shell.i18n.t("idp-acc-2fa-off") }}</span>
                 {%- else %}
@@ -91,10 +91,10 @@
               </div>
               <div class="idp-acc-actions">
               {%- if otp_enabled && !has_totp %}
-              <a class="btn btn--primary" href="/idp/{{ realm_name }}/account/totp" id="idp-acc-mfa-setup">{{ shell.i18n.t("idp-acc-2fa-setup") }}</a>
+              <a class="ds-btn ds-btn--primary" href="/idp/{{ realm_name }}/account/totp" id="idp-acc-mfa-setup">{{ shell.i18n.t("idp-acc-2fa-setup") }}</a>
               {%- endif %}
               {%- if webauthn_enabled %}
-              <a class="btn" href="/idp/{{ realm_name }}/account/webauthn" id="idp-acc-webauthn-add">{{ shell.i18n.t("idp-acc-webauthn-add") }}</a>
+              <a class="ds-btn" href="/idp/{{ realm_name }}/account/webauthn" id="idp-acc-webauthn-add">{{ shell.i18n.t("idp-acc-webauthn-add") }}</a>
               {%- endif %}
               </div>
             </div>
@@ -108,8 +108,8 @@
                   <input class="ds-field__input ds-field__control" id="idp-acc-mfa-pw" type="password" name="current" autocomplete="current-password" required maxlength="256">
                 </div>
                 <div class="idp-actions">
-                  <button class="btn" type="submit" formaction="/idp/{{ realm_name }}/account/recovery" id="idp-acc-recovery-new">{{ shell.i18n.t("idp-acc-recovery-new") }}</button>
-                  <button class="btn btn--danger ds-btn" type="submit" formaction="/idp/{{ realm_name }}/account/mfa/remove" id="idp-acc-mfa-remove">{{ shell.i18n.t("idp-acc-2fa-remove") }}</button>
+                  <button class="ds-btn" type="submit" formaction="/idp/{{ realm_name }}/account/recovery" id="idp-acc-recovery-new">{{ shell.i18n.t("idp-acc-recovery-new") }}</button>
+                  <button class="ds-btn ds-btn--danger" type="submit" formaction="/idp/{{ realm_name }}/account/mfa/remove" id="idp-acc-mfa-remove">{{ shell.i18n.t("idp-acc-2fa-remove") }}</button>
                 </div>
               </form>
             </details>
@@ -123,13 +123,13 @@
               {%- for s in sessions %}
               <li class="idp-acc-row idp-acc-session"{% if s.current %} data-current="true"{% endif %}>
                 <div class="idp-acc-row__body">
-                  <span class="idp-acc-row__name">{{ s.device }}{% if s.current %}<span class="tag tag--muted ds-badge ds-badge--muted"><span class="ds-badge__text">{{ shell.i18n.t("idp-acc-this-device") }}</span></span>{% endif %}{% if s.strong %}<span class="tag tag--muted ds-badge ds-badge--muted"><span class="ds-badge__text">2FA</span></span>{% endif %}</span>
+                  <span class="idp-acc-row__name">{{ s.device }}{% if s.current %}<span class="ds-badge ds-badge--muted"><span class="ds-badge__text">{{ shell.i18n.t("idp-acc-this-device") }}</span></span>{% endif %}{% if s.strong %}<span class="ds-badge ds-badge--muted"><span class="ds-badge__text">2FA</span></span>{% endif %}</span>
                   <span class="idp-acc-row__meta">{{ s.meta }}</span>
                 </div>
                 <form method="post" action="/idp/{{ realm_name }}/account/sessions">
                   <input type="hidden" name="csrf" value="{{ csrf }}">
                   <input type="hidden" name="sid" value="{{ s.sid }}">
-                  <button class="btn btn--ghost ds-btn" type="submit">{{ shell.i18n.t("idp-acc-session-end") }}</button>
+                  <button class="ds-btn ds-btn--ghost" type="submit">{{ shell.i18n.t("idp-acc-session-end") }}</button>
                 </form>
               </li>
               {%- endfor %}
@@ -138,7 +138,7 @@
             <form method="post" action="/idp/{{ realm_name }}/account/sessions">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="sid" value="others">
-              <button class="btn" type="submit" id="idp-acc-sessions-others">{{ shell.i18n.t("idp-acc-sessions-others") }}</button>
+              <button class="ds-btn" type="submit" id="idp-acc-sessions-others">{{ shell.i18n.t("idp-acc-sessions-others") }}</button>
             </form>
             {%- endif %}
           </section>
@@ -160,7 +160,7 @@
                   <input type="hidden" name="csrf" value="{{ apps_csrf }}">
                   <input type="hidden" name="client_id" value="{{ a.client_id }}">
                   <input type="hidden" name="endpoint" value="{{ a.endpoint }}">
-                  <button class="btn btn--ghost ds-btn" type="submit" data-app="{{ a.client_id }}">{{ shell.i18n.t("idp-apps-revoke") }}</button>
+                  <button class="ds-btn ds-btn--ghost" type="submit" data-app="{{ a.client_id }}">{{ shell.i18n.t("idp-apps-revoke") }}</button>
                 </form>
               </li>
               {%- endfor %}

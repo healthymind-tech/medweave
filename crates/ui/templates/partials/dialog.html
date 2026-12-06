@@ -17,13 +17,13 @@
   opens (data-addbox-initial-focus) — set it on a dialog's first field.
 -->
 {% macro field(label, name, kind, required=false, placeholder="", hint="", initial_focus=false, value="") %}
-<label class="field">
-  <span class="field__label">{{ label }}</span>
-  <input class="field__input" type="{{ kind }}" name="{{ name }}"
+<label class="ds-field">
+  <span class="ds-field__label">{{ label }}</span>
+  <input class="ds-field__input" type="{{ kind }}" name="{{ name }}"
          {% if !value.is_empty() %}value="{{ value }}"{% endif %}
          {% if required %}required{% endif %}
          {% if !placeholder.is_empty() %}placeholder="{{ placeholder }}"{% endif %}
          autocomplete="off"{% if initial_focus %} data-addbox-initial-focus{% endif %}>
-  {% if !hint.is_empty() %}<span class="field__hint">{{ hint }}</span>{% endif %}
+  {% if !hint.is_empty() %}<span class="ds-field__hint">{{ hint }}</span>{% endif %}
 </label>
 {% endmacro %}

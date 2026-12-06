@@ -86,12 +86,12 @@ function mount({ serverError = false, describedBy } = {}) {
 
   const field = element({
     dataset: { paramName: "ward" },
-    select: { "input, select": control, ".field__hint--error": errorSpan },
+    select: { "input, select": control, ".ds-field__hint--error": errorSpan },
   });
 
   const paramsRow = element({
     classList: { contains: (name) => name === "ds-row--params" },
-    selectAll: { ".field[data-param-name]": [field] },
+    selectAll: { ".ds-field[data-param-name]": [field] },
     hasAttribute: (name) => name === "data-open" && serverError,
   });
 
@@ -130,7 +130,7 @@ function mount({ serverError = false, describedBy } = {}) {
   const form = element({ select: { "[data-subjects-card]": table } });
 
   const document = {
-    querySelector: (selector) => (selector === "form.bulk-export-form" ? form : null),
+    querySelector: (selector) => (selector === "form.ds-bulk-export-form" ? form : null),
     getElementById: (id) => (id === FIELD_ID ? errorSpan : null),
     createElement: () => element(),
   };

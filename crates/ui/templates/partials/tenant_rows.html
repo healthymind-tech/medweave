@@ -64,7 +64,7 @@
       <td class="col-actions" data-label="{{ i18n.t("tenants-col-actions") }}">
         <button
           type="button"
-          class="icon-button icon-button--danger"
+          class="ds-icon-button ds-icon-button--danger"
           aria-label="{{ i18n.t("tenants-dismiss") }}"
           data-tenant-delete="/ui/tenants/{{ row.id }}"
         >
@@ -83,7 +83,7 @@
       <td data-label="{{ i18n.t("tenants-col-created") }}">{{ row.created_date() }}</td>
       <td class="col-actions" data-label="{{ i18n.t("tenants-col-actions") }}">
         {% if row.is_default %}
-        <span class="tag tag--muted" title="{{ i18n.t("tenants-default-hint") }}">{{ i18n.t("tenants-default-tag") }}</span>
+        <span class="ds-badge ds-badge--muted" title="{{ i18n.t("tenants-default-hint") }}">{{ i18n.t("tenants-default-tag") }}</span>
         {% else %}
         <!--
           Deregister confirmation (UI/UX review §3.8): a dialog that says what
@@ -109,8 +109,8 @@
                        pattern="{{ row.id }}" title="{{ i18n.t_arg("tenants-delete-type-id", "id", row.id.clone()) }}" data-addbox-initial-focus>
               </label>
               <div class="ds-addbox__actions">
-                <button type="button" class="btn btn--ghost ds-btn" data-ds-dialog-close>{{ i18n.t("batch-cancel") }}</button>
-                <button type="submit" class="btn btn--danger ds-btn">{{ i18n.t("tenants-delete-submit") }}</button>
+                <button type="button" class="ds-btn ds-btn--ghost" data-ds-dialog-close>{{ i18n.t("batch-cancel") }}</button>
+                <button type="submit" class="ds-btn ds-btn--danger">{{ i18n.t("tenants-delete-submit") }}</button>
               </div>
             </form>
         {% endcall %}

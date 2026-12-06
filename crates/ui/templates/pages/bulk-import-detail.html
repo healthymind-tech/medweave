@@ -9,7 +9,7 @@
 {% block head_actions %}
     {% call ds::dialog_trigger(i18n.t("bulk-import-edit"), "bulk-import-edit-dialog", "secondary", "") %}{% endcall %}
     {% call ds::dialog("bulk-import-edit-dialog", i18n.t("bulk-import-edit-title"), i18n.t("ui-close"), edit_open) %}
-        {% match error %}{% when Some(message) %}<div class="alert" role="alert">{{ message }}</div>{% when None %}{% endmatch %}
+        {% match error %}{% when Some(message) %}<div class="ds-alert ds-alert--danger" role="alert">{{ message }}</div>{% when None %}{% endmatch %}
         <form method="post" action="/ui/bulk-import/{{ self.id }}/edit">
           {# `value=name` would resolve to the macro's own `name` parameter
              (macro args shadow the caller's scope), so bind it first. #}
@@ -21,8 +21,8 @@
           {% let test_auth_result_id = "edit-test-auth-result" %}
           {% include "partials/bulk_import_auth_fieldset.html" %}
           <div class="ds-addbox__actions">
-            <button type="button" class="btn" data-ds-dialog-close>{{ i18n.t("ui-cancel") }}</button>
-            <button type="submit" class="btn btn--primary">{{ i18n.t("bulk-import-edit-submit") }}</button>
+            <button type="button" class="ds-btn" data-ds-dialog-close>{{ i18n.t("ui-cancel") }}</button>
+            <button type="submit" class="ds-btn ds-btn--primary">{{ i18n.t("bulk-import-edit-submit") }}</button>
           </div>
         </form>
     {% endcall %}

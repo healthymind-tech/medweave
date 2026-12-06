@@ -157,7 +157,7 @@ async fn the_page_goes_from_unavailable_to_the_live_dashboard() {
     assert!(html.contains(r#"ds-badge--danger"#));
     assert!(html.contains(r#"ds-badge--ok"#));
     assert!(html.contains(r#"ds-badge--warn"#));
-    assert!(!html.contains(r#"tag--error"#), "one badge vocabulary");
+    assert!(!html.contains(r#"ds-badge--error"#), "one badge vocabulary");
     assert!(html.contains("0 clients"));
     assert!(html.contains(">7<"), "fail streak renders");
     assert!(html.contains("4,182"));
@@ -165,13 +165,16 @@ async fn the_page_goes_from_unavailable_to_the_live_dashboard() {
     // The Last 24 hrs sparkline (#782): rows with a series draw a state-tinted
     // polyline (with the count as its accessible name); the idle websocket has
     // no series and keeps the plain count.
-    assert!(html.contains(r#"class="spark spark--active""#), "{html}");
-    assert!(html.contains(r#"class="spark spark--error""#));
     assert!(
-        !html.contains(r#"class="spark spark--idle""#),
+        html.contains(r#"class="ds-spark ds-spark--active""#),
+        "{html}"
+    );
+    assert!(html.contains(r#"class="ds-spark ds-spark--error""#));
+    assert!(
+        !html.contains(r#"class="ds-spark ds-spark--idle""#),
         "no series, no line"
     );
-    assert!(html.contains(r#"<polyline class="spark__line""#));
+    assert!(html.contains(r#"<polyline class="ds-spark__line""#));
     assert!(html.contains(r#"aria-label="4,182""#));
 
     // Phase 3 — the sort control re-orders: most sent leads with the biggest

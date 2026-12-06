@@ -30,19 +30,19 @@
     {% call ds::card_body() %}
     <form class="validate-form ds-stack ds-gap-md" id="validate-form" novalidate>
       <div class="ds-cluster ds-gap-sm">
-        <button type="button" class="btn ds-btn" id="validate-upload"><span class="icon">{% include "icons/import.svg" %}</span> {{ i18n.t("batch-mode-file") }}</button>
+        <button type="button" class="ds-btn" id="validate-upload"><span class="icon">{% include "icons/import.svg" %}</span> {{ i18n.t("batch-mode-file") }}</button>
         <input type="file" id="validate-file" accept=".json,application/json,application/fhir+json" hidden>
-        <button type="button" class="btn ds-btn" id="validate-format"><span class="icon">{% include "icons/code.svg" %}</span> {{ i18n.t("batch-format") }}</button>
-        <span class="muted batch-paste__hint" id="validate-file-name"></span>
+        <button type="button" class="ds-btn" id="validate-format"><span class="icon">{% include "icons/code.svg" %}</span> {{ i18n.t("batch-format") }}</button>
+        <span class="muted ds-batch-paste__hint" id="validate-file-name"></span>
       </div>
-      <div class="editor__doc batch-paste__doc">
-        <textarea class="json-editor batch-paste__source" id="validate-text" spellcheck="false" autocomplete="off" autocapitalize="off"
+      <div class="editor__doc ds-batch-paste__doc">
+        <textarea class="json-editor" id="validate-text" spellcheck="false" autocomplete="off" autocapitalize="off"
                   aria-label="{{ i18n.t("validate-input-label") }}" placeholder="{{ i18n.t("validate-input-placeholder") }}"></textarea>
       </div>
 
-      <div class="batch-check" id="validate-check" aria-live="polite" hidden>
-        <div class="batch-check__group batch-check__group--error" id="validate-check-errors" hidden>
-          <h3>{{ i18n.t("batch-check-errors") }} <span class="batch-check__count"></span></h3>
+      <div class="ds-batch-check" id="validate-check" aria-live="polite" hidden>
+        <div class="ds-batch-check__group ds-batch-check__group--error" id="validate-check-errors" hidden>
+          <h3>{{ i18n.t("batch-check-errors") }} <span class="ds-batch-check__count"></span></h3>
           <ul></ul>
         </div>
       </div>
@@ -62,7 +62,7 @@
         <p class="ds-check__hint" id="validate-per-entry-hint" hidden>{{ i18n.t("validate-per-entry-hint") }}</p>
       </div>
       <div class="ds-cluster ds-gap-sm ds-justify-end">
-        <button type="submit" class="btn btn--primary ds-btn--busy-slot ds-btn" id="validate-run" disabled><span class="icon">{% include "icons/check-circle.svg" %}</span> {{ i18n.t("validate-run") }}</button>
+        <button type="submit" class="ds-btn ds-btn--primary ds-btn--busy-slot" id="validate-run" disabled><span class="icon">{% include "icons/check-circle.svg" %}</span> {{ i18n.t("validate-run") }}</button>
       </div>
     </form>
     {% endcall %}
@@ -73,7 +73,7 @@
     {% call ds::card_head(i18n.t("validate-result-heading")) %}{% endcall %}
     {% call ds::card_body() %}
     <p class="ds-busy-status" id="validate-progress" role="status" hidden><span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span></p>
-    <div class="validate-results" id="validate-results"></div>
+    <div class="ds-validate-results" id="validate-results"></div>
     {% endcall %}
   {% endcall %}
   </div>

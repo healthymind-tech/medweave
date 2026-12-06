@@ -14,7 +14,7 @@
             <label class="ds-field__label" for="idp-q">{{ shell.i18n.t("idp-picker-search") }}</label>
             <div class="idp-search__row">
               <input class="ds-field__input ds-field__control" id="idp-q" type="search" name="q" value="{{ query }}" maxlength="100" aria-describedby="idp-q-hint" autocomplete="off">
-              <button class="btn" type="submit">{{ shell.i18n.t("idp-picker-search-button") }}</button>
+              <button class="ds-btn" type="submit">{{ shell.i18n.t("idp-picker-search-button") }}</button>
             </div>
             <p class="ds-auth-hint" id="idp-q-hint">{{ shell.i18n.t("idp-picker-search-hint") }}</p>
           </form>
@@ -37,7 +37,7 @@
               </label>
               {%- endfor %}
             </fieldset>
-            <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-picker-submit">{{ shell.i18n.t("idp-picker-continue") }}</button>
+            <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-picker-submit">{{ shell.i18n.t("idp-picker-continue") }}</button>
           </form>
           {%- endif %}
 {% endblock %}

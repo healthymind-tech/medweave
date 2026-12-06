@@ -510,9 +510,9 @@
           display ? el("p", { class: "ds-tx-panel__display" }, display) : null,
           zhText ? el("p", { class: "ds-tx-zh-line", lang: "zh-Hant" }, zhText) : null,
           el("div", { class: "ds-tx-actions" },
-            el("button", { type: "button", class: "btn btn--sm", onclick: function () { copy(coding.code); } }, t("tx-explore-copy-code")),
-            el("button", { type: "button", class: "btn btn--sm", onclick: function () { copy(JSON.stringify(coding, null, 2)); } }, t("tx-explore-copy-coding")),
-            d.permalink ? el("a", { class: "btn btn--sm", href: d.permalink }, t("tx-explore-open-concept")) : null)
+            el("button", { type: "button", class: "ds-btn ds-btn--sm", onclick: function () { copy(coding.code); } }, t("tx-explore-copy-code")),
+            el("button", { type: "button", class: "ds-btn ds-btn--sm", onclick: function () { copy(JSON.stringify(coding, null, 2)); } }, t("tx-explore-copy-coding")),
+            d.permalink ? el("a", { class: "ds-btn ds-btn--sm", href: d.permalink }, t("tx-explore-open-concept")) : null)
         ]);
         if (d.definition) body.appendChild(section(t("tx-explore-definition"), el("p", { class: "ds-tx-def" }, d.definition)));
         if (d.parents && d.parents.length) body.appendChild(section(t("tx-explore-parents"), relList(d.parents, d.system)));
@@ -651,7 +651,7 @@
           if (shown < total) {
             var more = el("li", { role: "none" }, el("button", {
               type: "button",
-              class: "btn ds-tx-more",
+              class: "ds-btn ds-tx-more",
               onclick: function () { more.remove(); fill(container, parentCode, depth, shown); }
             }, t("tx-explore-load-more") + "\u00a0·\u00a0" + t("tx-explore-more-remaining", total - shown)));
             container.appendChild(more);
@@ -1082,8 +1082,8 @@
         n.fsn && n.fsn !== n.display ? el("p", { class: "ds-tx-focus__fsn" }, n.fsn) : null,
         el("div", { class: "ds-tx-focus__foot" },
           el("span", { class: "ds-tx-focus__code" }, n.code),
-          el("button", { type: "button", class: "btn btn--sm", onclick: function () { copy(n.code); } }, t("tx-explore-copy-code")),
-          el("button", { type: "button", class: "btn btn--sm", onclick: function () { panel.show({ system: cfg.system, code: n.code, display: n.display }); } }, t("tx-explore-details"))));
+          el("button", { type: "button", class: "ds-btn ds-btn--sm", onclick: function () { copy(n.code); } }, t("tx-explore-copy-code")),
+          el("button", { type: "button", class: "ds-btn ds-btn--sm", onclick: function () { panel.show({ system: cfg.system, code: n.code, display: n.display }); } }, t("tx-explore-details"))));
 
         // Parents
         var parents = n.parents || [];
@@ -1151,7 +1151,7 @@
             var shown = start + items.length;
             if (shown < kids.total) {
               if (!moreBtn) {
-                moreBtn = el("button", { type: "button", class: "btn ds-tx-more", style: { margin: "0" } });
+                moreBtn = el("button", { type: "button", class: "ds-btn ds-tx-more", style: { margin: "0" } });
               }
               moreBtn.textContent = t("tx-explore-load-more") + "\u00a0·\u00a0" + t("tx-explore-more-remaining", kids.total - shown);
               moreBtn.onclick = function () {
@@ -1814,7 +1814,7 @@
       }
       function moreButton(label, onClick) {
         clear(foot);
-        foot.appendChild(el("div", { style: { padding: "0 12px 12px" } }, el("button", { type: "button", class: "btn ds-tx-more", style: { margin: "0" }, onclick: onClick }, label)));
+        foot.appendChild(el("div", { style: { padding: "0 12px 12px" } }, el("button", { type: "button", class: "ds-btn ds-tx-more", style: { margin: "0" }, onclick: onClick }, label)));
       }
       function show(level, back, fromEl) {
         renderCrumbs();
@@ -2220,7 +2220,7 @@
             (r.items || []).forEach(function (it, i) { container.appendChild(row(it, i)); });
             offset += (r.items || []).length;
             if (offset < (r.total || 0)) {
-              var b = el("button", { type: "button", class: "btn ds-tx-more", onclick: function () { b.remove(); page(); } },
+              var b = el("button", { type: "button", class: "ds-btn ds-tx-more", onclick: function () { b.remove(); page(); } },
                 t("tx-explore-load-more") + "\u00a0·\u00a0" + t("tx-explore-more-remaining", r.total - offset));
               container.appendChild(b);
             }

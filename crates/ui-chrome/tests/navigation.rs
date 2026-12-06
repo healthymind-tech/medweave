@@ -28,7 +28,9 @@ fn switcher_lists_both_products_and_marks_the_current_one() {
         },
     )
     .expect("renders");
-    assert!(html.contains(r#"<nav class="product-switch" aria-label="[product-switch-label]">"#));
+    assert!(
+        html.contains(r#"<nav class="ds-product-switch" aria-label="[product-switch-label]">"#)
+    );
     assert_eq!(html.matches("product-switch__item").count(), 2);
     assert!(
         html.contains(r#"href="/ui" aria-current="page">[product-switch-fhir]</a>"#),
@@ -108,10 +110,13 @@ fn breadcrumb_is_an_ordered_list_ending_on_the_current_page() {
     ];
     let html = breadcrumb(&Stub, &crumbs).expect("renders");
     assert!(
-        html.starts_with(r#"<nav class="breadcrumb" aria-label="[breadcrumb-label]">"#),
+        html.starts_with(r#"<nav class="ds-breadcrumb" aria-label="[breadcrumb-label]">"#),
         "{html}"
     );
-    assert_eq!(html.matches("<li class=\"breadcrumb__item\">").count(), 3);
+    assert_eq!(
+        html.matches("<li class=\"ds-breadcrumb__item\">").count(),
+        3
+    );
     assert!(html.contains(r#"<a href="/ui/resources">Resources</a>"#));
     assert!(
         html.contains("&lt;1&gt;") || html.contains("&#60;1&#62;"),

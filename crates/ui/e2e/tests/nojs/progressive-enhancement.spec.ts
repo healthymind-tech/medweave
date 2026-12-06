@@ -33,7 +33,7 @@ test("the sidebar brand is an accessible native Home link", async ({ page }) => 
   await expect(brand).toHaveAccessibleName(name);
   await brand.press("Enter");
   await expect(page).toHaveURL(/\/ui$/);
-  await expect(page.locator("h1.page-head__title")).toHaveText("Home");
+  await expect(page.locator("h1.ds-page-head__title")).toHaveText("Home");
 });
 
 test("the language switcher works as plain links (en → es → de)", async ({ page }) => {
@@ -72,7 +72,7 @@ for (const { href, url } of NAV) {
     await expect(link).toBeVisible();
     await link.click();
     await expect(page).toHaveURL(url);
-    await expect(page.locator("h1.page-head__title, h1.page-head__title")).toBeVisible();
+    await expect(page.locator("h1.ds-page-head__title, h1.ds-page-head__title")).toBeVisible();
   });
 }
 
@@ -235,7 +235,7 @@ test("the CapabilityStatement raw fallback is plain JSON with no JavaScript", as
   await expect(capabilityStatement.rawCard.getByText("Plain JSON fallback", { exact: false })).toBeVisible();
   await expect(capabilityStatement.rawActions).toHaveCount(0);
   await expect(capabilityStatement.rawBody).toHaveCount(0);
-  await expect(capabilityStatement.rawCard.locator(".json-line, [data-capability-json-page]")).toHaveCount(0);
+  await expect(capabilityStatement.rawCard.locator(".ds-json-line, [data-capability-json-page]")).toHaveCount(0);
 });
 
 test("a hard navigation returns the full page, not an htmx fragment", async ({ page, chrome }) => {
@@ -261,7 +261,7 @@ test("ds::dialog opens without JavaScript and keeps canonical actions", async ({
   await expect(dialog).toBeVisible();
   expect(await trigger.boundingBox()).toEqual(before);
 
-  const actionMetrics = await readButtonGeometries(dialog.locator(".ds-addbox__actions .btn"));
+  const actionMetrics = await readButtonGeometries(dialog.locator(".ds-addbox__actions .ds-btn"));
   expect(actionMetrics).toHaveLength(2);
   for (const geometry of actionMetrics) expect(geometry).toEqual(CANONICAL_BUTTON_GEOMETRY);
 });
@@ -275,7 +275,7 @@ test("Bulk Import one-shot create and delete work without JavaScript", async ({ 
     .locator("input[name='manifest_url']")
     .fill("https://example.test/manifest.json");
   // The Advanced fold is a native disclosure — it opens without JS.
-  await create.locator(".disclosure__summary").click();
+  await create.locator(".ds-disclosure__summary").click();
   await expect(create.locator("input[name='output_format']")).toBeVisible();
   await create.getByRole("button", { name: "Submit", exact: true }).click();
   await expect(page).toHaveURL(/\/ui\/bulk-import\/[0-9a-f-]+$/);
@@ -487,8 +487,8 @@ test("Bulk Export preserves both invalid fields while types are cleared without 
 
 test("Bulk Export lifecycle works without JavaScript", async ({ page }) => {
   async function assertSummary(): Promise<void> {
-    const total = await page.locator(".job-card").count();
-    const running = await page.locator(".job-card .tag--in-progress").count();
+    const total = await page.locator(".ds-job-card").count();
+    const running = await page.locator(".ds-job-card .ds-badge--in-progress").count();
     const summary = page.locator("#bulk-export-summary");
     await expect(summary).toHaveCount(1);
     await expect(summary).not.toHaveAttribute("hx-swap-oob", /.+/);
@@ -501,14 +501,14 @@ test("Bulk Export lifecycle works without JavaScript", async ({ page }) => {
   // Backends without a settings store cannot track jobs and intentionally do
   // not offer the builder from the management page.
   if ((await newExport.count()) === 0) {
-    await expect(page.locator(".notice")).toContainText(/settings store/i);
+    await expect(page.locator(".ds-alert")).toContainText(/settings store/i);
     return;
   }
 
   await newExport.click();
   await expect(page).toHaveURL(/\/ui\/bulk-export\/new$/);
 
-  const backLink = page.locator("a.back-link");
+  const backLink = page.locator("a.ds-back");
   await expect(backLink).toHaveAttribute("href", "/ui/bulk-export");
   const form = page.locator('form[action="/ui/bulk-export"]');
   await expect(form).toHaveAttribute("method", "post");
@@ -523,22 +523,22 @@ test("Bulk Export lifecycle works without JavaScript", async ({ page }) => {
   await form.locator('input[name="scope"][value="system"]').check();
   await startExport.click();
   await expect(page).toHaveURL(/\/ui\/bulk-export$/);
-  let card = page.locator(".job-card").filter({ hasText: exportName });
+  let card = page.locator(".ds-job-card").filter({ hasText: exportName });
   await expect(card).toBeVisible();
-  await expect(card.locator(".job-card__name")).toHaveText(exportName);
+  await expect(card.locator(".ds-job-card__name")).toHaveText(exportName);
   await assertSummary();
 
   await card.getByRole("button", { name: "Cancel" }).click();
   await expect(page).toHaveURL(/\/ui\/bulk-export$/);
-  card = page.locator(".job-card").filter({ hasText: exportName });
+  card = page.locator(".ds-job-card").filter({ hasText: exportName });
   await expect(card).toContainText("Cancelled");
   await assertSummary();
 
   await card.locator("details.menu > summary").click();
-  const disclosure = card.locator("details.job-card__delete");
+  const disclosure = card.locator("details.ds-job-card__delete");
   await disclosure.locator("summary").click();
   await expect(disclosure).toHaveAttribute("open", "");
-  const confirmation = disclosure.locator(".job-card__delete-confirm");
+  const confirmation = disclosure.locator(".ds-job-card__delete-confirm");
   await expect(confirmation).toBeVisible();
   await expect(confirmation.locator("p")).toContainText(
     "and its output files from the server? This cannot be undone.",
@@ -546,15 +546,15 @@ test("Bulk Export lifecycle works without JavaScript", async ({ page }) => {
   await expect(confirmation.getByRole("button", { name: "Delete export" })).toBeVisible();
   await disclosure.getByRole("link", { name: "Keep export" }).click();
   await expect(page).toHaveURL(/\/ui\/bulk-export$/);
-  card = page.locator(".job-card").filter({ hasText: exportName });
+  card = page.locator(".ds-job-card").filter({ hasText: exportName });
   await expect(card).toBeVisible();
 
   await card.locator("details.menu > summary").click();
-  const reopened = card.locator("details.job-card__delete");
+  const reopened = card.locator("details.ds-job-card__delete");
   await reopened.locator("summary").click();
   await reopened.getByRole("button", { name: "Delete export" }).click();
   await expect(page).toHaveURL(/\/ui\/bulk-export$/);
-  await expect(page.locator(".job-card").filter({ hasText: exportName })).toHaveCount(0);
+  await expect(page.locator(".ds-job-card").filter({ hasText: exportName })).toHaveCount(0);
 });
 
 // #838: sql-editor.js never loads (this project runs with
@@ -629,8 +629,8 @@ test("the SQL Queries pane is a plain textarea and Save shows the saved SQL's re
   await page.locator("button[name='action'][value='save']").click();
   await expect(page).toHaveURL(/saved=1/);
   await expect(page.locator("textarea[name='sql']")).toHaveValue(updated);
-  await expect(page.locator("#run-results .data-table")).toBeVisible();
-  await expect(page.locator("#run-results .data-table th", { hasText: "family" })).toBeVisible();
+  await expect(page.locator("#run-results .ds-table")).toBeVisible();
+  await expect(page.locator("#run-results .ds-table th", { hasText: "family" })).toBeVisible();
 });
 
 test("Bulk Export accepts comma- and newline-separated Patient IDs without JavaScript", async ({
@@ -718,13 +718,13 @@ test("Bulk Export Run again adds a new card without JavaScript", async ({ page, 
     expect((await request.patch("/_user/settings", { data: { bulkExport: null } })).ok()).toBe(true);
     expect((await request.patch("/_user/settings", { data: { bulkExport: { jobs } } })).ok()).toBe(true);
     await page.goto("/ui/bulk-export");
-    await expect(page.locator(".job-card")).toHaveCount(1);
+    await expect(page.locator(".ds-job-card")).toHaveCount(1);
     const card = page.locator("#job-nojs-rerun");
     await card.locator("details.menu > summary").click();
     await card.getByRole("button", { name: "Run again" }).click();
     await expect(page).toHaveURL(/\/ui\/bulk-export$/);
-    await expect(page.locator(".job-card")).toHaveCount(2);
-    await expect(card.locator(".tag--complete")).toBeVisible();
+    await expect(page.locator(".ds-job-card")).toHaveCount(2);
+    await expect(card.locator(".ds-badge--complete")).toBeVisible();
   } finally {
     await request.patch("/_user/settings", { data: { bulkExport: null } });
     await request.patch("/_user/settings", { data: { bulkExport: previous } });
@@ -745,10 +745,10 @@ test("an export's own page lists its output files as download links without Java
     expect((await request.patch("/_user/settings", { data: { bulkExport: { jobs } } })).ok()).toBe(true);
     await page.goto("/ui/bulk-export");
     const card = page.locator("#job-nojs-detail");
-    await expect(card.locator(".job-card__files")).toHaveCount(0);
+    await expect(card.locator(".ds-job-card__files")).toHaveCount(0);
     await card.getByRole("link", { name: "View files" }).click();
     await expect(page).toHaveURL(/\/ui\/bulk-export\/active\/nojs-detail$/);
-    const links = page.locator("table.data-table a[download]");
+    const links = page.locator("table.ds-table a[download]");
     await expect(links).toHaveCount(2);
     await expect(links.first()).toHaveAttribute("download", "Patient-0001.ndjson");
     await expect(links.nth(1)).toHaveAttribute("download", "Patient-0002.ndjson");
@@ -765,10 +765,10 @@ test("an export's own page lists its output files as download links without Java
 // and eventually shows the settled counts.
 test("the tenants page refreshes its counts without JavaScript", async ({ page }) => {
   await page.goto("/ui/tenants");
-  if (await page.locator(".card.notice").isVisible().catch(() => false)) {
+  if (await page.locator(".ds-card.ds-alert").isVisible().catch(() => false)) {
     test.skip(true, "no tenant store on this backend");
   }
-  const table = page.locator("section.table-card .data-table");
+  const table = page.locator("section.ds-table-card .ds-table");
   const status = page.locator("#tenant-counts-status");
   const state = status.locator("[data-counts-state]");
   await expect(table).toBeVisible();

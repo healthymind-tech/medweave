@@ -39,7 +39,7 @@ export async function openEditorScenario(page: Page, request: APIRequestContext,
           : `/ui/sql/${scenario.name === "SQL Views" ? "views" : "queries"}?lib=${id}`;
     await page.goto(route, { waitUntil: "networkidle" });
     if (scenario.name === "Resources") {
-      await page.locator(`#query-results-body a.result-id[data-resource-id='${id}']`).click();
+      await page.locator(`#query-results-body a.ds-result-id[data-resource-id='${id}']`).click();
     }
     const ed = new Editor(page, page.locator(scenario.root));
     await expect(ed.rowAt("identifier.39.value")).toBeAttached();

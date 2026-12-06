@@ -4,70 +4,70 @@
     (`prov.mode == "card"`) and the endpoint home (`"page"`, with the per-phase
     and per-type breakdown) render the same block. While live it re-fetches
     itself every 2 s; a finished block carries no trigger, so polling stops. -#}
-<div id="prov-{{ prov.endpoint }}" class="provision{% if prov.mode == "page" %} provision--page card{% endif %}"
+<div id="prov-{{ prov.endpoint }}" class="ds-provision{% if prov.mode == "page" %} ds-provision--page ds-card{% endif %}"
      data-provision="{{ prov.state }}"
      {% if prov.live %}hx-get="/ui/e/{{ prov.endpoint }}/provisioning?view={{ prov.mode }}" hx-trigger="every 2s" hx-swap="outerHTML" hx-boost="false"{% endif %}>
   {% if prov.mode == "page" %}
-  <div class="card-head"><h2 id="prov-title-{{ prov.endpoint }}">{{ i18n.t("prov-title") }}</h2>
+  <div class="ds-card__head"><h2 id="prov-title-{{ prov.endpoint }}">{{ i18n.t("prov-title") }}</h2>
     {% if prov.state == "complete" %}{% call ui::pill_raw("ok", "check-circle", i18n.t("prov-complete")) %}{% endcall %}{% else if prov.state == "failed" || prov.state == "cancelled" %}{% call ui::pill_raw("danger", "alert", i18n.t(prov.headline_key)) %}{% endcall %}{% else %}{% call ui::pill_raw("info", "sync", i18n.t("mgr-status-provisioning")) %}{% endcall %}{% endif %}
   </div>
   {% endif %}
-  <div class="provision__head">
-    <span class="provision__phase" data-provision-phase>{% if prov.resuming %}<span class="provision__resume">{{ i18n.t_arg("prov-resuming", "attempt", prov.attempt) }}</span> {% endif %}{{ i18n.t(prov.headline_key) }}{% if prov.live && !prov.current_type.is_empty() %} — <span class="provision__type">{{ prov.current_type }}{% if let Some(d) = prov.type_done %} <span class="provision__count">{{ i18n.num(d) }}{% if let Some(t) = prov.type_total %} / {{ i18n.num(t) }}{% endif %}</span>{% endif %}</span>{% endif %}</span>
-    <span class="provision__pct" data-provision-percent="{{ prov.percent }}">{{ prov.percent }}%</span>
+  <div class="ds-provision__head">
+    <span class="ds-provision__phase" data-provision-phase>{% if prov.resuming %}<span class="ds-provision__resume">{{ i18n.t_arg("prov-resuming", "attempt", prov.attempt) }}</span> {% endif %}{{ i18n.t(prov.headline_key) }}{% if prov.live && !prov.current_type.is_empty() %} — <span class="ds-provision__type">{{ prov.current_type }}{% if let Some(d) = prov.type_done %} <span class="ds-provision__count">{{ i18n.num(d) }}{% if let Some(t) = prov.type_total %} / {{ i18n.num(t) }}{% endif %}</span>{% endif %}</span>{% endif %}</span>
+    <span class="ds-provision__pct" data-provision-percent="{{ prov.percent }}">{{ prov.percent }}%</span>
   </div>
   {%- if prov.state == "queued" %}
-  <progress class="ds-meter__bar ds-meter__bar--busy provision__bar--waiting" max="100" aria-label="{{ i18n.t("prov-title") }}" aria-valuetext="{{ i18n.t(prov.headline_key) }}"></progress>
+  <progress class="ds-meter__bar ds-meter__bar--busy ds-provision__bar--waiting" max="100" aria-label="{{ i18n.t("prov-title") }}" aria-valuetext="{{ i18n.t(prov.headline_key) }}"></progress>
   {%- else %}
   <progress class="ds-meter__bar" max="100" value="{{ prov.width }}" aria-label="{{ i18n.t("prov-title") }}" aria-valuetext="{{ prov.percent }}% — {{ i18n.t(prov.headline_key) }}">{{ prov.percent }}%</progress>
   {%- endif %}
-  <p class="provision__meta">
+  <p class="ds-provision__meta">
     {% if prov.live %}
       {% if !prov.eta_key.is_empty() %}<span data-provision-eta="{{ prov.eta_secs.unwrap_or(0) }}">{{ i18n.t_arg(prov.eta_key, "n", prov.eta_value) }}</span>{% else if prov.state == "running" %}<span>{{ i18n.t("prov-eta-unknown") }}</span>{% endif %}
     {% endif %}
     {% if prov.mode == "page" %}<span>{{ i18n.t_arg("prov-started", "at", prov.started.clone()) }}</span>{% endif %}
   </p>
   {% if prov.target_holds_data %}
-  <p class="provision__error" role="alert" data-target-holds-data>{% call ui::icon("alert") %}{% endcall %}<span>{{ i18n.t_arg("prov-target-holds-data", "tenant", prov.endpoint.clone()) }}</span></p>
+  <p class="ds-provision__error" role="alert" data-target-holds-data>{% call ui::icon("alert") %}{% endcall %}<span>{{ i18n.t_arg("prov-target-holds-data", "tenant", prov.endpoint.clone()) }}</span></p>
   {% else if !prov.error.is_empty() %}
-  <p class="provision__error" role="alert">{% call ui::icon("alert") %}{% endcall %}<span>{{ prov.error }}</span></p>
+  <p class="ds-provision__error" role="alert">{% call ui::icon("alert") %}{% endcall %}<span>{{ prov.error }}</span></p>
   {% endif %}
   {% if prov.can_admin && (prov.can_retry || prov.can_cancel) %}
-  <div class="provision__actions">
+  <div class="ds-provision__actions">
     {% if prov.can_retry && prov.target_holds_data %}
     <form method="post" action="/ui/e/{{ prov.endpoint }}/provisioning/purge-retry">
       {% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
       <input type="hidden" name="back" value="{% if prov.mode == "card" %}/ui{% else %}/ui/e/{{ prov.endpoint }}{% endif %}">
-      <button type="submit" class="btn btn--danger ds-btn" data-confirm="{{ i18n.t_arg("prov-purge-retry-confirm", "tenant", prov.endpoint.clone()) }}">{% call ui::icon("trash") %}{% endcall %}{{ i18n.t("prov-purge-retry") }}</button>
+      <button type="submit" class="ds-btn ds-btn--danger" data-confirm="{{ i18n.t_arg("prov-purge-retry-confirm", "tenant", prov.endpoint.clone()) }}">{% call ui::icon("trash") %}{% endcall %}{{ i18n.t("prov-purge-retry") }}</button>
     </form>
-    <a class="btn btn--ghost" href="/ui/e/{{ prov.endpoint }}/delete">{% call ui::icon("trash") %}{% endcall %}{{ i18n.t("prov-delete") }}</a>
+    <a class="ds-btn ds-btn--ghost" href="/ui/e/{{ prov.endpoint }}/delete">{% call ui::icon("trash") %}{% endcall %}{{ i18n.t("prov-delete") }}</a>
     {% else if prov.can_retry %}
     <form method="post" action="/ui/e/{{ prov.endpoint }}/provisioning/retry">
       {% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
       <input type="hidden" name="back" value="{% if prov.mode == "card" %}/ui{% else %}/ui/e/{{ prov.endpoint }}{% endif %}">
-      <button type="submit" class="btn">{% call ui::icon("sync") %}{% endcall %}{{ i18n.t("prov-retry") }}</button>
+      <button type="submit" class="ds-btn">{% call ui::icon("sync") %}{% endcall %}{{ i18n.t("prov-retry") }}</button>
     </form>
-    <a class="btn btn--ghost" href="/ui/e/{{ prov.endpoint }}/config#danger-zone">{% call ui::icon("trash") %}{% endcall %}{{ i18n.t("prov-delete") }}</a>
+    <a class="ds-btn ds-btn--ghost" href="/ui/e/{{ prov.endpoint }}/config#danger-zone">{% call ui::icon("trash") %}{% endcall %}{{ i18n.t("prov-delete") }}</a>
     {% endif %}
     {% if prov.can_cancel && prov.mode == "page" %}
     <form method="post" action="/ui/e/{{ prov.endpoint }}/provisioning/cancel">
       {% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
       <input type="hidden" name="back" value="/ui/e/{{ prov.endpoint }}">
-      <button type="submit" class="btn btn--ghost" data-confirm="{{ i18n.t("prov-cancel-confirm") }}">{% call ui::icon("x") %}{% endcall %}{{ i18n.t("prov-cancel") }}</button>
+      <button type="submit" class="ds-btn ds-btn--ghost" data-confirm="{{ i18n.t("prov-cancel-confirm") }}">{% call ui::icon("x") %}{% endcall %}{{ i18n.t("prov-cancel") }}</button>
     </form>
     {% endif %}
   </div>
   {% endif %}
   {% if prov.mode == "page" && !prov.phases.is_empty() %}
-  <ol class="provision__phases" role="list" aria-label="{{ i18n.t("prov-phases") }}">
+  <ol class="ds-provision__phases" role="list" aria-label="{{ i18n.t("prov-phases") }}">
     {% for ph in prov.phases %}
-    <li class="provision__phase-row" data-state="{{ ph.state }}">
-      <span class="dot{% if ph.state == "done" %} dot--ok{% else if ph.state == "running" %} dot--info dot--live{% else if ph.state == "failed" %} dot--danger{% endif %}" aria-hidden="true"></span>
-      <span class="provision__phase-name">{{ i18n.t(ph.name_key) }}</span>
-      <span class="provision__phase-count">{% if let Some(t) = ph.total %}{% if !ph.unit_key.is_empty() %}{{ i18n.num(ph.done) }} / {% if !ph.exact %}≈{% endif %}{{ i18n.num(t) }} {{ i18n.t(ph.unit_key) }}{% endif %}{% endif %}</span>
-      <span class="provision__phase-state">{{ i18n.t(ph.state_key) }}</span>
+    <li class="ds-provision__phase-row" data-state="{{ ph.state }}">
+      <span class="ds-dot{% if ph.state == "done" %} ds-dot--ok{% else if ph.state == "running" %} ds-dot--info ds-dot--live{% else if ph.state == "failed" %} ds-dot--danger{% endif %}" aria-hidden="true"></span>
+      <span class="ds-provision__phase-name">{{ i18n.t(ph.name_key) }}</span>
+      <span class="ds-provision__phase-count">{% if let Some(t) = ph.total %}{% if !ph.unit_key.is_empty() %}{{ i18n.num(ph.done) }} / {% if !ph.exact %}≈{% endif %}{{ i18n.num(t) }} {{ i18n.t(ph.unit_key) }}{% endif %}{% endif %}</span>
+      <span class="ds-provision__phase-state">{{ i18n.t(ph.state_key) }}</span>
       {% if !ph.types.is_empty() && ph.state != "pending" %}
-      <details class="provision__types"{% if ph.state == "running" %} open{% endif %}>
+      <details class="ds-provision__types"{% if ph.state == "running" %} open{% endif %}>
         <summary>{{ i18n.t_arg("prov-types", "count", ph.types.len()) }}</summary>
         <ul class="ds-bars" role="list">
           {% for ty in ph.types %}

@@ -15,7 +15,7 @@
   an earlier failed attempt in the same dialog session does not linger.
 -->
 {% if let Some(msg) = message %}
-<div id="tenant-add-error" class="alert" role="alert" hx-swap-oob="true">{{ msg }}</div>
+<div id="tenant-add-error" class="ds-alert ds-alert--danger" role="alert" hx-swap-oob="true">{{ msg }}</div>
 {% else %}
 <div id="tenant-add-error" hx-swap-oob="true"></div>
 {% endif %}

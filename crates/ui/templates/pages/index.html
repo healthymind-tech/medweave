@@ -92,7 +92,7 @@
 {% endcall %}
 
 {% block chart_card -%}
-<section class="card ds-chart-card" id="dash-chart">
+<section class="ds-card ds-chart-card" id="dash-chart">
   <header class="ds-chart-card__head">
     <div>
       <span class="ds-stat__label">{{ i18n.t("chart-title") }}</span>
@@ -195,7 +195,7 @@
     `DashboardNotice` documents; a line for measured figures says when they
     were read. `aria-live` so the swap announces itself.
   #}
-  <p class="notice{% if notice.kind.is_warning() %} notice--warn{% endif %}" aria-live="{{ self.notice_aria_live(notice.kind) }}" data-dash-notice="{{ notice.kind.slug() }}">
+  <p class="ds-alert{% if notice.kind.is_warning() %} ds-alert--warn{% endif %}" aria-live="{{ self.notice_aria_live(notice.kind) }}" data-dash-notice="{{ notice.kind.slug() }}">
     {% if let Some(key) = notice.kind.key() %}{{ i18n.t(key) }}{% endif %}
     {% if let Some(as_of) = notice.as_of %}
     <time datetime="{{ as_of.datetime }}">{{ i18n.t_arg("chart-as-of", "time", as_of.label.clone()) }}</time>
@@ -281,8 +281,8 @@
   <!-- The same numbers as text: the sampled buckets, one column per series. -->
   <details class="ds-chart-table" id="chart-table"{% if table_open %} open{% endif %}>
     <summary>{{ i18n.t("chart-table-toggle") }}</summary>
-    <div class="table-wrap" tabindex="0">
-      <table class="data-table ds-table">
+    <div class="ds-table-wrap" tabindex="0">
+      <table class="ds-table">
         <thead>
           <tr>
             <th>{{ i18n.t("chart-table-when") }}</th>

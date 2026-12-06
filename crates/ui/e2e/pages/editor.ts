@@ -29,7 +29,7 @@ export class Editor {
     return this.root.locator("#editor-form");
   }
   get validity(): Locator {
-    return this.root.locator(".editor-validity");
+    return this.root.locator(".ds-editor-validity");
   }
   get formatButton(): Locator {
     return this.root.locator("[data-editor-format]");
@@ -129,16 +129,16 @@ export class Editor {
    * text matching went ambiguous once add panels list profiled extensions
    * whose names embed other fields' names (genderIdentity vs gender). */
   row(field: string): Locator {
-    return this.root.locator('.editor-row[data-path="' + field + '"]');
+    return this.root.locator('.ds-editor-row[data-path="' + field + '"]');
   }
 
   rowError(field: string): Locator {
-    return this.row(field).locator(".editor-row__error");
+    return this.row(field).locator(".ds-editor-row__error");
   }
 
   /** The row at an exact dotted path — `name.0.family`, the validator's form. */
   rowAt(path: string): Locator {
-    return this.root.locator(`.editor-row[data-path='${path}']`);
+    return this.root.locator(`.ds-editor-row[data-path='${path}']`);
   }
 
   // Fold controls (revealed once the code editor mounts).
@@ -169,7 +169,7 @@ export class Editor {
 
   // Add-node panel.
   get addPanel(): Locator {
-    return this.root.locator(".editor-add").first();
+    return this.root.locator(".ds-editor-add").first();
   }
   /** Opens the add panel if it isn't already — the root picker auto-opens on
    *  an empty document (#547), and a blind summary click would close it. */
@@ -179,7 +179,7 @@ export class Editor {
     }
   }
   addFilter(): Locator {
-    return this.addPanel.locator(".editor-add__filter");
+    return this.addPanel.locator(".ds-editor-add__filter");
   }
   addItem(name: string): Locator {
     return this.addPanel.locator(`[data-add-name='${name}']`);
@@ -207,7 +207,7 @@ export class Editor {
   }
   /** The Elements/Extensions accordion group inside the first add panel. */
   addGroup(name: "extensions"): Locator {
-    return this.addPanel.locator(`details.editor-add__group[data-add-group='${name}']`);
+    return this.addPanel.locator(`details.ds-editor-add__group[data-add-group='${name}']`);
   }
   /** Unfolds the Extensions group if it isn't already — it stays folded by
    * default (#1239), unlike Elements. */

@@ -7,7 +7,7 @@
     back link to wherever the editor was opened from, then the resource's
     parents (Resources › Patient). -#}
 {% block head_context %}
-<a class="back-link ds-back" href="{{ return_to }}" hx-boost="false" id="editor-back">{% call ds::icon("chevron-left") %}{% endcall %}<span>{{ i18n.t("action-back") }}</span></a>
+<a class="ds-back" href="{{ return_to }}" hx-boost="false" id="editor-back">{% call ds::icon("chevron-left") %}{% endcall %}<span>{{ i18n.t("action-back") }}</span></a>
 {% call ds::crumbs(i18n.t("breadcrumb-label")) %}{% for c in self.parent_crumbs() %}<li class="ds-crumbs__item">{% if let Some(href) = c.href %}<a href="{{ href }}">{{ c.label }}</a>{% else %}<span>{{ c.label }}</span>{% endif %}</li>{% endfor %}{% endcall %}
 {% endblock %}
 {% block head_title %}{{ self.heading() }}{% endblock %}
@@ -45,13 +45,13 @@
   <div class="editor__bar ds-cluster ds-gap-sm ds-justify-between">
     <span class="editor__subject ds-mono" id="editor-subject"></span>
     <div class="editor__actions ds-cluster ds-gap-sm">
-      <button type="button" class="btn btn--danger ds-btn--busy-slot ds-btn" id="editor-delete" hidden>{{ i18n.t("editor-delete") }}</button>
-      <a class="btn ds-btn" id="editor-cancel" href="{{ return_to }}" hx-boost="false">{{ i18n.t("action-cancel") }}</a>
-      <button type="button" class="btn btn--primary ds-btn--busy-slot ds-btn" id="editor-save">{{ i18n.t("editor-save") }}</button>
+      <button type="button" class="ds-btn ds-btn--danger ds-btn--busy-slot" id="editor-delete" hidden>{{ i18n.t("editor-delete") }}</button>
+      <a class="ds-btn" id="editor-cancel" href="{{ return_to }}" hx-boost="false">{{ i18n.t("action-cancel") }}</a>
+      <button type="button" class="ds-btn ds-btn--primary ds-btn--busy-slot" id="editor-save">{{ i18n.t("editor-save") }}</button>
     </div>
   </div>
 
-  <div class="editor__status" id="editor-status" role="status"></div>
+  <div class="ds-editor__status" id="editor-status" role="status"></div>
   <!-- #1649: a successful save shows no text — the Unsaved changes pill going
        away is the confirmation. Its words still reach assistive technology
        through this visually hidden live region (WCAG 4.1.3). -->
@@ -63,12 +63,12 @@
     (JSON + form) is server-rendered and swapped whole on every mutation; the
     version rail is hydrated from the ordinary _history API.
   -->
-  <div class="editor__layout">
+  <div class="ds-editor__layout">
     <div id="editor-body"></div>
 
-    <aside class="card ds-card editor-versions" id="editor-versions" aria-label="{{ i18n.t("editor-versions") }}">
-      <div class="card-head ds-card__head"><h3 class="ds-card__title">{{ i18n.t("editor-versions") }}</h3></div>
-      <div class="editor-versions__list" id="editor-versions-list"
+    <aside class="ds-card ds-editor-versions" id="editor-versions" aria-label="{{ i18n.t("editor-versions") }}">
+      <div class="ds-card__head"><h3 class="ds-card__title">{{ i18n.t("editor-versions") }}</h3></div>
+      <div class="ds-editor-versions__list" id="editor-versions-list"
            data-msg-current="{{ i18n.t("history-current") }}"
            data-msg-none="{{ i18n.t("editor-versions-none") }}"></div>
     </aside>

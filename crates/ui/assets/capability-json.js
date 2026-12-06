@@ -101,7 +101,7 @@
 
   function statusNode(message, failed, spinning) {
     var node = document.createElement("p");
-    node.className = failed ? "notice notice--warn" : "ds-busy-status";
+    node.className = failed ? "ds-alert ds-alert--warn" : "ds-busy-status";
     node.setAttribute("role", "status");
     if (spinning) {
       var spinner = document.createElement("span");

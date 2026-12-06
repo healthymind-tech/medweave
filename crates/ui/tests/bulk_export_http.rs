@@ -1031,7 +1031,7 @@ async fn the_root_is_the_management_page_and_new_is_the_builder() {
     assert!(html.contains("Exports"));
     assert!(html.contains(r#"href="/ui/bulk-export/new""#));
     assert!(!html.contains(r#"<form method="post" action="/ui/bulk-export""#));
-    assert!(!html.contains(r#"class="back-link""#));
+    assert!(!html.contains(r#"class="ds-back""#));
 
     let (status, html) = get_text(&base, "/ui/bulk-export/new").await;
     assert_eq!(status, 200);
@@ -1040,8 +1040,8 @@ async fn the_root_is_the_management_page_and_new_is_the_builder() {
     assert!(html.contains("Everything"));
     assert!(html.contains("All Resources"));
     assert!(html.contains(r#"name="types" value="Patient""#));
-    assert!(html.contains(r#"class="typegrid__item" data-full-name="Patient" title="Patient""#));
-    assert!(html.contains(r#"<span class="typegrid__label">Patient</span>"#));
+    assert!(html.contains(r#"class="ds-typegrid__item" data-full-name="Patient" title="Patient""#));
+    assert!(html.contains(r#"<span class="ds-typegrid__label">Patient</span>"#));
     assert!(html.contains("Narrow it down"));
     assert!(html.contains("Start Export"));
     assert!(html.contains(
@@ -1083,19 +1083,19 @@ async fn the_export_page_uses_form_panels_with_name_and_all_resources_up_top() {
         "Name stays semantically required"
     );
     assert!(
-        html.contains(r#"class="bulk-export-form ds-sections ds-form" novalidate"#),
+        html.contains(r#"class="ds-bulk-export-form ds-sections ds-form" novalidate"#),
         "the app and server own validation feedback instead of the browser"
     );
     assert!(!html.contains("data-validation-started"));
     assert!(
         html.contains(
-            r#"<button type="button" data-clear-types hidden class="btn btn--ghost ds-btn">Clear</button>"#
+            r#"<button type="button" data-clear-types hidden class="ds-btn ds-btn--ghost">Clear</button>"#
         )
     );
     assert!(!html.contains(r#"type="reset""#));
     assert!(!html.contains(r#"href="/ui/bulk-export/new">Clear"#));
     assert!(html.contains(
-        r#"id="bulk-export-name-error" class="field__hint field__hint--error" role="alert" hidden>Enter a name for this export.</span>"#
+        r#"id="bulk-export-name-error" class="ds-field__hint ds-field__hint--error" role="alert" hidden>Enter a name for this export.</span>"#
     ));
 
     // All Resources is the explicit default above the checkbox grid. The old
@@ -1104,7 +1104,7 @@ async fn the_export_page_uses_form_panels_with_name_and_all_resources_up_top() {
         .find(r#"id="bulk-export-all-types" name="all_types" checked"#)
         .expect("checked All Resources input present");
     let grid_pos = html
-        .find(r#"class="typegrid""#)
+        .find(r#"class="ds-typegrid""#)
         .expect("types grid present");
     assert!(
         all_types_pos < grid_pos,
@@ -1158,7 +1158,7 @@ async fn the_export_page_uses_form_panels_with_name_and_all_resources_up_top() {
         "the native constraint UI must not intercept app-owned validation"
     );
     assert!(html.contains(
-        r#"id="bulk-export-since-custom-error" class="field__hint field__hint--error" role="alert" hidden>Enter a valid FHIR instant"#
+        r#"id="bulk-export-since-custom-error" class="ds-field__hint ds-field__hint--error" role="alert" hidden>Enter a valid FHIR instant"#
     ));
     assert!(!html.contains("Used when Since is Custom"));
     assert!(!html.contains("bulk-export-field-since-custom-hint"));
@@ -1177,7 +1177,7 @@ async fn the_export_page_uses_form_panels_with_name_and_all_resources_up_top() {
         "{until}"
     );
     assert!(html.contains(
-        r#"id="bulk-export-until-error" class="field__hint field__hint--error" role="alert" hidden>Enter a valid FHIR instant"#
+        r#"id="bulk-export-until-error" class="ds-field__hint ds-field__hint--error" role="alert" hidden>Enter a valid FHIR instant"#
     ));
 }
 
@@ -1448,7 +1448,7 @@ async fn starting_a_system_export_kicks_off_and_tracks_the_job() {
     );
     assert!(html.contains("Complete"), "{html}");
     assert!(html.contains("View files"), "{html}");
-    assert!(!html.contains("job-card__files"), "{html}");
+    assert!(!html.contains("ds-job-card__files"), "{html}");
     assert!(!html.contains("Download All Resources"), "{html}");
     assert!(!html.contains("every 5s"));
 
@@ -1749,7 +1749,7 @@ async fn an_invalid_active_custom_instant_repopulates_the_representable_form() {
     );
     assert!(
         html.contains(
-            r#"<button type="button" data-clear-types hidden class="btn btn--ghost ds-btn">Clear</button>"#
+            r#"<button type="button" data-clear-types hidden class="ds-btn ds-btn--ghost">Clear</button>"#
         ),
         "{html}"
     );
@@ -1906,13 +1906,13 @@ async fn an_invalid_until_is_rejected_inline_without_a_job_or_kickoff() {
         assert_eq!(html.matches("autofocus").count(), 1, "{html}");
         assert!(
             html.contains(
-                r#"id="bulk-export-until-error" class="field__hint field__hint--error" role="alert">Enter a valid FHIR instant, such as 2026-08-01T00:00:00Z.</span>"#
+                r#"id="bulk-export-until-error" class="ds-field__hint ds-field__hint--error" role="alert">Enter a valid FHIR instant, such as 2026-08-01T00:00:00Z.</span>"#
             ),
             "{html}"
         );
         // Custom instant is untouched: its error stays hidden.
         assert!(
-            html.contains(r#"id="bulk-export-since-custom-error" class="field__hint field__hint--error" role="alert" hidden>"#),
+            html.contains(r#"id="bulk-export-since-custom-error" class="ds-field__hint ds-field__hint--error" role="alert" hidden>"#),
             "{html}"
         );
         assert!(
@@ -1995,12 +1995,12 @@ async fn an_until_before_since_is_rejected_inline_without_a_job_or_kickoff() {
         );
         assert!(
             html.contains(
-                r#"id="bulk-export-until-error" class="field__hint field__hint--error" role="alert">Until must not be earlier than Since.</span>"#
+                r#"id="bulk-export-until-error" class="ds-field__hint ds-field__hint--error" role="alert">Until must not be earlier than Since.</span>"#
             ),
             "{html}"
         );
         assert!(
-            html.contains(r#"id="bulk-export-since-custom-error" class="field__hint field__hint--error" role="alert" hidden>"#),
+            html.contains(r#"id="bulk-export-since-custom-error" class="ds-field__hint ds-field__hint--error" role="alert" hidden>"#),
             "{html}"
         );
     }
@@ -2451,7 +2451,7 @@ async fn terminal_cards_have_an_accessible_no_js_delete_disclosure() {
     let (_, html) = get_text(&base, &format!("{card_path}/card")).await;
 
     assert!(html.contains(r#"<details class="menu">"#));
-    assert!(html.contains(r#"<details class="job-card__delete""#));
+    assert!(html.contains(r#"<details class="ds-job-card__delete""#));
     assert!(html.contains(
         r#"data-confirm="Delete Complete export and its output files from the server? This cannot be undone.""#
     ));
@@ -2477,7 +2477,7 @@ async fn in_progress_cards_have_no_overflow_menu_or_delete() {
     assert!(html.contains("Running export"), "{html}");
     assert!(html.contains("Cancel"), "{html}");
     assert!(!html.contains(r#"class="menu""#), "{html}");
-    assert!(!html.contains("job-card__delete"), "{html}");
+    assert!(!html.contains("ds-job-card__delete"), "{html}");
 }
 
 #[tokio::test]
@@ -2720,7 +2720,7 @@ async fn a_stale_poll_cannot_recreate_a_concurrently_deleted_job() {
     gate.release.notify_one();
     let (status, html) = polling.await.unwrap();
     assert_eq!(status, 404);
-    assert_eq!(html::Dom::fragment(&html).count(".job-card"), 0);
+    assert_eq!(html::Dom::fragment(&html).count(".ds-job-card"), 0);
 
     let current = backend.get_settings("l2:").await.unwrap().unwrap();
     assert!(
@@ -3199,7 +3199,7 @@ async fn zero_output_hides_download_and_rejects_a_forged_direct_request() {
     // detail page has no download link.
     let detail_path = card_path.trim_end_matches("/card").to_string();
     assert!(html.contains(&format!(
-        r#"href="{detail_path}" class="btn ds-btn"><span>View files</span></a>"#
+        r#"href="{detail_path}" class="ds-btn"><span>View files</span></a>"#
     )));
     let (_, detail_html) = get_text(&base, &detail_path).await;
     assert!(!detail_html.contains("/download"));
@@ -3505,7 +3505,7 @@ async fn patient_options_label_shows_matching_name_and_current_name() {
     .await;
     assert!(
         html.contains(
-            "Hoa730 Candida654 <mark class=\"combobox__match\">Parker433</mark> (now Hoa730 Candida654 Trantow673) — Patient/multi"
+            "Hoa730 Candida654 <mark class=\"ds-combobox__match\">Parker433</mark> (now Hoa730 Candida654 Trantow673) — Patient/multi"
         ),
         "{html}"
     );
@@ -3529,7 +3529,7 @@ async fn patient_options_match_is_case_and_accent_insensitive() {
     )
     .await;
     assert!(
-        html.contains("<mark class=\"combobox__match\">Müller</mark>"),
+        html.contains("<mark class=\"ds-combobox__match\">Müller</mark>"),
         "{html}"
     );
 }
@@ -3612,7 +3612,7 @@ async fn patient_options_honor_query_boundaries_and_non_hx_redirect() {
     )
     .await;
     assert!(html.contains("Suggestions could not be loaded"), "{html}");
-    assert!(html.contains("field__hint--error"), "{html}");
+    assert!(html.contains("ds-field__hint--error"), "{html}");
 
     let response = client()
         .post(format!(
@@ -4214,7 +4214,7 @@ async fn group_options_highlight_the_matching_name_words() {
     *mock.group_name_results.lock().unwrap() = vec![group("g4", "Diabetes cohort")];
     let (_, _, html) = post_patient_query(&base, GROUP_OPTIONS, "diab", None).await;
     assert!(
-        html.contains("<mark class=\"combobox__match\">Diabetes</mark>"),
+        html.contains("<mark class=\"ds-combobox__match\">Diabetes</mark>"),
         "{html}"
     );
     assert!(html.contains("data-label=\"Diabetes cohort\""), "{html}");
@@ -4433,16 +4433,16 @@ fn summary_running_job() -> serde_json::Value {
 fn assert_bulk_summary(html: &str, total: usize, running: usize) {
     let dom = html::Dom::fragment(html);
     let summary = dom.one("#bulk-export-summary");
-    assert!(summary.has_class("page-head__lede"));
+    assert!(summary.has_class("ds-page-head__lede"));
     assert_eq!(summary.attr("hx-swap-oob"), Some("outerHTML"));
     let word = if total == 1 { "export" } else { "exports" };
     assert_eq!(
         summary.text(),
         format!("{total} {word} · {running} running")
     );
-    assert_eq!(dom.count(".job-card"), 1);
+    assert_eq!(dom.count(".ds-job-card"), 1);
     assert_eq!(
-        dom.count(".job-card [hx-swap-oob]"),
+        dom.count(".ds-job-card [hx-swap-oob]"),
         0,
         "summary must be a sibling, not part of the replaced card"
     );
@@ -4475,7 +4475,7 @@ async fn terminal_card_responses_refresh_the_summary_without_polling_siblings() 
             dom.one("#bulk-export-jobs").attr("hx-sync"),
             Some("#bulk-export-jobs:drop")
         );
-        assert_eq!(dom.one("#bulk-export-jobs").all(".job-card").len(), 2);
+        assert_eq!(dom.one("#bulk-export-jobs").all(".ds-job-card").len(), 2);
         assert_eq!(dom.count("[hx-swap-oob]"), 0);
         if terminal == "cancelled" {
             let (status, _) = post_form(&base, "/ui/bulk-export/active/job-a/cancel", &[]).await;
@@ -4490,9 +4490,9 @@ async fn terminal_card_responses_refresh_the_summary_without_polling_siblings() 
         assert_bulk_summary(&html, 2, 1);
         assert!(
             html::Dom::fragment(&html)
-                .one(".job-card .tag")
+                .one(".ds-job-card .ds-badge")
                 .has_class(&format!(
-                    "tag--{}",
+                    "ds-badge--{}",
                     match terminal {
                         "complete" => "ok",
                         "failed" => "danger",
@@ -4502,7 +4502,7 @@ async fn terminal_card_responses_refresh_the_summary_without_polling_siblings() 
         );
         assert!(
             !html::Dom::fragment(&html)
-                .one(".job-card")
+                .one(".ds-job-card")
                 .has_attr("hx-trigger")
         );
         assert_eq!(
@@ -4524,7 +4524,7 @@ async fn an_in_progress_card_does_not_emit_a_summary_swap() {
     assert_eq!(status, 200);
     assert_eq!(
         html::Dom::fragment(&html)
-            .one(".job-card")
+            .one(".ds-job-card")
             .attr("hx-trigger"),
         Some("every 5s")
     );
@@ -4570,10 +4570,10 @@ async fn a_poll_that_loses_its_cas_renders_the_persisted_terminal_card_and_summa
     assert_eq!(status, 200);
     assert!(
         html::Dom::fragment(&html)
-            .one(".job-card .tag")
-            .has_class("tag--muted")
+            .one(".ds-job-card .ds-badge")
+            .has_class("ds-badge--muted")
     );
-    assert_eq!(html::Dom::fragment(&html).count(".tag--complete"), 0);
+    assert_eq!(html::Dom::fragment(&html).count(".ds-badge--complete"), 0);
     assert_bulk_summary(&html, 1, 0);
     let stored = backend.get_settings("l2:").await.unwrap().unwrap();
     assert_eq!(
@@ -4594,15 +4594,17 @@ async fn a_failed_poll_write_keeps_the_persisted_card_polling_until_storage_reco
     let (status, markup) = get_text(&base, "/ui/bulk-export/active/job-a/card").await;
     assert_eq!(status, 200);
     let dom = html::Dom::fragment(&markup);
-    assert_eq!(dom.one(".job-card").attr("hx-trigger"), Some("every 5s"));
+    assert_eq!(dom.one(".ds-job-card").attr("hx-trigger"), Some("every 5s"));
     assert_eq!(dom.count("[hx-swap-oob]"), 0);
-    assert_eq!(dom.one(".job-card .tag").text(), "In progress");
+    assert_eq!(dom.one(".ds-job-card .ds-badge").text(), "In progress");
     store.fail_patches.store(false, Ordering::SeqCst);
     let (status, markup) = get_text(&base, "/ui/bulk-export/active/job-a/card").await;
     assert_eq!(status, 200);
     assert_bulk_summary(&markup, 1, 0);
     assert_eq!(
-        html::Dom::fragment(&markup).one(".job-card .tag").text(),
+        html::Dom::fragment(&markup)
+            .one(".ds-job-card .ds-badge")
+            .text(),
         "Complete"
     );
 }
@@ -4793,7 +4795,7 @@ async fn detail_page_lists_output_files_grouped_by_type_under_zip_names() {
         html.contains(r#"<h1 class="page-head__title ds-page-head__title">Nightly dump</h1>"#),
         "{html}"
     );
-    assert!(html.contains("tag tag--ok"), "{html}");
+    assert!(html.contains("ds-badge ds-badge--ok"), "{html}");
     assert!(html.contains("Complete"), "{html}");
     assert!(
         html.contains("/ui/bulk-export/active/c1/download"),
@@ -5038,7 +5040,7 @@ async fn detail_delete_uses_the_shared_confirmation_markup() {
     )
     .await;
     let (_, html) = get_text(&base, "/ui/bulk-export/active/d1").await;
-    assert!(html.contains("job-card__delete"), "{html}");
+    assert!(html.contains("ds-job-card__delete"), "{html}");
     assert!(html.contains("data-confirm="), "{html}");
     assert!(
         html.contains(r#"data-confirm-label="Delete export""#),
@@ -5049,7 +5051,7 @@ async fn detail_delete_uses_the_shared_confirmation_markup() {
         "{html}"
     );
     let (_, legacy) = get_text(&base, "/ui/bulk-export/active/legacy").await;
-    assert!(!legacy.contains("job-card__delete"), "{legacy}");
+    assert!(!legacy.contains("ds-job-card__delete"), "{legacy}");
 }
 
 #[tokio::test]
@@ -5082,13 +5084,13 @@ async fn a_complete_card_offers_view_files_and_keeps_the_files_on_the_detail_pag
     let (_, list) = get_text(&base, "/ui/bulk-export").await;
     assert!(
         list.contains(
-            r#"href="/ui/bulk-export/active/c1" class="btn ds-btn"><span>View files</span></a>"#
+            r#"href="/ui/bulk-export/active/c1" class="ds-btn"><span>View files</span></a>"#
         ),
         "{list}"
     );
     assert!(list.contains("2 files"), "{list}");
     assert!(list.contains("finished in"), "{list}");
-    assert!(!list.contains("job-card__files"), "{list}");
+    assert!(!list.contains("ds-job-card__files"), "{list}");
     assert!(
         !list.contains("/ui/bulk-export/active/c1/download"),
         "{list}"
@@ -5129,7 +5131,7 @@ async fn a_complete_card_without_files_still_offers_view_files() {
     let (_, list) = get_text(&base, "/ui/bulk-export").await;
     assert!(
         list.contains(
-            r#"href="/ui/bulk-export/active/z1" class="btn ds-btn"><span>View files</span></a>"#
+            r#"href="/ui/bulk-export/active/z1" class="ds-btn"><span>View files</span></a>"#
         ),
         "{list}"
     );

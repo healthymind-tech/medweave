@@ -15,8 +15,8 @@
   ever fills `#editor-body` from `editor.js`'s own client-side fetch, so a
   card hidden here would have no page left to reveal it.
 -->
-<section class="card editor-form{% if needs_js %} ds-needs-js{% endif %}">
-  <div class="card-head">
+<section class="ds-card editor-form{% if needs_js %} ds-needs-js{% endif %}">
+  <div class="ds-card__head">
     <h3><span class="icon">{% include "icons/sliders.svg" %}</span> {{ i18n.t("editor-view-form") }}</h3>
     <!--
       hm/editor-smart-inputs: which profile the form follows (meta.profile,
@@ -25,12 +25,12 @@
       become ghost rows), and the server-side `$validate` status that
       `editor-form.js` fills in, debounced, after every settled edit.
     -->
-    <div class="editor-form__tools">
+    <div class="ds-editor-form__tools">
       {% if !profile.is_empty() %}
-      <span class="tag editor-form__profile" title="{{ profile }}">{{ i18n.t("editor-profile") }}: {{ profile.rsplit('/').next().unwrap_or(profile.as_str()) }}</span>
+      <span class="ds-badge ds-editor-form__profile" title="{{ profile }}">{{ i18n.t("editor-profile") }}: {{ profile.rsplit('/').next().unwrap_or(profile.as_str()) }}</span>
       {% endif %}
-      <button type="button" class="btn editor-form__show-all" data-show-all aria-pressed="{% if show_all %}true{% else %}false{% endif %}">{{ i18n.t("editor-show-all") }}</button>
-      <span class="editor-form__server" data-server-check role="status"
+      <button type="button" class="ds-btn ds-editor-form__show-all" data-show-all aria-pressed="{% if show_all %}true{% else %}false{% endif %}">{{ i18n.t("editor-show-all") }}</button>
+      <span class="ds-editor-form__server" data-server-check role="status"
             data-msg-checking="{{ i18n.t("editor-server-checking") }}"
             data-msg-ok="{{ i18n.t("editor-server-ok") }}"
             data-msg-issues="{{ i18n.t_arg("editor-server-issues", "count", "{count}".to_string()) }}"
@@ -70,7 +70,7 @@
       Rendered unconditionally for the same reason as `data-error-count`, and
       inert without the JS that reads it.
     -->
-    <div class="editor-validity{% if error_count == 0 %} editor-validity--ok{% endif %}"
+    <div class="ds-editor-validity{% if error_count == 0 %} ds-editor-validity--ok{% endif %}"
          data-error-count="{{ error_count }}"
          data-issues="{{ issues_json }}"
          {%- if needs_js %} data-msg-invalid-json="{{ i18n.t("vd-form-invalid-chip") }}"{% endif %}>
@@ -110,11 +110,11 @@
     <span class="editor-legend__live">{{ i18n.t("vd-form-legend-live") }}</span>
     {% when Legend::SqlLibrary %}
     <span class="editor-legend__live">{{ i18n.t("lib-form-legend-live") }}</span>
-    <span class="editor-legend__save">{{ i18n.t("lib-form-legend-save") }}</span>
-    <span class="editor-legend__save">{{ i18n.t("lib-form-legend-content") }}</span>
+    <span class="ds-editor-legend__save">{{ i18n.t("lib-form-legend-save") }}</span>
+    <span class="ds-editor-legend__save">{{ i18n.t("lib-form-legend-content") }}</span>
     {% when Legend::Resource %}
     <span class="editor-legend__live">{{ i18n.t("editor-legend-live") }}</span>
-    <span class="editor-legend__save">{{ i18n.t("editor-legend-save") }}</span>
+    <span class="ds-editor-legend__save">{{ i18n.t("editor-legend-save") }}</span>
     {% endmatch %}
   </p>
 
@@ -123,14 +123,14 @@
         data-msg-pending="{{ i18n.t("editor-add-undo-pending") }}"
         data-msg-unavailable="{{ i18n.t("editor-add-undo-unavailable") }}"
         data-msg-failed="{{ i18n.t("editor-update-failed") }}"></span>
-  <p class="editor-row__error" data-editor-failure hidden>{{ i18n.t("editor-update-failed") }}</p>
-  <p class="editor-row__undo" data-add-undo-note hidden>
-    <button type="button" class="editor-add__undo" data-add-undo>{{ i18n.t("editor-add-undo") }}</button>
+  <p class="ds-editor-row__error" data-editor-failure hidden>{{ i18n.t("editor-update-failed") }}</p>
+  <p class="ds-editor-row__undo" data-add-undo-note hidden>
+    <button type="button" class="ds-editor-add__undo" data-add-undo>{{ i18n.t("editor-add-undo") }}</button>
   </p>
 
   <div class="editor-tree">
     {% for row in rows %}
-    <div class="editor-row{% if row.collection.is_some() %} editor-row--collection{% endif %}{% if row.is_extension %} editor-row--extension{% endif %}{% if row.must_support %} editor-row--must-support{% endif %}{% if row.is_modifier %} editor-row--modifier{% endif %}{% if row.is_unknown %} editor-row--unknown{% endif %}{% if !row.errors.is_empty() || row.check.is_some() %} editor-row--error{% endif %}{% if row.ghost %} editor-row--ghost{% endif %}{% if row.required %} editor-row--required{% endif %}"
+    <div class="ds-editor-row{% if row.collection.is_some() %} ds-editor-row--collection{% endif %}{% if row.is_extension %} ds-editor-row--extension{% endif %}{% if row.must_support %} ds-editor-row--must-support{% endif %}{% if row.is_modifier %} ds-editor-row--modifier{% endif %}{% if row.is_unknown %} editor-row--unknown{% endif %}{% if !row.errors.is_empty() || row.check.is_some() %} ds-editor-row--error{% endif %}{% if row.ghost %} ds-editor-row--ghost{% endif %}{% if row.required %} ds-editor-row--required{% endif %}"
          style="padding-left: {{ row.indent }}px"
          {% if row.collection.is_some() %}data-collection{% endif %}
          {% if row.ghost %}data-ghost{% endif %}
@@ -138,66 +138,66 @@
          {% if !row.is_primitive %}role="group" tabindex="-1" aria-label="{{ row.accessible_label }}"{% endif %}
          data-path="{{ row.path }}">
 
-      <div class="editor-row__head">
+      <div class="ds-editor-row__head">
         {% if row.collapsible %}
-        <button type="button" class="editor-row__fold" data-fold="{{ row.path }}"
+        <button type="button" class="ds-editor-row__fold" data-fold="{{ row.path }}"
                 aria-expanded="{% if row.collapsed %}false{% else %}true{% endif %}"
                 aria-label="{% if row.collapsed %}{{ i18n.t("editor-show-fields") }}{% else %}{{ i18n.t("editor-hide-fields") }}{% endif %} — {{ row.path }}"
                 title="{% if row.collapsed %}{{ i18n.t("editor-show-fields") }}{% else %}{{ i18n.t("editor-hide-fields") }}{% endif %}">{% include "icons/chevron-down.svg" %}</button>
         {% endif %}
-        <span class="editor-row__label">{{ row.label }}</span>{% if row.required %}<span class="editor-row__req" title="{{ i18n.t("editor-required-hint") }}" aria-hidden="true">*</span>{% endif %}
+        <span class="ds-editor-row__label">{{ row.label }}</span>{% if row.required %}<span class="ds-editor-row__req" title="{{ i18n.t("editor-required-hint") }}" aria-hidden="true">*</span>{% endif %}
 
         {% if !row.type_label.is_empty() %}
-        <span class="editor-row__type">{{ row.type_label }}</span>
+        <span class="ds-editor-row__type">{{ row.type_label }}</span>
         {% endif %}
 
         {% if !row.slice.is_empty() %}
-        <span class="editor-row__slice">{{ row.slice }}</span>
+        <span class="ds-editor-row__slice">{{ row.slice }}</span>
         {% endif %}
 
         {% if row.must_support %}
-        <span class="editor-row__ms" title="{{ i18n.t("editor-must-support-hint") }}">{{ i18n.t("editor-must-support-badge") }}</span>
+        <span class="ds-editor-row__ms" title="{{ i18n.t("editor-must-support-hint") }}">{{ i18n.t("editor-must-support-badge") }}</span>
         {% endif %}
 
         {% if row.is_modifier %}
-        <span class="editor-row__warn" title="{{ i18n.t("editor-modifier-warning") }}">
+        <span class="ds-editor-row__warn" title="{{ i18n.t("editor-modifier-warning") }}">
           {{ i18n.t("editor-modifier-badge") }}
         </span>
         {% endif %}
 
         {% if row.is_unknown %}
-        <span class="editor-row__warn editor-row__warn--muted" title="{{ i18n.t("editor-unknown-hint") }}">
+        <span class="ds-editor-row__warn ds-editor-row__warn--muted" title="{{ i18n.t("editor-unknown-hint") }}">
           {{ i18n.t("editor-unknown-badge") }}
         </span>
         {% endif %}
 
         {% if row.has_primitive_extension %}
-        <span class="editor-row__warn editor-row__warn--muted" title="{{ i18n.t("editor-primitive-extension-hint") }}">
+        <span class="ds-editor-row__warn ds-editor-row__warn--muted" title="{{ i18n.t("editor-primitive-extension-hint") }}">
           {{ i18n.t("editor-primitive-extension-badge") }}
         </span>
         {% endif %}
 
         {% if !row.binding_strength.is_empty() %}
-        <span class="editor-row__bind" title="{{ i18n.t("editor-binding-hint") }}">{{ row.binding_strength }}</span>
+        <span class="ds-editor-row__bind" title="{{ i18n.t("editor-binding-hint") }}">{{ row.binding_strength }}</span>
         {% if row.control.is_none() %}
-        <span class="editor-row__deferred" title="{{ i18n.t("editor-deferred-hint") }}">{{ i18n.t("editor-deferred-badge") }}</span>
+        <span class="ds-editor-row__deferred" title="{{ i18n.t("editor-deferred-hint") }}">{{ i18n.t("editor-deferred-badge") }}</span>
         {% endif %}
         {% endif %}
 
         {% if !row.path.is_empty() && !row.is_unknown %}
-        <details class="editor-help">
-          <summary class="editor-help__btn" aria-label="{{ i18n.t("editor-help") }} — {{ row.path }}" title="{{ i18n.t("editor-help") }}">{% include "icons/info.svg" %}</summary>
-          <div class="editor-help__panel" role="note">
-            <button type="button" class="editor-help__close" data-help-close aria-label="{{ i18n.t("editor-add-close") }}" title="{{ i18n.t("editor-add-close") }}">×</button>
-            <p class="editor-help__name"><code class="editor-help__code">{{ row.label }}</code>{% if !row.fhir_type.is_empty() %} <span class="editor-help__type">{{ row.fhir_type }}</span>{% endif %}</p>
-            {% if !row.short.is_empty() %}<p class="editor-help__short">{{ row.short }}</p>{% endif %}
-            <dl class="editor-help__facts">
+        <details class="ds-editor-help">
+          <summary class="ds-editor-help__btn" aria-label="{{ i18n.t("editor-help") }} — {{ row.path }}" title="{{ i18n.t("editor-help") }}">{% include "icons/info.svg" %}</summary>
+          <div class="ds-editor-help__panel" role="note">
+            <button type="button" class="ds-editor-help__close" data-help-close aria-label="{{ i18n.t("editor-add-close") }}" title="{{ i18n.t("editor-add-close") }}">×</button>
+            <p class="ds-editor-help__name"><code class="ds-editor-help__code">{{ row.label }}</code>{% if !row.fhir_type.is_empty() %} <span class="ds-editor-help__type">{{ row.fhir_type }}</span>{% endif %}</p>
+            {% if !row.short.is_empty() %}<p class="ds-editor-help__short">{{ row.short }}</p>{% endif %}
+            <dl class="ds-editor-help__facts">
               {% if !row.cardinality.is_empty() %}<dt>{{ i18n.t("editor-help-cardinality") }}</dt><dd>{{ row.cardinality }}{% if row.required %} ({{ i18n.t("editor-help-required") }}){% endif %}</dd>{% endif %}
               {% if row.must_support %}<dt>{{ i18n.t("editor-must-support-badge") }}</dt><dd>{{ i18n.t("editor-must-support-hint") }}</dd>{% endif %}
-              {% if !row.binding_strength.is_empty() %}<dt>{{ i18n.t("editor-help-binding") }}</dt><dd>{{ row.binding_strength }}<br><code class="editor-help__code">{{ row.binding_url }}</code></dd>{% endif %}
+              {% if !row.binding_strength.is_empty() %}<dt>{{ i18n.t("editor-help-binding") }}</dt><dd>{{ row.binding_strength }}<br><code class="ds-editor-help__code">{{ row.binding_url }}</code></dd>{% endif %}
               {% if let Some(c) = row.control %}{% if c.has_range() %}<dt>{{ i18n.t("editor-help-range") }}</dt><dd>{% if !c.hint_min().is_empty() %}{% if c.min_exclusive %}&gt;{% else %}≥{% endif %} {{ c.hint_min() }}{% endif %}{% if !c.hint_min().is_empty() && !c.hint_max().is_empty() %}, {% endif %}{% if !c.hint_max().is_empty() %}{% if c.max_exclusive %}&lt;{% else %}≤{% endif %} {{ c.hint_max() }}{% endif %}</dd>{% endif %}{% if c.max_length > 0 %}<dt>{{ i18n.t("editor-help-max-length") }}</dt><dd>{{ c.max_length }}</dd>{% endif %}{% if !c.targets.is_empty() %}<dt>{{ i18n.t("editor-help-targets") }}</dt><dd>{{ c.targets_csv }}</dd>{% endif %}{% endif %}
               {% if row.is_modifier %}<dt>{{ i18n.t("editor-modifier-badge") }}</dt><dd>{{ i18n.t("editor-modifier-warning") }}</dd>{% endif %}
-              <dt>{{ i18n.t("editor-help-path") }}</dt><dd><code class="editor-help__code">{{ row.path }}</code></dd>
+              <dt>{{ i18n.t("editor-help-path") }}</dt><dd><code class="ds-editor-help__code">{{ row.path }}</code></dd>
             </dl>
           </div>
         </details>
@@ -212,12 +212,12 @@
           {% for arm in row.ghost_arms %}<option value="{{ arm }}">{{ arm }}</option>{% endfor %}
         </select>
         {% else if row.ghost_add %}
-        <button type="button" class="btn editor-row__ghost-add" data-add="{{ row.choice_parent }}" data-name="{{ row.choice_declarer }}"{% if !row.ghost_slice.is_empty() %} data-slice="{{ row.ghost_slice }}"{% endif %}
+        <button type="button" class="ds-btn editor-row__ghost-add" data-add="{{ row.choice_parent }}" data-name="{{ row.choice_declarer }}"{% if !row.ghost_slice.is_empty() %} data-slice="{{ row.ghost_slice }}"{% endif %}
                 aria-label="{{ i18n.t("editor-add") }} — {{ row.path }}">+ {{ i18n.t("editor-add") }}{% if !row.ghost_slice.is_empty() %} · {{ row.ghost_slice }}{% endif %}</button>
         {% else if row.is_primitive %}
         <!--
           `aria-label` (#843, closing a gap open since #264): the field's own
-          `.editor-row__label` span above is not a `<label for>` — one row can
+          `.ds-editor-row__label` span above is not a `<label for>` — one row can
           hold several controls (this input, the remove button, an add-picker)
           — so without an explicit name here the input has none at all, an
           axe `label` violation on every page that renders this partial.
@@ -226,7 +226,7 @@
           the same identifier `data-set` already carries, just read aloud —
           which is always present and unique for a primitive row.
         -->
-        <input class="editor-row__input" type="text" value="{{ row.value }}"
+        <input class="ds-editor-row__input" type="text" value="{{ row.value }}"
                data-set="{{ row.path }}"
                aria-label="{{ row.accessible_label }}"
                {% if row.type_label == "date" %}
@@ -250,54 +250,54 @@
         {% endif %}
 
         {% if !row.choice_arms.is_empty() %}
-        <select class="editor-row__arm" data-choose="{{ row.choice_parent }}" data-declarer="{{ row.choice_declarer }}" data-confirm-switch
+        <select class="ds-editor-row__arm" data-choose="{{ row.choice_parent }}" data-declarer="{{ row.choice_declarer }}" data-confirm-switch
                 aria-label="{{ row.choice_declarer }}[x] — {{ i18n.t("editor-switch-type") }} — {{ row.path }}">
           {% for arm in row.choice_arms %}<option value="{{ arm }}"{% if arm.as_str() == row.label.as_str() %} selected{% endif %}>{{ arm.trim_start_matches(row.choice_declarer.as_str()) }}</option>{% endfor %}
         </select>
         {% endif %}
 
         {% if row.move_up || row.move_down %}
-        <span class="editor-row__order">
-          <button type="button" class="editor-row__move" data-move="{{ row.path }}" data-to="{% if row.item_index > 0 %}{{ row.item_index - 1 }}{% else %}0{% endif %}"{% if !row.move_up %} disabled{% endif %}
+        <span class="ds-editor-row__order">
+          <button type="button" class="ds-editor-row__move" data-move="{{ row.path }}" data-to="{% if row.item_index > 0 %}{{ row.item_index - 1 }}{% else %}0{% endif %}"{% if !row.move_up %} disabled{% endif %}
                   aria-label="{{ i18n.t("editor-move-up") }} — {{ row.path }}" title="{{ i18n.t("editor-move-up") }}">↑</button>
-          <button type="button" class="editor-row__move" data-move="{{ row.path }}" data-to="{{ row.item_index + 1 }}"{% if !row.move_down %} disabled{% endif %}
+          <button type="button" class="ds-editor-row__move" data-move="{{ row.path }}" data-to="{{ row.item_index + 1 }}"{% if !row.move_down %} disabled{% endif %}
                   aria-label="{{ i18n.t("editor-move-down") }} — {{ row.path }}" title="{{ i18n.t("editor-move-down") }}">↓</button>
         </span>
         {% endif %}
 
         {% if row.can_remove %}
-        <button type="button" class="editor-row__del" data-remove="{{ row.path }}"
+        <button type="button" class="ds-editor-row__del" data-remove="{{ row.path }}"
                 aria-label="{{ i18n.t("editor-remove") }}" title="{{ i18n.t("editor-remove") }}">×</button>
         {% endif %}
 
         {% if let Some(collection) = row.collection %}
         {% if collection.append.len() == 1 %}
         {% for option in collection.append %}
-        <button type="button" class="btn" data-collection-add
+        <button type="button" class="ds-btn" data-collection-add
                 data-add="{{ collection.parent_path }}" data-name="{{ option.name }}"{% if !option.slice.is_empty() %} data-slice="{{ option.slice }}"{% endif %}
                 aria-label="{{ i18n.t("editor-add") }} — {{ row.path }}">
           + {{ i18n.t("editor-collection-add") }}
         </button>
         {% endfor %}
         {% else if !collection.append.is_empty() %}
-        <details class="editor-add editor-add--picker">
-          <summary class="editor-add__toggle">+ {{ i18n.t("editor-collection-add") }}</summary>
-          <div class="editor-add__panel">
-            <div class="editor-add__head">
-              <span class="editor-add__title">{{ row.label }}</span>
-              <button type="button" class="editor-add__close" data-add-close aria-label="{{ i18n.t("editor-add-close") }}">×</button>
+        <details class="ds-editor-add ds-editor-add--picker">
+          <summary class="ds-editor-add__toggle">+ {{ i18n.t("editor-collection-add") }}</summary>
+          <div class="ds-editor-add__panel">
+            <div class="ds-editor-add__head">
+              <span class="ds-editor-add__title">{{ row.label }}</span>
+              <button type="button" class="ds-editor-add__close" data-add-close aria-label="{{ i18n.t("editor-add-close") }}">×</button>
             </div>
-            <input type="search" class="editor-add__filter"
+            <input type="search" class="ds-editor-add__filter"
                    placeholder="{{ i18n.t("editor-add-filter") }}"
                    aria-label="{{ i18n.t("editor-add-filter") }}">
-            <div class="editor-add__list">
+            <div class="ds-editor-add__list">
               {% for option in collection.append %}
-              <button type="button" class="editor-add__item" data-collection-add
+              <button type="button" class="ds-editor-add__item" data-collection-add
                       data-add-name="{{ option.name }}{% if !option.slice.is_empty() %} {{ option.slice }}{% endif %}"
                       data-add="{{ collection.parent_path }}" data-name="{{ option.name }}"{% if !option.slice.is_empty() %} data-slice="{{ option.slice }}"{% endif %}>
-                <span class="editor-add__name">{{ option.name }}{% if !option.slice.is_empty() %}&nbsp;<span class="editor-add__slicename">·&nbsp;{{ option.slice }}</span>{% endif %}</span>
-                <span class="editor-add__type">{{ option.type_label }}</span>
-                {% if !option.short.is_empty() %}<span class="editor-add__short">{{ option.short }}</span>{% endif %}
+                <span class="ds-editor-add__name">{{ option.name }}{% if !option.slice.is_empty() %}&nbsp;<span class="ds-editor-add__slicename">·&nbsp;{{ option.slice }}</span>{% endif %}</span>
+                <span class="ds-editor-add__type">{{ option.type_label }}</span>
+                {% if !option.short.is_empty() %}<span class="ds-editor-add__short">{{ option.short }}</span>{% endif %}
               </button>
               {% endfor %}
             </div>
@@ -308,34 +308,34 @@
       </div>
 
       {% if !row.short.is_empty() %}
-      <p class="editor-row__desc">{{ row.short }}</p>
+      <p class="ds-editor-row__desc">{{ row.short }}</p>
       {% endif %}
 
       {% for message in row.errors %}
-      <p class="editor-row__error">{{ message }}</p>
+      <p class="ds-editor-row__error">{{ message }}</p>
       {% endfor %}
       {% if let Some(key) = row.check %}
-      <p class="editor-row__error">{{ i18n.t(key) }}</p>
+      <p class="ds-editor-row__error">{{ i18n.t(key) }}</p>
       {% endif %}
 
       {% if !row.addable.is_empty() %}
-      <details class="editor-add editor-add--picker"{% if row.path.is_empty() && auto_open_add %} open{% endif %}>
-        <summary class="editor-add__toggle">+ {{ i18n.t("editor-add") }}</summary>
-        <div class="editor-add__panel">
-          <div class="editor-add__head">
-            <span class="editor-add__title">{{ i18n.t("editor-add") }}</span>
-            <button type="button" class="editor-add__close" data-add-close aria-label="{{ i18n.t("editor-add-close") }}">×</button>
+      <details class="ds-editor-add ds-editor-add--picker"{% if row.path.is_empty() && auto_open_add %} open{% endif %}>
+        <summary class="ds-editor-add__toggle">+ {{ i18n.t("editor-add") }}</summary>
+        <div class="ds-editor-add__panel">
+          <div class="ds-editor-add__head">
+            <span class="ds-editor-add__title">{{ i18n.t("editor-add") }}</span>
+            <button type="button" class="ds-editor-add__close" data-add-close aria-label="{{ i18n.t("editor-add-close") }}">×</button>
           </div>
-          <input type="search" class="editor-add__filter"
+          <input type="search" class="ds-editor-add__filter"
                  placeholder="{{ i18n.t("editor-add-filter") }}"
                  aria-label="{{ i18n.t("editor-add-filter") }}">
-          <details class="editor-add__group" open>
-            <summary class="editor-add__group-head">{{ i18n.t("editor-add-elements") }} <span class="editor-add__count">{{ i18n.num(row.addable.len()) }}</span></summary>
-            <div class="editor-add__list">
+          <details class="ds-editor-add__group" open>
+            <summary class="ds-editor-add__group-head">{{ i18n.t("editor-add-elements") }} <span class="ds-editor-add__count">{{ i18n.num(row.addable.len()) }}</span></summary>
+            <div class="ds-editor-add__list">
               {% for option in row.addable %}
               {% if option.kind == "choice" %}
               <div class="editor-add__choice" data-add-name="{{ option.name }}">
-                <span class="editor-add__name">{{ option.name }}[x]{% if option.required %} <em>*</em>{% endif %}</span>
+                <span class="ds-editor-add__name">{{ option.name }}[x]{% if option.required %} <em>*</em>{% endif %}</span>
                 <select data-combobox-select data-choose="{{ row.path }}" data-declarer="{{ option.name }}"
                         aria-label="{{ option.name }}[x] — {{ i18n.t("editor-pick-type") }}">
                   <option value="">{{ i18n.t("editor-pick-type") }}</option>
@@ -345,15 +345,15 @@
                 </select>
               </div>
               {% else %}
-              <button type="button" class="editor-add__item{% if option.must_support %} editor-add__item--ms{% endif %}" data-add-name="{{ option.name }}{% if !option.slice.is_empty() %} {{ option.slice }}{% endif %}"
+              <button type="button" class="ds-editor-add__item{% if option.must_support %} editor-add__item--ms{% endif %}" data-add-name="{{ option.name }}{% if !option.slice.is_empty() %} {{ option.slice }}{% endif %}"
                       data-add="{{ row.path }}" data-name="{{ option.name }}"{% if !option.slice.is_empty() %} data-slice="{{ option.slice }}"{% endif %}{% if !option.short.is_empty() %} title="{{ option.short }}"{% endif %}>
-                <span class="editor-add__name">{{ option.name }}{% if !option.slice.is_empty() %}&nbsp;<span class="editor-add__slicename">·&nbsp;{{ option.slice }}</span>{% endif %}{% if option.required %} <em>*</em>{% endif %}{% if option.must_support %} <span class="editor-add__ms">{{ i18n.t("editor-must-support-badge") }}</span>{% endif %}</span>
-                <span class="editor-add__type">{{ option.type_label }}</span>
+                <span class="ds-editor-add__name">{{ option.name }}{% if !option.slice.is_empty() %}&nbsp;<span class="ds-editor-add__slicename">·&nbsp;{{ option.slice }}</span>{% endif %}{% if option.required %} <em>*</em>{% endif %}{% if option.must_support %} <span class="ds-editor-add__ms">{{ i18n.t("editor-must-support-badge") }}</span>{% endif %}</span>
+                <span class="ds-editor-add__type">{{ option.type_label }}</span>
                 {% if !option.short.is_empty() %}
-                <span class="editor-add__short">{{ option.short }}</span>
+                <span class="ds-editor-add__short">{{ option.short }}</span>
                 {% endif %}
                 {% if option.kind == "another" %}
-                <span class="editor-add__again">{{ i18n.t("editor-add-another") }}</span>
+                <span class="ds-editor-add__again">{{ i18n.t("editor-add-another") }}</span>
                 {% endif %}
               </button>
               {% endif %}
@@ -361,27 +361,27 @@
             </div>
           </details>
           {% if row.accepts_extension %}
-          <details class="editor-add__group" data-add-group="extensions">
-            <summary class="editor-add__group-head">{{ i18n.t("editor-add-extensions") }} <span class="editor-add__count">{{ i18n.num(row.ext_options.len()) }}</span></summary>
-            <div class="editor-add__ext">
+          <details class="ds-editor-add__group" data-add-group="extensions">
+            <summary class="ds-editor-add__group-head">{{ i18n.t("editor-add-extensions") }} <span class="ds-editor-add__count">{{ i18n.num(row.ext_options.len()) }}</span></summary>
+            <div class="ds-editor-add__ext">
               {% if !row.ext_options.is_empty() %}
-              <div class="editor-add__list">
+              <div class="ds-editor-add__list">
                 {% for ext in row.ext_options %}
-                <button type="button" class="editor-add__item" data-add-name="{{ ext.name }}"
+                <button type="button" class="ds-editor-add__item" data-add-name="{{ ext.name }}"
                         data-extension="{{ row.path }}" data-url="{{ ext.url }}"
                         {% if !ext.short.is_empty() %}title="{{ ext.short }}"{% endif %}>
-                  <span class="editor-add__name">{{ ext.name }}</span>
-                  {% if !ext.short.is_empty() %}<span class="editor-add__short">{{ ext.short }}</span>{% endif %}
+                  <span class="ds-editor-add__name">{{ ext.name }}</span>
+                  {% if !ext.short.is_empty() %}<span class="ds-editor-add__short">{{ ext.short }}</span>{% endif %}
                 </button>
                 {% endfor %}
               </div>
               {% endif %}
-              <div class="editor-add__ext-row">
-                <label class="editor-add__ext-label">{{ i18n.t("editor-extension-url") }}
-                  <input type="url" class="editor-add__ext-url"
+              <div class="ds-editor-add__ext-row">
+                <label class="ds-editor-add__ext-label">{{ i18n.t("editor-extension-url") }}
+                  <input type="url" class="ds-editor-add__ext-url"
                          placeholder="http://example.org/fhir/StructureDefinition/…">
                 </label>
-                <button type="button" class="btn" data-extension="{{ row.path }}">
+                <button type="button" class="ds-btn" data-extension="{{ row.path }}">
                   {{ i18n.t("editor-add-extension") }}
                 </button>
               </div>
@@ -396,10 +396,10 @@
   </div>
 
   {% if !orphan_errors.is_empty() %}
-  <div class="editor__orphans" role="alert">
-    <div class="editor__orphans-title">{{ i18n.t("editor-orphans-title") }}</div>
+  <div class="ds-editor__orphans" role="alert">
+    <div class="ds-editor__orphans-title">{{ i18n.t("editor-orphans-title") }}</div>
     {% for message in orphan_errors %}
-    <p class="editor__orphan">{{ message }}</p>
+    <p class="ds-editor__orphan">{{ message }}</p>
     {% endfor %}
   </div>
   {% endif %}

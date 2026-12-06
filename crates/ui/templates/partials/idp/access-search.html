@@ -12,7 +12,7 @@
       <span class="ds-access-pick__name" title="{{ o.reference }}">{% if o.name.is_empty() %}{{ o.reference }}{% else %}{{ o.name }}{% endif %}</span>
       {% if !o.name.is_empty() || !o.detail.is_empty() %}<span class="ds-access-pick__sub">{% if !o.name.is_empty() %}<code>{{ o.reference }}</code>{% endif %}{% if !o.name.is_empty() && !o.detail.is_empty() %}&nbsp;·&nbsp;{% endif %}{{ o.detail }}</span>{% endif %}
     </span>
-    {% if let Some(k) = o.granted %}<span class="tag">{{ i18n.t("idpa-already") }}&nbsp;·&nbsp;{{ i18n.t(k) }}</span>{% endif %}
+    {% if let Some(k) = o.granted %}<span class="ds-badge">{{ i18n.t("idpa-already") }}&nbsp;·&nbsp;{{ i18n.t(k) }}</span>{% endif %}
   </li>
   {% endfor %}
 </ul>

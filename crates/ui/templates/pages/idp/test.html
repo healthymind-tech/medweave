@@ -16,9 +16,9 @@
 <form method="post" action="{{ head.href("/test") }}" hx-post="{{ head.href("/test") }}" hx-target="#idp-verify" hx-swap="outerHTML" hx-indicator="#idp-running" data-idp-test>
   {% call ds::card_head(i18n.t("idpc-test-title"), i18n.t("idpc-test-lede"), "test-title") %}{% endcall %}
   {% call ds::card_body() %}
-    <details class="disclosure idp-options"{% if !self.v("app_client").is_empty() || !self.v("patient").is_empty() %} open{% endif %}>
-      <summary class="disclosure__summary">{{ i18n.t("idpc-test-options") }}</summary>
-      <div class="disclosure__body">
+    <details class="ds-disclosure idp-options"{% if !self.v("app_client").is_empty() || !self.v("patient").is_empty() %} open{% endif %}>
+      <summary class="ds-disclosure__summary">{{ i18n.t("idpc-test-options") }}</summary>
+      <div class="ds-disclosure__body">
         {% call ds::grid(3) %}
           <div class="ds-field">
             <label class="ds-field__label" for="f-app_client">{{ i18n.t("idpc-test-app") }}</label>
@@ -37,7 +37,7 @@
   {% call ds::card_foot() %}
     <span id="idp-running" class="htmx-indicator ds-idp-running" role="status">{{ i18n.t("idpc-test-running") }}</span>
     {% call ds::cluster("sm", "end") %}
-      {% if verify.is_some() %}<a class="btn ds-btn" href="{{ head.href("/test/report.json") }}" download>{{ i18n.t("idpc-test-download") }}</a>{% endif %}
+      {% if verify.is_some() %}<a class="ds-btn" href="{{ head.href("/test/report.json") }}" download>{{ i18n.t("idpc-test-download") }}</a>{% endif %}
       {% call ds::button(i18n.t("idpc-test-run"), "primary", "submit") %}{% endcall %}
     {% endcall %}
   {% endcall %}

@@ -290,7 +290,7 @@ test("the chart's numbers are readable as a table", async ({ dashboard }) => {
   await dashboard.goto();
   await dashboard.waitForSeries();
   await dashboard.dataTableToggle.click();
-  const table = dashboard.page.locator(".ds-chart-table table.data-table");
+  const table = dashboard.page.locator(".ds-chart-table table.ds-table");
   await expect(table).toBeVisible();
   expect(await table.locator("tbody tr").count()).toBeGreaterThan(0);
 });
@@ -789,7 +789,7 @@ test.describe("live refresh (#1078)", () => {
 
     await dashboard.dataTableToggle.click();
     await expect(dashboard.dataTable).toHaveAttribute("open", "");
-    await expect(dashboard.dataTable.locator("table.data-table")).toBeVisible();
+    await expect(dashboard.dataTable.locator("table.ds-table")).toBeVisible();
     await dashboard.markLive();
     const before = await figures(dashboard, "Location");
 
@@ -799,7 +799,7 @@ test.describe("live refresh (#1078)", () => {
     expect(refreshes.length, "the figures arrived through the periodic refresh").toBeGreaterThan(0);
 
     await expect(dashboard.dataTable).toHaveAttribute("open", "");
-    await expect(dashboard.dataTable.locator("table.data-table")).toBeVisible();
+    await expect(dashboard.dataTable.locator("table.ds-table")).toBeVisible();
     // Reopened because the refresh said so: the server renders it open.
     expect(
       refreshes.some((sent) => (sent.searchParams.get("open") ?? "").split(",").includes("table")),

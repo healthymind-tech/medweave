@@ -18,10 +18,10 @@
 {% call ds::card(flush=true) %}
   {% call ds::card_head(i18n.t("cap-operations-heading")) %}{% endcall %}
   {%- if let Some(notice) = notice %}
-  {% call ds::card_body() %}<p class="notice notice--warn">{{ notice }}</p>{% endcall %}
+  {% call ds::card_body() %}<p class="ds-alert ds-alert--warn">{{ notice }}</p>{% endcall %}
   {%- else %}
-  <div class="table-wrap ds-table-wrap" tabindex="0" role="region" aria-label="{{ i18n.t("cap-operations-heading") }}">
-    <table class="data-table ds-table ds-table--dense data-table--stack">
+  <div class="ds-table-wrap" tabindex="0" role="region" aria-label="{{ i18n.t("cap-operations-heading") }}">
+    <table class="ds-table ds-table--dense ds-table--stack">
       <thead>
         <tr>
           <th scope="col">{{ i18n.t("cap-col-operation") }}</th>
@@ -42,7 +42,7 @@
         </tr>
         {% endfor %}
         {% if let Some(empty_key) = empty_key %}{% if operations.is_empty() %}
-        <tr class="data-table__empty"><td colspan="2">{{ i18n.t(empty_key) }}</td></tr>
+        <tr class="ds-table__empty"><td colspan="2">{{ i18n.t(empty_key) }}</td></tr>
         {% endif %}{% endif %}
       </tbody>
     </table>

@@ -13,7 +13,7 @@
 {% block head_context %}{% call ds::crumbs(i18n.t("breadcrumb-label")) %}{% call ds::crumb(i18n.t("cql-title"), "/ui/cql") %}{% endcall %}{% endcall %}{% endblock %}
 {% block head_title %}{{ name }}{% endblock %}
 {% block head_actions %}
-  <a class="btn ds-btn" href="{{ editor_href }}"><span class="icon">{% include "icons/pencil.svg" %}</span> {{ i18n.t("cql-open-editor") }}</a>
+  <a class="ds-btn" href="{{ editor_href }}"><span class="icon">{% include "icons/pencil.svg" %}</span> {{ i18n.t("cql-open-editor") }}</a>
 {% endblock %}
 {% block head_sub %}{% if let Some(v) = version %}{% call ds::page_meta() %}<span class="ds-mono">{{ v }}</span><span>{{ self.lede() }}</span>{% endcall %}{% else %}{{ self.lede() }}{% endif %}{% endblock %}
 {% block route_tabs %}{% endblock %}
@@ -28,17 +28,17 @@
 
 {% block summary %}
   <dl class="ds-facts">
-    {% if !lib_status.is_empty() %}<div class="detail__field"><dt>{{ i18n.t("cql-col-status") }}</dt><dd>{% call ds::badge(crate::status_tone(status_class), lib_status) %}{% endcall %}</dd></div>{% endif %}
-    {% if !usings.is_empty() %}<div class="detail__field"><dt>{{ i18n.t("cql-field-using") }}</dt><dd>{{ usings.join(", ") }}</dd></div>{% endif %}
-    <div class="detail__field"><dt>{{ i18n.t("cql-field-elm") }}</dt><dd>
+    {% if !lib_status.is_empty() %}<div class="ds-detail__field"><dt>{{ i18n.t("cql-col-status") }}</dt><dd>{% call ds::badge(crate::status_tone(status_class), lib_status) %}{% endcall %}</dd></div>{% endif %}
+    {% if !usings.is_empty() %}<div class="ds-detail__field"><dt>{{ i18n.t("cql-field-using") }}</dt><dd>{{ usings.join(", ") }}</dd></div>{% endif %}
+    <div class="ds-detail__field"><dt>{{ i18n.t("cql-field-elm") }}</dt><dd>
       {% if elm_mode == "embedded" %}{% call ds::badge("ok", i18n.t("cql-elm-embedded")) %}{% endcall %}
       {% else if elm_mode == "engine" %}{% call ds::badge("info", i18n.t("cql-elm-engine")) %}{% endcall %}
       {% else %}{% call ds::badge("muted", i18n.t("cql-elm-none")) %}{% endcall %}{% endif %}
     </dd></div>
-    {% if let Some(u) = url %}<div class="detail__field detail__field--wide"><dt>{{ i18n.t("cql-field-url") }}</dt><dd class="ds-mono">{{ u }}</dd></div>{% endif %}
-    {% if let Some(d) = description %}<div class="detail__field detail__field--wide"><dt>{{ i18n.t("cql-field-description") }}</dt><dd>{{ d }}</dd></div>{% endif %}
+    {% if let Some(u) = url %}<div class="ds-detail__field ds-detail__field--wide"><dt>{{ i18n.t("cql-field-url") }}</dt><dd class="ds-mono">{{ u }}</dd></div>{% endif %}
+    {% if let Some(d) = description %}<div class="ds-detail__field ds-detail__field--wide"><dt>{{ i18n.t("cql-field-description") }}</dt><dd>{{ d }}</dd></div>{% endif %}
     {% if !used_by.is_empty() %}
-    <div class="detail__field detail__field--wide"><dt>{{ i18n.t("cql-field-used-by") }}</dt><dd>
+    <div class="ds-detail__field ds-detail__field--wide"><dt>{{ i18n.t("cql-field-used-by") }}</dt><dd>
       <ul class="ds-cql-inline-list">
         {% for u in used_by %}<li>{% if let Some(h) = u.href %}<a href="{{ h }}">{{ u.label }}</a>{% else %}{{ u.label }}{% endif %} <span class="muted">{{ u.canonical }}</span></li>{% endfor %}
       </ul>
@@ -53,7 +53,7 @@
     declarations cards. -#}
 {% call ds::card() %}
   {% call ds::empty_state(i18n.t("cql-no-source"), i18n.t("cql-elm-unavailable-cql"), "info", true) %}
-    <a class="btn btn--primary ds-btn" href="{{ editor_href }}">{{ i18n.t("cql-open-editor") }}</a>
+    <a class="ds-btn ds-btn--primary" href="{{ editor_href }}">{{ i18n.t("cql-open-editor") }}</a>
   {% endcall %}
 {% endcall %}
 {% else %}
@@ -82,8 +82,8 @@
   </div>
   <p class="ds-busy-status" id="cql-busy" role="status"><span class="ds-spinner" aria-hidden="true"></span><span>{{ i18n.t("cql-js-loading") }}</span></p>
   <div class="ds-alert ds-alert--warn" id="cql-error" role="status" hidden></div>
-  <details class="ds-cql-messages-list disclosure" id="cql-diagnostics" hidden>
-    <summary class="disclosure__summary"><span class="icon disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>{{ i18n.t("cql-js-translator-messages") }}</summary>
+  <details class="ds-cql-messages-list ds-disclosure" id="cql-diagnostics" hidden>
+    <summary class="ds-disclosure__summary"><span class="icon ds-disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>{{ i18n.t("cql-js-translator-messages") }}</summary>
     <ul id="cql-diagnostics-list"></ul>
   </details>
   <div class="ds-cql-graph ds-scroll-x" id="cql-define-graph" data-mode="defines" tabindex="0" role="region" aria-label="{{ i18n.t("cql-graph-title") }}">
@@ -96,9 +96,9 @@
 <div id="cql-logic">
 {% call ds::card() %}
   {% call ds::card_head(i18n.t("cql-logic-title"), "", "cql-logic-title") %}
-    <button type="button" class="btn btn--ghost ds-btn" id="cql-tree-back" hidden>{{ i18n.t("cql-js-tree-back") }}</button>
-    <button type="button" class="btn btn--ghost ds-btn" id="cql-tree-expand">{{ i18n.t("cql-js-expand-all") }}</button>
-    <button type="button" class="btn btn--ghost ds-btn" id="cql-tree-collapse">{{ i18n.t("cql-js-collapse-all") }}</button>
+    <button type="button" class="ds-btn ds-btn--ghost" id="cql-tree-back" hidden>{{ i18n.t("cql-js-tree-back") }}</button>
+    <button type="button" class="ds-btn ds-btn--ghost" id="cql-tree-expand">{{ i18n.t("cql-js-expand-all") }}</button>
+    <button type="button" class="ds-btn ds-btn--ghost" id="cql-tree-collapse">{{ i18n.t("cql-js-collapse-all") }}</button>
   {% endcall %}
   {% call ds::card_body() %}
   <div class="ds-cql-details" id="cql-node-details" hidden></div>
@@ -148,7 +148,7 @@
       <td class="ds-nowrap" data-label="{{ i18n.t("cql-decl-col-name") }}"><strong>{{ d.name }}</strong></td>
       {% call ds::td_trunc(d.value, i18n.t("cql-decl-col-value"), true) %}{% endcall %}
       <td class="ds-clamp-cell" data-label="{{ i18n.t("cql-decl-col-detail") }}">{% if let Some(x) = d.detail %}<span class="ds-clamp" title="{{ x }}">{{ x }}</span>{% endif %}</td>
-      <td class="ds-actions-cell" data-label="">{% if let Some(h) = d.href %}<a class="btn btn--ghost ds-btn" href="{{ h }}">{{ i18n.t("cql-decl-expand") }}</a>{% endif %}</td>
+      <td class="ds-actions-cell" data-label="">{% if let Some(h) = d.href %}<a class="ds-btn ds-btn--ghost" href="{{ h }}">{{ i18n.t("cql-decl-expand") }}</a>{% endif %}</td>
     </tr>
     {% endfor %}
   {% endcall %}
@@ -163,7 +163,7 @@
       <td class="ds-nowrap" data-label="{{ i18n.t("cql-decl-col-name") }}"><strong>{{ d.name }}</strong></td>
       {% call ds::td_trunc(d.value, i18n.t("cql-decl-col-value"), true) %}{% endcall %}
       <td class="ds-clamp-cell" data-label="{{ i18n.t("cql-decl-col-detail") }}">{% if let Some(x) = d.detail %}<span class="ds-clamp" title="{{ x }}">{{ x }}</span>{% endif %}</td>
-      <td class="ds-actions-cell" data-label="">{% if let Some(h) = d.href %}<a class="btn btn--ghost ds-btn" href="{{ h }}">{{ i18n.t("cql-decl-lookup") }}</a>{% endif %}</td>
+      <td class="ds-actions-cell" data-label="">{% if let Some(h) = d.href %}<a class="ds-btn ds-btn--ghost" href="{{ h }}">{{ i18n.t("cql-decl-lookup") }}</a>{% endif %}</td>
     </tr>
     {% endfor %}
   {% endcall %}

@@ -756,11 +756,11 @@
     mdCloseRow = null;
     if (list && nlist) {
       if (!(mdStrip(list) === mdStrip(nlist) && mdCopySelection(list, nlist))) {
-        var wraps = list.querySelectorAll(".table-wrap");
+        var wraps = list.querySelectorAll(".ds-table-wrap");
         var wtops = [];
         for (var wi = 0; wi < wraps.length; wi++) wtops.push(wraps[wi].scrollTop);
         list = mdReplace(list, nlist);
-        var nwraps = list.querySelectorAll(".table-wrap");
+        var nwraps = list.querySelectorAll(".ds-table-wrap");
         for (var wj = 0; wj < nwraps.length && wj < wtops.length; wj++) nwraps[wj].scrollTop = wtops[wj];
         var rows = list.querySelectorAll("tbody > tr, [data-md-item]");
         motion.stagger(rows, { max: 20, total: 240 });
@@ -778,7 +778,7 @@
       var link = back && back.querySelector("a[href]");
       if (link) link.focus();
     } else if (det && ndet) {
-      det.classList.remove("md-pending");
+      det.classList.remove("ds-md-pending");
       if (det.innerHTML !== ndet.innerHTML) {
         var wasEmpty = mdIsEmpty(det), nowEmpty = mdIsEmpty(ndet);
         var ghost = null;
@@ -890,7 +890,7 @@
       if (mdPending) clearTimeout(mdPending.timer);
       mdPending = {
         timer: setTimeout(function () {
-          if (det.isConnected) det.classList.add("md-pending");
+          if (det.isConnected) det.classList.add("ds-md-pending");
         }, 120),
       };
     }
@@ -911,7 +911,7 @@
       return;
     }
     var row = a.closest("table.data-table > tbody > tr");
-    if (a.closest(".back-link, [data-drill=back]")) navDir = "back";
+    if (a.closest(".ds-back, [data-drill=back]")) navDir = "back";
     else if (row || a.closest("[data-drill]")) navDir = "forward";
     else navDir = null;
     // The row answers at once (well under 100 ms), before the page does.
@@ -929,7 +929,7 @@
     box.className = "ds-error-page";
     box.id = "nav-error";
     var h = document.createElement("h1");
-    h.className = "page-head__title";
+    h.className = "page-head__title ds-page-head__title";
     h.tabIndex = -1;
     h.textContent = data.msgNavError || "This page could not be loaded.";
     var p = document.createElement("p");
@@ -938,7 +938,7 @@
     var actions = document.createElement("div");
     actions.className = "ds-error-page__actions";
     var retry = document.createElement("a");
-    retry.className = "btn btn--primary";
+    retry.className = "ds-btn ds-btn--primary";
     retry.href = retryUrl;
     retry.textContent = data.msgNavRetry || "Retry";
     actions.appendChild(retry);
@@ -1442,7 +1442,7 @@
       var log = document.getElementById(wrap.getAttribute("aria-controls"));
       var wrapped = wrap.getAttribute("aria-pressed") !== "true";
       wrap.setAttribute("aria-pressed", wrapped ? "true" : "false");
-      if (log) log.classList.toggle("log--nowrap", !wrapped);
+      if (log) log.classList.toggle("ds-log--nowrap", !wrapped);
       return;
     }
     var copyLog = e.target.closest && e.target.closest("[data-log-copy]");

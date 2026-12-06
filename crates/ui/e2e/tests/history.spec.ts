@@ -189,12 +189,12 @@ test("version rows show version, date and operation and mark the compared pair",
   await expect(history.versions).toHaveCount(2);
 
   const [newest, oldest] = [history.versions.nth(0), history.versions.nth(1)];
-  await expect(newest.locator(".history-version__id")).toHaveText("v2");
-  await expect(newest.locator(".history-version__kind")).toHaveText("current");
-  await expect(oldest.locator(".history-version__id")).toHaveText("v1");
-  await expect(oldest.locator(".history-version__kind")).toHaveText("created");
+  await expect(newest.locator(".ds-history-version__id")).toHaveText("v2");
+  await expect(newest.locator(".ds-history-version__kind")).toHaveText("current");
+  await expect(oldest.locator(".ds-history-version__id")).toHaveText("v1");
+  await expect(oldest.locator(".ds-history-version__kind")).toHaveText("created");
   for (const row of [newest, oldest]) {
-    const when = (await row.locator(".history-version__when").textContent()) ?? "";
+    const when = (await row.locator(".ds-history-version__when").textContent()) ?? "";
     expect(when.trim()).not.toBe("");
     expect(when).not.toContain("Invalid");
   }

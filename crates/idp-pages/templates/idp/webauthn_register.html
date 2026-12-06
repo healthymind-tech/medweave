@@ -17,7 +17,7 @@
               <label class="ds-field__label" for="idp-wa-label">{{ shell.i18n.t("idp-wa-label") }}</label>
               <input class="ds-field__input ds-field__control" id="idp-wa-label" type="text" name="label" maxlength="60" placeholder="{{ shell.i18n.t("idp-wa-label-hint") }}">
             </div>
-            <button class="btn btn--primary ds-btn" type="button" id="idp-wa-register" data-webauthn-start>{{ shell.i18n.t("idp-wa-register-button") }}</button>
+            <button class="ds-btn ds-btn--primary" type="button" id="idp-wa-register" data-webauthn-start>{{ shell.i18n.t("idp-wa-register-button") }}</button>
             <p class="ds-auth-msg" id="idp-wa-msg" aria-live="polite"></p>
           </form>
           {%- if let Some(h) = cancel_href %}

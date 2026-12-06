@@ -15,7 +15,7 @@ async function fixture(page: Page, options: { empty?: boolean; mount?: boolean }
     const select = document.createElement("select");
     select.id = "fixed-fixture-native";
     select.name = "choice";
-    select.className = "field__input";
+    select.className = "ds-field__input";
     select.setAttribute("form", form.id);
     select.setAttribute("aria-label", "Selection");
     select.setAttribute("data-combobox-select", "");
@@ -207,7 +207,7 @@ for (const theme of ["light", "dark"] as const) {
       const api = (window as any).HfsCombobox.refresh(select);
       const dialog = document.createElement("div");
       dialog.id = "fixed-fixture-dialog";
-      dialog.className = "card editor-form";
+      dialog.className = "ds-card editor-form";
       dialog.setAttribute("role", "dialog");
       dialog.setAttribute("aria-modal", "true");
       dialog.setAttribute("aria-label", "Test editor");

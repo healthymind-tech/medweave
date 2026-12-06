@@ -24,7 +24,7 @@
               </div>
               <p class="ds-auth-msg" id="idp-password-msg" aria-live="polite"></p>
             </div>
-            <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-login-submit" data-busy-label="{{ shell.i18n.t("idp-signing-in") }}">{{ shell.i18n.t("idp-submit") }}</button>
+            <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-login-submit" data-busy-label="{{ shell.i18n.t("idp-signing-in") }}">{{ shell.i18n.t("idp-submit") }}</button>
           </form>
           {%- if forgot_href.is_some() || register_href.is_some() %}
           <p class="idp-links">

@@ -31,7 +31,7 @@ test.describe("tenants", () => {
     await expect(tenants.addForm).toBeHidden();
     // …and the table reports the in-flight job, surviving a reload.
     const row = tenants.row(id);
-    const resourcesHeader = tenants.page.locator(".data-table th.col-num");
+    const resourcesHeader = tenants.page.locator(".ds-table th.col-num");
     const resourcesCell = row.locator("td.col-num");
     await expect(resourcesHeader).toHaveCSS("text-align", "left");
     await expect(row.locator(".ds-spinner")).toBeVisible();
@@ -110,7 +110,7 @@ test.describe("tenants", () => {
   test("typing a display name mirrors a slug into the tenant id", async ({ tenants }) => {
     await tenants.addToggle.click();
     const actionMetrics = await readButtonGeometries(
-      tenants.addForm.locator(".ds-addbox__actions .btn"),
+      tenants.addForm.locator(".ds-addbox__actions .ds-btn"),
     );
     expect(actionMetrics).toHaveLength(2);
     for (const geometry of actionMetrics) expect(geometry).toEqual(CANONICAL_BUTTON_GEOMETRY);
@@ -151,9 +151,9 @@ test.describe("tenants", () => {
     // tenants come from the background inventory (#1851): the delete
     // response shows the row from the last counts, and the counts poller
     // brings it in if they had not seen it yet — no reload needed.
-    await expect(row.locator(".tag--muted")).toBeVisible({ timeout: 60_000 });
+    await expect(row.locator(".ds-badge--muted")).toBeVisible({ timeout: 60_000 });
     await tenants.waitCountsSettled();
-    await expect(row.locator(".tag--muted")).toBeVisible();
+    await expect(row.locator(".ds-badge--muted")).toBeVisible();
   });
 
   // Every request that swaps #tenant-rows queues on the table card (#1851).
@@ -192,7 +192,7 @@ test.describe("tenants", () => {
     const deleted = await sent;
     expect(new URL(deleted.url()).searchParams.get("q")).toBe(id);
     // Deregistered, its seeded data kept: the row stays, flagged unregistered.
-    await expect(tenants.row(id).locator(".tag--muted")).toBeVisible({ timeout: 60_000 });
+    await expect(tenants.row(id).locator(".ds-badge--muted")).toBeVisible({ timeout: 60_000 });
     await expect(tenants.deleteButton(id)).toHaveCount(1);
     await page.unroute(/\/ui\/tenants\/rows/);
   });

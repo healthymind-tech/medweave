@@ -8,9 +8,9 @@
   {% if detail.status == "in-progress" %}
   <div class="ds-stack ds-gap-xs">
     {% call ds::progress(detail.progress_pct, detail.status_label, detail.tone()) %}{% endcall %}
-    <p class="job-card__meta">{{ detail.progress_label }}</p>
+    <p class="ds-job-card__meta">{{ detail.progress_label }}</p>
     {% if !detail.error.is_empty() %}
-    <p class="job-card__meta job-card__refusal" role="status">{{ i18n.t("bulk-export-cancel-refused") }} {{ detail.error }}</p>
+    <p class="ds-job-card__meta ds-job-card__refusal" role="status">{{ i18n.t("bulk-export-cancel-refused") }} {{ detail.error }}</p>
     {% endif %}
   </div>
   {% endif %}

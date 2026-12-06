@@ -7,7 +7,7 @@
    whole overflow starts hidden (no empty menu without JavaScript).
    In-progress rows poll their own fragment every 5s (outerHTML). #}
 {% import "ds/macros.html" as ds %}
-<tr id="job-{{ card.id }}" class="job-card"{% if card.status == "in-progress" %}
+<tr id="job-{{ card.id }}" class="ds-job-card"{% if card.status == "in-progress" %}
     hx-get="/ui/sql/export/{{ card.id }}/card"
     hx-trigger="every 5s"
     hx-swap="outerHTML"{% endif %}>
@@ -15,7 +15,7 @@
   <td data-label="{{ i18n.t("bulk-export-col-status") }}">{% call ds::badge(card.tone(), card.status_label) %}{% endcall %}</td>
   <td class="ds-progress-cell" data-label="{{ i18n.t("bulk-export-col-progress") }}">
     {% call ds::progress(card.progress_pct, card.status_label, card.tone()) %}{% endcall %}
-    <span class="ds-cell-sub job-card__meta">{{ card.meta }}</span>
+    <span class="ds-cell-sub ds-job-card__meta">{{ card.meta }}</span>
   </td>
   {% call ds::td_actions(i18n.t("bulk-export-col-actions")) %}
 
@@ -38,7 +38,7 @@
       {% if card.status == "in-progress" %}
       {% if !card.job_id.is_empty() %}
       <details class="menu" hidden>
-        <summary class="btn btn--icon btn--ghost" aria-label="{{ i18n.t("sql-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
+        <summary class="ds-btn ds-btn--icon ds-btn--ghost" aria-label="{{ i18n.t("sql-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
         <div class="menu__panel menu__panel--right menu__panel--compact">
           <button type="button" class="menu__option" hidden
                   data-copy-job-id="{{ card.job_id }}"
@@ -49,7 +49,7 @@
       {% endif %}
       {% else %}
       <details class="menu">
-        <summary class="btn btn--icon btn--ghost" aria-label="{{ i18n.t("sql-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
+        <summary class="ds-btn ds-btn--icon ds-btn--ghost" aria-label="{{ i18n.t("sql-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
         <div class="menu__panel menu__panel--right menu__panel--compact">
           {% if card.status == "complete" || card.status == "cancelled" %}
           <form method="post" action="/ui/sql/export/{{ card.id }}/rerun">

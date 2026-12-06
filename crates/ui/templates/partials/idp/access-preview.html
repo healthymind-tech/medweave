@@ -2,25 +2,25 @@
 {% import "ds/macros.html" as ds %}
 {% import "partials/components.html" as ui %}
 {% if let Some(e) = error %}
-<div class="notice notice--danger ds-access-pv__error" role="alert" data-access-pv-error>{% call ui::icon("alert") %}{% endcall %}<span>{{ e }}</span></div>
+<div class="ds-alert ds-alert--danger ds-access-pv__error" role="alert" data-access-pv-error>{% call ui::icon("alert") %}{% endcall %}<span>{{ e }}</span></div>
 {% else %}
 <div class="ds-access-pv" data-access-pv data-base="{{ base }}" data-added="{{ added }}" data-removed="{{ removed }}" data-changed="{{ changed }}" data-mode="{{ mode }}"
      data-label="{% if mode == "replace" %}{{ i18n.t_arg3("idpa-apply-replace", "added", added.to_string(), "removed", removed.to_string(), "total", result.to_string()) }}{% else %}{{ i18n.t_arg("idpa-apply-add", "count", added.to_string()) }}{% endif %}">
   <textarea hidden data-access-skip>{{ skip }}</textarea>
   <p class="ds-access-pv__lead">{{ i18n.t_arg2("idpa-pv-lead", "rows", total_rows.to_string(), "format", format.to_string()) }}</p>
   <div class="ds-access-pv__chips" role="group" aria-label="{{ i18n.t("idpa-pv-filter") }}">
-    <button type="button" class="chip ds-access-pv__chip" aria-pressed="true" data-access-pv-show="">{{ i18n.t("idpa-pv-all") }} <span class="count">{{ total_rows }}</span></button>
+    <button type="button" class="ds-chip ds-access-pv__chip" aria-pressed="true" data-access-pv-show="">{{ i18n.t("idpa-pv-all") }} <span class="count">{{ total_rows }}</span></button>
     {% for (code, key, tone, n) in counts %}
-    <button type="button" class="chip ds-access-pv__chip access-pv__chip--{{ tone }}" aria-pressed="false" data-access-pv-show="{{ code }}"><span class="dot dot--{{ tone }}" aria-hidden="true"></span>{{ i18n.t(key) }} <span class="count">{{ n }}</span></button>
+    <button type="button" class="ds-chip ds-access-pv__chip access-pv__chip--{{ tone }}" aria-pressed="false" data-access-pv-show="{{ code }}"><span class="ds-dot ds-dot--{{ tone }}" aria-hidden="true"></span>{{ i18n.t(key) }} <span class="count">{{ n }}</span></button>
     {% endfor %}
   </div>
-  {% if mode == "replace" && removed > 0 %}<p class="notice notice--warn ds-access-pv__warn">{% call ui::icon("alert") %}{% endcall %}<span>{{ i18n.t_arg("idpa-pv-will-remove", "count", removed.to_string()) }}</span></p>{% endif %}
+  {% if mode == "replace" && removed > 0 %}<p class="ds-alert ds-alert--warn ds-access-pv__warn">{% call ui::icon("alert") %}{% endcall %}<span>{{ i18n.t_arg("idpa-pv-will-remove", "count", removed.to_string()) }}</span></p>{% endif %}
   {% if !checked %}<p class="ds-access__note">{{ i18n.t("idpa-pv-not-checked") }}</p>{% endif %}
   {% if !skip.is_empty() %}
   <label class="ds-check ds-access-pv__missing"><input type="checkbox" data-access-include-missing><span>{{ i18n.t("idpa-pv-include-missing") }}</span></label>
   {% endif %}
-  <div class="table-wrap ds-access-pv__wrap" tabindex="0">
-    <table class="data-table ds-table ds-access-pv__t">
+  <div class="ds-table-wrap ds-access-pv__wrap" tabindex="0">
+    <table class="ds-table ds-access-pv__t">
       <thead><tr><th scope="col">{{ i18n.t("idpa-pv-line") }}</th><th scope="col">{{ i18n.t("idpa-col-resource") }}</th><th scope="col">{{ i18n.t("idpa-col-endpoint") }}</th><th scope="col">{{ i18n.t("idpa-col-kind") }}</th><th scope="col">{{ i18n.t("idpa-col-status") }}</th></tr></thead>
       <tbody>
       {% for r in rows %}

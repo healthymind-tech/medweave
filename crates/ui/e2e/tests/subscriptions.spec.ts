@@ -22,23 +22,23 @@ test("the sidebar always links the page, engine or no engine", async ({ chrome }
 });
 
 test("with the engine off, the page names the switch and build feature", async ({ page }) => {
-  const unavailable = await page.locator(".card.notice").count();
+  const unavailable = await page.locator(".ds-card.notice").count();
   test.skip(unavailable === 0, "engine enabled on this server");
-  await expect(page.locator(".card.notice")).toContainText("HFS_SUBSCRIPTIONS_ENABLED=true");
-  await expect(page.locator(".card.notice")).toContainText("--features subscriptions");
+  await expect(page.locator(".ds-card.notice")).toContainText("HFS_SUBSCRIPTIONS_ENABLED=true");
+  await expect(page.locator(".ds-card.notice")).toContainText("--features subscriptions");
 });
 
 test("the page renders its cards and empty table when the engine is on", async ({ page }) => {
-  const unavailable = await page.locator(".card.notice").count();
+  const unavailable = await page.locator(".ds-card.notice").count();
   test.skip(unavailable > 0, "hfs built without the subscriptions feature");
-  await expect(page.locator("h1.page-head__title")).toHaveText(/subscriptions/i);
-  await expect(page.locator(".card.stat")).toHaveCount(4);
-  await expect(page.locator(".card.stat .ds-stat__value").first()).toHaveText("0");
-  await expect(page.locator(".data-table__empty")).toBeVisible();
+  await expect(page.locator("h1.ds-page-head__title")).toHaveText(/subscriptions/i);
+  await expect(page.locator(".ds-card.stat")).toHaveCount(4);
+  await expect(page.locator(".ds-card.stat .ds-stat__value").first()).toHaveText("0");
+  await expect(page.locator(".ds-table__empty")).toBeVisible();
 });
 
 test("the sort control works as plain links", async ({ page }) => {
-  const unavailable = await page.locator(".card.notice").count();
+  const unavailable = await page.locator(".ds-card.notice").count();
   test.skip(unavailable > 0, "hfs built without the subscriptions feature");
   await page.locator(".subs-sort summary").click();
   await page.locator('.subs-sort a[href*="sort=sent"]').click();

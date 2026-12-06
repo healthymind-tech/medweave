@@ -29,7 +29,7 @@
 
   var ITEM_SELECTOR = [
     "a.filter-rail__item[data-full-name]",
-    "label.typegrid__item[data-full-name]",
+    "label.ds-typegrid__item[data-full-name]",
     "#query-results-body td[data-full-name]",
   ].join(", ");
   var tooltip = document.createElement("div");
@@ -38,7 +38,7 @@
   var hoveredItem = null;
   var focusedItem = null;
   var focusedTrigger = null;
-  tooltip.className = "filter-rail__tooltip ds-floating";
+  tooltip.className = "ds-filter-rail__tooltip";
   tooltip.id = "filter-rail-tooltip";
   tooltip.setAttribute("role", "tooltip");
   tooltip.hidden = true;
@@ -96,7 +96,7 @@
 
   function show(item) {
     var label = item && item.querySelector(
-      ".filter-rail__label, .typegrid__label, .result-cell, .result-id"
+      ".ds-filter-rail__label, .ds-typegrid__label, .ds-result-cell, .ds-result-id"
     );
     var fullName = item && item.getAttribute("data-full-name");
     var trigger = focusedItem === item && focusedTrigger
@@ -104,7 +104,7 @@
       : item && item.matches("a.filter-rail__item")
         ? item
         : item && item.matches("td")
-          ? item.querySelector("a.result-id") || item
+          ? item.querySelector("a.ds-result-id") || item
           : item && item.querySelector('input[type="checkbox"]');
     /* HTMX can replace Search Parameters rail items after the initial sweep;
        remove their fallback lazily as well. */

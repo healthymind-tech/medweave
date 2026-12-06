@@ -45,8 +45,8 @@ test.afterAll(async ({ request }) => {
 
 test("the content map lists the artifacts and draws their relationship", async ({ page }) => {
   await page.goto(`/ui/cql?q=${RUN}`);
-  await expect(page.locator("h1.page-head__title")).toHaveText(/CQL/);
-  const table = page.locator(".data-table");
+  await expect(page.locator("h1.ds-page-head__title")).toHaveText(/CQL/);
+  const table = page.locator(".ds-table");
   await expect(table.getByRole("link", { name: `EXM124${RUN}` })).toBeVisible();
   await expect(table.getByRole("link", { name: `Measure${RUN}` })).toBeVisible();
   // Measure → Library edge in the SVG graph.
@@ -72,7 +72,7 @@ test("the library page draws the define graph and the logic tree", async ({ page
 
 test("a measure population links to its define", async ({ page }) => {
   await page.goto(`/ui/cql/measure/${measureId}`);
-  await expect(page.locator(".card.panel")).toContainText("Proportion");
+  await expect(page.locator(".ds-card.panel")).toContainText("Proportion");
   await page.getByRole("link", { name: "Numerator" }).first().click();
   await expect(page).toHaveURL(/define=Numerator/);
   await expect(page.locator("#cql-logic-title")).toHaveText("Numerator");

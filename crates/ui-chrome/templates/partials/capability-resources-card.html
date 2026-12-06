@@ -42,11 +42,11 @@
     {%- endif %}
   {% endcall %}
   {%- if let Some(notice) = notice %}
-  {% call ds::card_body() %}<p class="notice notice--warn">{{ notice }}</p>{% endcall %}
+  {% call ds::card_body() %}<p class="ds-alert ds-alert--warn">{{ notice }}</p>{% endcall %}
   {%- else %}
   <div id="cap-resource-table">
-  <div class="table-wrap ds-table-wrap" tabindex="0" role="region" aria-label="{{ i18n.t("cap-resources-heading") }}">
-    <table class="data-table ds-table ds-table--dense data-table--stack">
+  <div class="ds-table-wrap" tabindex="0" role="region" aria-label="{{ i18n.t("cap-resources-heading") }}">
+    <table class="ds-table ds-table--dense ds-table--stack">
       <thead>
         <tr>
           <th scope="col">{{ i18n.t("cap-col-type") }}</th>
@@ -68,7 +68,7 @@
             <span>{{ r.resource_type }}</span>
             {% endif %}
           </td>
-          <td data-label="{{ i18n.t("cap-col-interactions") }}"><span class="ds-cluster ds-gap-xs ds-nowrap">{% for i in r.interactions %}<abbr class="tag {{ i.tag_class }} ds-badge ds-glyph" title="{{ i.code }}">{{ i.abbr() }}</abbr>{% endfor %}</span></td>
+          <td data-label="{{ i18n.t("cap-col-interactions") }}"><span class="ds-cluster ds-gap-xs ds-nowrap">{% for i in r.interactions %}<abbr class="ds-badge {{ i.tag_class }} ds-glyph" title="{{ i.code }}">{{ i.abbr() }}</abbr>{% endfor %}</span></td>
           <td class="num ds-num" data-label="{{ i18n.t("cap-col-search-params") }}">{{ i18n.num(r.search_param_count) }}</td>
           {% if show_include_columns %}
           <td class="num ds-num" data-label="{{ i18n.t("cap-col-includes") }}">{{ i18n.num(r.include_count) }}</td>
@@ -77,7 +77,7 @@
         </tr>
         {% endfor %}
         {% if resources.is_empty() %}
-        <tr class="data-table__empty"><td colspan="{{ empty_colspan }}">{{ i18n.t(empty_key) }}</td></tr>
+        <tr class="ds-table__empty"><td colspan="{{ empty_colspan }}">{{ i18n.t(empty_key) }}</td></tr>
         {% endif %}
       </tbody>
     </table>

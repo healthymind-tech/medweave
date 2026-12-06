@@ -1064,7 +1064,7 @@ async fn translate_does_not_expose_unsupported_params() {
 // consequences of the relayout: the Source system / Target system inputs
 // are gone (HTS's `GET /ConceptMap` accepts only url / version / name /
 // title / status and silently drops anything else — see
-// `crates/hts/src/operations/search.rs`), replaced by a `.field__hint`
+// `crates/hts/src/operations/search.rs`), replaced by a `.ds-field__hint`
 // that points the operator at the Mapping column instead.
 
 #[tokio::test]
@@ -1083,11 +1083,11 @@ async fn browser_renders_v2_top_strip_shell() {
 
     for hook in [
         r#"data-page-type="list""#,
-        r#"class="card ds-card ds-card--flush ds-pg-card ds-pg-list__card""#,
+        r#"class="ds-card ds-card--flush ds-pg-card ds-pg-list__card""#,
         r#"class="ds-toolbar""#,
         r#"class="ds-search__input""#,
-        r#"class="segmented ds-segmented""#,
-        r#"class="segmented__item""#,
+        r#"class="ds-segmented""#,
+        r#"class="ds-segmented__item""#,
         r#"class="ds-more""#,
     ] {
         assert!(
@@ -1112,7 +1112,7 @@ async fn browser_renders_v2_top_strip_shell() {
     }
     assert!(
         html.contains(r#"class="ds-alert ds-alert--warn""#),
-        "the degraded banner must use the shared `.notice.notice--warn` skin",
+        "the degraded banner must use the shared `.ds-alert.notice--warn` skin",
     );
     assert!(
         !html.contains("hts-cm-browser-filter-hint"),
@@ -1141,7 +1141,7 @@ async fn status_chips_mark_the_active_facet_and_carry_text_filters() {
         "the active status chip must carry aria-current=\"true\"",
     );
     assert_eq!(
-        html.matches(r#"class="segmented__item" href"#).count(),
+        html.matches(r#"class="ds-segmented__item" href"#).count(),
         5,
         "five chips: any + draft/active/retired/unknown",
     );
@@ -1262,8 +1262,8 @@ fn cm_detail_templates_only_use_classes_that_exist_in_app_css() {
 /// The detail page follows the console's detail-page pattern (CQL library,
 /// package detail): a `.ds-page-head--row` with a `.page-head__back` link and
 /// `.ds-ws-actions`, then `.detail-split` — the work area beside one
-/// `.card.panel` of facts (`.kv-grid--facts`, every field visible) — and the
-/// operation tabs on the console's in-page tab control (`.batch-tabs`).
+/// `.ds-card.panel` of facts (`.kv-grid--facts`, every field visible) — and the
+/// operation tabs on the console's in-page tab control (`.ds-batch-tabs`).
 #[test]
 fn cm_detail_page_uses_the_console_detail_shape() {
     const PAGE: &str = include_str!("../templates/pages/cm-detail.html");
@@ -1297,7 +1297,7 @@ fn cm_detail_page_uses_the_console_detail_shape() {
         "row-link",
         "page-head--back-link",
         "facets--bare",
-        r#"<details class="disclosure">"#,
+        r#"<details class="ds-disclosure">"#,
         r#"<nav class="tabs""#,
     ] {
         assert!(
@@ -1307,13 +1307,13 @@ fn cm_detail_page_uses_the_console_detail_shape() {
     }
 }
 
-/// #806 / #898 regression guard: a `<summary>` carrying `.field__label` is
+/// #806 / #898 regression guard: a `<summary>` carrying `.ds-field__label` is
 /// `display: block`, so the browser draws no disclosure marker, and the
 /// rule sets no `cursor` — the fold looked like an inert grey label.
 ///
 /// There are two fold types in the ConceptMap surface:
-/// - Fact-set folds (`.disclosure` pattern) for collapsing ConceptMap metadata
-/// - Raw JSON folds (`.card .json-fold` pattern, #898) for raw response payloads
+/// - Fact-set folds (`.ds-disclosure` pattern) for collapsing ConceptMap metadata
+/// - Raw JSON folds (`.ds-card .ds-json-fold` pattern, #898) for raw response payloads
 ///
 /// Both must ship an explicit chevron. The raw fold template must use the
 /// card-shaped json-fold pattern.
@@ -1345,24 +1345,24 @@ fn cm_detail_folds_never_reintroduce_the_markerless_field_label_summary() {
     for (name, template, fold_type) in templates {
         let body = strip_template_comments(template);
         assert!(
-            !body.contains(r#"<summary class="field__label""#),
-            "{name} must not pin a `.field__label` summary: it kills the \
+            !body.contains(r#"<summary class="ds-field__label""#),
+            "{name} must not pin a `.ds-field__label` summary: it kills the \
              native disclosure marker and leaves no pointer cursor (#806)",
         );
         match *fold_type {
             Some("disclosure") => {
-                // Fact-set fold: expects `.disclosure` pattern with chevron
+                // Fact-set fold: expects `.ds-disclosure` pattern with chevron
                 assert!(
-                    body.contains(r#"<details class="disclosure">"#)
-                        && body.contains(r#"<summary class="disclosure__summary">"#)
-                        && body.contains(r#"class="icon disclosure__chevron""#),
-                    "{name} must use the shared `.disclosure` fold shape",
+                    body.contains(r#"<details class="ds-disclosure">"#)
+                        && body.contains(r#"<summary class="ds-disclosure__summary">"#)
+                        && body.contains(r#"class="icon ds-disclosure__chevron""#),
+                    "{name} must use the shared `.ds-disclosure` fold shape",
                 );
             }
             Some("json-fold") => {
-                // Raw JSON fold: expects card `.json-fold` pattern (#898)
+                // Raw JSON fold: expects card `.ds-json-fold` pattern (#898)
                 assert!(
-                    body.contains(r#"<summary class="card-head">"#),
+                    body.contains(r#"<summary class="ds-card__head">"#),
                     "{name} must render the card-head summary for the json-fold",
                 );
                 assert!(
@@ -1371,7 +1371,7 @@ fn cm_detail_folds_never_reintroduce_the_markerless_field_label_summary() {
                 );
             }
             _ => {
-                // No fold of its own — just checking it doesn't use field__label
+                // No fold of its own — just checking it doesn't use ds-field__label
             }
         }
     }

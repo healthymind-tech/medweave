@@ -125,7 +125,7 @@ export async function seed(page: Page): Promise<Record<string, string>> {
         const el = page.locator(sel).first();
         if ((await el.count()) && (await el.isVisible()) && !(await el.inputValue())) await el.fill(val);
       }
-      const submit = page.locator("form button[type=submit].btn--primary").last();
+      const submit = page.locator("form button[type=submit].ds-btn--primary").last();
       if (!(await submit.count())) break;
       await Promise.all([page.waitForLoadState("networkidle"), submit.click()]);
     }

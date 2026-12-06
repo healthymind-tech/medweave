@@ -13,7 +13,7 @@
 {% block head_context %}{% include "partials/shell/context.html" %}{% endblock %}
 {% block head_title %}{{ i18n.t("mgr-nav-group-conformance") }}{% endblock %}
 {% block head_actions %}
-  <a class="btn btn--primary ds-btn" id="cmp-new" data-md-sync href="{{ self.editor_href("") }}" data-editor-link>{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("cmp-new") }}</span></a>
+  <a class="ds-btn ds-btn--primary" id="cmp-new" data-md-sync href="{{ self.editor_href("") }}" data-editor-link>{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("cmp-new") }}</span></a>
 {% endblock %}
 {% block head_sub %}
 {% if view.versions.len() > 1 %}
@@ -50,7 +50,7 @@
 {% block toolbar %}
       {% call ds::card_head(view.def.code, view.def.url) %}
         {#- Phones hide the rail; this opens it as a sheet (workspace.js). -#}
-        <button type="button" class="ds-rail-toggle ds-ws-title__rail btn btn--icon btn--ghost" data-rail-toggle aria-controls="ws-rail" aria-expanded="false"
+        <button type="button" class="ds-rail-toggle ds-ws-title__rail ds-btn ds-btn--icon ds-btn--ghost" data-rail-toggle aria-controls="ws-rail" aria-expanded="false"
                 aria-label="{{ i18n.t("ws-rail-expand") }}" title="{{ i18n.t("ws-rail-expand") }}"
                 data-label-collapse="{{ i18n.t("ws-rail-collapse") }}" data-label-expand="{{ i18n.t("ws-rail-expand") }}">
           <span class="icon" aria-hidden="true">{% include "icons/panel-left.svg" %}</span>
@@ -67,26 +67,26 @@
            id) can be edited in the schema-driven editor or deleted; ones it
            synthesizes without an id stay read-only. -->
       <div class="kv-grid ds-facts">
-        <div class="detail__field"><span>{{ i18n.t("cmp-field-code") }}</span><div>{{ view.def.code }}</div></div>
-        <div class="detail__field"><span>{{ i18n.t("cmp-field-status") }}</span><div>{% if view.def.status == "active" %}{% call ds::badge("ok", view.def.status) %}{% endcall %}{% else %}{% call ds::badge("muted", view.def.status) %}{% endcall %}{% endif %}</div></div>
-        <div class="detail__field"><span>{{ i18n.t("cmp-field-version") }}</span><div>{{ view.def.version }}</div></div>
-        <div class="detail__field"><span>{{ i18n.t("cmp-field-publisher") }}</span><div>{{ view.def.publisher }}</div></div>
-        <div class="detail__field detail__field--wide"><span>{{ i18n.t("cmp-field-url") }}</span><div class="ds-mono">{{ view.def.url }}</div></div>
-        <div class="detail__field">
+        <div class="ds-detail__field"><span>{{ i18n.t("cmp-field-code") }}</span><div>{{ view.def.code }}</div></div>
+        <div class="ds-detail__field"><span>{{ i18n.t("cmp-field-status") }}</span><div>{% if view.def.status == "active" %}{% call ds::badge("ok", view.def.status) %}{% endcall %}{% else %}{% call ds::badge("muted", view.def.status) %}{% endcall %}{% endif %}</div></div>
+        <div class="ds-detail__field"><span>{{ i18n.t("cmp-field-version") }}</span><div>{{ view.def.version }}</div></div>
+        <div class="ds-detail__field"><span>{{ i18n.t("cmp-field-publisher") }}</span><div>{{ view.def.publisher }}</div></div>
+        <div class="ds-detail__field ds-detail__field--wide"><span>{{ i18n.t("cmp-field-url") }}</span><div class="ds-mono">{{ view.def.url }}</div></div>
+        <div class="ds-detail__field">
           <span>{{ i18n.t("cmp-field-search") }}</span>
           <div title="{{ i18n.t("cmp-search-why") }}">{% if view.def.search %}{% call ds::badge("ok", i18n.t("cmp-on")) %}{% endcall %}{% else %}{% call ds::badge("muted", i18n.t("cmp-off")) %}{% endcall %}{% endif %}</div>
         </div>
-        <div class="detail__field">
+        <div class="ds-detail__field">
           <span>{{ i18n.t("cmp-field-experimental") }}</span>
           <div>{% if view.def.experimental %}{{ i18n.t("cmp-yes") }}{% else %}{{ i18n.t("cmp-no") }}{% endif %}</div>
         </div>
-        <div class="detail__field detail__field--wide"><span>{{ i18n.t("cmp-field-description") }}</span><div>{{ view.def.description }}</div></div>
+        <div class="ds-detail__field ds-detail__field--wide"><span>{{ i18n.t("cmp-field-description") }}</span><div>{{ view.def.description }}</div></div>
       </div>
       <p class="ds-field__hint">{{ i18n.t("cmp-search-why") }}</p>
       {% if !view.def.id.is_empty() %}
       <div class="ds-cluster ds-gap-sm">
-        <a class="btn ds-btn" href="{{ self.editor_href(view.def.id) }}" data-editor-link>{{ i18n.t("cmp-edit") }}</a>
-        <button type="button" class="btn btn--danger ds-btn--busy-slot ds-btn" data-crud-delete
+        <a class="ds-btn" href="{{ self.editor_href(view.def.id) }}" data-editor-link>{{ i18n.t("cmp-edit") }}</a>
+        <button type="button" class="ds-btn ds-btn--danger ds-btn--busy-slot" data-crud-delete
                 data-type="CompartmentDefinition" data-id="{{ view.def.id }}"
                 data-confirm="{{ i18n.t("cmp-delete-confirm") }}"
                 data-failed="{{ i18n.t("crud-delete-failed") }}"
@@ -134,27 +134,27 @@
           <option value="*"></option>
           {% for row in view.members %}<option value="{{ row.name }}"></option>{% endfor %}
         </datalist>
-        <button class="btn btn--primary ds-btn" type="submit">{{ i18n.t("cmp-tester-run") }}</button>
+        <button class="ds-btn ds-btn--primary" type="submit">{{ i18n.t("cmp-tester-run") }}</button>
       </form>
 
       <div class="ds-tester-result ds-stack ds-gap-sm">
         {% if view.tester.kind == "member" %}
         {% call ds::alert("ok", i18n.t_arg("cmp-result-member", "params", view.tester.params.clone()), i18n.t("cmp-result-member-note")) %}{% endcall %}
-        <pre class="detail__code">{{ view.tester.route }}
+        <pre class="ds-detail__code">{{ view.tester.route }}
 
 {{ i18n.t("cmp-result-flat") }}
 {{ view.tester.body }}</pre>
         {% else if view.tester.kind == "self" %}
         {% call ds::alert("ok", i18n.t("cmp-result-self"), i18n.t("cmp-result-self-note")) %}{% endcall %}
-        <pre class="detail__code">{{ view.tester.route }}
+        <pre class="ds-detail__code">{{ view.tester.route }}
 
 {{ view.tester.body }}</pre>
         {% else if view.tester.kind == "notmember" %}
         {% call ds::alert("danger", i18n.t_arg("cmp-result-notmember", "type", view.tester.target.clone()), i18n.t("cmp-result-notmember-note")) %}{% endcall %}
-        <pre class="detail__code">{{ view.tester.body }}</pre>
+        <pre class="ds-detail__code">{{ view.tester.body }}</pre>
         {% else %}
         {% call ds::alert("info", i18n.t_arg("cmp-result-fanout", "count", view.tester.total), i18n.t("cmp-result-fanout-note")) %}<p class="ds-alert__text">{{ view.tester.member_types }}</p>{% endcall %}
-        <pre class="detail__code">{{ view.tester.route }}</pre>
+        <pre class="ds-detail__code">{{ view.tester.route }}</pre>
         {% endif %}
       </div>
       {% endif %}

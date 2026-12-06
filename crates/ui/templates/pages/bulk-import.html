@@ -23,26 +23,26 @@
         {% let test_auth_result_id = "test-auth-result" %}
         {% include "partials/bulk_import_auth_fieldset.html" %}
 
-        <details class="disclosure">
-          <summary class="disclosure__summary">
-            <span class="icon disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
+        <details class="ds-disclosure">
+          <summary class="ds-disclosure__summary">
+            <span class="icon ds-disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
             {{ i18n.t("bulk-import-advanced") }}
           </summary>
-          <div class="disclosure__body">
+          <div class="ds-disclosure__body">
             {% call dialog::field(i18n.t("bulk-import-field-submitter-system"), "submitter_system", "text", placeholder="urn:helios:hfs:bulk-submit") %}{% endcall %}
             {% call dialog::field(i18n.t("bulk-import-field-submitter-value"), "submitter_value", "text", hint=i18n.t("bulk-import-field-submitter-hint")) %}{% endcall %}
             {% call dialog::field(i18n.t("bulk-import-field-output-format"), "output_format", "text", placeholder="application/fhir+ndjson", hint=i18n.t("bulk-import-field-output-format-hint")) %}{% endcall %}
-            <label class="field">
-              <span class="field__label">{{ i18n.t("bulk-import-field-headers") }}</span>
-              <textarea class="field__input" name="file_request_headers" rows="2" placeholder="Authorization: Bearer …"></textarea>
-              <span class="field__hint">{{ i18n.t("bulk-import-field-headers-hint") }}</span>
+            <label class="ds-field">
+              <span class="ds-field__label">{{ i18n.t("bulk-import-field-headers") }}</span>
+              <textarea class="ds-field__input" name="file_request_headers" rows="2" placeholder="Authorization: Bearer …"></textarea>
+              <span class="ds-field__hint">{{ i18n.t("bulk-import-field-headers-hint") }}</span>
             </label>
           </div>
         </details>
 
         <div class="ds-addbox__actions">
-          <button type="button" class="btn" data-ds-dialog-close>{{ i18n.t("ui-cancel") }}</button>
-          <button type="submit" class="btn btn--primary">
+          <button type="button" class="ds-btn" data-ds-dialog-close>{{ i18n.t("ui-cancel") }}</button>
+          <button type="submit" class="ds-btn ds-btn--primary">
             {{ i18n.t("bulk-import-create-submit") }}
           </button>
         </div>

@@ -6,7 +6,7 @@
   `expression` (HTS answers 501 for it). `property=*` requests every
   property; parent / child / definition are the hierarchy quick-picks.
 -#}
-<form id="hts-workbench-input"
+<form class="ds-hts-workbench-input" id="hts-workbench-input"
       method="post"
       action="{{ crate::paths::ui() }}/code-systems/{{ self.id }}/lookup"
       hx-post="{{ crate::paths::ui() }}/code-systems/{{ self.id }}/lookup"

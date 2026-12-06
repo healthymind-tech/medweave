@@ -1977,7 +1977,7 @@ mod console_tests {
         assert!(body.contains("/ui/assets/brand/favicon.ico"));
         assert!(body.contains("data-theme-cycle"), "theme button");
         assert!(
-            body.contains(r#"class="segmented ds-segmented ds-auth-lang""#),
+            body.contains(r#"class="ds-segmented ds-auth-lang""#),
             "language switch"
         );
         assert!(body.contains(r#"aria-current="true""#));
@@ -2229,7 +2229,7 @@ mod console_tests {
         let app = app(rt);
         let r = call_h(&app, "/ui/login", &[]).await;
         assert_standalone(&r.body);
-        assert!(r.body.contains(r#"class="btn btn--primary ds-btn ds-btn--block" href="/ui/login/oidc?next=%2Fui" id="signin-idp""#), "{}", r.body);
+        assert!(r.body.contains(r#"class="ds-btn ds-btn--primary ds-btn--block" href="/ui/login/oidc?next=%2Fui" id="signin-idp""#), "{}", r.body);
         assert!(r.body.contains("via sso.example.org"));
         assert!(r.body.contains(r#"<p class="ds-auth-aside"><a href="/ui/login?local=1&amp;next=%2Fui" id="signin-break-glass">"#) || r.body.contains(r#"id="signin-break-glass""#));
         // Break-glass form: titled as such, with the way back to SSO.

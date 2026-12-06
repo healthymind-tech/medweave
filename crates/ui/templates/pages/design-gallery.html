@@ -354,9 +354,9 @@
       {% endcall %}
       <p class="ds-gallery__label">ds-facts — key facts in a 4 / 2 / 1 column grid</p>
       <dl class="ds-facts">
-        <div class="detail__field detail__field--wide"><dt>Canonical</dt><dd class="ds-mono">http://hl7.org/fhir/uv/bulkdata</dd></div>
-        <div class="detail__field"><dt>Status</dt><dd>{% call ds::badge("ok", "active") %}{% endcall %}</dd></div>
-        <div class="detail__field"><dt>FHIR</dt><dd>4.0.1</dd></div>
+        <div class="ds-detail__field ds-detail__field--wide"><dt>Canonical</dt><dd class="ds-mono">http://hl7.org/fhir/uv/bulkdata</dd></div>
+        <div class="ds-detail__field"><dt>Status</dt><dd>{% call ds::badge("ok", "active") %}{% endcall %}</dd></div>
+        <div class="ds-detail__field"><dt>FHIR</dt><dd>4.0.1</dd></div>
       </dl>
     {% endcall %}
   {% endcall %}
@@ -372,7 +372,7 @@
       <tr><td class="ds-nowrap">not-found</td>{% call ds::td_trunc("Encounter.subject", "", true) %}{% endcall %}{% call ds::td_num("3") %}{% endcall %}<td>{% call ds::badge("muted", "stored") %}{% endcall %}</td></tr>
     {% endcall %}
     {% call ds::card_foot() %}
-      <span class="ds-cluster ds-gap-xs"><abbr class="tag tag--member ds-badge ds-glyph" title="read">R</abbr><abbr class="tag tag--member ds-badge ds-glyph" title="search-type">S</abbr></span>
+      <span class="ds-cluster ds-gap-xs"><abbr class="ds-badge ds-badge--member ds-glyph" title="read">R</abbr><abbr class="ds-badge ds-badge--member ds-glyph" title="search-type">S</abbr></span>
       <span class="ds-field__hint">ds-glyph · ds-group-row · ds-nowrap · card_head_link</span>
     {% endcall %}
   {% endcall %}
@@ -497,8 +497,8 @@
         {% call ds::field_input("Display name", "gallery_dialog_name", "", "text", "Shown in the tenant list.") %}{% endcall %}
         {% call ds::field_input("Tenant id", "gallery_dialog_id", "acme-health", "text", "", "", true, "", false, true) %}{% endcall %}
         <div class="ds-addbox__actions">
-          <button type="button" class="btn btn--ghost ds-btn" data-ds-dialog-close>Cancel</button>
-          <button type="submit" class="btn btn--primary ds-btn">Add tenant</button>
+          <button type="button" class="ds-btn ds-btn--ghost" data-ds-dialog-close>Cancel</button>
+          <button type="submit" class="ds-btn ds-btn--primary">Add tenant</button>
         </div>
       </form>
     {% endcall %}

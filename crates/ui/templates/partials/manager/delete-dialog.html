@@ -3,46 +3,46 @@
     on HX-Request, alone for the danger zone's modal <dialog>. -#}
 {% import "partials/components.html" as ui %}
 {% import "ds/macros.html" as ds %}
-<div class="ep-delete" id="ep-delete">
-  <h2 class="ep-delete__title" id="ep-delete-title">{{ i18n.t_arg("mgr-delete-title", "endpoint", head.name.clone()) }}</h2>
+<div class="ds-ep-delete" id="ep-delete">
+  <h2 class="ds-ep-delete__title" id="ep-delete-title">{{ i18n.t_arg("mgr-delete-title", "endpoint", head.name.clone()) }}</h2>
   {% if let Some(rev) = conflict %}
   {% call ds::alert("warn", "", i18n.t_arg("mgr-delete-conflict", "revision", rev.to_string())) %}{% endcall %}
   {% endif %}
 
-  <section class="ep-delete__data" aria-labelledby="ep-delete-data">
-    <h3 class="ep-delete__heading" id="ep-delete-data">{{ i18n.t_arg("mgr-delete-holds-title", "tenant", d.tenant.clone()) }}</h3>
+  <section class="ds-ep-delete__data" aria-labelledby="ep-delete-data">
+    <h3 class="ds-ep-delete__heading" id="ep-delete-data">{{ i18n.t_arg("mgr-delete-holds-title", "tenant", d.tenant.clone()) }}</h3>
     {% if !d.counted %}
     <p class="muted">{{ i18n.t("mgr-delete-holds-unknown") }}</p>
     {% else if d.total == 0 %}
     <p class="muted" data-tenant-total="0">{{ i18n.t_arg("mgr-delete-holds-none", "tenant", d.tenant.clone()) }}</p>
     {% else %}
-    <p class="ep-delete__total" data-tenant-total="{{ d.total }}">{{ i18n.t_arg2("mgr-delete-holds-total", "count", i18n.num(d.total), "types", i18n.num(d.types.len() + d.more_types)) }}</p>
-    <ul class="ep-delete__types" role="list">
+    <p class="ds-ep-delete__total" data-tenant-total="{{ d.total }}">{{ i18n.t_arg2("mgr-delete-holds-total", "count", i18n.num(d.total), "types", i18n.num(d.types.len() + d.more_types)) }}</p>
+    <ul class="ds-ep-delete__types" role="list">
       {% for (t, n) in d.types %}
-      <li class="ep-delete__type"><span>{{ t }}</span><span class="ep-delete__num">{{ i18n.num(*n) }}</span></li>
+      <li class="ds-ep-delete__type"><span>{{ t }}</span><span class="ds-ep-delete__num">{{ i18n.num(*n) }}</span></li>
       {% endfor %}
       {% if d.more_types > 0 %}
-      <li class="ep-delete__type ep-delete__type--more"><span>{{ i18n.t_arg("mgr-delete-more-types", "count", i18n.num(d.more_types)) }}</span><span class="ep-delete__num">{{ i18n.num(d.more_resources) }}</span></li>
+      <li class="ds-ep-delete__type ds-ep-delete__type--more"><span>{{ i18n.t_arg("mgr-delete-more-types", "count", i18n.num(d.more_types)) }}</span><span class="ds-ep-delete__num">{{ i18n.num(d.more_resources) }}</span></li>
       {% endif %}
     </ul>
     {% endif %}
   </section>
 
   {% if !d.sync_jobs.is_empty() %}
-  <div class="ep-delete__jobs" data-sync-jobs="{{ d.sync_jobs.len() }}">{% call ds::alert("info", "", i18n.t_arg2("mgr-delete-sync-jobs", "count", d.sync_jobs.len(), "jobs", d.sync_jobs.join(", "))) %}{% endcall %}</div>
+  <div class="ds-ep-delete__jobs" data-sync-jobs="{{ d.sync_jobs.len() }}">{% call ds::alert("info", "", i18n.t_arg2("mgr-delete-sync-jobs", "count", d.sync_jobs.len(), "jobs", d.sync_jobs.join(", "))) %}{% endcall %}</div>
   {% endif %}
 
-  <form method="post" action="/ui/e/{{ head.name }}/delete" class="ep-delete__form" data-typed-confirm="{{ head.name }}" data-busy-submit>
+  <form method="post" action="/ui/e/{{ head.name }}/delete" class="ds-ep-delete__form" data-typed-confirm="{{ head.name }}" data-busy-submit>
     {% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
     <input type="hidden" name="revision" value="{{ head.revision }}">
-    <fieldset class="ep-delete__choices"{% if self.bad("data") %} aria-describedby="f-data-err"{% endif %}>
-      <legend class="ep-delete__heading">{{ i18n.t("mgr-delete-choice-legend") }}</legend>
-      <label class="ds-check ds-check--card ep-delete__choice">
+    <fieldset class="ds-ep-delete__choices"{% if self.bad("data") %} aria-describedby="f-data-err"{% endif %}>
+      <legend class="ds-ep-delete__heading">{{ i18n.t("mgr-delete-choice-legend") }}</legend>
+      <label class="ds-check ds-check--card ds-ep-delete__choice">
         <input class="ds-check__input" type="radio" name="data" value="purge" id="f-data-purge"{% if d.choice == "purge" %} checked{% endif %}{% if !d.purge_allowed() %} disabled{% endif %} aria-describedby="f-data-purge-hint">
         <span class="ds-check__label">{{ i18n.t("mgr-delete-choice-purge") }}</span>
         <span class="ds-check__hint" id="f-data-purge-hint">{% if !d.shared_with.is_empty() %}{{ i18n.t_arg("mgr-delete-purge-shared", "endpoints", d.shared_with.clone()) }}{% else if !d.purge_supported %}{{ i18n.t("mgr-delete-purge-unsupported") }}{% else if d.counted && d.total == 0 %}{{ i18n.t_arg("mgr-delete-choice-purge-hint-empty", "tenant", d.tenant.clone()) }}{% else if d.counted %}{{ i18n.t_arg2("mgr-delete-choice-purge-hint", "count", i18n.num(d.total), "tenant", d.tenant.clone()) }}{% else %}{{ i18n.t_arg("mgr-delete-choice-purge-hint-unknown", "tenant", d.tenant.clone()) }}{% endif %}</span>
       </label>
-      <label class="ds-check ds-check--card ep-delete__choice">
+      <label class="ds-check ds-check--card ds-ep-delete__choice">
         <input class="ds-check__input" type="radio" name="data" value="keep" id="f-data-keep"{% if d.choice == "keep" %} checked{% endif %} aria-describedby="f-data-keep-hint">
         <span class="ds-check__label">{{ i18n.t("mgr-delete-choice-keep") }}</span>
         <span class="ds-check__hint" id="f-data-keep-hint">{{ i18n.t_arg("mgr-delete-choice-keep-hint", "tenant", d.tenant.clone()) }}</span>
@@ -52,10 +52,10 @@
     <label class="ds-field__label" for="f-delete-confirm">{{ i18n.t_arg("mgr-danger-type-name", "endpoint", head.name.clone()) }}</label>
     <input class="ds-field__control ds-mono" id="f-delete-confirm" name="confirm" autocomplete="off" spellcheck="false"{% if self.bad("confirm") %} aria-invalid="true" aria-describedby="f-delete-confirm-err"{% endif %}>
     {% if self.bad("confirm") %}<p class="ds-field__error" id="f-delete-confirm-err">{{ self.err("confirm") }}</p>{% endif %}
-    <div class="ep-delete__actions">
-      <a class="btn btn--ghost ds-btn" href="/ui/e/{{ head.name }}/config" hx-boost="false" data-dialog-close>{{ i18n.t("action-cancel") }}</a>
-      <button type="submit" class="btn btn--danger ds-btn" data-typed-confirm-submit data-busy-label="{{ i18n.t("mgr-delete-busy") }}">{% call ui::icon("trash") %}{% endcall %}{{ i18n.t("mgr-delete-submit") }}</button>
+    <div class="ds-ep-delete__actions">
+      <a class="ds-btn ds-btn--ghost" href="/ui/e/{{ head.name }}/config" hx-boost="false" data-dialog-close>{{ i18n.t("action-cancel") }}</a>
+      <button type="submit" class="ds-btn ds-btn--danger" data-typed-confirm-submit data-busy-label="{{ i18n.t("mgr-delete-busy") }}">{% call ui::icon("trash") %}{% endcall %}{{ i18n.t("mgr-delete-submit") }}</button>
     </div>
-    <p class="ep-delete__status muted" role="status" aria-live="polite" data-busy-status></p>
+    <p class="ds-ep-delete__status muted" role="status" aria-live="polite" data-busy-status></p>
   </form>
 </div>

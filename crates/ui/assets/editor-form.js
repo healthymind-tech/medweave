@@ -170,7 +170,7 @@
     /* ---- collapsible rows ------------------------------------------------ */
 
     function applyFolds() {
-      var rows = root.querySelectorAll(".editor-tree > .editor-row");
+      var rows = root.querySelectorAll(".editor-tree > .ds-editor-row");
       var closed = [];
       rows.forEach(function (row) {
         var path = row.dataset.path || "";
@@ -178,7 +178,7 @@
         row.hidden = hidden;
         if (!row.hasAttribute("data-collapsible")) return;
         var open = path in folds ? folds[path] : row.dataset.collapsed !== "true";
-        var button = row.querySelector(":scope > .editor-row__head > [data-fold]");
+        var button = row.querySelector(":scope > .ds-editor-row__head > [data-fold]");
         if (button) {
           button.setAttribute("aria-expanded", open ? "true" : "false");
           var msgs = serverBox() ? serverBox().dataset : {};
@@ -188,7 +188,7 @@
             button.setAttribute("aria-label", text + " — " + path);
           }
         }
-        row.classList.toggle("editor-row--folded", !open);
+        row.classList.toggle("ds-editor-row--folded", !open);
         if (!open && !hidden) closed.push(path + ".");
       });
     }
@@ -218,7 +218,7 @@
       if (!/^[A-Z][A-Za-z]+$/.test(type || "")) return;
       var seq = ++serverSeq;
       box.textContent = box.dataset.msgChecking || "";
-      box.className = "editor-form__server";
+      box.className = "ds-editor-form__server";
       var headers = { Accept: "application/fhir+json", "Content-Type": "application/fhir+json" };
       var tenant = document.querySelector('meta[name="hfs-tenant"]');
       if (tenant && tenant.content) headers["X-Tenant-ID"] = tenant.content;
@@ -231,7 +231,7 @@
           var body = res.body;
           if (!body || body.resourceType !== "OperationOutcome" || res.status === 401 || res.status === 403 || res.status === 404 || res.status === 405 || res.status >= 500) {
             box.textContent = box.dataset.msgUnavailable || "";
-            box.className = "editor-form__server editor-form__server--muted";
+            box.className = "ds-editor-form__server ds-editor-form__server--muted";
             return;
           }
           showServerIssues((body.issue || []).filter(function (issue) {
@@ -241,7 +241,7 @@
         .catch(function () {
           if (seq !== serverSeq) return;
           box.textContent = box.dataset.msgUnavailable || "";
-          box.className = "editor-form__server editor-form__server--muted";
+          box.className = "ds-editor-form__server ds-editor-form__server--muted";
         });
     }
     function rowFor(expression) {
@@ -261,14 +261,14 @@
     }
     function showServerIssues(issues) {
       var box = serverBox();
-      root.querySelectorAll(".editor-row__error--server, .editor__server-orphans").forEach(function (el) { el.remove(); });
+      root.querySelectorAll(".ds-editor-row__error--server, .ds-editor__server-orphans").forEach(function (el) { el.remove(); });
       if (!issues.length) {
         box.textContent = box.dataset.msgOk || "";
-        box.className = "editor-form__server editor-form__server--ok";
+        box.className = "ds-editor-form__server ds-editor-form__server--ok";
         return;
       }
       box.textContent = String(box.dataset.msgIssues || "{count}").replace("{count}", String(issues.length));
-      box.className = "editor-form__server editor-form__server--error";
+      box.className = "ds-editor-form__server ds-editor-form__server--error";
       var orphans = [];
       issues.forEach(function (issue) {
         var text = issue.diagnostics || (issue.details && issue.details.text) || issue.code || "";
@@ -276,31 +276,31 @@
         if (!Array.isArray(claimed)) claimed = [claimed];
         var row = claimed.length ? rowFor(claimed[0]) : null;
         if (!row || !row.dataset.path) { orphans.push(text); return; }
-        var existing = Array.prototype.some.call(row.querySelectorAll(":scope > .editor-row__error"), function (p) {
+        var existing = Array.prototype.some.call(row.querySelectorAll(":scope > .ds-editor-row__error"), function (p) {
           return p.textContent.trim() === text.trim();
         });
         if (existing) return;
         var p = document.createElement("p");
-        p.className = "editor-row__error editor-row__error--server";
+        p.className = "ds-editor-row__error ds-editor-row__error--server";
         p.textContent = text;
-        var head = row.querySelector(":scope > .editor-row__head");
-        var errs = row.querySelectorAll(":scope > .editor-row__error");
-        var after = errs.length ? errs[errs.length - 1] : (row.querySelector(":scope > .editor-row__desc") || head);
+        var head = row.querySelector(":scope > .ds-editor-row__head");
+        var errs = row.querySelectorAll(":scope > .ds-editor-row__error");
+        var after = errs.length ? errs[errs.length - 1] : (row.querySelector(":scope > .ds-editor-row__desc") || head);
         after.insertAdjacentElement("afterend", p);
-        row.classList.add("editor-row--error");
+        row.classList.add("ds-editor-row--error");
         row.hidden = false;
       });
       if (orphans.length) {
         var wrap = document.createElement("div");
-        wrap.className = "editor__orphans editor__server-orphans";
+        wrap.className = "ds-editor__orphans ds-editor__server-orphans";
         wrap.setAttribute("role", "status");
         var title = document.createElement("div");
-        title.className = "editor__orphans-title";
+        title.className = "ds-editor__orphans-title";
         title.textContent = box.dataset.msgTitle || "";
         wrap.appendChild(title);
         orphans.forEach(function (text) {
           var p = document.createElement("p");
-          p.className = "editor__orphan";
+          p.className = "ds-editor__orphan";
           p.textContent = text;
           wrap.appendChild(p);
         });

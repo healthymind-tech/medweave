@@ -125,7 +125,7 @@
     var doc;
     try { doc = JSON.parse(currentDocument()); } catch (invalidJson) { doc = null; }
     var text = window.HfsSaveTarget.notice(resourceType, doc, messages.msgSaveTarget || "{target}");
-    subject.classList.toggle("subject--target", !!text);
+    subject.classList.toggle("ds-subject--target", !!text);
     subject.textContent = "";
     if (!text) return;
     var label = resourceType + "/" + doc.id;
@@ -141,7 +141,7 @@
         !/^[A-Za-z0-9.-]{1,64}$/.test(resource.id || "")) return;
     confirmed = { type: resourceType, id: resource.id, url: resource.url, code: resource.code };
     resourceId = resource.id;
-    subject.classList.remove("subject--target");
+    subject.classList.remove("ds-subject--target");
     subject.textContent = resourceType + "/" + resourceId +
       (resource.meta && resource.meta.lastUpdated
         ? "\u00a0·\u00a0" + new Date(resource.meta.lastUpdated).toLocaleString() : "");
@@ -191,7 +191,7 @@
   function say(text, kind) {
     status.textContent = text || "";
     // An error is a design-system danger alert (G6-29), not plain text.
-    status.className = "editor__status" + (kind ? " editor__status--" + kind : "") +
+    status.className = "ds-editor__status" + (kind ? " editor__status--" + kind : "") +
       (kind === "error" && text ? " ds-alert ds-alert--danger" : "");
   }
 
@@ -327,7 +327,7 @@
     versionsHost.textContent = "";
     if (!entries.length) {
       var none = document.createElement("p");
-      none.className = "editor-versions__none";
+      none.className = "ds-editor-versions__none";
       none.textContent = versionsHost.dataset.msgNone;
       versionsHost.appendChild(none);
       return;
@@ -346,13 +346,13 @@
 
       var row = document.createElement("button");
       row.type = "button";
-      row.className = "editor-version" + (index === 0 ? " editor-version--current" : "");
+      row.className = "ds-editor-version" + (index === 0 ? " ds-editor-version--current" : "");
 
       var id = document.createElement("span");
-      id.className = "editor-version__id";
+      id.className = "ds-editor-version__id";
       id.textContent = "v" + version;
       var meta = document.createElement("span");
-      meta.className = "editor-version__meta";
+      meta.className = "ds-editor-version__meta";
       meta.textContent =
         (index === 0 ? versionsHost.dataset.msgCurrent : kind) +
         (when ? "\u00a0·\u00a0" + new Date(when).toLocaleString() : "");
@@ -407,15 +407,15 @@
   function anchor(row, text) {
     if (!row) return;
     var message = document.createElement("p");
-    message.className = "editor-row__error";
+    message.className = "ds-editor-row__error";
     message.textContent = text;
-    var existing = row.querySelectorAll(":scope > .editor-row__error");
+    var existing = row.querySelectorAll(":scope > .ds-editor-row__error");
     var after = existing.length
       ? existing[existing.length - 1]
-      : row.querySelector(":scope > .editor-row__head");
+      : row.querySelector(":scope > .ds-editor-row__head");
     if (after) after.insertAdjacentElement("afterend", message);
     else row.appendChild(message);
-    row.classList.add("editor-row--error");
+    row.classList.add("ds-editor-row--error");
   }
 
   async function save() {

@@ -25,7 +25,7 @@
           <div class="ds-auth-notice" id="signin-continue">{% call ds::alert("info", "", i18n.t_arg("auth-continue-to", "page", next.clone())) %}{% endcall %}</div>
           {%- endif %}
           {%- if show_idp %}
-          <a class="btn btn--primary ds-btn ds-btn--block" href="{{ idp_href }}" id="signin-idp">{% include "icons/key.svg" %}<span>{{ i18n.t("console-login-with-idp") }}</span></a>
+          <a class="ds-btn ds-btn--primary ds-btn--block" href="{{ idp_href }}" id="signin-idp">{% include "icons/key.svg" %}<span>{{ i18n.t("console-login-with-idp") }}</span></a>
           {%- if !idp_host.is_empty() %}
           <p class="ds-auth-idp-host">{{ i18n.t_arg("auth-idp-via", "host", idp_host.clone()) }}</p>
           {%- endif %}
@@ -46,12 +46,12 @@
               </div>
               <p class="ds-auth-msg" id="signin-password-msg" aria-live="polite"></p>
             </div>
-            <button class="btn btn--primary ds-btn ds-btn--block" type="submit" data-busy-label="{{ i18n.t("auth-signing-in") }}">{{ i18n.t("admin-login-submit") }}</button>
+            <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" data-busy-label="{{ i18n.t("auth-signing-in") }}">{{ i18n.t("admin-login-submit") }}</button>
           </form>
           {%- endif %}
           {%- if show_idp_link %}
           <div class="ds-auth-divider" role="presentation"><span>{{ i18n.t("auth-or") }}</span></div>
-          <a class="btn ds-btn" href="{{ idp_page_href }}" id="signin-back-to-idp">{% include "icons/key.svg" %}<span>{{ i18n.t("console-login-back-to-idp") }}</span></a>
+          <a class="ds-btn" href="{{ idp_page_href }}" id="signin-back-to-idp">{% include "icons/key.svg" %}<span>{{ i18n.t("console-login-back-to-idp") }}</span></a>
           {%- endif %}
           {%- if show_break_glass_link %}
           <p class="ds-auth-aside"><a href="{{ break_glass_href }}" id="signin-break-glass">{% include "icons/lock.svg" %}<span>{{ i18n.t("console-login-break-glass") }}</span></a></p>

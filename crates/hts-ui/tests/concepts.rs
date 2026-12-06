@@ -560,7 +560,7 @@ async fn upstream_failure_degrades_instead_of_erroring() {
     // timed out), so assert on the banner and the reason family, not one
     // sentence.
     assert!(
-        html.contains("ds-alert ds-alert--warn") || html.contains("notice notice--warn"),
+        html.contains("ds-alert ds-alert--warn") || html.contains("notice ds-alert--warn"),
         "an unreachable upstream must render the degraded banner; got:\n{html}",
     );
     assert!(
@@ -696,7 +696,7 @@ async fn reverse_mode_sends_target_code_and_flags_matches_as_unattributable() {
     // The backend suppresses originMap in reverse mode, so the panel must say
     // so instead of inventing an origin.
     assert!(
-        html.contains("lint__item--warn"),
+        html.contains("ds-lint__item--warn"),
         "the unattributable state must raise a warn-level caveat",
     );
     assert!(
@@ -797,15 +797,15 @@ async fn derived_comparators_always_send_the_ancestor_candidate_as_code_a() {
 
     // The healthy answer is `subsumes` for both, so no conflict is raised.
     assert!(
-        !html.contains("tag--conflict"),
+        !html.contains("ds-badge--conflict"),
         "an agreeing hierarchy must not be flagged as a conflict",
     );
     assert!(
-        !html.contains("lint__item--warn"),
+        !html.contains("ds-lint__item--warn"),
         "an agreeing hierarchy must not raise the caveat",
     );
     // Informational table, never a graph.
-    assert!(html.contains("data-table"));
+    assert!(html.contains("ds-table"));
     assert!(!html.contains("<svg"));
 }
 
@@ -828,15 +828,15 @@ async fn lookup_and_subsumes_disagreement_is_surfaced_as_a_conflict() {
     let html = body_text(response).await;
 
     assert!(
-        html.contains("tag--conflict"),
+        html.contains("ds-badge--conflict"),
         "the disagreeing row must be tagged as a conflict",
     );
     assert!(
-        html.contains("lint__item--warn"),
+        html.contains("ds-lint__item--warn"),
         "the disagreement must raise exactly one warn-level caveat",
     );
     assert_eq!(
-        html.matches("lint__item--warn").count(),
+        html.matches("ds-lint__item--warn").count(),
         1,
         "one caveat for the panel, not one per row",
     );
@@ -911,11 +911,11 @@ async fn a_valid_manual_comparator_adds_one_row_without_an_expectation() {
     // A manual comparator carries no expectation, so `not-subsumed` is an
     // answer, not a contradiction.
     assert!(
-        !html.contains("tag--conflict"),
+        !html.contains("ds-badge--conflict"),
         "a manual comparator can never be a conflict",
     );
     assert!(
-        !html.contains("lint__item--warn"),
+        !html.contains("ds-lint__item--warn"),
         "a manual comparator must not raise the closure caveat",
     );
 }

@@ -12,7 +12,7 @@
               <label class="ds-field__label" for="idp-forgot-who">{{ shell.i18n.t("idp-forgot-who") }}</label>
               <input class="ds-field__input ds-field__control" id="idp-forgot-who" type="text" name="who" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="256" autofocus data-msg-required="{{ shell.i18n.t("idp-required-username") }}">
             </div>
-            <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-forgot-submit">{{ shell.i18n.t("idp-forgot-submit") }}</button>
+            <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-forgot-submit">{{ shell.i18n.t("idp-forgot-submit") }}</button>
           </form>
           <p class="ds-auth-aside"><a href="{{ back_href }}" id="idp-back-login">{{ shell.i18n.t("idp-back-to-login") }}</a></p>
 {% endblock %}

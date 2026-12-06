@@ -354,14 +354,14 @@
     });
     drop.addEventListener("dragover", function (ev) {
       ev.preventDefault();
-      drop.classList.add("batch-drop--over");
+      drop.classList.add("ds-batch-drop--over");
     });
     drop.addEventListener("dragleave", function () {
-      drop.classList.remove("batch-drop--over");
+      drop.classList.remove("ds-batch-drop--over");
     });
     drop.addEventListener("drop", function (ev) {
       ev.preventDefault();
-      drop.classList.remove("batch-drop--over");
+      drop.classList.remove("ds-batch-drop--over");
       var f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
       if (f) start(f);
     });

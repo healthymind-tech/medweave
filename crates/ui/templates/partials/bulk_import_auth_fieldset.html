@@ -8,41 +8,41 @@
     token_url_value      — prefill for Token URL ("" on create)
     test_auth_result_id  — unique id for the htmx outcome target
 #}
-<fieldset class="field" data-auth-fieldset>
-  <legend class="field__label">{{ i18n.t("bulk-import-auth") }}</legend>
+<fieldset class="ds-field" data-auth-fieldset>
+  <legend class="ds-field__label">{{ i18n.t("bulk-import-auth") }}</legend>
   {# No legend-level hint (#1108): the legend and the per-option hints
      already say everything it did. `field--choice` lays each radio out as
      control + text, with the hint indented under the text. #}
-  <label class="field field--choice">
+  <label class="ds-field ds-field--choice">
     <input type="radio" name="auth" value="none"{% if auth_value == "none" %} checked{% endif %}>
-    <span class="field__choice-label">{{ i18n.t("bulk-import-auth-none") }}</span>
-    <span class="field__hint">{{ i18n.t("bulk-import-auth-none-hint") }}</span>
+    <span class="ds-field__choice-label">{{ i18n.t("bulk-import-auth-none") }}</span>
+    <span class="ds-field__hint">{{ i18n.t("bulk-import-auth-none-hint") }}</span>
   </label>
-  <label class="field field--choice">
+  <label class="ds-field ds-field--choice">
     <input type="radio" name="auth" value="backend-services"{% if auth_value == "backend-services" %} checked{% endif %}>
-    <span class="field__choice-label">{{ i18n.t("bulk-import-auth-backend") }}</span>
-    <span class="field__hint">{{ i18n.t("bulk-import-auth-backend-hint") }}</span>
+    <span class="ds-field__choice-label">{{ i18n.t("bulk-import-auth-backend") }}</span>
+    <span class="ds-field__hint">{{ i18n.t("bulk-import-auth-backend-hint") }}</span>
   </label>
   {# The backend-services fields show only with that option chosen (G3-20);
      bulk-import.js toggles this group, without JS it stays visible. #}
   <div class="ds-stack ds-gap-md" data-auth-backend>
-  <label class="field">
-    <span class="field__label">{{ i18n.t("bulk-import-field-client-id") }}</span>
-    <input class="field__input" type="text" name="client_id" autocomplete="off"{% if !client_id_value.is_empty() %} value="{{ client_id_value }}"{% endif %}>
-    <span class="field__hint">{{ i18n.t("bulk-import-field-client-id-hint") }}</span>
+  <label class="ds-field">
+    <span class="ds-field__label">{{ i18n.t("bulk-import-field-client-id") }}</span>
+    <input class="ds-field__input" type="text" name="client_id" autocomplete="off"{% if !client_id_value.is_empty() %} value="{{ client_id_value }}"{% endif %}>
+    <span class="ds-field__hint">{{ i18n.t("bulk-import-field-client-id-hint") }}</span>
   </label>
-  <label class="field">
-    <span class="field__label">{{ i18n.t("bulk-import-field-token-url") }}</span>
-    <input class="field__input" type="url" name="token_url" autocomplete="off"{% if !token_url_value.is_empty() %} value="{{ token_url_value }}"{% endif %}>
-    <span class="field__hint">{{ i18n.t("bulk-import-field-token-url-hint") }}</span>
+  <label class="ds-field">
+    <span class="ds-field__label">{{ i18n.t("bulk-import-field-token-url") }}</span>
+    <input class="ds-field__input" type="url" name="token_url" autocomplete="off"{% if !token_url_value.is_empty() %} value="{{ token_url_value }}"{% endif %}>
+    <span class="ds-field__hint">{{ i18n.t("bulk-import-field-token-url-hint") }}</span>
   </label>
-  <p class="field__hint">
+  <p class="ds-field__hint">
     {{ i18n.t("bulk-import-jwks-hint") }}
     <a href="/.well-known/bulk-submit-jwks.json" target="_blank" rel="noopener">
       /.well-known/bulk-submit-jwks.json
     </a>
   </p>
-  <button type="submit" class="btn"
+  <button type="submit" class="ds-btn"
           formaction="/ui/bulk-import/test-auth"
           hx-post="/ui/bulk-import/test-auth"
           hx-target="#{{ test_auth_result_id }}"

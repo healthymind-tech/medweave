@@ -58,26 +58,26 @@
   row.
 #}
 {% import "partials/combobox.html" as combobox %}
-<section class="card ds-card" id="lib-tables"{% if oob %} hx-swap-oob="outerHTML"{% endif %}{% if let Some(document) = data_document %} data-document="{{ document }}"{% endif %}>
+<section class="ds-card" id="lib-tables"{% if oob %} hx-swap-oob="outerHTML"{% endif %}{% if let Some(document) = data_document %} data-document="{{ document }}"{% endif %}>
   <input type="hidden" name="tables_sig" form="lib-editor-form" value="{{ signature }}">
 
-  <div class="card-head ds-card__head">
+  <div class="ds-card__head">
     <h3 class="ds-card__title">
       <span class="icon">{% include "icons/import.svg" %}</span>
       {{ i18n.t("lib-tables-heading") }}
       <span class="ds-toolbar__count">{{ i18n.num(rows.len()) }}</span>
     </h3>
   </div>
-  <div class="card__body ds-card__body">
+  <div class="ds-card__body">
     {% if rows.is_empty() && unknown_rows.is_empty() %}
-    <p class="page-head__lede">{{ i18n.t("lib-tables-empty") }}</p>
+    <p class="ds-page-head__lede">{{ i18n.t("lib-tables-empty") }}</p>
     {% else %}
     <ul class="ds-lib-tables__list">
       {% for row in rows %}
       <li class="ds-lib-tables__row{% if row.chip_class == "failed" %} row--alert{% endif %}">
         <code class="ds-lib-tables__alias">{% if row.label.is_empty() %}{{ i18n.t("lib-tables-no-alias") }}{% else %}{{ row.label }}{% endif %}</code>
         <span class="ds-lib-tables__target">
-          <span class="tag tag--{{ row.chip_class }}">{{ row.chip }}</span>
+          <span class="ds-badge ds-badge--{{ row.chip_class }}">{{ row.chip }}</span>
           {% if let Some(href) = row.link_href %}
           <a data-editor-link href="{{ href }}">{% if let Some(label) = row.link_label %}{{ label }}{% endif %}</a>
           {% else if let Some(label) = row.link_label %}
@@ -90,7 +90,7 @@
             field's presence is the operation" idiom
             `sql_parameters_card.html`'s own `declare_param` hint buttons
             use — see `crate::parse_doc_mutation`. -#}
-        <button type="submit" class="btn btn--icon ds-lib-tables__remove" form="lib-editor-form" formaction="{{ document_href }}"
+        <button type="submit" class="ds-btn ds-btn--icon ds-lib-tables__remove" form="lib-editor-form" formaction="{{ document_href }}"
                 hx-post="{{ document_href }}" hx-include="#lib-editor-form"
                 hx-target="#lib-tables" hx-swap="outerHTML"
                 name="table_label" value="{{ row.label }}"
@@ -98,24 +98,24 @@
           {% include "icons/x.svg" %}
         </button>
         {% if let Some(detail) = row.detail %}
-        <p class="field__hint field__hint--error ds-lib-tables__detail" role="alert">{{ detail }}</p>
+        <p class="ds-field__hint ds-field__hint--error ds-lib-tables__detail" role="alert">{{ detail }}</p>
         {% endif %}
       </li>
       {% endfor %}
       {% for row in unknown_rows %}
       <li class="ds-lib-tables__row row--alert">
         <code class="ds-lib-tables__alias">{{ row.name }}</code>
-        <span class="tag tag--failed">{{ i18n.t("lib-tables-unknown") }}</span>
+        <span class="ds-badge ds-badge--failed">{{ i18n.t("lib-tables-unknown") }}</span>
         {#- Never a submit: *Declare* only fills the always-visible add
             row's alias field and moves focus to its search field
             (`sql-library-panels.js`) — the target itself still needs
             picking from the combobox, unlike a Parameters hint's one-click
             *Declare*. -#}
-        <button type="button" class="btn ds-lib-tables__declare" data-declare-table="{{ row.name }}"
+        <button type="button" class="ds-btn ds-lib-tables__declare" data-declare-table="{{ row.name }}"
                 aria-label="{{ i18n.t_arg("lib-tables-declare", "name", row.name.clone()) }}">
           {{ i18n.t("lib-tables-declare-short") }}
         </button>
-        <p class="field__hint field__hint--error ds-lib-tables__detail" role="alert">{{ i18n.t("lib-tables-unknown-detail") }}</p>
+        <p class="ds-field__hint ds-field__hint--error ds-lib-tables__detail" role="alert">{{ i18n.t("lib-tables-unknown-detail") }}</p>
       </li>
       {% endfor %}
     </ul>
@@ -139,36 +139,36 @@
         "1",
         "lib-editor-form"
       ) %}{% endcall %}
-      <input class="field__input ds-lib-tables__alias-input" type="text" name="table_alias" form="lib-editor-form"
+      <input class="ds-field__input ds-lib-tables__alias-input" type="text" name="table_alias" form="lib-editor-form"
              value="{{ add_alias }}" pattern="[A-Za-z][A-Za-z0-9_]*"
              placeholder="{{ i18n.t("lib-tables-alias-label") }}" aria-label="{{ i18n.t("lib-tables-alias-label") }}"
              {% if add_error.is_some() %} aria-invalid="true" aria-describedby="lib-tables-add-error"{% endif %}>
-      <button type="submit" class="btn btn--primary" form="lib-editor-form" formaction="{{ document_href }}"
+      <button type="submit" class="ds-btn ds-btn--primary" form="lib-editor-form" formaction="{{ document_href }}"
               hx-post="{{ document_href }}" hx-include="#lib-editor-form"
               hx-target="#lib-tables" hx-swap="outerHTML"
               name="op" value="add-table">
         {{ i18n.t("lib-tables-add-submit") }}
       </button>
-      <span class="field__hint">{{ i18n.t("lib-tables-add-hint") }}</span>
-      <span id="lib-tables-add-error" class="field__hint field__hint--error ds-lib-tables__error" role="alert"{% if add_error.is_none() %} hidden{% endif %}>{% if let Some(message) = add_error %}{{ message }}{% endif %}</span>
+      <span class="ds-field__hint">{{ i18n.t("lib-tables-add-hint") }}</span>
+      <span id="lib-tables-add-error" class="ds-field__hint ds-field__hint--error ds-lib-tables__error" role="alert"{% if add_error.is_none() %} hidden{% endif %}>{% if let Some(message) = add_error %}{{ message }}{% endif %}</span>
     </div>
   </div>
 
-  <div class="card-head ds-card__head">
+  <div class="ds-card__head">
     <h3 class="ds-card__title">
       <span class="icon">{% include "icons/export.svg" %}</span>
       {{ i18n.t("lib-used-by-heading") }}
       <span class="ds-toolbar__count">{{ i18n.num(used_by.len()) }}</span>
     </h3>
   </div>
-  <div class="card__body ds-card__body">
+  <div class="ds-card__body">
     {% if used_by.is_empty() %}
-    <p class="page-head__lede">{{ i18n.t("lib-used-by-empty") }}</p>
+    <p class="ds-page-head__lede">{{ i18n.t("lib-used-by-empty") }}</p>
     {% else %}
     <ul class="ds-lib-tables__list">
       {% for row in used_by %}
       <li class="ds-lib-tables__row">
-        <span class="tag tag--type">{{ row.chip }}</span>
+        <span class="ds-badge ds-badge--type">{{ row.chip }}</span>
         <a {% if !row.href.starts_with("/ui/sql/export/") %}data-editor-link {% endif %}href="{{ row.href }}">{{ row.label }}</a>
       </li>
       {% endfor %}

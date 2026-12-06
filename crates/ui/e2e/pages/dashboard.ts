@@ -115,7 +115,7 @@ export class DashboardPage {
   }
 
   get statCards(): Locator {
-    return this.page.locator(".card.stat");
+    return this.page.locator(".ds-card.stat");
   }
   /** The headline cards' values (the stat grid only — the chart card's own
    * total is not a headline card). */
@@ -131,7 +131,7 @@ export class DashboardPage {
     const values = await this.statValues.count();
     return values > 0 && (await this.unavailableStatValues.count()) === 0;
   }
-  /** Every notice line the dashboard renders (`p.notice[data-dash-notice]`). */
+  /** Every notice line the dashboard renders (`p.ds-alert[data-dash-notice]`). */
   get notices(): Locator {
     return this.page.locator("[data-dash-notice]");
   }
@@ -240,13 +240,13 @@ export class DashboardPage {
   /** The "Resource Types" card; its `.ds-stat__sub` names the effective FHIR
    * version ("used for R4", #553). */
   get resourceTypesCard(): Locator {
-    return this.page.locator(".card.stat", { hasText: "Resource Types" });
+    return this.page.locator(".ds-card.stat", { hasText: "Resource Types" });
   }
   get exportJobsCard(): Locator {
-    return this.page.locator("a.card.stat", { hasText: "Export Jobs" });
+    return this.page.locator("a.ds-card.stat", { hasText: "Export Jobs" });
   }
   get importJobsCard(): Locator {
-    return this.page.locator("a.card.stat", { hasText: "Import Jobs" });
+    return this.page.locator("a.ds-card.stat", { hasText: "Import Jobs" });
   }
   get chart(): Locator {
     return this.page.locator("svg.ds-chart");

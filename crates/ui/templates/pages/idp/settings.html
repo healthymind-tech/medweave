@@ -48,10 +48,10 @@
     <td data-label="{{ i18n.t("idpc-ep-current") }}"><span class="ds-cluster ds-gap-xs">{{ i18n.t(e.state_key) }}{% if !e.state_detail.is_empty() %} <code class="ds-mono">{{ e.state_detail }}</code>{% endif %}{% if e.listed && !e.bound_here %}{% call ds::badge("warn", i18n.t("idpc-ep-listed-not-bound")) %}{% endcall %}{% endif %}</span></td>
     {% call ds::td_actions(i18n.t("idpc-col-actions")) %}
       {% if e.bound_here %}
-      <form method="post" action="{{ head.href("/settings/unbind") }}"><input type="hidden" name="endpoint" value="{{ e.name }}"><button type="submit" class="btn btn--ghost ds-btn" data-confirm="{{ i18n.t_arg("idpc-unbind-confirm", "endpoint", e.name.clone()) }}">{{ i18n.t("idpc-unbind") }}</button></form>
+      <form method="post" action="{{ head.href("/settings/unbind") }}"><input type="hidden" name="endpoint" value="{{ e.name }}"><button type="submit" class="ds-btn ds-btn--ghost" data-confirm="{{ i18n.t_arg("idpc-unbind-confirm", "endpoint", e.name.clone()) }}">{{ i18n.t("idpc-unbind") }}</button></form>
       {% else %}
       <details class="menu menu--end idp-bind">
-        <summary class="btn btn--ghost ds-btn" aria-haspopup="dialog">{{ i18n.t("idpc-bind") }}…</summary>
+        <summary class="ds-btn ds-btn--ghost" aria-haspopup="dialog">{{ i18n.t("idpc-bind") }}…</summary>
         <form method="post" action="{{ head.href("/settings/bind") }}" class="menu__panel menu__panel--right ds-stack ds-gap-sm">
           <input type="hidden" name="endpoint" value="{{ e.name }}">
           <fieldset class="ds-idp-fieldset ds-checks">
@@ -61,7 +61,7 @@
             {% endfor %}
             <p class="ds-field__hint">{{ i18n.t("idpc-bind-mode-hint") }}</p>
           </fieldset>
-          <button type="submit" class="btn btn--primary ds-btn" data-confirm="{{ i18n.t_arg("idpc-bind-confirm", "endpoint", e.name.clone()) }}">{{ i18n.t("idpc-bind") }}</button>
+          <button type="submit" class="ds-btn ds-btn--primary" data-confirm="{{ i18n.t_arg("idpc-bind-confirm", "endpoint", e.name.clone()) }}">{{ i18n.t("idpc-bind") }}</button>
         </form>
       </details>
       {% endif %}
@@ -72,12 +72,12 @@
 {% endcall %}
 {% call ds::settings_section("danger", i18n.t("idpc-danger")) %}
   {% call ds::action_row(self.toggle_label(), i18n.t("idpc-disable-detail"), "f-enabled") %}
-    <form method="post" action="{{ head.href(self.toggle_path()) }}"><button type="submit" class="btn{% if head.enabled %} btn--danger{% endif %} ds-btn"{% if head.enabled %} data-confirm="{{ i18n.t("idpc-disable-confirm") }}"{% endif %}>{{ self.toggle_label() }}</button></form>
+    <form method="post" action="{{ head.href(self.toggle_path()) }}"><button type="submit" class="ds-btn{% if head.enabled %} ds-btn--danger{% endif %}"{% if head.enabled %} data-confirm="{{ i18n.t("idpc-disable-confirm") }}"{% endif %}>{{ self.toggle_label() }}</button></form>
   {% endcall %}
   {% call ds::action_row(i18n.t("idpc-delete-realm"), i18n.t("idpc-delete-realm-detail")) %}
     <form method="post" action="{{ head.href("/settings/delete") }}" data-typed-confirm="{{ head.name }}">
       {% call ds::field_input(i18n.t_arg("idpc-type-name", "name", head.name.clone()), "confirm", error=self.err("confirm")) %}{% endcall %}
-      <button type="submit" class="btn btn--danger ds-btn" data-typed-confirm-submit>{% call ds::icon("trash") %}{% endcall %}<span>{{ i18n.t("idpc-delete-realm") }}</span></button>
+      <button type="submit" class="ds-btn ds-btn--danger" data-typed-confirm-submit>{% call ds::icon("trash") %}{% endcall %}<span>{{ i18n.t("idpc-delete-realm") }}</span></button>
     </form>
   {% endcall %}
 {% endcall %}

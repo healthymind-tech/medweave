@@ -340,7 +340,7 @@ if (typeof window !== "undefined" && window.document) {
         if (state === "unreadable") {
           stateChip.textContent = stateChip.dataset.msgUnreadable;
           stateChip.hidden = false;
-          stateChip.classList.remove("editor-validity--ok");
+          stateChip.classList.remove("ds-editor-validity--ok");
         } else {
           stateChip.hidden = true;
           stateChip.textContent = "";

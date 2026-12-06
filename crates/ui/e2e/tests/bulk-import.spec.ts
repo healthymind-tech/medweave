@@ -141,7 +141,7 @@ for (const theme of ["light", "dark"] as const) {
     expect(focusLink.outlineColor).toBe(focusLink.color);
 
     await expect(bulkImport.deleteButton).toHaveClass(/\bbtn--danger\b/);
-    const normalButton = bulkImport.summary.locator(".btn:not(.btn--danger)").first();
+    const normalButton = bulkImport.summary.locator(".ds-btn:not(.ds-btn--danger)").first();
     const normal = await normalButton.evaluate((element) => {
       const style = getComputedStyle(element);
       return { color: style.color, borderColor: style.borderColor };
@@ -202,7 +202,7 @@ for (const theme of ["light", "dark"] as const) {
 // overflowing the panel (#685).
 test("dismissing the New Submission dialog clears the typed form", async ({ page }) => {
   await page.goto("/ui/bulk-import");
-  const toggle = page.locator("summary.btn", { hasText: "New Submission" });
+  const toggle = page.locator("summary.ds-btn", { hasText: "New Submission" });
   await toggle.click();
   const name = page.locator("input[name='name']");
   await name.fill("draft-i-abandoned");
@@ -214,14 +214,14 @@ test("dismissing the New Submission dialog clears the typed form", async ({ page
 
 test("the Advanced fold reveals Format and the headers textarea", async ({ page }) => {
   await page.goto("/ui/bulk-import");
-  await page.locator("summary.btn", { hasText: "New Submission" }).click();
+  await page.locator("summary.ds-btn", { hasText: "New Submission" }).click();
 
   // Collapsed by default; the essential fields stay visible.
   await expect(page.locator("input[name='manifest_url']")).toBeVisible();
-  const formatLabel = page.locator(".field__label", { hasText: /^Format$/ });
+  const formatLabel = page.locator(".ds-field__label", { hasText: /^Format$/ });
   await expect(formatLabel).not.toBeVisible();
 
-  await page.locator(".disclosure__summary", { hasText: "Advanced options" }).click();
+  await page.locator(".ds-disclosure__summary", { hasText: "Advanced options" }).click();
   await expect(formatLabel).toBeVisible();
 
   // #685: the textarea inherits the page font, sizes within the panel, and
@@ -254,7 +254,7 @@ test("the open New Submission dialog is modal and its trigger stays put", async 
   // into the backdrop).
   expect(await toggle.boundingBox()).toEqual(before);
   await expect(
-    dialog.locator(".field__label", { hasText: "Recipient base URL" }),
+    dialog.locator(".ds-field__label", { hasText: "Recipient base URL" }),
   ).toHaveCount(0);
   // A click on the ::backdrop (outside the dialog box) closes it.
   await page.mouse.click(4, 4);
@@ -266,13 +266,13 @@ test("the open New Submission dialog is modal and its trigger stays put", async 
 // ring; this asserts the round trip lands in #test-auth-result.
 test("Test authentication reports its outcome inside the dialog", async ({ page }) => {
   await page.goto("/ui/bulk-import");
-  await page.locator("summary.btn", { hasText: "New Submission" }).click();
+  await page.locator("summary.ds-btn", { hasText: "New Submission" }).click();
   await page.locator("input[name='client_id']").fill("e2e-client");
   await page
     .locator("input[name='token_url']")
     .fill(new URL("/health", page.url()).toString());
   await page.locator("button[formaction='/ui/bulk-import/test-auth']").click();
-  await expect(page.locator("#test-auth-result .field__hint")).toBeVisible();
+  await expect(page.locator("#test-auth-result .ds-field__hint")).toBeVisible();
 });
 
 // #955: the status card polls every 5s, but the Submission Log below it used to
@@ -360,7 +360,7 @@ test("summary facts share one text size and the manifest URL takes its own row (
 
   const field = (label: string) =>
     bulkImport.summaryCard
-      .locator(".detail__field")
+      .locator(".ds-detail__field")
       .filter({ has: page.locator(`span:text-is(${JSON.stringify(label)})`) });
   const [manifest, recipient] = await Promise.all([
     field("Manifest URL").boundingBox(),

@@ -204,7 +204,7 @@ async fn overview_lists_endpoints_with_badges_and_filters() {
         "env=test",
         r#"href="/ui/endpoints/new""#,
         "health-strip",
-        "dot--muted",
+        "ds-dot--muted",
     ] {
         assert!(html.contains(needle), "overview lacks {needle}");
     }
@@ -387,7 +387,7 @@ async fn availability_check_and_new_preview() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(preview.contains("json-preview"));
+    assert!(preview.contains("ds-json-preview"));
     assert!(preview.contains("ds-alert--warn"), "no-audience warning");
 }
 

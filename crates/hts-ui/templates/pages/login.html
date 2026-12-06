@@ -13,10 +13,10 @@
             <p class="ds-auth-lede">{{ chrome.i18n.t("auth-hts-lede") }}</p>
           </header>
           {%- if locked %}
-          <div class="notice notice--warn ds-auth-notice" role="alert" id="admin-login-locked">{% include "icons/lock.svg" %}<span>{{ chrome.i18n.t_arg("admin-login-locked", "var", "HTS_ADMIN_PASSWORD") }}</span></div>
+          <div class="ds-alert ds-alert--warn ds-auth-notice" role="alert" id="admin-login-locked">{% include "icons/lock.svg" %}<span>{{ chrome.i18n.t_arg("admin-login-locked", "var", "HTS_ADMIN_PASSWORD") }}</span></div>
           {%- else %}
           {%- if let Some(message) = error %}
-          <div class="notice notice--danger ds-auth-notice" role="alert" id="admin-login-error">{% include "icons/alert.svg" %}<span>{{ message }}</span></div>
+          <div class="ds-alert ds-alert--danger ds-auth-notice" role="alert" id="admin-login-error">{% include "icons/alert.svg" %}<span>{{ message }}</span></div>
           {%- endif %}
           <form method="post" action="/ui/hts/login" class="ds-auth-form" data-auth-form>
             <input type="hidden" name="next" value="{{ next }}">
@@ -33,7 +33,7 @@
               </div>
               <p class="ds-auth-msg" id="admin-password-msg" aria-live="polite"></p>
             </div>
-            <button class="btn btn--primary ds-auth-btn" type="submit" data-busy-label="{{ chrome.i18n.t("auth-signing-in") }}">{{ chrome.i18n.t("admin-login-submit") }}</button>
+            <button class="ds-btn ds-btn--primary ds-auth-btn" type="submit" data-busy-label="{{ chrome.i18n.t("auth-signing-in") }}">{{ chrome.i18n.t("admin-login-submit") }}</button>
           </form>
           {%- endif %}
 {% endblock %}

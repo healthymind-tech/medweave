@@ -16,10 +16,10 @@
   set_path     resource editor only: `data-set` (its blur/commit target)
   describedby  ids for `aria-describedby` ("" omits it)
   required     adds aria-required
-  extra_class  extra classes on the text box (default "editor-row__input")
+  extra_class  extra classes on the text box (default "ds-editor-row__input")
 #}
-{% macro date_input(kind, value, id="", name="", label="", set_path="", describedby="", required=false, extra_class="editor-row__input") %}
-<span class="fhir-date" data-fhir-input="date" data-kind="{{ kind }}">
+{% macro date_input(kind, value, id="", name="", label="", set_path="", describedby="", required=false, extra_class="ds-editor-row__input") %}
+<span class="ds-fhir-date" data-fhir-input="date" data-kind="{{ kind }}">
   <input class="{{ extra_class }}" type="text" value="{{ value }}"
          {% if !id.is_empty() %}id="{{ id }}"{% endif %}
          {% if !name.is_empty() %}name="{{ name }}"{% endif %}
@@ -33,8 +33,8 @@
          {% if required %}aria-required="true"{% endif %}
          {% if !describedby.is_empty() %}aria-describedby="{{ describedby }}"{% endif %}>
   <details class="fhir-date__picker">
-    <summary class="fhir-date__toggle" aria-label="{{ i18n.t("editor-date-pick") }}{% if !label.is_empty() %} — {{ label }}{% endif %}" title="{{ i18n.t("editor-date-pick") }}">{% include "icons/calendar.svg" %}</summary>
-    <div class="fhir-date__panel" role="group" aria-label="{{ i18n.t("editor-date-pick") }}{% if !label.is_empty() %} — {{ label }}{% endif %}">
+    <summary class="ds-fhir-date__toggle" aria-label="{{ i18n.t("editor-date-pick") }}{% if !label.is_empty() %} — {{ label }}{% endif %}" title="{{ i18n.t("editor-date-pick") }}">{% include "icons/calendar.svg" %}</summary>
+    <div class="ds-fhir-date__panel" role="group" aria-label="{{ i18n.t("editor-date-pick") }}{% if !label.is_empty() %} — {{ label }}{% endif %}">
       {% if kind == "date" %}
       <label>{{ i18n.t("editor-date-day") }}<input type="date" data-fhir-date-native></label>
       <label>{{ i18n.t("editor-date-precision") }}
@@ -54,7 +54,7 @@
         </select>
       </label>
       {% endif %}
-      <button type="button" class="btn btn--primary" data-fhir-date-apply>{{ i18n.t("editor-date-apply") }}</button>
+      <button type="button" class="ds-btn ds-btn--primary" data-fhir-date-apply>{{ i18n.t("editor-date-apply") }}</button>
     </div>
   </details>
 </span>

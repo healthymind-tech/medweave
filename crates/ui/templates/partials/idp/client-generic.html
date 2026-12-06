@@ -22,9 +22,9 @@
     {% if !self.err("resources").is_empty() %}<p class="ds-field__error">{% call ui::icon("alert") %}{% endcall %}<span>{{ self.err("resources") }}</span></p>{% endif %}
   </fieldset>
 
-  <details class="disclosure" id="client-compat"{% if self.compat_open() %} open{% endif %}>
-    <summary class="disclosure__summary"><span>{{ i18n.t("idpc-generic-compat") }}</span></summary>
-    <div class="disclosure__body ds-stack ds-gap-md">
+  <details class="ds-disclosure" id="client-compat"{% if self.compat_open() %} open{% endif %}>
+    <summary class="ds-disclosure__summary"><span>{{ i18n.t("idpc-generic-compat") }}</span></summary>
+    <div class="ds-disclosure__body ds-stack ds-gap-md">
   {% call ds::alert("warn", "", i18n.t("idpc-generic-compat-detail")) %}{% endcall %}
       {% call ds::grid(2) %}
   {% call ds::field_textarea(i18n.t("idpc-generic-patterns"), "redirectUriPatterns", self.v("redirectUriPatterns"), rows=2, hint=i18n.t("idpc-generic-patterns-hint"), error=self.err("redirectUriPatterns"), placeholder="https://app.example.org/callback/*", mono=true) %}{% endcall %}

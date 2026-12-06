@@ -147,7 +147,7 @@ async fn the_rail_goes_from_no_counts_to_server_rendered_counts() {
         // The rail's chrome is unified across the three pages (#603
         // follow-up): the flat Resources look, not a bordered card.
         assert_eq!(
-            dom.count(".card.filter-rail"),
+            dom.count(".ds-card.filter-rail"),
             0,
             "{path}: no bordered card around the type rail"
         );
@@ -213,7 +213,7 @@ async fn the_rail_goes_from_no_counts_to_server_rendered_counts() {
             Some(long_name),
             "{path}: the no-JS tooltip fallback remains available: {long_item:?}"
         );
-        let label = long_item.one("span.filter-rail__label");
+        let label = long_item.one("span.ds-filter-rail__label");
         let count = long_item.one("span.count");
         assert!(
             label.text() == long_name && label.all(".count").is_empty() && count.text() == "0",

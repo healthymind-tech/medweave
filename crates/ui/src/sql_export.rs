@@ -954,7 +954,7 @@ struct JobCard {
     /// `0`–`100` for the progress track: terminal states fill the bar,
     /// in-progress parses the percentage out of the last `X-Progress`.
     progress_pct: String,
-    /// The single `.job-card__meta` line, already fully localized.
+    /// The single `.ds-job-card__meta` line, already fully localized.
     meta: String,
     /// The server's job id — the "View files" link's `?job=` (empty when the
     /// kick-off never got one, in which case the card never reaches
@@ -1143,7 +1143,7 @@ fn progress_or_waiting(i18n: &I18n, progress: &str) -> String {
     }
 }
 
-/// The single `.job-card__meta` line: the subjects/format summary is common
+/// The single `.ds-job-card__meta` line: the subjects/format summary is common
 /// to every status, the rest of the line varies.
 fn job_meta(i18n: &I18n, job: &ExportJob) -> String {
     let done_total = job.subjects_done.zip(job.subjects_total);
@@ -2406,7 +2406,7 @@ fn kind_label(kind: &str) -> &'static str {
     }
 }
 
-/// One `.tag.tag--type` pill: a subject's kind and display name. Shared by
+/// One `.ds-badge.tag--type` pill: a subject's kind and display name. Shared by
 /// the Job card's Subjects field (every subject in the record) and an Output
 /// row's resolved Subject column (at most one, by name match).
 struct SubjectTag {

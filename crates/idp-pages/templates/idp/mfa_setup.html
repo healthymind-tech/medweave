@@ -23,7 +23,7 @@
               <input class="ds-field__input ds-field__control idp-code-input" id="idp-mfa-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="{{ digits + 2 }}" aria-describedby="idp-mfa-hint"{% if error.is_some() %} aria-invalid="true"{% endif %} data-msg-required="{{ shell.i18n.t("idp-mfa-required") }}">
               <p class="ds-auth-msg" id="idp-mfa-hint">{{ shell.i18n.t_arg("idp-mfa-hint-totp", "digits", digits.to_string()) }}</p>
             </div>
-            <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-mfa-setup-submit">{{ shell.i18n.t("idp-mfa-setup-submit") }}</button>
+            <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-mfa-setup-submit">{{ shell.i18n.t("idp-mfa-setup-submit") }}</button>
           </form>
           {%- if let Some(h) = cancel_href %}
           <p class="ds-auth-aside"><a href="{{ h }}" id="idp-mfa-cancel">{{ shell.i18n.t("idp-cancel") }}</a></p>

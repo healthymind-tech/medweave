@@ -392,7 +392,7 @@ async fn import_post_200_renders_success_summary() {
     // V3 stepped layout (#551): the old `hts-import-status--ok` modifier
     // had no CSS rule, so the marker moved to a styling-free data
     // attribute and the *visual* distinction is carried by shared
-    // primitives — `.notice` (no modifier) plus a green `.tag--matched`.
+    // primitives — `.ds-alert` (no modifier) plus a green `.ds-badge--matched`.
     assert!(
         html.contains(r#"data-import-status="success""#),
         "200 must render the success status marker; got: {}",
@@ -403,7 +403,7 @@ async fn import_post_200_renders_success_summary() {
         "success must render the ok alert",
     );
     assert!(
-        !(html.contains("ds-alert ds-alert--warn") || html.contains("notice notice--warn")),
+        !(html.contains("ds-alert ds-alert--warn") || html.contains("notice ds-alert--warn")),
         "success must NOT render the amber warn notice",
     );
     assert!(

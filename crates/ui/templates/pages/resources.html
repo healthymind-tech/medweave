@@ -21,13 +21,13 @@
         action that works. search-builder.js keeps both in step with the
         rail selection. -#}
     <p class="ds-field__hint" id="resource-create-reason" {% if create_reason.is_empty() %}hidden{% endif %}>{{ create_reason }}</p>
-    <button type="button" class="btn btn--primary resources-create ds-btn" id="resource-create"
+    <button type="button" class="ds-btn ds-btn--primary ds-resources-create" id="resource-create"
             aria-describedby="resource-create-reason"
             data-msg-create="{{ i18n.t_arg("resources-create-typed", "type", "{type}".to_string()) }}"
             data-msg-create-generic="{{ i18n.t("resources-create") }}"
             {% if create_disabled %}disabled hidden{% endif %}>
       <span class="icon">{% include "icons/plus.svg" %}</span>
-      <span class="resources-create__label">{{ create_label }}</span>
+      <span class="ds-resources-create__label">{{ create_label }}</span>
     </button>
 {% endblock %}
 
@@ -57,7 +57,7 @@
          data-msg-create-schema-unavailable="{{ i18n.t("resources-create-schema-unavailable") }}"
          data-msg-create-metadata-unavailable="{{ i18n.t("resources-create-metadata-unavailable") }}">
     <div class="filter-rail__heading">{{ i18n.t("resources-types-heading") }}</div>
-    <div class="filter-rail__search">
+    <div class="ds-filter-rail__search">
       <span class="icon">{% include "icons/search.svg" %}</span>
       <input type="search" id="type-rail-filter"
              placeholder="{{ i18n.t("queries-rail-filter") }}"
@@ -65,11 +65,11 @@
     </div>
     {% call recent::group("type-rail-recent", "type-rail-list", rail_page, max_recent, i18n.t("sp-rail-recent"), recent_entries, rail_counts_approximate) %}{% endcall %}
     <div class="filter-rail__divider" aria-hidden="true"></div>
-    <div class="filter-rail__heading filter-rail__heading--group">
+    <div class="filter-rail__heading ds-filter-rail__heading--group">
       <span>{{ i18n.t("rail-all-types-heading") }}</span>
       {#- Console redesign §6: types with data by default; the empty ones
           are one click away (and always listed without JavaScript). -#}
-      <button type="button" class="rail-empty-toggle" data-rail-empty-toggle aria-pressed="false">{{ i18n.t("rail-show-empty") }}</button>
+      <button type="button" class="ds-rail-empty-toggle" data-rail-empty-toggle aria-pressed="false">{{ i18n.t("rail-show-empty") }}</button>
     </div>
     <div class="filter-rail__list" id="type-rail-list">
       {% call rail::rail_items(rail_entries, rail_counts_approximate) %}{% endcall %}
@@ -78,41 +78,41 @@
 {% endblock %}
 
 {% block toolbar %}
-    <div class="search-page query-form-card ds-pg-band" data-mode="{% if nl.configured %}nl{% else %}builder{% endif %}">
+    <div class="ds-search-page ds-query-form-card ds-pg-band" data-mode="{% if nl.configured %}nl{% else %}builder{% endif %}">
       {% if nl.configured %}
-      <div class="seg" role="group" aria-label="{{ i18n.t("search-mode-label") }}">
-        <button type="button" class="seg__btn" data-mode-btn="nl" aria-pressed="true">
+      <div class="ds-seg" role="group" aria-label="{{ i18n.t("search-mode-label") }}">
+        <button type="button" class="ds-seg__btn" data-mode-btn="nl" aria-pressed="true">
           <span class="icon">{% include "icons/sparkle.svg" %}</span>
           {{ i18n.t("search-mode-nl") }}
         </button>
-        <button type="button" class="seg__btn" data-mode-btn="builder" aria-pressed="false">
+        <button type="button" class="ds-seg__btn" data-mode-btn="builder" aria-pressed="false">
           <span class="icon">{% include "icons/grid.svg" %}</span>
           {{ i18n.t("search-mode-builder") }}
         </button>
       </div>
 
-      <div class="nl-pane" id="nl-pane"
+      <div class="ds-nl-pane" id="nl-pane"
            data-msg-error="{{ i18n.t("error-generic") }}"
            data-msg-unsupported="{{ i18n.t("search-nl-unsupported") }}"
            data-msg-caveats="{{ i18n.t("search-nl-caveats") }}"
            data-msg-working="{{ i18n.t("search-nl-working") }}">
-        <div class="nl-input">
-          <span class="icon nl-input__spark">{% include "icons/sparkle.svg" %}</span>
+        <div class="ds-nl-input">
+          <span class="icon ds-nl-input__spark">{% include "icons/sparkle.svg" %}</span>
           <input type="text" id="nl-text" maxlength="500" autocomplete="off"
                  placeholder="{{ i18n.t("search-nl-placeholder") }}"
                  aria-label="{{ i18n.t("search-nl-label") }}">
-          <button class="btn btn--primary ds-btn--busy-slot" type="button" id="nl-submit">
+          <button class="ds-btn ds-btn--primary ds-btn--busy-slot" type="button" id="nl-submit">
             <span class="icon">{% include "icons/search.svg" %}</span>
             {{ i18n.t("action-search") }}
           </button>
         </div>
-        <p class="nl-pane__hint">{{ i18n.t("search-nl-hint") }}</p>
-        <div class="nl-examples">
-          <button type="button" class="chip" data-nl-example>{{ i18n.t("search-nl-example-1") }}</button>
-          <button type="button" class="chip" data-nl-example>{{ i18n.t("search-nl-example-2") }}</button>
-          <button type="button" class="chip" data-nl-example>{{ i18n.t("search-nl-example-3") }}</button>
+        <p class="ds-nl-pane__hint">{{ i18n.t("search-nl-hint") }}</p>
+        <div class="ds-nl-examples">
+          <button type="button" class="ds-chip" data-nl-example>{{ i18n.t("search-nl-example-1") }}</button>
+          <button type="button" class="ds-chip" data-nl-example>{{ i18n.t("search-nl-example-2") }}</button>
+          <button type="button" class="ds-chip" data-nl-example>{{ i18n.t("search-nl-example-3") }}</button>
         </div>
-        <div class="nl-answer" id="nl-answer" hidden></div>
+        <div class="ds-nl-answer" id="nl-answer" hidden></div>
       </div>
       {% else %}
       <!-- Collapsed by default (UI/UX review §3.2): the setup notes are for
@@ -121,17 +121,17 @@
       {#- A one-line, collapsed hint (G2-38/G2-39): the operator notes stay
           one click away and the docs link is secondary, never a second
           primary next to Run. -#}
-      <details class="nl-setup ds-hint-disclosure" id="nl-setup">
-        <summary class="nl-setup__head">
+      <details class="ds-nl-setup ds-hint-disclosure" id="nl-setup">
+        <summary class="ds-nl-setup__head">
           <span class="icon">{% include "icons/sparkle.svg" %}</span>
           <span class="ds-field__hint">{{ i18n.t("search-setup-heading") }}</span>
-          <span class="nl-setup__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
+          <span class="ds-nl-setup__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
         </summary>
         <p>{{ i18n.t("search-setup-body") }}</p>
-        <pre class="nl-setup__env"><code>HFS_NL_SEARCH_API_KEY=&lt;{{ i18n.t("search-setup-key-placeholder") }}&gt;
+        <pre class="ds-nl-setup__env"><code>HFS_NL_SEARCH_API_KEY=&lt;{{ i18n.t("search-setup-key-placeholder") }}&gt;
 HFS_NL_SEARCH_MODEL={{ nl.model }}</code></pre>
-        <p class="nl-setup__note">{{ i18n.t("search-setup-disable") }}</p>
-        <a class="btn ds-btn" href="{{ docs_url }}" target="_blank" rel="noopener">
+        <p class="ds-nl-setup__note">{{ i18n.t("search-setup-disable") }}</p>
+        <a class="ds-btn" href="{{ docs_url }}" target="_blank" rel="noopener">
           {{ i18n.t("search-setup-docs") }}
         </a>
       </details>
@@ -170,26 +170,26 @@ HFS_NL_SEARCH_MODEL={{ nl.model }}</code></pre>
      data-msg-save-blocked="{{ i18n.t("resources-save-blocked") }}"
      data-msg-save-invalid="{{ i18n.t("resources-save-invalid") }}">
   <div class="modal__box" tabindex="-1">
-    <header class="modal__head">
-      <div class="modal__title">
+    <header class="ds-modal__head">
+      <div class="ds-modal__title">
         <h2 id="resource-modal-title">{{ i18n.t("resources-edit-title") }}</h2>
-        <span class="modal__subject" id="resource-modal-subject"></span>
+        <span class="ds-modal__subject" id="resource-modal-subject"></span>
       </div>
       {% call ds::segmented_tabs(i18n.t("resources-edit-title")) %}
         {% call ds::segmented_tab(i18n.t("resources-tab-edit"), "", "", true, "modal-tab", "edit") %}{% endcall %}
         {% call ds::segmented_tab(i18n.t("resources-tab-history"), "", "", false, "modal-tab", "history") %}{% endcall %}
       {% endcall %}
-      <div class="modal__actions">
-        <button type="button" class="btn ds-btn--busy-slot" id="resource-delete">{{ i18n.t("editor-delete") }}</button>
-        <button type="button" class="btn btn--primary ds-btn--busy-slot" id="resource-save">{{ i18n.t("editor-save") }}</button>
-        <button type="button" class="modal__x" data-modal-close aria-label="{{ i18n.t("action-cancel") }}">×</button>
+      <div class="ds-modal__actions">
+        <button type="button" class="ds-btn ds-btn--busy-slot" id="resource-delete">{{ i18n.t("editor-delete") }}</button>
+        <button type="button" class="ds-btn ds-btn--primary ds-btn--busy-slot" id="resource-save">{{ i18n.t("editor-save") }}</button>
+        <button type="button" class="ds-modal__x" data-modal-close aria-label="{{ i18n.t("action-cancel") }}">×</button>
       </div>
     </header>
-    <div class="modal__status" id="resource-modal-status" role="status"></div>
+    <div class="ds-modal__status" id="resource-modal-status" role="status"></div>
     <!-- #1649: the saved confirmation for assistive technology only; see
          pages/editor.html. -->
     <span class="visually-hidden" id="resource-modal-announce" role="status"></span>
-    <div class="modal__body">
+    <div class="ds-modal__body">
       <div data-modal-pane="edit">
         <div id="resource-editor-body"></div>
       </div>
@@ -203,23 +203,23 @@ HFS_NL_SEARCH_MODEL={{ nl.model }}</code></pre>
              data-msg-op-delete="{{ i18n.t("history-op-delete") }}"
              data-msg-op-version="{{ i18n.t("history-op-version") }}"
              data-msg-not-found="{{ i18n.t("history-not-found") }}">
-          <div class="history__split">
-            <aside class="card history__rail">
-              <div class="history__rail-head">
+          <div class="ds-history__split">
+            <aside class="ds-card ds-history__rail">
+              <div class="ds-history__rail-head">
                 <span class="icon">{% include "icons/history.svg" %}</span>
                 <span id="resource-history-subject"></span>
               </div>
-              <div class="history__versions" id="resource-history-versions"></div>
+              <div class="ds-history__versions" id="resource-history-versions"></div>
             </aside>
             <div>
-              <div class="history__controls" id="resource-history-controls" hidden>
-                <div class="history__select"><span id="resource-history-from-label">{{ i18n.t("history-from") }}</span><select id="resource-history-from" aria-labelledby="resource-history-from-label" data-combobox-select></select></div>
-                <span class="history__arrow">→</span>
-                <div class="history__select"><span id="resource-history-to-label">{{ i18n.t("history-to") }}</span><select id="resource-history-to" aria-labelledby="resource-history-to-label" data-combobox-select></select></div>
-                <label class="history__meta-toggle"><input type="checkbox" id="resource-history-metadata"> {{ i18n.t("history-show-metadata") }}</label>
+              <div class="ds-history__controls" id="resource-history-controls" hidden>
+                <div class="ds-history__select"><span id="resource-history-from-label">{{ i18n.t("history-from") }}</span><select id="resource-history-from" aria-labelledby="resource-history-from-label" data-combobox-select></select></div>
+                <span class="ds-history__arrow">→</span>
+                <div class="ds-history__select"><span id="resource-history-to-label">{{ i18n.t("history-to") }}</span><select id="resource-history-to" aria-labelledby="resource-history-to-label" data-combobox-select></select></div>
+                <label class="ds-history__meta-toggle"><input type="checkbox" id="resource-history-metadata"> {{ i18n.t("history-show-metadata") }}</label>
               </div>
               <div id="resource-history-diff">
-                <p class="history__empty">{{ i18n.t("history-empty") }}</p>
+                <p class="ds-history__empty">{{ i18n.t("history-empty") }}</p>
               </div>
             </div>
           </div>

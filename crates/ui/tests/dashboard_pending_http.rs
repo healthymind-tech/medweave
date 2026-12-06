@@ -400,7 +400,7 @@ async fn a_slow_window_renders_waiting_not_sample_data() {
         line.text().contains("Still gathering the live figures"),
         "the waiting notice should render: {line:?}"
     );
-    assert!(line.has_class("notice--warn"), "{line:?}");
+    assert!(line.has_class("ds-alert--warn"), "{line:?}");
     assert_eq!(notices(&dom).len(), 1, "one line");
     assert!(
         !dom.text().contains("no live metrics provider"),
@@ -541,7 +541,7 @@ async fn an_approximate_snapshot_charts_with_a_dated_label_and_refreshes_periodi
         "figures are dated: {line:?}"
     );
     assert_eq!(
-        dom.count(".notice--warn"),
+        dom.count(".ds-alert--warn"),
         0,
         "approximate figures are labelled, not flagged"
     );
@@ -758,7 +758,7 @@ async fn a_complete_snapshot_carries_only_its_as_of_time() {
     assert!(!text.contains("no live metrics provider"));
     assert!(!text.contains("Still gathering the live figures"));
     assert!(!text.contains("Approximate:"));
-    assert_eq!(dom.count(".notice--warn"), 0);
+    assert_eq!(dom.count(".ds-alert--warn"), 0);
     assert_eq!(notices(&dom).len(), 1, "one line");
     notice(&dom, "live").one("time[datetime]");
     assert_eq!(dom.count("#chart-data"), 1, "the chart renders");
@@ -859,7 +859,7 @@ async fn a_backend_that_cannot_count_says_so_and_never_polls() {
 
         let line = notice(&dom, "unsupported");
         assert!(
-            !line.has_class("notice--warn"),
+            !line.has_class("ds-alert--warn"),
             "a label, not a warning: {line:?}"
         );
         assert_eq!(notices(&dom).len(), 1, "{uri}");
@@ -1078,7 +1078,10 @@ async fn the_dashboard_answers_each_region_with_its_own_block() {
     assert_eq!(pushed, "/ui?types=Patient&window=30d");
     let chart = Dom::fragment(&body_text(chart).await);
     let root = chart.root();
-    assert!(root.is("section#dash-chart.card.ds-chart-card"), "{root:?}");
+    assert!(
+        root.is("section#dash-chart.ds-card.ds-chart-card"),
+        "{root:?}"
+    );
     assert_eq!(chart.count("#dash-live"), 0, "only the card");
     assert_eq!(chart.count("#sidebar"), 0);
     assert_eq!(chart.count("title"), 0);

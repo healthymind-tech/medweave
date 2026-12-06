@@ -14,8 +14,8 @@
             <input type="hidden" name="{{ k }}" value="{{ v }}">
             {%- endfor %}
             <div class="idp-actions">
-              <a class="btn ds-btn" href="{{ cancel_href }}" id="idp-logout-cancel">{{ shell.i18n.t("idp-logout-cancel") }}</a>
-              <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-logout-submit">{{ shell.i18n.t("idp-logout-submit") }}</button>
+              <a class="ds-btn" href="{{ cancel_href }}" id="idp-logout-cancel">{{ shell.i18n.t("idp-logout-cancel") }}</a>
+              <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-logout-submit">{{ shell.i18n.t("idp-logout-submit") }}</button>
             </div>
           </form>
 {% endblock %}

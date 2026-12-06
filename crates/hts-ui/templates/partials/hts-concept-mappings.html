@@ -11,7 +11,7 @@
     • `originMap` is suppressed in reverse mode
       (`crates/hts/src/operations/translate.rs`, `if !is_reverse`), so a
       cross-map reverse query cannot attribute its matches. The Origin cell is
-      an em-dash and a `.lint__item--warn` footnote says why. An origin is
+      an em-dash and a `.ds-lint__item--warn` footnote says why. An origin is
       never invented.
     • `source` / `target` (ValueSet scoping) are parsed into `TranslateRequest`
       but never bound by the SQL, so they are not exposed at all — a control
@@ -28,11 +28,11 @@
 -#}
 {% if view.mappings_pending() %}
 <section id="hts-concept-mappings"
-         class="card ds-card"
+         class="ds-card"
          hx-get="{{ view.mappings_url() }}"
          hx-trigger="load"
          hx-swap="outerHTML">
-  <div class="card-head ds-card__head">
+  <div class="ds-card__head">
     <h3 class="ds-card__title">{{ chrome.i18n.t("hts-concept-mappings-heading") }}</h3>
   </div>
   <p class="ds-query-empty" aria-live="polite">{{ chrome.i18n.t("hts-concept-panel-loading") }}</p>
@@ -41,15 +41,15 @@
   </noscript>
 </section>
 {% else %}
-<section id="hts-concept-mappings" class="card ds-card">
-  <div class="card-head ds-card__head">
+<section id="hts-concept-mappings" class="ds-card">
+  <div class="ds-card__head">
     <h3 class="ds-card__title">{{ chrome.i18n.t("hts-concept-mappings-heading") }}</h3>
     {#- Askama rewrites template *fields* to `self.…`, but not inside a
         `format!()` argument — only local bindings survive there. Bind the two
         direction suffixes first so the Fluent keys can be composed. -#}
     {% let toggle_suffix = view.toggle_suffix() %}
     {% let direction_suffix = view.direction_suffix() %}
-    <a class="btn ds-btn btn--ghost"
+    <a class="ds-btn ds-btn--ghost"
        href="{{ view.mappings_toggle_url() }}"
        hx-get="{{ view.mappings_toggle_url() }}"
        hx-target="#hts-concept-mappings"
@@ -57,12 +57,12 @@
       {{ chrome.i18n.t(format!("hts-concept-mappings-switch-{}", toggle_suffix).as_str()) }}
     </a>
   </div>
-  <div class="card__body ds-card__body">
+  <div class="ds-card__body">
 
   <p class="ds-query-empty">{{ chrome.i18n.t(format!("hts-concept-mappings-direction-{}", direction_suffix).as_str()) }}</p>
 
   {% if let Some(reason) = view.mappings_degraded() %}
-  <p class="notice notice--warn">{{ chrome.i18n.t(format!("hts-degraded-reason-{}", reason).as_str()) }}</p>
+  <p class="ds-alert ds-alert--warn">{{ chrome.i18n.t(format!("hts-degraded-reason-{}", reason).as_str()) }}</p>
   {% else if let Some(outcome) = view.mappings_outcome() %}
     {% include "partials/hts-outcome.html" %}
   {% else if let Some(mappings) = view.mappings() %}
@@ -75,22 +75,22 @@
     </p>
     {% else %}
 
-    <div class="detail__field">
+    <div class="ds-detail__field">
       <span>{{ chrome.i18n.t("hts-concept-mappings-vocabulary") }}</span>
       <div>{{ chrome.i18n.t(format!("hts-concept-mappings-vocabulary-{}", mappings.kind_str()).as_str()) }}</div>
     </div>
 
     {% if mappings.unattributable %}
-    <div class="lint">
-      <p class="lint__item lint__item--warn">
-        <span class="lint__sev">!</span>
+    <div class="ds-lint">
+      <p class="ds-lint__item ds-lint__item--warn">
+        <span class="ds-lint__sev">!</span>
         {{ chrome.i18n.t("hts-concept-mappings-unattributable") }}
       </p>
     </div>
     {% endif %}
 
     {% for group in mappings.groups %}
-    <div class="detail__field detail__field--wide">
+    <div class="ds-detail__field ds-detail__field--wide">
       <span>{{ chrome.i18n.t("hts-concept-mappings-origin") }}</span>
       {%- if group.is_attributed() -%}
       <code>{{ group.origin }}</code>
@@ -98,8 +98,8 @@
       <div>&mdash;</div>
       {%- endif -%}
     </div>
-    <div class="table-wrap ds-table-wrap" tabindex="0">
-      <table class="data-table ds-table">
+    <div class="ds-table-wrap" tabindex="0">
+      <table class="ds-table">
         <thead>
           <tr>
             <th>{{ chrome.i18n.t("hts-concept-mappings-column-code") }}</th>
@@ -114,11 +114,11 @@
             <td><code>{{ row.code }}</code></td>
             <td>{% if row.system.is_empty() %}&mdash;{% else %}<code>{{ row.system }}</code>{% endif %}</td>
             <td>{% if row.display.is_empty() %}&mdash;{% else %}{{ row.display }}{% endif %}</td>
-            <td>{% if row.mapping_value.is_empty() %}&mdash;{% else %}<span class="tag tag--param">{{ row.mapping_value }}</span>{% endif %}</td>
+            <td>{% if row.mapping_value.is_empty() %}&mdash;{% else %}<span class="ds-badge ds-badge--param">{{ row.mapping_value }}</span>{% endif %}</td>
           </tr>
           {% endfor %}
           {% if group.rows.is_empty() %}
-          <tr class="data-table__empty"><td colspan="4">{{ chrome.i18n.t("hts-concept-mappings-empty") }}</td></tr>
+          <tr class="ds-table__empty"><td colspan="4">{{ chrome.i18n.t("hts-concept-mappings-empty") }}</td></tr>
           {% endif %}
         </tbody>
       </table>
@@ -128,7 +128,7 @@
 
     <details>
       <summary>{{ chrome.i18n.t("hts-concept-raw-response") }}</summary>
-      {% if !mappings.raw_body_json.is_empty() %}{{ mappings.raw_body_json|safe }}{% else %}<pre class="detail__code" tabindex="0">{{ mappings.raw_body }}</pre>{% endif %}
+      {% if !mappings.raw_body_json.is_empty() %}{{ mappings.raw_body_json|safe }}{% else %}<pre class="ds-detail__code" tabindex="0">{{ mappings.raw_body }}</pre>{% endif %}
     </details>
   {% endif %}
   </div>

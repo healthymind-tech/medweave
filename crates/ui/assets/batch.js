@@ -131,7 +131,7 @@
     function fallbackJson(target, value) {
       target.textContent = "";
       var pre = document.createElement("pre");
-      pre.className = "json-view__fallback";
+      pre.className = "ds-json-view__fallback";
       pre.textContent = JSON.stringify(value, null, 2);
       target.appendChild(pre);
     }
@@ -178,14 +178,14 @@
     });
     drop.addEventListener("dragover", function (e) {
       e.preventDefault();
-      drop.classList.add("batch-drop--over");
+      drop.classList.add("ds-batch-drop--over");
     });
     drop.addEventListener("dragleave", function () {
-      drop.classList.remove("batch-drop--over");
+      drop.classList.remove("ds-batch-drop--over");
     });
     drop.addEventListener("drop", function (e) {
       e.preventDefault();
-      drop.classList.remove("batch-drop--over");
+      drop.classList.remove("ds-batch-drop--over");
       if (e.dataTransfer.files && e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]);
     });
     fileInput.addEventListener("change", function () {
@@ -276,14 +276,14 @@
     function fillList(group, problems, clickable) {
       var list = group.querySelector("ul");
       list.textContent = "";
-      group.querySelector(".batch-check__count").textContent = problems.length ? "·\u00a0" + window.HfsNumber.format(problems.length) : "";
+      group.querySelector(".ds-batch-check__count").textContent = problems.length ? "·\u00a0" + window.HfsNumber.format(problems.length) : "";
       problems.forEach(function (problem) {
         var li = document.createElement("li");
         var where = positionText(problem);
         if (where && clickable && mode === "paste") {
           var jump = document.createElement("button");
           jump.type = "button";
-          jump.className = "batch-check__at";
+          jump.className = "ds-batch-check__at";
           jump.textContent = where;
           jump.addEventListener("click", function () {
             jumpTo(problem.line, problem.col);
@@ -291,7 +291,7 @@
           li.appendChild(jump);
         } else if (where) {
           var at = document.createElement("span");
-          at.className = "batch-check__at";
+          at.className = "ds-batch-check__at";
           at.textContent = where;
           li.appendChild(at);
         }
@@ -311,7 +311,7 @@
           var li = document.createElement("li");
           var chip = document.createElement("span");
           var isMethod = target === checkMethods;
-          chip.className = isMethod ? "batch-chip batch-chip--" + key.toLowerCase() : "tag";
+          chip.className = isMethod ? "ds-batch-chip ds-batch-chip--" + key.toLowerCase() : "ds-badge";
           chip.textContent = key;
           li.appendChild(chip);
           li.appendChild(document.createTextNode(" " + window.HfsNumber.format(counts[key])));
@@ -330,10 +330,10 @@
         chips(checkMethods, report.summary.byMethod);
         chips(checkTypes, report.summary.byType);
         checkSummary.hidden = !report.summary.entries;
-        var total = checkSummary.querySelector(".batch-check__total");
+        var total = checkSummary.querySelector(".ds-batch-check__total");
         if (!total) {
           total = document.createElement("p");
-          total.className = "batch-check__total";
+          total.className = "ds-batch-check__total";
           checkSummary.insertBefore(total, checkSummary.firstChild);
         }
         total.textContent = messages.msgCheckEntries.replace("%count%", window.HfsNumber.format(report.summary.entries));
@@ -427,7 +427,7 @@
         highlight: highlight ? [CM.syntaxHighlighting(highlight)] : [],
         extensions: CM.lintGutter ? [CM.lintGutter()] : [],
         fold: true,
-        wrapperClass: "batch-paste__editor",
+        wrapperClass: "ds-batch-paste__editor",
         id: "batch-paste-editor",
       });
     }
@@ -526,28 +526,28 @@
       rows.textContent = "";
       entries().forEach(function (entry, i) {
         var li = document.createElement("li");
-        li.className = "batch-row";
+        li.className = "ds-batch-row";
 
         var head = document.createElement("button");
         head.type = "button";
-        head.className = "batch-row__head";
+        head.className = "ds-batch-row__head";
         head.setAttribute("aria-expanded", "false");
 
         var num = document.createElement("span");
-        num.className = "batch-row__num";
+        num.className = "ds-batch-row__num";
         num.textContent = window.HfsNumber.format(i + 1);
 
         var method = methodOf(entry);
         var chip = document.createElement("span");
-        chip.className = "batch-chip batch-chip--" + method.toLowerCase();
+        chip.className = "ds-batch-chip ds-batch-chip--" + method.toLowerCase();
         chip.textContent = method;
 
         var url = document.createElement("code");
-        url.className = "batch-row__url";
+        url.className = "ds-batch-row__url";
         url.textContent = (entry.request && entry.request.url) || "";
 
         var arrow = document.createElement("span");
-        arrow.className = "batch-row__arrow";
+        arrow.className = "ds-batch-row__arrow";
         /* The app's chevron icon, template-rendered so the SVG stays vendored
            in templates/icons rather than inlined here (#674). */
         var chevron = document.getElementById("batch-chevron");
@@ -559,14 +559,14 @@
         head.appendChild(arrow);
 
         var body = document.createElement("div");
-        body.className = "batch-row__body";
+        body.className = "ds-batch-row__body";
         body.hidden = true;
         var showJson = null;
         if (entry.resource) {
           showJson = lazyJson(body, entry.resource, generation);
         } else {
           var noBody = document.createElement("pre");
-          noBody.className = "json-view__fallback";
+          noBody.className = "ds-json-view__fallback";
           noBody.textContent = messages.msgNoBody;
           body.appendChild(noBody);
         }
@@ -683,7 +683,7 @@
               validationProgress.hidden = true;
               validationResults.textContent = "";
               var p = document.createElement("p");
-              p.className = "alert";
+              p.className = "ds-alert ds-alert--danger";
               p.textContent = validateMessages.requestFailed.replace("%detail%", (e && e.message) || "");
               validationResults.appendChild(p);
             });
@@ -769,7 +769,7 @@
 
     function renderResponse(response, body) {
       overall.textContent = String(response.status);
-      overall.className = "batch-badge tag ds-badge " + (response.ok ? "batch-badge--ok tag--ok ds-badge--ok" : "batch-badge--error tag--danger ds-badge--danger");
+      overall.className = "ds-batch-badge ds-badge " + (response.ok ? "ds-badge--ok" : "ds-badge--danger");
 
       outcomes.textContent = "";
       var created = 0, updated = 0, other = 0, failed = 0;
@@ -799,24 +799,24 @@
         var status = (entry.response && entry.response.status) || "";
         var request = entries()[i] || {};
         var li = document.createElement("li");
-        li.className = "batch-row";
+        li.className = "ds-batch-row";
         var head = document.createElement("div");
-        head.className = "batch-row__head batch-row__head--static";
+        head.className = "ds-batch-row__head ds-batch-row__head--static";
 
         var num = document.createElement("span");
-        num.className = "batch-row__num";
+        num.className = "ds-batch-row__num";
         num.textContent = window.HfsNumber.format(i + 1);
         var method = methodOf(request);
         var chip = document.createElement("span");
-        chip.className = "batch-chip batch-chip--" + method.toLowerCase();
+        chip.className = "ds-batch-chip ds-batch-chip--" + method.toLowerCase();
         chip.textContent = method;
         var url = document.createElement("code");
-        url.className = "batch-row__url";
+        url.className = "ds-batch-row__url";
         url.textContent = (request.request && request.request.url) || "";
         var badge = document.createElement("span");
         var code = parseInt(status, 10) || 0;
         var ok = code >= 200 && code < 300;
-        badge.className = "batch-badge tag ds-badge " + (ok ? "batch-badge--ok tag--ok ds-badge--ok" : "batch-badge--error tag--danger ds-badge--danger");
+        badge.className = "ds-batch-badge ds-badge " + (ok ? "ds-badge--ok" : "ds-badge--danger");
         badge.textContent = status;
 
         if (!ok) failed++;

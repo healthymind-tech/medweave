@@ -36,7 +36,7 @@ export class CapabilityStatementPage {
 
   get fhirVersionSummary(): Locator {
     return this.page
-      .locator(".detail__field")
+      .locator(".ds-detail__field")
       .filter({ has: this.page.getByText("FHIR version", { exact: true }) })
       .locator(":scope > div");
   }
@@ -46,7 +46,7 @@ export class CapabilityStatementPage {
   }
 
   get rawHeader(): Locator {
-    return this.rawCard.locator(":scope > .card-head");
+    return this.rawCard.locator(":scope > .ds-card__head");
   }
 
   get rawActions(): Locator {

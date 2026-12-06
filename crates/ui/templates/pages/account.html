@@ -13,7 +13,7 @@
 
 {% block head_context %}{% include "partials/shell/context.html" %}{% endblock %}
 {% block head_title %}{{ i18n.t("console-account-title") }}{% endblock %}
-{% block head_actions %}<form method="post" action="/ui/logout">{{ csrf_html|safe }}<button class="btn ds-btn" type="submit" id="account-sign-out">{% call ui::icon("logout") %}{% endcall %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>{% endblock %}
+{% block head_actions %}<form method="post" action="/ui/logout">{{ csrf_html|safe }}<button class="ds-btn" type="submit" id="account-sign-out">{% call ui::icon("logout") %}{% endcall %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>{% endblock %}
 {% block head_sub %}{{ i18n.t("mgr-account-lede") }}{% endblock %}
 
 {% block notices %}

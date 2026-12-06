@@ -157,17 +157,17 @@
     versions.forEach(function (version, index) {
       var row = document.createElement("button");
       row.type = "button";
-      row.className = "history-version" + (index === 0 ? " history-version--current" : "");
+      row.className = "ds-history-version" + (index === 0 ? " ds-history-version--current" : "");
       row.dataset.index = String(index);
 
       var id = document.createElement("span");
-      id.className = "history-version__id";
+      id.className = "ds-history-version__id";
       id.textContent = "v" + version.versionId;
       var when = document.createElement("span");
-      when.className = "history-version__when";
+      when.className = "ds-history-version__when";
       when.textContent = shortTime(version.lastUpdated);
       var kind = document.createElement("span");
-      kind.className = "history-version__kind history-version__kind--" + version.method;
+      kind.className = "ds-history-version__kind history-version__kind--" + version.method;
       kind.textContent = index === 0 ? messages.msgCurrent : opLabel(version.method);
 
       row.appendChild(id);
@@ -249,10 +249,10 @@
   }
 
   function markSelected(fromIndex, toIndex) {
-    versionsEl.querySelectorAll(".history-version").forEach(function (row) {
+    versionsEl.querySelectorAll(".ds-history-version").forEach(function (row) {
       var index = Number(row.dataset.index);
-      row.classList.toggle("history-version--from", index === fromIndex);
-      row.classList.toggle("history-version--to", index === toIndex);
+      row.classList.toggle("ds-history-version--from", index === fromIndex);
+      row.classList.toggle("ds-history-version--to", index === toIndex);
     });
   }
 
@@ -265,7 +265,7 @@
   // Clicking a version in the rail sets it as the "to" side and compares it
   // against the version before it.
   versionsEl.addEventListener("click", function (event) {
-    var row = event.target.closest(".history-version");
+    var row = event.target.closest(".ds-history-version");
     if (!row) return;
     var index = Number(row.dataset.index);
     toSel.value = String(index);
@@ -311,7 +311,7 @@
     tabs.forEach(function (other) {
       var on = other === tab;
       other.setAttribute("aria-selected", on ? "true" : "false");
-      other.classList.toggle("tab--on", on);
+      other.classList.toggle("ds-tab--on", on);
       other.tabIndex = on ? 0 : -1;
     });
     if (focus) tab.focus();

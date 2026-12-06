@@ -60,10 +60,10 @@
 {% include "partials/idp/session-tables.html" %}
 {% call ds::settings_section("danger", i18n.t("idpc-danger")) %}
   {% call ds::action_row(i18n.t("idpc-logout-all"), i18n.t_arg("idpc-logout-all-confirm", "user", user.username.clone())) %}
-    <form method="post" action="{{ self.back() }}/logout-all"><button type="submit" class="btn ds-btn" id="idp-user-logout-all" data-confirm="{{ i18n.t_arg("idpc-logout-all-confirm", "user", user.username.clone()) }}">{{ i18n.t("idpc-logout-all") }}</button></form>
+    <form method="post" action="{{ self.back() }}/logout-all"><button type="submit" class="ds-btn" id="idp-user-logout-all" data-confirm="{{ i18n.t_arg("idpc-logout-all-confirm", "user", user.username.clone()) }}">{{ i18n.t("idpc-logout-all") }}</button></form>
   {% endcall %}
   {% call ds::action_row(i18n.t("idpc-user-delete"), i18n.t("idpc-user-delete-detail")) %}
-    <form method="post" action="{{ self.back() }}/delete"><button type="submit" class="btn btn--danger ds-btn" data-confirm="{{ i18n.t_arg("idpc-user-delete-confirm", "user", user.username.clone()) }}">{% call ds::icon("trash") %}{% endcall %}<span>{{ i18n.t("idpc-user-delete") }}</span></button></form>
+    <form method="post" action="{{ self.back() }}/delete"><button type="submit" class="ds-btn ds-btn--danger" data-confirm="{{ i18n.t_arg("idpc-user-delete-confirm", "user", user.username.clone()) }}">{% call ds::icon("trash") %}{% endcall %}<span>{{ i18n.t("idpc-user-delete") }}</span></button></form>
   {% endcall %}
 {% endcall %}
 {% endblock %}

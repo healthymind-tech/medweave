@@ -9,6 +9,6 @@
           {%- endif %}
           <p class="ds-auth-lede" id="idp-message">{{ text }}</p>
           {%- if let Some((href, label)) = link %}
-          <a class="btn btn--primary ds-btn" href="{{ href }}" id="idp-notice-link">{{ label }}</a>
+          <a class="ds-btn ds-btn--primary" href="{{ href }}" id="idp-notice-link">{{ label }}</a>
           {%- endif %}
 {% endblock %}

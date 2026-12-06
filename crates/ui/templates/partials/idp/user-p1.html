@@ -24,7 +24,7 @@
 </form>
 {% call ds::card(id="factors", flush=true) %}
   {% call ds::card_head(i18n.t("idpc-factors-title"), i18n.t("idpc-factors-desc")) %}
-    <form method="post" action="{{ self.back() }}/reset-mfa"><button type="submit" class="btn btn--ghost ds-btn" id="idp-user-reset-mfa" data-confirm="{{ i18n.t_arg("idpc-reset-mfa-confirm", "user", user.username.clone()) }}"{% if p1.factors.is_empty() %} disabled{% endif %}>{{ i18n.t("idpc-reset-mfa") }}</button></form>
+    <form method="post" action="{{ self.back() }}/reset-mfa"><button type="submit" class="ds-btn ds-btn--ghost" id="idp-user-reset-mfa" data-confirm="{{ i18n.t_arg("idpc-reset-mfa-confirm", "user", user.username.clone()) }}"{% if p1.factors.is_empty() %} disabled{% endif %}>{{ i18n.t("idpc-reset-mfa") }}</button></form>
   {% endcall %}
   {% if p1.factors.is_empty() %}
   <div id="idp-factors-none">{% call ds::empty_state(i18n.t("idpc-factors-none"), "", "info", true) %}{% endcall %}</div>

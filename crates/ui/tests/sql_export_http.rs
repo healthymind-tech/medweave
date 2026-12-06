@@ -512,7 +512,7 @@ async fn new_page_renders_the_builder_structure() {
     // one per enabled FHIR version, so this checks the specific control
     // rather than every `type="submit"` on the page).
     assert!(
-        html.contains(r#"<form method="post" action="/ui/sql/export" class="bulk-export-form ds-sections ds-form">"#)
+        html.contains(r#"<form method="post" action="/ui/sql/export" class="ds-bulk-export-form ds-sections ds-form">"#)
     );
     assert_eq!(html.matches("Start Export").count(), 1);
 
@@ -520,7 +520,7 @@ async fn new_page_renders_the_builder_structure() {
     // and inert until a later enhancement reveals them.
     assert!(html.contains(r#"class="ds-card-head__tools--subjects ds-cluster ds-gap-sm" hidden"#));
     assert!(html.contains(r#"aria-label="Select all" hidden"#));
-    assert_eq!(html.matches(r#"class="seg__btn""#).count(), 4);
+    assert_eq!(html.matches(r#"class="ds-seg__btn""#).count(), 4);
     assert!(html.contains(r#"type="search""#));
     assert!(html.contains(r#"aria-label="Filter subjects""#));
 
@@ -1443,7 +1443,7 @@ async fn new_page_renders_the_narrow_card_and_the_closed_advanced_disclosure() {
     // error markup rendered.
     assert!(html.contains("Advanced"));
     assert!(html.contains(r#"name="client_tracking_id""#));
-    assert!(!html.contains("<details class=\"disclosure\" open>"));
+    assert!(!html.contains("<details class=\"ds-disclosure\" open>"));
     assert!(!html.contains(r#"aria-invalid="true""#));
 
     // #1716: the CSV header switch, checked by default, sits in its own
@@ -1453,7 +1453,7 @@ async fn new_page_renders_the_narrow_card_and_the_closed_advanced_disclosure() {
     assert!(html.contains(r#"name="header" checked"#));
     let header_at = html.find(r#"data-csv-header-option"#).unwrap();
     let header_input_at = html.find(r#"name="header""#).unwrap();
-    let advanced_at = html.find("<details class=\"disclosure\"").unwrap();
+    let advanced_at = html.find("<details class=\"ds-disclosure\"").unwrap();
     let tracking_at = html.find(r#"name="client_tracking_id""#).unwrap();
     assert!(header_at < header_input_at && header_input_at < advanced_at);
     assert!(advanced_at < tracking_at);
@@ -1491,7 +1491,7 @@ async fn an_unchecked_header_no_longer_reopens_advanced() {
     assert!(html.contains(r#"aria-describedby="sql-export-since-custom-error""#));
     assert!(html.contains(r#"name="header" aria-describedby"#));
     assert!(!html.contains(r#"name="header" checked"#));
-    assert!(!html.contains("<details class=\"disclosure\" open>"));
+    assert!(!html.contains("<details class=\"ds-disclosure\" open>"));
     assert!(source.export_calls().is_empty());
 }
 
@@ -1712,7 +1712,7 @@ async fn an_invalid_custom_instant_rerenders_with_an_inline_error_and_no_kickoff
     // The tracking id the submission also carried is conserved, and since
     // that's a non-empty "Advanced" field, the disclosure reopens.
     assert!(html.contains(r#"value="trk-1""#));
-    assert!(html.contains("<details class=\"disclosure\" open>"));
+    assert!(html.contains("<details class=\"ds-disclosure\" open>"));
     assert!(
         source.export_calls().is_empty(),
         "an invalid custom instant must not reach $sql-export"
@@ -1924,10 +1924,10 @@ async fn new_page_shows_parameter_chips_and_open_values_rows_only_for_parameteri
     // sql-export-form.js for a checked query), pointing at their own values
     // row by id.
     assert!(html.contains(
-        r#"<button type="button" class="btn btn--icon btn--ghost ds-row-toggle" aria-expanded="true" aria-controls="sql-export-params-Library-q1""#
+        r#"<button type="button" class="ds-btn ds-btn--icon ds-btn--ghost ds-row-toggle" aria-expanded="true" aria-controls="sql-export-params-Library-q1""#
     ));
     assert!(html.contains(
-        r#"<button type="button" class="btn btn--icon btn--ghost ds-row-toggle" aria-expanded="true" aria-controls="sql-export-params-Library-q2""#
+        r#"<button type="button" class="ds-btn ds-btn--icon ds-btn--ghost ds-row-toggle" aria-expanded="true" aria-controls="sql-export-params-Library-q2""#
     ));
     assert_eq!(
         html.matches(r#"class="ds-param-summary" hidden"#).count(),
@@ -1981,7 +1981,7 @@ async fn numeric_parameter_fields_preserve_steps_defaults_required_and_native_su
 }
 
 /// #2049: `sql-export-form.js` shows "This value is required." by finding the
-/// field's own `.field__hint--error` span inside its `label.field`, because
+/// field's own `.ds-field__hint--error` span inside its `label.ds-field`, because
 /// the control's `aria-describedby` is rendered only alongside a server-side
 /// error. This pins that contract on a fresh page: every parameter field
 /// carries its error span, hidden and empty, while the control itself has
@@ -2003,7 +2003,7 @@ async fn new_page_renders_each_parameter_fields_error_span_hidden_inside_its_fie
         ("Library/q2", "from"),
     ] {
         let field = dom.one(&format!(
-            r#"tr.ds-row--params[data-subject="{reference}"] label.field[data-param-name="{name}"]"#
+            r#"tr.ds-row--params[data-subject="{reference}"] label.ds-field[data-param-name="{name}"]"#
         ));
         let control = field.one(&format!(r#"[name="param:{reference}:{name}"]"#));
         assert!(
@@ -2015,7 +2015,7 @@ async fn new_page_renders_each_parameter_fields_error_span_hidden_inside_its_fie
             "{reference} {name}: aria-describedby is rendered only with a server error: {control:?}"
         );
 
-        let error = field.one(".field__hint--error");
+        let error = field.one(".ds-field__hint--error");
         assert_eq!(
             error.attr("id"),
             Some(format!("param:{reference}:{name}-error").as_str()),
@@ -3006,10 +3006,10 @@ async fn detail_page_names_the_failed_subject_when_the_error_matches_a_known_pat
     assert!(html.contains("<strong>v03_counts</strong>"));
     assert!(html.contains("does not exist"));
     assert!(html.contains(r#"action="/ui/sql/export/job-a/retry""#));
-    assert!(html.contains(r#"<button type="submit" class="btn btn--primary ds-btn">"#));
+    assert!(html.contains(r#"<button type="submit" class="ds-btn ds-btn--primary">"#));
     // A failed job never has files: the empty-state row, and a 0 count.
     assert!(html.contains(">0<"));
-    assert!(html.contains(r#"<tr class="data-table__empty">"#));
+    assert!(html.contains(r#"<tr class="ds-table__empty">"#));
 }
 
 #[tokio::test]
@@ -3311,7 +3311,7 @@ async fn sql_export_detail_page_isolates_jobs_by_tenant_and_user_with_a_404_insi
         // The full shell renders — the sidebar nav is present.
         assert!(html.contains(r#"<nav class="nav""#), "{path}");
         assert!(
-            html.contains(r#"<a href="/ui/sql/export" class="btn btn--primary ds-btn"><span>SQL Exports</span></a>"#),
+            html.contains(r#"<a href="/ui/sql/export" class="ds-btn ds-btn--primary"><span>SQL Exports</span></a>"#),
             "{path}"
         );
     }
@@ -3398,16 +3398,16 @@ async fn card_shows_the_right_contextual_action_and_overflow_items_per_status() 
 fn assert_sql_summary(html: &str, total: usize, running: usize) {
     let dom = html::Dom::fragment(html);
     let summary = dom.one("#sql-export-summary");
-    assert!(summary.has_class("page-head__lede"));
+    assert!(summary.has_class("ds-page-head__lede"));
     assert_eq!(summary.attr("hx-swap-oob"), Some("outerHTML"));
     let word = if total == 1 { "export" } else { "exports" };
     assert_eq!(
         summary.text(),
         format!("{total} {word} · {running} running")
     );
-    assert_eq!(dom.count(".job-card"), 1);
+    assert_eq!(dom.count(".ds-job-card"), 1);
     assert_eq!(
-        dom.count(".job-card [hx-swap-oob]"),
+        dom.count(".ds-job-card [hx-swap-oob]"),
         0,
         "summary must be a sibling, not part of the replaced card"
     );
@@ -3445,7 +3445,7 @@ async fn terminal_card_responses_refresh_the_summary_for_complete_failed_and_can
                 dom.one("#sql-export-jobs").attr("hx-sync"),
                 Some("#sql-export-jobs:drop")
             );
-            assert_eq!(dom.one("#sql-export-jobs").all(".job-card").len(), 2);
+            assert_eq!(dom.one("#sql-export-jobs").all(".ds-job-card").len(), 2);
             assert_eq!(dom.count("[hx-swap-oob]"), 0);
             let mut source = StaticConformanceSource::empty()
                 .with_export_status(outcome.clone())
@@ -3471,9 +3471,9 @@ async fn terminal_card_responses_refresh_the_summary_for_complete_failed_and_can
             };
             assert!(
                 html::Dom::fragment(&html)
-                    .one(".job-card .tag")
+                    .one(".ds-job-card .ds-badge")
                     .has_class(&format!(
-                        "tag--{}",
+                        "ds-badge--{}",
                         match terminal {
                             "complete" => "ok",
                             "failed" => "danger",
@@ -3483,7 +3483,7 @@ async fn terminal_card_responses_refresh_the_summary_for_complete_failed_and_can
             );
             assert!(
                 !html::Dom::fragment(&html)
-                    .one(".job-card")
+                    .one(".ds-job-card")
                     .has_attr("hx-trigger")
             );
             // Sibling job-b was counted, never polled by the first request.
@@ -3549,10 +3549,10 @@ async fn a_stale_sql_poll_renders_a_concurrent_cancel_or_404_for_a_removed_membe
             let html = body_text(response).await;
             assert!(
                 html::Dom::fragment(&html)
-                    .one(".job-card .tag")
-                    .has_class("tag--muted")
+                    .one(".ds-job-card .ds-badge")
+                    .has_class("ds-badge--muted")
             );
-            assert_eq!(html::Dom::fragment(&html).count(".tag--ok"), 0);
+            assert_eq!(html::Dom::fragment(&html).count(".ds-badge--ok"), 0);
             assert_sql_summary(&html, 1, 0);
         }
         let stored = backend.get_settings("l2:").await.unwrap().unwrap();
@@ -3577,10 +3577,10 @@ async fn a_failed_sql_poll_write_keeps_the_persisted_running_card_polling() {
     let html = body_text(response).await;
     assert_eq!(
         html::Dom::fragment(&html)
-            .one(".job-card")
+            .one(".ds-job-card")
             .attr("hx-trigger"),
         Some("every 5s")
     );
     assert_eq!(html::Dom::fragment(&html).count("#sql-export-summary"), 0);
-    assert_eq!(html::Dom::fragment(&html).count(".tag--ok"), 0);
+    assert_eq!(html::Dom::fragment(&html).count(".ds-badge--ok"), 0);
 }

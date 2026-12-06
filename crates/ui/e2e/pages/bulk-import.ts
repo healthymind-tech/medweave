@@ -48,7 +48,7 @@ export class BulkImportPage {
   }
 
   get submissionsTable(): Locator {
-    return this.page.locator("section.table-card table.data-table");
+    return this.page.locator("section.ds-table-card table.ds-table");
   }
 
   /** A submissions-table row by the submission name in its first cell. */
@@ -83,7 +83,7 @@ export class BulkImportPage {
   }
 
   get backLink(): Locator {
-    return this.page.locator("a.back-link[href='/ui/bulk-import']");
+    return this.page.locator("a.ds-back[href='/ui/bulk-import']");
   }
 
   get deleteButton(): Locator {
@@ -92,7 +92,7 @@ export class BulkImportPage {
 
   get logCard(): Locator {
     return this.page
-      .locator("section.table-card")
+      .locator("section.ds-table-card")
       .filter({ has: this.page.getByRole("heading", { name: "Submission Log" }) });
   }
 
@@ -126,13 +126,13 @@ export class BulkImportPage {
   /** The recipient's own progress sentence, e.g.
    * "Processing 42% - 1,300 Resources written". */
   get progressText(): Locator {
-    return this.statusCard.locator(".detail__field--wide > div").last();
+    return this.statusCard.locator(".ds-detail__field--wide > div").last();
   }
 
   /** The value of one status/result field, addressed by its visible label. */
   statusField(label: string): Locator {
     return this.statusCard
-      .locator(".detail__field")
+      .locator(".ds-detail__field")
       .filter({ has: this.page.locator(`span:text-is(${JSON.stringify(label)})`) })
       .locator("div")
       .last();

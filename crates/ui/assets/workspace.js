@@ -128,7 +128,7 @@
       if (narrow()) m.enter(rail, { dx: phone() ? 0 : -12, dy: phone() ? 16 : 0, duration: m.tokens.d3 });
     }
     if (opts.focus && state === "open" && rail) {
-      var input = rail.querySelector(".filter-rail__search input[type=search]");
+      var input = rail.querySelector(".ds-filter-rail__search input[type=search]");
       var current = rail.querySelector(".filter-rail__item[aria-current='true']");
       var target = opts.focus === "search" ? input : current || input;
       if (target) target.focus({ preventScroll: false });
@@ -141,7 +141,7 @@
     syncToggles(layout);
     // An active rail filter keeps the rail open: its search box is where the
     // filter can be seen and cleared.
-    var search = layout.querySelector(".filter-rail__search input[type=search]");
+    var search = layout.querySelector(".ds-filter-rail__search input[type=search]");
     if (search && search.value && !narrow()) layout.setAttribute("data-rail", "open");
     syncToggles(layout);
 
@@ -206,8 +206,8 @@
         if (!href || seen[href]) continue;
         if (a.closest(".filter-rail__group[hidden]")) continue;
         seen[href] = true;
-        var label = a.querySelector(".filter-rail__label");
-        var meta = a.querySelector(".filter-rail__meta, .count");
+        var label = a.querySelector(".ds-filter-rail__label");
+        var meta = a.querySelector(".ds-filter-rail__meta, .count");
         out.push({
           link: a,
           name: (a.getAttribute("data-full-name") || (label ? label.textContent : a.textContent) || "").trim(),
@@ -336,7 +336,7 @@
         var needle = input.value.trim();
         close(false);
         setRail(layout, "open", { remember: !narrow(), focus: "search" });
-        var search = rail.querySelector(".filter-rail__search input[type=search]");
+        var search = rail.querySelector(".ds-filter-rail__search input[type=search]");
         if (search && needle) {
           search.value = needle;
           search.dispatchEvent(new Event("input", { bubbles: true }));
@@ -391,7 +391,7 @@
     var pairs = document.querySelectorAll("[data-ws-pair]");
     var m = motion();
     for (var i = 0; i < pairs.length && m; i++) {
-      var shown = pairs[i].querySelectorAll(":scope > .card");
+      var shown = pairs[i].querySelectorAll(":scope > .ds-card");
       for (var k = 0; k < shown.length; k++) {
         if (shown[k].offsetParent !== null) m.fade(shown[k], { duration: m.tokens.d2 });
       }
@@ -454,7 +454,7 @@
   function initPair(grid) {
     if (grid.__ws) return;
     grid.__ws = true;
-    var json = grid.querySelector(":scope > .card:not(.editor-form)");
+    var json = grid.querySelector(":scope > .ds-card:not(.editor-form)");
     if (!json) return;
     var handle = document.createElement("div");
     handle.className = "ds-ws-split";
@@ -596,7 +596,7 @@
       initSwitcher(layout);
       // The title truncates and narrow work areas show Duplicate/Delete as
       // icons: their full text becomes the tooltip.
-      var titled = layout.querySelectorAll(".ds-ws-title__name, .ds-ws-head > .ds-ws-actions > .btn");
+      var titled = layout.querySelectorAll(".ds-ws-title__name, .ds-ws-head > .ds-ws-actions > .ds-btn");
       for (var t = 0; t < titled.length; t++) {
         if (!titled[t].getAttribute("title")) titled[t].setAttribute("title", titled[t].textContent.replace(/\s+/g, " ").trim());
       }

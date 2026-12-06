@@ -139,7 +139,7 @@
   var TONES = { complete: "ok", "in-progress": "info", failed: "danger", cancelled: "muted", conflict: "warn", type: "muted", muted: "muted", ok: "ok", warn: "warn", danger: "danger", info: "info" };
   function tag(text, kind) {
     var tone = TONES[kind] || "muted";
-    return h("span", { class: "tag ds-badge ds-badge--" + tone + (kind ? " tag--" + kind : "") }, [h("span", { class: "ds-badge__text", text: text })]);
+    return h("span", { class: "ds-badge ds-badge--" + tone + (kind ? " tag--" + kind : "") }, [h("span", { class: "ds-badge__text", text: text })]);
   }
 
   function stateTag(status, role) {
@@ -305,7 +305,7 @@
       document.getElementById("pkg-installed-count").textContent = M("installed-count", { count: num(installed.length) });
       if (!list.length) {
         if (foot) foot.hidden = true;
-        rows.appendChild(h("tr", { class: "data-table__empty" }, [h("td", { colspan: "7", text: installed.length ? M("market-empty") : M("installed-empty") })]));
+        rows.appendChild(h("tr", { class: "ds-table__empty" }, [h("td", { colspan: "7", text: installed.length ? M("market-empty") : M("installed-empty") })]));
         return;
       }
       var pages = Math.ceil(list.length / PAGE);
@@ -345,7 +345,7 @@
     function loadInstalled() {
       return api("").then(function (res) {
         if (!res.ok || !res.body) {
-          clear(rows).appendChild(h("tr", null, [h("td", { colspan: "7", class: "data-table__empty", text: M("request-failed", { detail: failure(res) }) })]));
+          clear(rows).appendChild(h("tr", null, [h("td", { colspan: "7", class: "ds-table__empty", text: M("request-failed", { detail: failure(res) }) })]));
           return;
         }
         installed = res.body.packages || [];
@@ -361,7 +361,7 @@
         clear(jobsList);
         var jobs = (res.body && res.body.jobs) || [];
         if (!jobs.length) {
-          jobsList.appendChild(h("tr", { class: "data-table__empty" }, [h("td", { colspan: "5", text: M("jobs-empty") })]));
+          jobsList.appendChild(h("tr", { class: "ds-table__empty" }, [h("td", { colspan: "5", text: M("jobs-empty") })]));
           return;
         }
         // Rows of the Recent jobs table (ds::table_live): package · kind ·
@@ -375,7 +375,7 @@
             action.firstChild.appendChild(
               h("button", {
                 type: "button",
-                class: "btn ds-btn btn--ghost",
+                class: "ds-btn ds-btn--ghost",
                 text: M("step-progress"),
                 onclick: function () {
                   wizard.watch(j.id, j.package);
@@ -451,7 +451,7 @@
         })
         .sort(compareVersions)
         .reverse();
-      var select = h("select", { class: "field__input ds-pkg-card__version", "aria-label": M("install-version") },
+      var select = h("select", { class: "ds-field__input ds-pkg-card__version", "aria-label": M("install-version") },
         versions.map(function (v) {
           return h("option", { value: v, text: v });
         }));
@@ -473,7 +473,7 @@
           versions.length ? select : null,
           h("button", {
             type: "button",
-            class: "btn btn--primary",
+            class: "ds-btn ds-btn--primary",
             text: M("install"),
             onclick: function () {
               wizard.open(entry.name, select.value || entry.latest || null);
@@ -541,7 +541,7 @@
               ]),
               h("button", {
                 type: "button",
-                class: "btn",
+                class: "ds-btn",
                 text: M("install"),
                 onclick: function () {
                   wizard.open(r.name, null);
@@ -633,13 +633,13 @@
     ["dragenter", "dragover"].forEach(function (type) {
       drop.addEventListener(type, function (e) {
         e.preventDefault();
-        drop.classList.add("batch-drop--over");
+        drop.classList.add("ds-batch-drop--over");
       });
     });
     ["dragleave", "drop"].forEach(function (type) {
       drop.addEventListener(type, function (e) {
         e.preventDefault();
-        drop.classList.remove("batch-drop--over");
+        drop.classList.remove("ds-batch-drop--over");
       });
     });
     drop.addEventListener("drop", function (e) {
@@ -895,7 +895,7 @@
       function bar(id, labelId, done, total, label) {
         var el = document.getElementById(id);
         var pct = total ? Math.round((done / total) * 100) : 0;
-        el.querySelector(".progress-fill").style.width = pct + "%";
+        el.querySelector(".ds-progress-fill").style.width = pct + "%";
         el.setAttribute("aria-valuenow", String(pct));
         el.setAttribute("aria-valuemin", "0");
         el.setAttribute("aria-valuemax", "100");
@@ -959,7 +959,7 @@
       });
       if (result.searchParameters) {
         notes.appendChild(h("p", { text: M("reindex-hint", { count: num(result.searchParameters) }) }));
-        var reindex = h("button", { type: "button", class: "btn", text: M("reindex") });
+        var reindex = h("button", { type: "button", class: "ds-btn", text: M("reindex") });
         reindex.addEventListener("click", function () {
           reindex.disabled = true;
           var headers = { Accept: "application/fhir+json", Prefer: "respond-async" };
@@ -1052,7 +1052,7 @@
       if (tab) tab.click();
     });
     optionsForm.addEventListener("change", function () {
-      document.getElementById("pkg-replan").classList.add("btn--primary");
+      document.getElementById("pkg-replan").classList.add("ds-btn--primary");
     });
 
     return {
@@ -1087,7 +1087,7 @@
 
     function kv(dl, label, value) {
       if (value == null || value === "" || (Array.isArray(value) && !value.length)) return;
-      dl.appendChild(h("div", { class: "detail__field" }, [h("dt", { text: label }), h("dd", null, [typeof value === "string" ? value : value])]));
+      dl.appendChild(h("div", { class: "ds-detail__field" }, [h("dt", { text: label }), h("dd", null, [typeof value === "string" ? value : value])]));
     }
 
     // One type's resources (G7-12): fixed column widths shared by every
@@ -1125,12 +1125,12 @@
       head.push(h("th", { scope: "col", text: M("col-where") }));
       if (hasNote) head.push(h("th", { scope: "col", text: M("col-note") }));
       var wrap = h("div", { class: "ds-stack ds-gap-sm" }, [
-        h("div", { class: "table-wrap ds-table-wrap", tabindex: "0" }, [
-          h("table", { class: "data-table ds-table ds-table--dense ds-table--fixed data-table--stack" }, [h("thead", null, [h("tr", null, head)]), tbody]),
+        h("div", { class: "ds-table-wrap", tabindex: "0" }, [
+          h("table", { class: "ds-table ds-table--dense ds-table--fixed ds-table--stack" }, [h("thead", null, [h("tr", null, head)]), tbody]),
         ]),
       ]);
       if (!all && rows.length > shown.length) {
-        var more = h("button", { type: "button", class: "btn btn--ghost ds-btn", text: M("show-all", { count: num(rows.length) }) });
+        var more = h("button", { type: "button", class: "ds-btn ds-btn--ghost", text: M("show-all", { count: num(rows.length) }) });
         more.addEventListener("click", function () {
           wrap.replaceWith(resourcesTable(type, rows, true));
         });
@@ -1156,7 +1156,7 @@
       var deps = clear(document.getElementById("pkg-deps"));
       var resolved = d.resolved || {};
       var depNames = Object.keys(d.dependencies || {});
-      if (!depNames.length) deps.appendChild(h("tr", { class: "data-table__empty" }, [h("td", { colspan: "2", text: M("detail-no-dependencies") })]));
+      if (!depNames.length) deps.appendChild(h("tr", { class: "ds-table__empty" }, [h("td", { colspan: "2", text: M("detail-no-dependencies") })]));
       depNames.forEach(function (dep) {
         var target = resolved[dep] || "";
         var label;
@@ -1172,7 +1172,7 @@
         ]));
       });
       var dependents = clear(document.getElementById("pkg-dependents"));
-      if (!(d.dependents || []).length) dependents.appendChild(h("tr", { class: "data-table__empty" }, [h("td", { text: M("detail-no-dependents") })]));
+      if (!(d.dependents || []).length) dependents.appendChild(h("tr", { class: "ds-table__empty" }, [h("td", { text: M("detail-no-dependents") })]));
       (d.dependents || []).forEach(function (k) {
         var p = k.split("#");
         dependents.appendChild(h("tr", null, [h("td", { class: "ds-primary-cell", "data-label": (dependents.closest("table").querySelector("thead th") || {}).textContent || "" }, [h("a", { class: "ds-row-link ds-mono", href: packageHref(p[0], p[1]), text: k })])]));
@@ -1186,7 +1186,7 @@
       if (cqlLink && ["Library", "Measure", "PlanDefinition"].some(function (t) {
         return (resources[t] || []).some(function (r) { return r.target === "hfs"; });
       })) {
-        cqlLink.appendChild(h("a", { class: "btn ds-btn", href: "/ui/cql?package=" + encodeURIComponent(name + "#" + version), text: M("cql-link") }));
+        cqlLink.appendChild(h("a", { class: "ds-btn", href: "/ui/cql?package=" + encodeURIComponent(name + "#" + version), text: M("cql-link") }));
       }
       show(cqlLink, !!(cqlLink && cqlLink.firstChild));
       // One table of types (G7-10): Type | Resources | Browse, each row
@@ -1194,7 +1194,7 @@
       var typeRows = h("tbody");
       Object.keys(resources).forEach(function (type) {
         var rows = resources[type];
-        var expand = h("button", { type: "button", class: "btn btn--ghost ds-btn", "aria-expanded": "false", text: M("show-resources") });
+        var expand = h("button", { type: "button", class: "ds-btn ds-btn--ghost", "aria-expanded": "false", text: M("show-resources") });
         var browse = rows.some(function (r) { return r.target === "hfs"; })
           ? h("a", { href: "/ui/resources?type=" + encodeURIComponent(type), text: M("res-browse-type", { type: type }) })
           : "";
@@ -1220,8 +1220,8 @@
         });
         typeRows.appendChild(row);
       });
-      types.appendChild(h("div", { class: "table-wrap ds-table-wrap", tabindex: "0" }, [
-        h("table", { class: "data-table ds-table ds-table--dense data-table--stack" }, [
+      types.appendChild(h("div", { class: "ds-table-wrap", tabindex: "0" }, [
+        h("table", { class: "ds-table ds-table--dense ds-table--stack" }, [
           h("thead", null, [h("tr", null, [
             h("th", { scope: "col", text: M("col-type") }),
             h("th", { scope: "col", class: "num ds-num", text: M("col-resources") }),

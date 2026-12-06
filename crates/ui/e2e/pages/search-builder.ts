@@ -52,13 +52,13 @@ export class SearchBuilder {
   }
   /** The open typeahead listbox(es) appended to `body` by `typeahead.js`. */
   get typeaheadListboxes(): Locator {
-    return this.page.locator("body > .typeahead__listbox");
+    return this.page.locator("body > .ds-typeahead__listbox");
   }
   get typeaheadVisibleListbox(): Locator {
-    return this.page.locator("body > .typeahead__listbox:not([hidden])");
+    return this.page.locator("body > .ds-typeahead__listbox:not([hidden])");
   }
   get typeaheadOptions(): Locator {
-    return this.typeaheadVisibleListbox.locator(".typeahead__option");
+    return this.typeaheadVisibleListbox.locator(".ds-typeahead__option");
   }
   get typeaheadOptionValues(): Locator {
     return this.typeaheadVisibleListbox.locator(".typeahead__value");
@@ -74,7 +74,7 @@ export class SearchBuilder {
   }
   /** The inline "not a search parameter" message of a flagged row. */
   rowError(row: Locator): Locator {
-    return row.locator(":scope > .builder-row__error");
+    return row.locator(":scope > .ds-builder-row__error");
   }
   get flaggedInputs(): Locator {
     return this.page.locator("#builder-conditions [aria-invalid='true']");

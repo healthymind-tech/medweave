@@ -44,7 +44,7 @@ test.describe("geometry guard", () => {
             const own = Array.from(el.childNodes).some((n) => n.nodeType === 3 && (n.textContent || "").trim());
             if (!own || !vis(el)) return;
             if (el.closest(".visually-hidden, .ds-visually-hidden, .skip-link")) return;
-            if (el.closest(".cm-editor, pre, .table-wrap, .ds-table-wrap, [data-ds-overflow], .ds-segmented, .ds-route-tabs, .ds-scroll-x")) return;
+            if (el.closest(".cm-editor, pre, .ds-table-wrap, .ds-table-wrap, [data-ds-overflow], .ds-segmented, .ds-route-tabs, .ds-scroll-x")) return;
             const cs = getComputedStyle(el);
             const h = el as HTMLElement;
             // A 1 × 1 clipped box is the visually-hidden pattern (screen-reader text).
@@ -80,8 +80,8 @@ test.describe("geometry guard", () => {
             });
           });
           // Icons centred in badges and buttons.
-          document.querySelectorAll("main .ds-badge svg, main .ds-btn svg, main .btn svg").forEach((svg) => {
-            const host = svg.closest(".ds-badge, .ds-btn, .btn")!;
+          document.querySelectorAll("main .ds-badge svg, main .ds-btn svg, main .ds-btn svg").forEach((svg) => {
+            const host = svg.closest(".ds-badge, .ds-btn, .ds-btn")!;
             if (!vis(svg) || !vis(host)) return;
             const a = svg.getBoundingClientRect();
             const b = host.getBoundingClientRect();

@@ -141,7 +141,7 @@ fn selection_notice_is_hidden(html: &str) -> bool {
 /// after the row's leading icon — or `None` when nothing is selected.
 fn vd_title_name(html: &str) -> Option<&str> {
     let row = html
-        .split(r#"<h2 class="page-head__title ds-page-head__title--kind">"#)
+        .split(r#"<h2 class="page-head__title ds-page-head__title ds-page-head__title--kind">"#)
         .nth(1)?;
     let row = row.split("</h2>").next()?;
     // hm/vd-layout: the name sits in its own truncating `.ds-ws-title__name`.
@@ -733,13 +733,13 @@ async fn view_definitions_recent_group_follows_the_filter_and_falls_back_to_the_
     // not the stale snapshot — and marks it current.
     assert!(group.contains("keep_me"));
     assert!(!group.contains("old_keep_name"));
-    assert!(group.contains(r#"class="filter-rail__meta">Encounter<"#));
+    assert!(group.contains(r#"class="ds-filter-rail__meta">Encounter<"#));
     assert!(group.contains(r#"data-type="keep""#) && group.contains(r#"aria-current="true""#));
     // "other" is off the current page (the filter excludes it) but its
     // snapshot name still matches: the group falls back to the snapshot,
     // with a working href.
     assert!(group.contains("keep_stale_name"));
-    assert!(group.contains(r#"class="filter-rail__meta">Patient<"#));
+    assert!(group.contains(r#"class="ds-filter-rail__meta">Patient<"#));
     assert!(group.contains(r#"href="/ui/sql/view-definitions?vd=other""#));
     // "third" matches neither the page nor its snapshot: dropped.
     assert!(!group.contains(r#"data-type="third""#));
@@ -776,7 +776,7 @@ async fn sql_rail_filter_inputs_carry_the_live_filter_htmx_wiring() {
         r#"hx-replace-url="true""#,
         r#"hx-history="false""#,
         r#"hx-headers='{"X-Rail-Filter":"1"}'"#,
-        r#"<form class="filter-rail__search" method="get""#,
+        r#"<form class="ds-filter-rail__search" method="get""#,
     ] {
         assert!(html.contains(needle), "missing {needle}");
     }
@@ -1085,14 +1085,16 @@ async fn sql_libraries_restore_record_prune_and_never_cross_contaminate() {
     // #839: the title row's h2 also carries the type icon and the type/
     // status chips, so this checks the selected name inside that element
     // rather than an exact `<h2>...</h2>` match.
-    assert!(html.contains(r#"<h2 class="page-head__title ds-page-head__title--kind">"#));
+    assert!(html.contains(
+        r#"<h2 class="page-head__title ds-page-head__title ds-page-head__title--kind">"#
+    ));
     let title_row = html
-        .split(r#"<h2 class="page-head__title ds-page-head__title--kind">"#)
+        .split(r#"<h2 class="page-head__title ds-page-head__title ds-page-head__title--kind">"#)
         .nth(1)
         .and_then(|s| s.split("</h2>").next())
         .expect("a title row h2");
     assert!(title_row.contains("encounter_counts"));
-    assert!(title_row.contains("tag--draft"));
+    assert!(title_row.contains("ds-badge--draft"));
 
     // An explicit selection writes its snapshot; a stale explicit id
     // prunes; `?lib=new` never writes.
@@ -1158,10 +1160,12 @@ async fn sql_libraries_restore_record_prune_and_never_cross_contaminate() {
     // Queries' selections — it opens on its own fallback (its first entry).
     let html = get_ok_html(lib_app_with(store.clone(), libs), "/ui/sql/views").await;
     assert!(
-        html.split(r#"<h2 class="page-head__title ds-page-head__title--kind">"#)
-            .nth(1)
-            .and_then(|s| s.split("</h2>").next())
-            .is_some_and(|title_row| title_row.contains("flat_patients"))
+        html.split(
+            r#"<h2 class="page-head__title ds-page-head__title ds-page-head__title--kind">"#
+        )
+        .nth(1)
+        .and_then(|s| s.split("</h2>").next())
+        .is_some_and(|title_row| title_row.contains("flat_patients"))
     );
     assert!(
         store.peek("l2:").unwrap()["byTenant"]["default"]["rails"]
@@ -1387,7 +1391,7 @@ async fn sql_queries_filter_overrides_a_stored_last_it_excludes() {
             "type": {"coding": [{"system": system, "code": "sql-query"}]}}),
     ];
     let title_row = |html: &str| -> Option<String> {
-        html.split(r#"<h2 class="page-head__title ds-page-head__title--kind">"#)
+        html.split(r#"<h2 class="page-head__title ds-page-head__title ds-page-head__title--kind">"#)
             .nth(1)
             .and_then(|s| s.split("</h2>").next())
             .map(str::to_string)

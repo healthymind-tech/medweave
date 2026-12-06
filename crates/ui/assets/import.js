@@ -40,8 +40,8 @@
     var radios = document.querySelectorAll('input[name="source"]');
     if (!textarea || !fileInput || radios.length === 0) return;
 
-    var textareaField = textarea.closest(".ds-field, .field");
-    var fileField = document.getElementById("hts-import-file-field") || fileInput.closest(".ds-field, .field");
+    var textareaField = textarea.closest(".ds-field, .ds-field");
+    var fileField = document.getElementById("hts-import-file-field") || fileInput.closest(".ds-field, .ds-field");
     var drop = document.getElementById("hts-import-drop");
     var fileError = document.getElementById("hts-import-file-error");
     var fileSuccess = document.getElementById("hts-import-file-success");
@@ -64,7 +64,7 @@
       // Do NOT set `textarea.disabled` here: HTML5 skips disabled inputs on
       // form submission, so the FileReader-populated value would never reach
       // the server and the pre-flight would 400 with "Paste a JSON Bundle
-      // before submitting". The parent `.field` `hidden` toggle above is
+      // before submitting". The parent `.ds-field` `hidden` toggle above is
       // enough to keep the textarea out of the user's way visually while
       // still letting its value ride along in the urlencoded body.
       textarea.readOnly = isFile;
@@ -122,7 +122,7 @@
       // Show reading indicator on the drop zone
       if (drop) {
         drop.setAttribute("aria-busy", "true");
-        drop.classList.add("batch-drop--reading");
+        drop.classList.add("ds-batch-drop--reading");
       }
 
       var reader = new FileReader();
@@ -131,7 +131,7 @@
       reader.onload = function () {
         if (drop) {
           drop.removeAttribute("aria-busy");
-          drop.classList.remove("batch-drop--reading");
+          drop.classList.remove("ds-batch-drop--reading");
         }
         textarea.value = typeof reader.result === "string" ? reader.result : "";
         showSuccess(fileName);
@@ -140,7 +140,7 @@
       reader.onerror = reader.onabort = function () {
         if (drop) {
           drop.removeAttribute("aria-busy");
-          drop.classList.remove("batch-drop--reading");
+          drop.classList.remove("ds-batch-drop--reading");
         }
         textarea.value = "";
         showError(messages.msgReadFailed || "The file could not be read.");
@@ -158,16 +158,16 @@
 
       drop.addEventListener("dragover", function (e) {
         e.preventDefault();
-        drop.classList.add("batch-drop--over");
+        drop.classList.add("ds-batch-drop--over");
       });
 
       drop.addEventListener("dragleave", function () {
-        drop.classList.remove("batch-drop--over");
+        drop.classList.remove("ds-batch-drop--over");
       });
 
       drop.addEventListener("drop", function (e) {
         e.preventDefault();
-        drop.classList.remove("batch-drop--over");
+        drop.classList.remove("ds-batch-drop--over");
         if (e.dataTransfer.files && e.dataTransfer.files[0]) {
           readFile(e.dataTransfer.files[0]);
         }

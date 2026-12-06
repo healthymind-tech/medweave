@@ -13,7 +13,7 @@
 {% if let Some(url) = status.terminology_url() %}
 <div id="terminology-configured" class="ds-stack ds-gap-md">
   {% call ds::empty_state(i18n.t("terminology-configured-heading"), i18n.t("terminology-configured-body"), "info") %}
-    <a class="btn btn--primary ds-btn" href="{{ url }}" target="_blank" rel="noopener noreferrer" hx-boost="false"
+    <a class="ds-btn ds-btn--primary" href="{{ url }}" target="_blank" rel="noopener noreferrer" hx-boost="false"
        aria-label="{{ i18n.t("nav-terminology-new-window") }}">{{ i18n.t("terminology-configured-open") }}</a>
   {% endcall %}
   <pre class="code-block ds-mono"><code>{{ url }}</code></pre>

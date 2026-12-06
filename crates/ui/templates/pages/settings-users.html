@@ -52,7 +52,7 @@
       <td data-label="{{ i18n.t("console-users-last-login") }}">{% if u.last_login.is_empty() %}—{% else %}<time class="ds-mono">{{ u.last_login }}</time>{% endif %}</td>
       {% call ds::td_actions(i18n.t("tenants-col-actions")) %}
         <details class="menu menu--end">
-          <summary class="btn btn--ghost ds-btn">{% call ui::icon("pencil") %}{% endcall %}<span>{{ i18n.t("mgr-cs-edit") }}</span></summary>
+          <summary class="ds-btn ds-btn--ghost">{% call ui::icon("pencil") %}{% endcall %}<span>{{ i18n.t("mgr-cs-edit") }}</span></summary>
           <div class="menu__panel ds-menu-form">
             <form method="post" action="/ui/settings/users/{{ u.id }}" class="ds-fieldset">
               {{ csrf_html|safe }}

@@ -1,9 +1,9 @@
 {#- "How SMART access works" (scope builder of an app, Resource access of a
     user). Opens itself when a link to #smart-how is followed (idp-scopes.js).
     The includer sets `how_link` (href, may be empty) and `how_link_key`. -#}
-<details class="disclosure ds-smart-how" id="smart-how" data-smart-how-box>
-  <summary class="disclosure__summary">{% call ui::icon("info") %}{% endcall %}<span>{{ i18n.t("idps-how-title") }}</span></summary>
-  <div class="disclosure__body ds-smart-how__body">
+<details class="ds-disclosure ds-smart-how" id="smart-how" data-smart-how-box>
+  <summary class="ds-disclosure__summary">{% call ui::icon("info") %}{% endcall %}<span>{{ i18n.t("idps-how-title") }}</span></summary>
+  <div class="ds-disclosure__body ds-smart-how__body">
     <div class="ds-smart-how__flow" role="img" aria-label="{{ i18n.t("idps-how-flow-label") }}">
       <span class="ds-smart-how__box"><strong>{{ i18n.t("idps-how-flow-requested") }}</strong><small>{{ i18n.t("idps-how-flow-requested-sub") }}</small></span>
       <span class="ds-smart-how__op" aria-hidden="true">∩</span>

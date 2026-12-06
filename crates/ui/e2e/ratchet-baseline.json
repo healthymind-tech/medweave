@@ -10,15 +10,5 @@
   "chromium :: design-system.spec.ts :: no selector is defined twice in app.css",
   "chromium :: design-system.spec.ts :: shared back links match the Figma geometry on every consumer"
  ],
- "findings": [
-  ".ws-head > .page-head__actions > .btn:not(.btn--primary): font-size: 0",
-  ".ws-head > .page-head__actions > .btn:not(.btn--primary): gap: 0",
-  ".ws-head > .page-head__actions > .btn:not(.btn--primary): padding: 0",
-  ".ws-head > .page-head__actions > .btn:not(.btn--primary): width: 34px",
-  "/ui/batch: .batch-paste__source",
-  "/ui/sql/queries: .ws-ready",
-  "/ui/sql/view-definitions: .ws-ready",
-  "/ui/sql/view-definitions?vd=new: .ws-ready",
-  "/ui/sql/views: .ws-ready"
- ]
+ "findings": []
 }

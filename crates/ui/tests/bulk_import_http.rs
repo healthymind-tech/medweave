@@ -241,7 +241,7 @@ async fn the_list_page_renders_and_offers_creation() {
     // the pre-coordinated options behind the Advanced fold.
     assert!(html.contains(r#"name="manifest_url""#));
     assert!(html.contains("Advanced options"));
-    assert!(html.contains(r#"class="disclosure""#));
+    assert!(html.contains(r#"class="ds-disclosure""#));
     assert!(html.contains(r#"name="output_format""#));
     assert!(html.contains(r#"name="file_request_headers""#));
     // Retired inputs stay retired: the id is generated, the FHIR base derives
@@ -253,23 +253,23 @@ async fn the_list_page_renders_and_offers_creation() {
 
 /// The shared Authentication fieldset (#761, #1108): the legend sits
 /// directly above the radios — no legend-level hint — each radio is a
-/// `field--choice` whose hint indents under its label text, and the
+/// `ds-field--choice` whose hint indents under its label text, and the
 /// credential fields, JWKS pointer, and Test authentication button follow
 /// in order.
 fn assert_auth_fieldset(html: &str) {
     assert!(!html.contains("How to authenticate to the recipient server."));
     let legend = html.find("<legend").expect("auth legend");
     let none = html[legend..]
-        .find(r#"<label class="field field--choice">"#)
+        .find(r#"<label class="ds-field ds-field--choice">"#)
         .map(|i| legend + i)
         .expect("None radio");
     assert!(
-        !html[legend..none].contains("field__hint"),
+        !html[legend..none].contains("ds-field__hint"),
         "no hint between the legend and the first radio"
     );
     let order = [
         r#"value="none""#,
-        r#"<span class="field__choice-label">None</span>"#,
+        r#"<span class="ds-field__choice-label">None</span>"#,
         "No authorization header will be sent.",
         r#"value="backend-services""#,
         r#"name="client_id""#,
@@ -284,7 +284,10 @@ fn assert_auth_fieldset(html: &str) {
             .unwrap_or_else(|| panic!("{needle} after offset {cursor}"));
         cursor += at;
     }
-    assert_eq!(html.matches(r#"class="field field--choice""#).count(), 2);
+    assert_eq!(
+        html.matches(r#"class="ds-field ds-field--choice""#).count(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -364,7 +367,7 @@ async fn the_detail_page_uses_the_shared_full_width_components() {
 
     assert!(html.contains(r#"<dl class="summary-list ds-dl ds-dl--dense">"#));
     assert_eq!(html.matches("bulk-import-section").count(), 0);
-    assert!(!html.contains(r#"class="card detail""#));
+    assert!(!html.contains(r#"class="ds-card ds-detail""#));
 
     // Machine-readable values stay mono while human-readable labels remain
     // ordinary proportional text. The manifest joined the summary card.
@@ -534,7 +537,7 @@ async fn deleting_a_submission_returns_to_the_list() {
     let (status, html) = get(&ctx, &detail_path).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(html.contains(
-        r#"<a href="/ui/bulk-import" class="btn btn--primary ds-btn"><span>Bulk Import</span></a>"#
+        r#"<a href="/ui/bulk-import" class="ds-btn ds-btn--primary"><span>Bulk Import</span></a>"#
     ));
 }
 
@@ -1983,7 +1986,7 @@ async fn status_polling_tracks_progress_and_lands_the_result() {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("processing 0% complete"), "{html}");
     assert!(html.contains(r#"aria-valuenow="0""#), "{html}");
-    assert!(!html.contains("progress-track--indeterminate"), "{html}");
+    assert!(!html.contains("ds-progress-track--indeterminate"), "{html}");
     assert!(html.contains("every 5s"), "keeps polling: {html}");
     assert!(html.contains(r#"id="bulk-status""#));
     assert!(html.contains("ds-card"));
@@ -1996,7 +1999,7 @@ async fn status_polling_tracks_progress_and_lands_the_result() {
         html.contains(&format!(r#"action="{detail_path}/complete""#)),
         "mark-completed on the progress card: {html}"
     );
-    assert!(!html.contains(r#"class="card detail""#));
+    assert!(!html.contains(r#"class="ds-card ds-detail""#));
 
     // Second fetch: the mock flips to 200 -> result summary, polling stops,
     // the finished card carries no abort, and the out-of-band STATUS cell
@@ -2016,7 +2019,7 @@ async fn status_polling_tracks_progress_and_lands_the_result() {
         "{html}"
     );
     assert!(!html.contains(&format!(r#"action="{detail_path}/abort""#)));
-    assert!(!html.contains(r#"class="card detail""#));
+    assert!(!html.contains(r#"class="ds-card ds-detail""#));
 
     // The log recorded the whole journey and the detail shows the summary.
     let (_, detail) = get(&ctx, &detail_path).await;
@@ -2692,7 +2695,7 @@ async fn pre_ingest_phases_show_their_text_on_an_indeterminate_bar() {
         );
         // ...and it is paired with the sweep, with no percentage anywhere.
         assert!(
-            html.contains("progress-track--indeterminate"),
+            html.contains("ds-progress-track--indeterminate"),
             "phase must sweep: {html}"
         );
         assert!(
@@ -2706,7 +2709,7 @@ async fn pre_ingest_phases_show_their_text_on_an_indeterminate_bar() {
     let (_, html) = get(&ctx, &format!("{detail_path}/status")).await;
     assert!(html.contains("processing 35% complete"), "{html}");
     assert!(html.contains(r#"aria-valuenow="35""#), "{html}");
-    assert!(!html.contains("progress-track--indeterminate"), "{html}");
+    assert!(!html.contains("ds-progress-track--indeterminate"), "{html}");
 
     // Every phase transition is a run-log line, so the detail page keeps the
     // history of a slow pre-ingest instead of only its last state.
@@ -3039,6 +3042,6 @@ async fn an_unknown_submission_detail_is_the_not_found_page() {
     let (status, html) = get(&ctx, "/ui/bulk-import/00000000-0000-4000-8000-000000000000").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(html.contains(
-        r#"<a href="/ui/bulk-import" class="btn btn--primary ds-btn"><span>Bulk Import</span></a>"#
+        r#"<a href="/ui/bulk-import" class="ds-btn ds-btn--primary"><span>Bulk Import</span></a>"#
     ));
 }

@@ -98,15 +98,15 @@ test("tester: the wildcard target fans out across member types", async ({ compar
 // round-trip restores the captured seed after testing the standalone editor.
 test("the definition tab offers New, Edit, and Delete", async ({ page, compartments }) => {
   await compartments.goto();
-  await expect(page.locator(".ds-ws-actions a.btn--primary")).toHaveAttribute(
+  await expect(page.locator(".ds-ws-actions a.ds-btn--primary")).toHaveAttribute(
     "href",
     /^\/ui\/editor\?type=CompartmentDefinition&return_to=/,
   );
-  await expect(page.locator(".detail__actions a.btn")).toHaveAttribute(
+  await expect(page.locator(".ds-detail__actions a.ds-btn")).toHaveAttribute(
     "href",
     /\/ui\/editor\?type=CompartmentDefinition&id=./,
   );
-  await expect(page.locator(".detail__actions [data-crud-delete]")).toBeVisible();
+  await expect(page.locator(".ds-detail__actions [data-crud-delete]")).toBeVisible();
 });
 
 // #1771: each boosted response carries conformance-crud.js again. Count asks
@@ -128,7 +128,7 @@ test("Delete asks once after repeated navigation; Cancel, Escape and backdrop ne
   });
   await navigateDefinitionsAndTabs(page, compartments);
   expect(await page.evaluate(() => (document as any).hfs1771Original)).toBe(true);
-  const del = page.locator(".detail__actions [data-crud-delete]");
+  const del = page.locator(".ds-detail__actions [data-crud-delete]");
   const id = await del.getAttribute("data-id");
   let release!: () => void;
   const parked = new Promise<void>((resolve) => { release = resolve; });
@@ -170,7 +170,7 @@ test("the native confirmation fallback asks once after repeated navigation", asy
   await page.evaluate(() => { (document as any).hfs1771Original = true; });
   await navigateDefinitionsAndTabs(page, compartments);
   expect(await page.evaluate(() => (document as any).hfs1771Original)).toBe(true);
-  const del = page.locator(".detail__actions [data-crud-delete]");
+  const del = page.locator(".ds-detail__actions [data-crud-delete]");
   const id = await del.getAttribute("data-id");
   const deleted = await stubDeletes(page, (route) =>
     route.fulfill({ status: 500, body: "fallback test failure" }),
@@ -193,7 +193,7 @@ test("the native confirmation fallback asks once after repeated navigation", asy
     await expect(confirmDialog(page)).toHaveCount(0);
     await page.evaluate(() => { (window as any).hfs1771FallbackAnswer = true; });
     await del.click();
-    await expect(page.locator(".detail__actions .alert")).toBeVisible();
+    await expect(page.locator(".ds-detail__actions .ds-alert")).toBeVisible();
     expect(await page.evaluate(() => (window as any).hfs1771FallbackCalls)).toBe(2);
     expect(deleted).toEqual([`/CompartmentDefinition/${id}`]);
     await expect(del).toBeEnabled();
@@ -212,7 +212,7 @@ test("issue1772 dirty compartment editor deletion returns to refreshed Compartme
   page, request, compartments,
 }) => {
   await compartments.goto();
-  const edit = page.locator(".detail__actions a.btn");
+  const edit = page.locator(".ds-detail__actions a.ds-btn");
   const href = await edit.getAttribute("href");
   const id = new URL(href!, "http://localhost").searchParams.get("id")!;
   const path = `/CompartmentDefinition/${id}`;
@@ -225,7 +225,7 @@ test("issue1772 dirty compartment editor deletion returns to refreshed Compartme
     const editor = new Editor(page, page.locator("#editor-body"));
     const document = await editor.currentDoc();
     await editor.applyJson({ ...document, name: "Issue1772Unsaved" });
-    await expect(page.locator("#editor .tag--unsaved")).toBeVisible();
+    await expect(page.locator("#editor .ds-badge--unsaved")).toBeVisible();
     dialogsSeen(page);
     const deleted = page.waitForResponse(response =>
       new URL(response.url()).pathname === path && response.request().method() === "DELETE",

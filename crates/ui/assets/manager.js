@@ -133,7 +133,7 @@
         if (!d) {
           d = document.createElement("dialog");
           d.id = "mgr-dialog";
-          d.className = "ep-delete-dialog";
+          d.className = "ds-ep-delete-dialog";
           d.setAttribute("aria-labelledby", "ep-delete-title");
           document.body.appendChild(d);
           d.addEventListener("close", function () {

@@ -14,7 +14,7 @@
     {% call ds::td_trunc(g.scopes.clone(), i18n.t("idpc-col-scopes"), true) %}{% endcall %}
     <td data-label="{{ i18n.t("idpc-col-granted") }}">{{ g.created }}</td>
     <td data-label="{{ i18n.t("idpc-col-expires") }}"><span class="ds-cluster ds-gap-xs">{{ g.expires }}{% if !g.active %}{% call ds::badge("muted", i18n.t("idpc-grant-expired")) %}{% endcall %}{% endif %}</span></td>
-    {% call ds::td_actions(i18n.t("idpc-col-actions")) %}<form method="post" action="{{ head.href("/sessions/grant/") }}{{ g.id }}/revoke"><input type="hidden" name="back" value="{{ self.back() }}"><button type="submit" class="btn btn--ghost ds-btn" data-confirm="{{ i18n.t_arg("idpc-grant-revoke-confirm", "client", g.client.clone()) }}">{{ i18n.t("idpc-revoke") }}</button></form>{% endcall %}
+    {% call ds::td_actions(i18n.t("idpc-col-actions")) %}<form method="post" action="{{ head.href("/sessions/grant/") }}{{ g.id }}/revoke"><input type="hidden" name="back" value="{{ self.back() }}"><button type="submit" class="ds-btn ds-btn--ghost" data-confirm="{{ i18n.t_arg("idpc-grant-revoke-confirm", "client", g.client.clone()) }}">{{ i18n.t("idpc-revoke") }}</button></form>{% endcall %}
   </tr>{% endfor %}
   {% endcall %}
   {% if lists.grants_paged() %}

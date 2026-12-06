@@ -112,9 +112,9 @@
     {% endif %}
     {% if !result.echoed_parameters.is_empty() %}
     {% call ds::card_body(true) %}
-      <details class="disclosure">
-        <summary class="disclosure__summary">
-          <span class="icon disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
+      <details class="ds-disclosure">
+        <summary class="ds-disclosure__summary">
+          <span class="icon ds-disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
           {{ chrome.i18n.t("hts-vs-expand-echoed-parameters") }}
         </summary>
         {% call ds::dl(true) %}

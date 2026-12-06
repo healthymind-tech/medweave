@@ -1364,7 +1364,7 @@ pub(crate) async fn smart_preview(Path(realm): Path<String>, body: Bytes) -> Res
         )
     };
     Html(format!(
-        "{warn}<pre class=\"json-preview\"><code>{}</code></pre>",
+        "{warn}<pre class=\"ds-json-preview\"><code>{}</code></pre>",
         esc(&json)
     ))
     .into_response()

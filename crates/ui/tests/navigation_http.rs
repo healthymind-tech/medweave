@@ -64,7 +64,7 @@ async fn editor_names_the_resource_and_trails_back_to_resources() {
     );
     // Page templates: the context line names the parents (Resources ›
     // Patient); the resource itself is the <h1>, not a crumb.
-    assert!(html.contains(r#"<nav class="crumbs ds-crumbs" aria-label="Breadcrumb">"#));
+    assert!(html.contains(r#"<nav class="ds-crumbs" aria-label="Breadcrumb">"#));
     assert!(html.contains(r#"<a href="/ui/resources">Resources</a>"#));
     assert!(html.contains(r#"<a href="/ui/resources?type=Patient">Patient</a>"#));
     assert!(!html.contains(r#"<span aria-current="page">abc</span>"#));
@@ -107,7 +107,7 @@ async fn history_deep_link_names_the_instance_and_links_its_editor() {
     assert!(!html.contains(r#"<span aria-current="page">History</span>"#));
     // A plain GET form, so loading another instance lands on its own URL.
     assert!(html.contains(
-        r#"<form class="history__locate" id="history-locate" method="get" action="/ui/history">"#
+        r#"<form class="ds-history__locate" id="history-locate" method="get" action="/ui/history">"#
     ));
     assert!(html.contains(r#"value="abc""#));
     assert!(html.contains(r#"href="/ui/resources" aria-current="true""#));
@@ -118,7 +118,8 @@ async fn history_deep_link_names_the_instance_and_links_its_editor() {
             "<h1 class=\"page-head__title ds-page-head__title\">History &#38; Versions</h1>"
         ) || html.contains(
             "<h1 class=\"page-head__title ds-page-head__title\">History &amp; Versions</h1>"
-        ) || html.contains("<h1 class=\"page-head__title\">History & Versions</h1>")
+        ) || html
+            .contains("<h1 class=\"page-head__title ds-page-head__title\">History & Versions</h1>")
     );
     // The history page's parents end at the instance's editor; "History"
     // is the <h1>, not a crumb.
@@ -155,8 +156,10 @@ async fn resources_natural_language_setup_notes_start_collapsed() {
     let (status, _, html) = page(app(), "/ui/resources").await;
     assert_eq!(status, StatusCode::OK);
     assert!(
-        html.contains(r#"<details class="nl-setup ds-hint-disclosure" id="nl-setup">"#),
+        html.contains(r#"<details class="ds-nl-setup ds-hint-disclosure" id="nl-setup">"#),
         "{html}"
     );
-    assert!(!html.contains(r#"<details class="nl-setup ds-hint-disclosure" id="nl-setup" open"#));
+    assert!(
+        !html.contains(r#"<details class="ds-nl-setup ds-hint-disclosure" id="nl-setup" open"#)
+    );
 }

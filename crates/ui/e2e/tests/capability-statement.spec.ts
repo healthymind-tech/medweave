@@ -4,7 +4,7 @@ import type { Locator } from "@playwright/test";
 async function openNode(node: Locator): Promise<Locator> {
   const body = node.locator(":scope > [data-capability-json-body]");
   await node.locator(":scope > summary").click();
-  await expect(body.locator("[data-capability-json-page], .json-view").first()).toBeVisible();
+  await expect(body.locator("[data-capability-json-page], .ds-json-view").first()).toBeVisible();
   return body;
 }
 
@@ -266,7 +266,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     const metrics = await capabilityStatement.rawCard.evaluate((card) => {
       const actions = card.querySelector<HTMLElement>("[data-capability-json-actions]")!;
-      const header = card.querySelector<HTMLElement>(":scope > .card-head")!;
+      const header = card.querySelector<HTMLElement>(":scope > .ds-card__head")!;
       const cardBox = card.getBoundingClientRect();
       const actionsBox = actions.getBoundingClientRect();
       return {
@@ -291,7 +291,7 @@ test("typing filters resource capabilities live", async ({ capabilityStatement }
 test("the resource filter stacks inside the card at phone width", async ({ page, capabilityStatement }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await capabilityStatement.goto();
-  const header = page.locator(".ds-cap-resource-card > .card-head");
+  const header = page.locator(".ds-cap-resource-card > .ds-card__head");
   const filter = page.locator(".ds-cap-resource-filter");
   await expect(header).toHaveCSS("flex-direction", "column");
   const headerBox = await header.boundingBox();

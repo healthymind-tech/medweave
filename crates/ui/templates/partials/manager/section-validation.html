@@ -10,7 +10,7 @@
     {#- Shown while Enforce is selected: what the newest validation scan of
         this endpoint found, loaded by htmx. -#}
     <div data-show-when="val_mode=enforce">
-    <div class="ds-alert ds-alert--info vscan-enforce-hint" id="vscan-enforce-hint" role="status"
+    <div class="ds-alert ds-alert--info ds-vscan-enforce-hint" id="vscan-enforce-hint" role="status"
          hx-get="/ui/validation-scan/hint" hx-trigger="load" hx-swap="outerHTML">{% call ui::icon("activity") %}{% endcall %}<div class="ds-alert__body"><p class="ds-alert__text">{{ i18n.t("vscan-hint-run") }} <a href="{{ data_href }}/validation-scan">{{ i18n.t("vscan-hint-open") }}</a></p></div></div>
     </div>
     {% call ds::grid(2) %}

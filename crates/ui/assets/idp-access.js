@@ -39,7 +39,7 @@
     if (action) {
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "btn btn--ghost ds-access-toast__btn";
+      b.className = "ds-btn ds-btn--ghost ds-access-toast__btn";
       b.textContent = action.label;
       b.addEventListener("click", function () { leave(); action.run(); });
       t.appendChild(b);

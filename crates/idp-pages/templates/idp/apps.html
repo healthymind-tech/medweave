@@ -23,7 +23,7 @@
                 <input type="hidden" name="csrf" value="{{ csrf }}">
                 <input type="hidden" name="client_id" value="{{ a.client_id }}">
                 <input type="hidden" name="endpoint" value="{{ a.endpoint }}">
-                <button class="btn btn--ghost ds-btn" type="submit" data-app="{{ a.client_id }}">{{ shell.i18n.t("idp-apps-revoke") }}</button>
+                <button class="ds-btn ds-btn--ghost" type="submit" data-app="{{ a.client_id }}">{{ shell.i18n.t("idp-apps-revoke") }}</button>
               </form>
             </li>
             {%- endfor %}

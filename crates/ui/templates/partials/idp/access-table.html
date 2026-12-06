@@ -5,17 +5,17 @@
 <div class="access-grid stack--joined" data-access-grid data-fingerprint="{{ fingerprint }}" data-total="{{ total }}" data-matching="{{ matching }}" data-query="{{ query_string() }}" data-counts="{{ counts }}">
 {% if total == 0 %}
   {% call ui::empty_state("users", i18n.t("idpa-empty-title"), i18n.t("idpa-empty-text")) %}
-    {% if can_edit %}<button type="button" class="btn btn--primary" data-access-open="add">{% call ui::icon("plus") %}{% endcall %}{{ i18n.t("idpa-add") }}</button>
-    <button type="button" class="btn" data-access-open="paste">{% call ui::icon("import") %}{% endcall %}{{ i18n.t("idpa-paste") }}</button>{% endif %}
+    {% if can_edit %}<button type="button" class="ds-btn ds-btn--primary" data-access-open="add">{% call ui::icon("plus") %}{% endcall %}{{ i18n.t("idpa-add") }}</button>
+    <button type="button" class="ds-btn" data-access-open="paste">{% call ui::icon("import") %}{% endcall %}{{ i18n.t("idpa-paste") }}</button>{% endif %}
   {% endcall %}
 {% else if matching == 0 %}
   {% call ui::empty_state("search", i18n.t("idpa-nomatch-title"), i18n.t("idpa-nomatch-text")) %}
-    <a class="btn" href="{{ page_href }}#access" data-access-clear-filters>{{ i18n.t("idpa-clear-filters") }}</a>
+    <a class="ds-btn" href="{{ page_href }}#access" data-access-clear-filters>{{ i18n.t("idpa-clear-filters") }}</a>
   {% endcall %}
 {% else %}
   {% if name_search_failed %}<p class="ds-access__note">{% call ui::icon("info") %}{% endcall %}{{ i18n.t("idpa-name-search-failed") }}</p>{% endif %}
-  <div class="table-wrap" tabindex="0">
-    <table class="data-table ds-table data-table--stack ds-access-t">
+  <div class="ds-table-wrap" tabindex="0">
+    <table class="ds-table ds-table--stack ds-access-t">
       <thead>
         <tr>
           {% if can_edit %}<th scope="col" class="ds-access-t__check"><label class="ds-access-t__hit"><input type="checkbox" data-access-all aria-label="{{ i18n.t("idpa-select-page") }}"></label></th>{% endif %}
@@ -38,7 +38,7 @@
           <td data-label="{{ i18n.t("idpa-col-status") }}">{% call ds::badge(r.seen.tone(), i18n.t(r.seen.key())) %}{% endcall %}</td>
           <td class="col-actions">
             <details class="menu menu--actions row-menu">
-              <summary class="btn btn--ghost btn--icon" aria-label="{{ i18n.t_arg("idpa-row-actions", "reference", r.reference.clone()) }}" title="{{ i18n.t("idpa-col-actions") }}">⋯</summary>
+              <summary class="ds-btn ds-btn--ghost ds-btn--icon" aria-label="{{ i18n.t_arg("idpa-row-actions", "reference", r.reference.clone()) }}" title="{{ i18n.t("idpa-col-actions") }}">⋯</summary>
               <div class="menu__panel" role="menu">
                 <button type="button" class="menu__option" role="menuitem" data-access-copy-one="{{ r.reference }}"><span class="menu__option-text">{{ i18n.t("idpa-copy-reference") }}</span></button>
                 {% if can_edit %}
@@ -53,16 +53,16 @@
       </tbody>
     </table>
   </div>
-  <div class="table-foot ds-access-foot">
+  <div class="ds-table-foot ds-access-foot">
     <span class="ds-access-foot__range">{{ i18n.t_arg3("idpa-range", "from", from.to_string(), "to", to.to_string(), "count", matching.to_string()) }}{% if filtered() %}&nbsp;·&nbsp;{{ i18n.t_arg("idpa-filtered-from", "total", total.to_string()) }}{% endif %}</span>
-    <nav class="table-foot__pager" aria-label="{{ i18n.t("idpa-pager") }}">
+    <nav class="ds-table-foot__pager" aria-label="{{ i18n.t("idpa-pager") }}">
       <label class="ds-access-foot__size"><span>{{ i18n.t("idpa-per-page") }}</span>
         <select class="ds-field__control" name="size" data-access-size>
           {% for (n, sel) in sizes() %}<option value="{{ n }}"{{ sel }}>{{ n }}</option>{% endfor %}
         </select></label>
-      {% if page > 1 %}<a class="btn" href="{{ href(page - 1) }}#access" rel="prev" data-access-nav>{{ i18n.t("idpa-prev") }}</a>{% else %}<span class="btn" aria-disabled="true">{{ i18n.t("idpa-prev") }}</span>{% endif %}
+      {% if page > 1 %}<a class="ds-btn" href="{{ href(page - 1) }}#access" rel="prev" data-access-nav>{{ i18n.t("idpa-prev") }}</a>{% else %}<span class="ds-btn" aria-disabled="true">{{ i18n.t("idpa-prev") }}</span>{% endif %}
       <span class="ds-access-foot__page">{{ i18n.t_arg2("idpa-page-of", "page", page.to_string(), "pages", pages.to_string()) }}</span>
-      {% if page < pages %}<a class="btn" href="{{ href(page + 1) }}#access" rel="next" data-access-nav>{{ i18n.t("idpa-next") }}</a>{% else %}<span class="btn" aria-disabled="true">{{ i18n.t("idpa-next") }}</span>{% endif %}
+      {% if page < pages %}<a class="ds-btn" href="{{ href(page + 1) }}#access" rel="next" data-access-nav>{{ i18n.t("idpa-next") }}</a>{% else %}<span class="ds-btn" aria-disabled="true">{{ i18n.t("idpa-next") }}</span>{% endif %}
     </nav>
   </div>
 {% endif %}

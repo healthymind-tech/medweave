@@ -69,7 +69,7 @@
  *                   nothing is bound. The ViewDefinition editor and the
  *                   Library Details JSON editor pass it; the SQL editors
  *                   do not.
- *                   It also reveals the enclosing `.card`'s
+ *                   It also reveals the enclosing `.ds-card`'s
  *                   `[data-editor-format]` button (rendered `hidden`) and
  *                   reports an invalid document in the card's
  *                   `[data-editor-format-status]` element, from its
@@ -87,7 +87,7 @@
  *
  * `window.HfsCodeEditor.jsonHighlight()` returns a `HighlightStyle`,
  * scoped to `window.HfsCodeMirror.jsonLanguage`, coloring the outer JSON's
- * five token classes (`cmt-json-key`/`-string`/`-number`/`-literal`/
+ * five token classes (`ds-cmt-json-key`/`-string`/`-number`/`-literal`/
  * `-punct`, `app.css`) — pass it through `syntaxHighlighting(...)` in
  * `options.highlight` the same as any other `HighlightStyle`. `null` if
  * `window.HfsCodeMirror` is not loaded.
@@ -143,7 +143,300 @@
         : "code-editor";
       if (options.id) wrapper.id = options.id;
 
+      // Shared CodeMirror chrome (#838/#753), moved from app.css (C7 round 2):
+      // an EditorView.theme mounts after CodeMirror's base theme, so these
+      // win the same specificity ties the old unlayered `.code-editor .cm-*`
+      // rules won by stacking an extra class.
+      var CHROME_THEME = {
+        "& .cm-scroller": {
+          overflow: "auto",
+          fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+          fontSize: "var(--fs-xs)",
+          lineHeight: "1.5",
+        },
+        "& .cm-content": {
+          color: "var(--text)",
+          padding: "var(--s3) 0",
+        },
+        "& .cm-line--hit": {
+          background: "var(--accent-soft)",
+        },
+        "& .cm-tooltip-autocomplete ul": {
+          fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+          fontSize: "var(--fs-xs)",
+        },
+        "& .cm-tooltip-autocomplete ul li": {
+          display: "flex",
+          alignItems: "center",
+          gap: "calc(var(--s1) * 1.5)",
+        },
+        "& .cm-tooltip-autocomplete ul li[aria-selected]": {
+          background: "var(--accent-soft)",
+          color: "var(--text)",
+        },
+        "&": {
+          border: "1px solid var(--surface-border)",
+          borderRadius: "var(--r-md)",
+          background: "var(--input-bg, var(--surface))",
+        },
+        "&.cm-focused": {
+          outline: "none",
+          borderColor: "var(--accent)",
+          boxShadow: "0 0 0 3px var(--accent-soft)",
+        },
+        "& .cm-gutters": {
+          background: "transparent",
+          color: "var(--muted)",
+          borderRight: "1px solid var(--surface-border)",
+        },
+        "& .cm-activeLine, & .cm-activeLineGutter": {
+          background: "var(--accent-soft)",
+        },
+        "& .cm-activeLineGutter": {
+          color: "var(--text)",
+        },
+        "& .cm-selectionBackground": {
+          background: "var(--accent-soft)",
+        },
+        "& .cm-cursor": {
+          borderLeftColor: "var(--text)",
+        },
+        "& .cm-matchingBracket": {
+          background: "var(--accent-soft)",
+          outline: "1px solid var(--accent)",
+          borderRadius: "2px",
+        },
+        "&.cm-focused .cm-nonmatchingBracket": {
+          backgroundColor: "transparent",
+        },
+        "& .cm-tooltip": {
+          background: "var(--surface)",
+          color: "var(--text)",
+          border: "1px solid var(--surface-border)",
+          borderRadius: "var(--r-md)",
+          boxShadow: "var(--surface-shadow)",
+          overflow: "hidden",
+        },
+        "& .cm-tooltip-lint": {
+          maxWidth: "440px",
+          padding: "0",
+        },
+        "& .cm-tooltip-lint .cm-diagnostic-error::before": {
+          background: "var(--danger)",
+        },
+        "& .cm-tooltip-lint .cm-diagnostic-warning::before": {
+          background: "var(--warn)",
+        },
+        "& .cm-tooltip-lint .cm-diagnosticText": {
+          flex: "0 0 100%",
+          fontSize: "var(--fs-md)",
+          fontWeight: "500",
+          lineHeight: "1.35",
+        },
+        "& .cm-lintRange-error": {
+          backgroundImage: "none",
+          textDecoration: "underline wavy var(--danger)",
+        },
+        "& .cm-lintRange-warning": {
+          backgroundImage: "none",
+          textDecoration: "underline wavy var(--warn)",
+        },
+        "& .cm-gutter-lint .cm-lint-marker": {
+          width: "8px",
+          height: "8px",
+          margin: "0.5em auto 0",
+          borderRadius: "50%",
+        },
+        "& .cm-lint-marker-error": {
+          background: "var(--danger)",
+        },
+        "& .cm-lint-marker-warning": {
+          background: "var(--warn)",
+        },
+        "& .cm-diagnostic-error, & .cm-diagnostic-warning": {
+          borderLeftWidth: "3px",
+        },
+        "& .cm-diagnostic-error": {
+          borderLeftColor: "var(--danger)",
+        },
+        "& .cm-diagnostic-warning": {
+          borderLeftColor: "var(--warn)",
+        },
+        "& .cm-lintPoint::after": {
+          borderBottomColor: "var(--danger)",
+        },
+        "& .cm-lintPoint-warning::after": {
+          borderBottomColor: "var(--warn)",
+        },
+        "& .cm-completionIcon": {
+          opacity: "0.7",
+        },
+        "& .cm-completionIcon-property::after": {
+          color: "var(--json-key)",
+        },
+        "& .cm-completionIcon-function::after, & .cm-completionIcon-method::after": {
+          color: "var(--fp-function)",
+        },
+        "& .cm-completionIcon-variable::after": {
+          color: "var(--fp-constant)",
+        },
+        "& .cm-completionLabel": {
+          color: "var(--text)",
+        },
+        "& .cm-completionMatchedText": {
+          textDecoration: "none",
+          color: "var(--accent-text)",
+          fontWeight: "600",
+        },
+        "& .cm-completionDetail": {
+          marginLeft: "auto",
+          paddingLeft: "var(--s2)",
+          fontStyle: "normal",
+          color: "var(--muted)",
+          whiteSpace: "nowrap",
+        },
+        "& .cm-tooltip-lint .cm-diagnostic": {
+          position: "relative",
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          columnGap: "8px",
+          rowGap: "4px",
+          padding: "12px 14px 12px 32px",
+          borderLeft: "0",
+        },
+        "& .cm-tooltip-lint .cm-diagnostic::before": {
+          content: "\"\"",
+          position: "absolute",
+          left: "14px",
+          top: "17px",
+          width: "8px",
+          height: "8px",
+          borderRadius: "50%",
+        },
+        "& .cm-tooltip-lint .cm-diagnostic + .cm-diagnostic": {
+          borderTop: "1px solid var(--surface-border)",
+        },
+        "& .cm-tooltip-lint .cm-diagnosticSource": {
+          order: "1",
+          flex: "0 0 100%",
+          fontSize: "var(--fs-xs)",
+        },
+        "& .cm-tooltip-lint .cm-diagnosticAction": {
+          order: "2",
+          margin: "6px 0 0",
+          height: "28px",
+          padding: "0 10px",
+          fontSize: "var(--fs-xs)",
+          borderRadius: "var(--r-sm)",
+        },
+        "& .cm-diagnostic": {
+          marginLeft: "0",
+        },
+        "& .cm-diagnosticAction": {
+          font: "inherit",
+          fontSize: "var(--fs-xs)",
+          fontWeight: "500",
+          padding: "3px 8px",
+          marginLeft: "8px",
+          color: "var(--text)",
+          background: "var(--surface)",
+          border: "1px solid var(--surface-border)",
+          borderRadius: "var(--r-sm)",
+          cursor: "pointer",
+        },
+        "& .cm-diagnosticAction:hover": {
+          background: "var(--accent-soft)",
+          borderColor: "var(--accent)",
+        },
+        "& .cm-diagnosticAction:focus-visible": {
+          outline: "2px solid var(--accent)",
+          outlineOffset: "1px",
+        },
+        "& .cm-diagnosticSource": {
+          fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+          color: "var(--muted)",
+          opacity: "1",
+        },
+        "& .cm-quickfix": {
+          display: "flex",
+          flexDirection: "column",
+          gap: "2px",
+          padding: "6px",
+          minWidth: "220px",
+          maxWidth: "360px",
+        },
+        "& .cm-quickfix__group": {
+          display: "flex",
+          flexDirection: "column",
+          gap: "2px",
+        },
+        "& .cm-quickfix__label": {
+          padding: "6px 10px 4px",
+          fontSize: "var(--fs-xs)",
+          fontWeight: "600",
+          color: "var(--muted)",
+        },
+        "& .cm-quickfix__item": {
+          display: "flex",
+          alignItems: "center",
+          width: "100%",
+          height: "34px",
+          padding: "0 10px",
+          font: "inherit",
+          fontSize: "var(--fs-sm)",
+          fontWeight: "500",
+          textAlign: "left",
+          color: "var(--text)",
+          background: "transparent",
+          border: "1px solid transparent",
+          borderRadius: "var(--r-sm)",
+          cursor: "pointer",
+        },
+        "& .cm-quickfix__item:hover, & .cm-quickfix__item:focus-visible": {
+          background: "var(--accent-soft)",
+          borderColor: "var(--accent)",
+          outline: "none",
+        },
+        "& .cm-panel.cm-panel-lint": {
+          background: "var(--surface)",
+          color: "var(--text)",
+          borderTop: "1px solid var(--surface-border)",
+        },
+        "& .cm-panel.cm-panel-lint ul": {
+          background: "var(--surface)",
+        },
+        "& .cm-panel.cm-panel-lint ul li": {
+          borderBottom: "1px solid var(--surface-border)",
+        },
+        "& .cm-panel.cm-panel-lint ul li[data-selected=\"true\"]": {
+          background: "var(--accent-soft)",
+          color: "var(--text)",
+        },
+        "& .cm-panel.cm-panel-lint button[name=\"close\"]": {
+          display: "inline-grid",
+          placeItems: "center",
+          width: "24px",
+          height: "24px",
+          color: "var(--muted)",
+          background: "none",
+          border: "none",
+          padding: "0",
+          fontSize: "var(--fs-md)",
+          lineHeight: "1",
+          cursor: "pointer",
+        },
+        "& .cm-panel.cm-panel-lint button[name=\"close\"]:hover": {
+          color: "var(--text)",
+        },
+        "& .cm-panel.cm-panel-lint button[name=\"close\"]:focus-visible": {
+          outline: "2px solid var(--accent)",
+          outlineOffset: "-2px",
+        },
+      };
+
       var extensions = [];
+      extensions.push(CM.EditorView.theme(CHROME_THEME));
       if (options.language) extensions.push(options.language);
       extensions = extensions.concat(toExtensionArray(options.highlight));
       extensions = extensions.concat(toExtensionArray(options.extensions));
@@ -260,18 +553,18 @@
 
       // Only now that both the wrapper and the view exist does the live DOM
       // change: insert the wrapper, then hide the textarea it replaces (CSS
-      // class `code-editor__source--mounted`, app.css) from view and the
+      // class `ds-code-editor__source--mounted`, app.css) from view and the
       // accessibility tree, so it does not duplicate the editor's own
       // `role="textbox"` landmark.
       textarea.parentNode.insertBefore(wrapper, textarea);
-      textarea.classList.add("code-editor__source--mounted");
+      textarea.classList.add("ds-code-editor__source--mounted");
 
       // Format button (#1757): the card's `[data-editor-format]` button is
       // rendered `hidden` and only revealed here, once the editor is live.
       // The invalid-JSON message comes from `data-msg-invalid` on the status
       // element, so no visible string lives in this file.
       if (options.format === "json") {
-        var card = textarea.closest(".card");
+        var card = textarea.closest(".ds-card");
         var button = card && card.querySelector("[data-editor-format]");
         if (button) {
           formatStatus = card.querySelector("[data-editor-format-status]");
@@ -307,11 +600,11 @@
     if (!CM) return null;
     return CM.HighlightStyle.define(
       [
-        { tag: CM.tags.propertyName, class: "cmt-json-key" },
-        { tag: CM.tags.string, class: "cmt-json-string" },
-        { tag: CM.tags.number, class: "cmt-json-number" },
-        { tag: [CM.tags.bool, CM.tags.null], class: "cmt-json-literal" },
-        { tag: [CM.tags.separator, CM.tags.squareBracket, CM.tags.brace], class: "cmt-json-punct" },
+        { tag: CM.tags.propertyName, class: "ds-cmt-json-key" },
+        { tag: CM.tags.string, class: "ds-cmt-json-string" },
+        { tag: CM.tags.number, class: "ds-cmt-json-number" },
+        { tag: [CM.tags.bool, CM.tags.null], class: "ds-cmt-json-literal" },
+        { tag: [CM.tags.separator, CM.tags.squareBracket, CM.tags.brace], class: "ds-cmt-json-punct" },
       ],
       { scope: CM.jsonLanguage }
     );

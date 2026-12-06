@@ -5,7 +5,7 @@
 <div id="sessions">
   {% call ds::card_head(i18n.t("idpc-sessions"), i18n.t("idpc-sessions-hint")) %}
     {%- if lists.revoke_all && !lists.sessions.is_empty() %}
-    <form method="post" action="{{ head.href("/sessions/all-sessions/all/revoke") }}"><button type="submit" class="btn btn--danger ds-btn" data-confirm="{{ i18n.t("idpc-sessions-revoke-all-confirm") }}">{{ i18n.t("idpc-sessions-revoke-all") }}</button></form>
+    <form method="post" action="{{ head.href("/sessions/all-sessions/all/revoke") }}"><button type="submit" class="ds-btn ds-btn--danger" data-confirm="{{ i18n.t("idpc-sessions-revoke-all-confirm") }}">{{ i18n.t("idpc-sessions-revoke-all") }}</button></form>
     {%- endif %}
   {% endcall %}
   {% if lists.sessions.is_empty() %}
@@ -16,7 +16,7 @@
     <td data-label="{{ i18n.t("idpc-col-user") }}"><span class="ds-cluster ds-gap-xs">{{ s.user }}{% if !s.alive %}{% call ds::badge("muted", i18n.t("idpc-session-idle")) %}{% endcall %}{% endif %}</span></td>
     <td data-label="{{ i18n.t("idpc-col-started") }}">{{ s.started }}</td>
     <td data-label="{{ i18n.t("idpc-col-last-seen") }}">{{ s.last_seen }}</td>
-    {% call ds::td_actions(i18n.t("idpc-col-actions")) %}<form method="post" action="{{ head.href("/sessions/session/") }}{{ s.id }}/revoke"><input type="hidden" name="back" value="{{ self.back() }}"><button type="submit" class="btn btn--ghost ds-btn" data-confirm="{{ i18n.t_arg("idpc-session-revoke-confirm", "user", s.user.clone()) }}">{{ i18n.t("idpc-revoke") }}</button></form>{% endcall %}
+    {% call ds::td_actions(i18n.t("idpc-col-actions")) %}<form method="post" action="{{ head.href("/sessions/session/") }}{{ s.id }}/revoke"><input type="hidden" name="back" value="{{ self.back() }}"><button type="submit" class="ds-btn ds-btn--ghost" data-confirm="{{ i18n.t_arg("idpc-session-revoke-confirm", "user", s.user.clone()) }}">{{ i18n.t("idpc-revoke") }}</button></form>{% endcall %}
   </tr>{% endfor %}
   {% endcall %}
   {% if lists.sessions_paged() %}

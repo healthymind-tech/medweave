@@ -161,7 +161,7 @@ test("SQL Export lifecycle works without JavaScript", async ({ page, request, sq
   await startLoadExport(cancelledName);
   let cancelledCard = sqlExport.card(cancelledName);
   await expect(cancelledCard).toBeVisible();
-  await expect(cancelledCard.locator(".tag")).toHaveText("In progress");
+  await expect(cancelledCard.locator(".ds-badge")).toHaveText("In progress");
 
   // The overflow would hold nothing but the JS-only Copy job id button while
   // in-progress, so the whole `<details>` starts (and, with no script to
@@ -174,7 +174,7 @@ test("SQL Export lifecycle works without JavaScript", async ({ page, request, sq
   await cancelledCard.getByRole("button", { name: "Cancel" }).click();
   await expect(page).toHaveURL(/\/ui\/sql\/export$/);
   cancelledCard = sqlExport.card(cancelledName);
-  await expect(cancelledCard.locator(".tag")).toHaveText("Cancelled");
+  await expect(cancelledCard.locator(".ds-badge")).toHaveText("Cancelled");
   await expect(sqlExport.lede).toHaveText("1 export · 0 running");
   await expect(page.locator("#sql-export-summary")).toHaveCount(1);
   await expect(page.locator("#sql-export-summary")).not.toHaveAttribute("hx-swap-oob", /.+/);
@@ -183,7 +183,7 @@ test("SQL Export lifecycle works without JavaScript", async ({ page, request, sq
   await startLoadExport(completedName);
   let completedCard = sqlExport.card(completedName);
   await expect(completedCard).toBeVisible();
-  await expect(completedCard.locator(".tag")).toHaveText("In progress");
+  await expect(completedCard.locator(".ds-badge")).toHaveText("In progress");
 
   // No htmx here: the card only catches up on a fresh GET of the list.
   await expect
@@ -191,7 +191,7 @@ test("SQL Export lifecycle works without JavaScript", async ({ page, request, sq
       async () => {
         await page.reload();
         completedCard = sqlExport.card(completedName);
-        return completedCard.locator(".tag").innerText();
+        return completedCard.locator(".ds-badge").innerText();
       },
       { timeout: 30_000, intervals: [500, 1_000, 2_000] },
     )
@@ -274,7 +274,7 @@ test("a completed job's detail page lists its outputs and download pills without
       async () => {
         await page.reload();
         card = sqlExport.card(vdName);
-        return card.locator(".tag").innerText();
+        return card.locator(".ds-badge").innerText();
       },
       { timeout: 15_000, intervals: [250, 500, 1_000] },
     )
@@ -284,9 +284,9 @@ test("a completed job's detail page lists its outputs and download pills without
   // permalink.
   await card.getByRole("link", { name: vdName }).click();
   await expect(page).toHaveURL(/\/ui\/sql\/export\/[^/]+$/);
-  const row = page.locator(".data-table tbody tr").filter({ hasText: vdName });
+  const row = page.locator(".ds-table tbody tr").filter({ hasText: vdName });
   await expect(row).toHaveCount(1);
-  const pill = row.locator(".job-card__files a");
+  const pill = row.locator(".ds-job-card__files a");
   await expect(pill).toHaveCount(1);
   // #1717: the file name is server-rendered into `download=`, so it needs no
   // script either; unnamed, the job is named after its (already
@@ -355,7 +355,7 @@ test("the CSV header switch is visible without JavaScript, and the Patients/Grou
       async () => {
         await page.reload();
         card = sqlExport.card(vdName);
-        return card.locator(".tag").innerText();
+        return card.locator(".ds-badge").innerText();
       },
       { timeout: 15_000, intervals: [250, 500, 1_000] },
     )
@@ -437,7 +437,7 @@ test("every values row renders open with no chevron, and a missing required valu
       async () => {
         await page.reload();
         card = sqlExport.card(queryName);
-        return card.locator(".tag").innerText();
+        return card.locator(".ds-badge").innerText();
       },
       { timeout: 15_000, intervals: [250, 500, 1_000] },
     )
@@ -491,7 +491,7 @@ test("Retry on a failed job's detail page works without JavaScript", async ({
       async () => {
         await page.reload();
         card = sqlExport.card(queryName);
-        return card.locator(".tag").innerText();
+        return card.locator(".ds-badge").innerText();
       },
       { timeout: 30_000, intervals: [500, 1_000, 2_000] },
     )
@@ -499,7 +499,7 @@ test("Retry on a failed job's detail page works without JavaScript", async ({
 
   await card.getByRole("link", { name: queryName }).click();
   await expect(page).toHaveURL(/\/ui\/sql\/export\/[^/]+$/);
-  await expect(page.locator(".notice--warn")).toContainText(queryName);
+  await expect(page.locator(".ds-alert--warn")).toContainText(queryName);
 
   // Retry is a plain form and works without JavaScript.
   await page.getByRole("button", { name: "Retry" }).click();
@@ -520,22 +520,22 @@ for (const state of ["Complete", "Failed", "Cancelled"] as const) {
       await sql.gotoNew();
       await sql.subjectCheckbox(state === "Failed" ? runtime.brokenSubject : runtime.subject).check();
       await sql.startButton.click();
-      const card = sql.page.locator(".job-card");
-      await expect(card.locator(".tag")).toHaveText("In progress");
+      const card = sql.page.locator(".ds-job-card");
+      await expect(card.locator(".ds-badge")).toHaveText("In progress");
       const backendId = (await card.locator("[data-copy-job-id]").getAttribute("data-copy-job-id"))!;
       await expect(card.locator("details.menu")).toBeHidden();
       await expect(card.locator("[data-copy-job-id]")).toHaveAttribute("hidden", "");
       runtime.release(backendId, state === "Cancelled" ? "missing" : "real");
       await expect.poll(async () => {
         await sql.page.reload();
-        return card.locator(".tag").innerText();
+        return card.locator(".ds-badge").innerText();
       }, { timeout: 30_000 }).toBe(state);
       await card.locator("summary").click();
       await expect(card.locator("[data-copy-job-id]")).toBeHidden();
       await expect(card.locator("[data-copy-job-id]")).toHaveAttribute("hidden", "");
-      await card.locator(".job-card__name a").click();
+      await card.locator(".ds-job-card__name a").click();
       const detail = sql.page.locator("#job-detail");
-      await expect(detail.locator(".page-head__action > .tag")).toHaveText(state);
+      await expect(detail.locator(".page-head__action > .ds-badge")).toHaveText(state);
       await detail.locator("summary").click();
       await expect(detail.locator("[data-copy-job-id]")).toBeHidden();
       await expect(detail.locator("[data-copy-job-id]")).toHaveAttribute("hidden", "");

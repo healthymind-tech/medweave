@@ -63,14 +63,14 @@ for (const failProjection of [false, true]) {
     await expect(page.locator("#editor-save")).toBeEnabled();
     if (failProjection) {
       await expect(page.locator("#editor-status")).not.toBeEmpty();
-      await expect(page.locator("#editor .tag--unsaved")).toBeVisible();
+      await expect(page.locator("#editor .ds-badge--unsaved")).toBeVisible();
       await page.locator("#editor-save").click();
       await expect.poll(async () => (await ed.currentDoc()).id).toBe(payload.id);
       await expect(page.locator("#editor-save")).toBeEnabled();
       expect(writes).toEqual(["POST"]);
     }
     await expect.poll(async () => (await ed.currentDoc()).id).toBe(payload.id);
-    await expect(page.locator("#editor .tag--unsaved")).toBeHidden();
+    await expect(page.locator("#editor .ds-badge--unsaved")).toBeHidden();
     await page.locator("#editor-save").click();
     await expect.poll(() => writes).toEqual(["POST", "PUT"]);
   });
@@ -106,7 +106,7 @@ test("Delete uses confirmed identity despite invalid JSON, and failed Delete kee
   await page.locator("#editor-delete").click();
   await acceptConfirm(page);
   await expect(page.locator("#editor-status")).toHaveText("500");
-  await expect(page.locator("#editor .tag--unsaved")).toBeVisible();
+  await expect(page.locator("#editor .ds-badge--unsaved")).toBeVisible();
   await expect(ed.source).toHaveValue("{invalid");
   fail = false;
   dialogsSeen(page);
@@ -147,7 +147,7 @@ for (const [type, section, selection, selected] of [
 test("caller New links carry current query and browser fragment", async ({ page }) => {
   const origin = "/ui/search-parameters?type=Patient&q=name#opening";
   await page.goto(origin, { waitUntil: "networkidle" });
-  await page.locator("a[data-editor-link].btn--primary").click();
+  await page.locator("a[data-editor-link].ds-btn--primary").click();
   await page.waitForURL(url => url.pathname === "/ui/editor");
   expect(new URL(page.url()).searchParams.get("return_to")).toBe(origin);
   await expect(page.locator("#editor-cancel")).toHaveAttribute("href", origin);
@@ -166,7 +166,7 @@ test("failed queued primitive prevents Save from persisting an earlier document"
   await ed.rowAt("name.0.family").locator("[data-set]").fill("Unsaved");
   await page.locator("#editor-save").click();
   await expect(page.locator("#editor-status")).not.toBeEmpty();
-  await expect(page.locator("#editor .tag--unsaved")).toBeVisible();
+  await expect(page.locator("#editor .ds-badge--unsaved")).toBeVisible();
   expect(writes).toBe(0);
   await request.delete(`/Patient/${id}`);
 });
@@ -183,7 +183,7 @@ test("standalone action wrapping keeps Cancel and Save inside a narrow viewport"
     source.value = JSON.stringify({ ...JSON.parse(source.value), active: false });
     source.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await expect(page.locator("#editor .tag--unsaved")).toBeVisible();
+  await expect(page.locator("#editor .ds-badge--unsaved")).toBeVisible();
   for (const selector of ["#editor-delete", "#editor-cancel", "#editor-save"]) {
     await expect(page.locator(selector)).toBeVisible();
     const rect = await page.locator(selector).boundingBox();
@@ -225,7 +225,7 @@ for (const [type, section, selection, selected, recover] of [
       await page.locator("#editor-save").click();
     }
     await expect(page.locator("#editor-announce")).toContainText(/saved/i);
-    await expect(page.locator("#editor .tag--unsaved")).toBeHidden();
+    await expect(page.locator("#editor .ds-badge--unsaved")).toBeHidden();
     for (const id of ["editor-back", "editor-cancel"]) {
       const href = await page.locator(`#${id}`).getAttribute("href");
       const destination = new URL(href!, page.url());
@@ -252,7 +252,7 @@ test("a confirmed catalog save preserves an explicit origin in another section",
   await page.route("**/SearchParameter", route => route.fulfill({ status: 201, contentType: "application/fhir+json", body: JSON.stringify({ ...doc, id: "cross-1723" }) }));
   await page.locator("#editor-save").click();
   await expect(page.locator("#editor-announce")).toContainText(/saved/i);
-  await expect(page.locator("#editor .tag--unsaved")).toBeHidden();
+  await expect(page.locator("#editor .ds-badge--unsaved")).toBeHidden();
   for (const id of ["editor-back", "editor-cancel"]) await expect(page.locator(`#${id}`)).toHaveAttribute("href", origin);
 });
 
@@ -315,7 +315,7 @@ for (const mode of ["raw", "projected", "projected-reformatted"] as const) {
     }
     await page.locator("#editor-save").click();
     await expect(page.locator("#editor-announce")).toContainText(/saved/i);
-    await expect(page.locator("#editor .tag--unsaved")).toBeHidden();
+    await expect(page.locator("#editor .ds-badge--unsaved")).toBeHidden();
     expect(writes).toBe(1);
     expect(persisted.name[0].family).toBe("Raw replacement");
     await expect.poll(async () => ((await ed.currentDoc()).name as any[])[0].family).toBe("Raw replacement");
@@ -342,6 +342,6 @@ test("standalone format-only raw edit cannot bypass a failed unapplied guided mu
   await ed.setJson((await ed.jsonText()) + "\n\n");
   await page.locator("#editor-save").click();
   await expect(page.locator("#editor-status")).toContainText("503");
-  await expect(page.locator("#editor .tag--unsaved")).toBeVisible();
+  await expect(page.locator("#editor .ds-badge--unsaved")).toBeVisible();
   expect(writes).toBe(0);
 });

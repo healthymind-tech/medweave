@@ -13,7 +13,7 @@
 {% block head_context %}{% call ds::crumbs(i18n.t("breadcrumb-label")) %}{% call ds::crumb(i18n.t("cql-title"), "/ui/cql?type=PlanDefinition") %}{% endcall %}{% endcall %}{% endblock %}
 {% block head_title %}{{ self.heading() }}{% endblock %}
 {% block head_actions %}
-  <a class="btn ds-btn" href="{{ editor_href }}"><span class="icon">{% include "icons/pencil.svg" %}</span> {{ i18n.t("cql-open-editor") }}</a>
+  <a class="ds-btn" href="{{ editor_href }}"><span class="icon">{% include "icons/pencil.svg" %}</span> {{ i18n.t("cql-open-editor") }}</a>
 {% endblock %}
 {% block head_sub %}{% if let Some(v) = view.header.version %}{% call ds::page_meta() %}<span class="ds-mono">{{ v }}</span><span>{{ i18n.t("cql-plan-lede") }}</span>{% endcall %}{% else %}{{ i18n.t("cql-plan-lede") }}{% endif %}{% endblock %}
 {% block route_tabs %}{% endblock %}
@@ -28,16 +28,16 @@
 
 {% block summary %}
   <dl class="ds-facts">
-    {% if let Some(u) = view.header.url %}<div class="detail__field detail__field--wide"><dt>{{ i18n.t("cql-field-url") }}</dt><dd class="ds-mono">{{ u }}</dd></div>{% endif %}
-    {% if !view.header.status.is_empty() %}<div class="detail__field"><dt>{{ i18n.t("cql-col-status") }}</dt><dd>{% call ds::badge(crate::status_tone(status_class), view.header.status) %}{% endcall %}</dd></div>{% endif %}
-    {% if let Some(t) = view.plan_type %}<div class="detail__field"><dt>{{ i18n.t("cql-plan-type") }}</dt><dd>{{ t }}</dd></div>{% endif %}
-    <div class="detail__field detail__field--wide"><dt>{{ i18n.t("cql-field-libraries") }}</dt><dd>
+    {% if let Some(u) = view.header.url %}<div class="ds-detail__field ds-detail__field--wide"><dt>{{ i18n.t("cql-field-url") }}</dt><dd class="ds-mono">{{ u }}</dd></div>{% endif %}
+    {% if !view.header.status.is_empty() %}<div class="ds-detail__field"><dt>{{ i18n.t("cql-col-status") }}</dt><dd>{% call ds::badge(crate::status_tone(status_class), view.header.status) %}{% endcall %}</dd></div>{% endif %}
+    {% if let Some(t) = view.plan_type %}<div class="ds-detail__field"><dt>{{ i18n.t("cql-plan-type") }}</dt><dd>{{ t }}</dd></div>{% endif %}
+    <div class="ds-detail__field ds-detail__field--wide"><dt>{{ i18n.t("cql-field-libraries") }}</dt><dd>
       {% if view.header.libraries.is_empty() %}<span class="muted">—</span>{% endif %}
       <ul class="ds-cql-inline-list">
         {% for l in view.header.libraries %}<li>{% if let Some(h) = l.href %}<a href="{{ h }}">{{ l.label }}</a>{% else %}{{ l.label }} {% call ds::badge("warn", i18n.t("cql-decl-not-found")) %}{% endcall %}{% endif %} <code class="ds-cql-canonical">{{ l.canonical }}</code></li>{% endfor %}
       </ul>
     </dd></div>
-    {% if let Some(d) = view.header.description %}<div class="detail__field detail__field--wide"><dt>{{ i18n.t("cql-field-description") }}</dt><dd>{{ d }}</dd></div>{% endif %}
+    {% if let Some(d) = view.header.description %}<div class="ds-detail__field ds-detail__field--wide"><dt>{{ i18n.t("cql-field-description") }}</dt><dd>{{ d }}</dd></div>{% endif %}
   </dl>
 {% endblock %}
 

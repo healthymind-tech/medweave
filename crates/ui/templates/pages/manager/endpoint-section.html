@@ -85,7 +85,7 @@
     <div class="ds-save-bar__preview" id="diff-preview" aria-live="polite"></div>
     <div class="ds-save-bar__actions">
       <span class="ds-save-bar__rev">r{{ revision }}</span>
-      <button type="button" class="btn ds-btn" hx-post="/ui/e/{{ head.name }}/{{ section }}/preview" hx-include="#config-form" hx-target="#diff-preview" hx-swap="innerHTML">{% call ui::icon("eye") %}{% endcall %}<span>{{ i18n.t("mgr-review-changes") }}</span></button>
+      <button type="button" class="ds-btn" hx-post="/ui/e/{{ head.name }}/{{ section }}/preview" hx-include="#config-form" hx-target="#diff-preview" hx-swap="innerHTML">{% call ui::icon("eye") %}{% endcall %}<span>{{ i18n.t("mgr-review-changes") }}</span></button>
       {% if let Some(current) = conflict %}
       {% call ds::button(i18n.t("mgr-conflict-overwrite"), "danger", "submit", name="revision", value=current.to_string()) %}{% endcall %}
       {% else %}

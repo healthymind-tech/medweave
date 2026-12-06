@@ -12,9 +12,9 @@
   The builder rows are hidden until the script hydrates them; the URL input
   alone is the no-JS baseline.
 -->
-<p class="alert" id="search-error" role="alert" hidden></p>
+<p class="ds-alert ds-alert--danger" id="search-error" role="alert" hidden></p>
 
-<form id="saved-query-form" class="query-builder" autocomplete="off">
+<form id="saved-query-form" class="ds-query-builder" autocomplete="off">
   <div class="query-builder__row">
     <span class="query-builder__tag" aria-hidden="true">
       <span class="icon">{% include "icons/code.svg" %}</span>
@@ -24,17 +24,17 @@
            placeholder="{{ i18n.t("queries-url-placeholder") }}"
            aria-label="{{ i18n.t("queries-url-label") }}"
            {% if let Some(v) = builder_url %}value="GET {{ v }}"{% endif %}>
-    <button class="btn btn--icon query-builder__copy" type="button" id="query-copy"
+    <button class="ds-btn ds-btn--icon ds-query-builder__copy" type="button" id="query-copy"
             aria-label="{{ i18n.t("search-copy") }}" title="{{ i18n.t("search-copy") }}">
       <span class="icon">{% include "icons/copy.svg" %}</span>
     </button>
     <details class="menu query-recent">
-      <summary class="btn query-recent__toggle">
+      <summary class="ds-btn ds-query-recent__toggle">
         <span class="icon">{% include "icons/history.svg" %}</span>
         {{ i18n.t("queries-recent") }}
       </summary>
       <div class="menu__panel menu__panel--right">
-        <div class="menu__heading menu__heading--row">
+        <div class="menu__heading ds-menu__heading--row">
           {{ i18n.t("queries-recent-heading") }}
           <button type="button" class="addbox__x" data-addbox-close
                   aria-label="{{ i18n.t("ui-close") }}" title="{{ i18n.t("ui-close") }}">×</button>
@@ -46,10 +46,10 @@
              data-msg-recent-group="{{ i18n.t("queries-recent") }}"></div>
       </div>
     </details>
-    <button class="btn btn--primary ds-btn--busy-slot" type="submit" data-intent="run">{{ i18n.t("queries-run") }}</button>
+    <button class="ds-btn ds-btn--primary ds-btn--busy-slot" type="submit" data-intent="run">{{ i18n.t("queries-run") }}</button>
   </div>
 
-  <div class="query-search-state">
+  <div class="ds-query-search-state">
     <span class="ds-busy-status" id="query-search-status" role="status" hidden
           data-msg-searching="{{ i18n.t("queries-searching") }}"
           data-msg-elapsed="{{ i18n.t_arg("queries-search-elapsed", "seconds", "{seconds}".to_string()) }}">
@@ -57,21 +57,21 @@
       <span data-busy-label></span>
     </span>
     <span id="query-search-elapsed" role="timer" aria-live="off" hidden></span>
-    <button class="btn" type="button" id="query-search-cancel" hidden>{{ i18n.t("queries-search-cancel") }}</button>
+    <button class="ds-btn" type="button" id="query-search-cancel" hidden>{{ i18n.t("queries-search-cancel") }}</button>
   </div>
-  <div class="notice query-search-slow" id="query-search-slow" hidden
+  <div class="ds-alert ds-query-search-slow" id="query-search-slow" hidden
        data-msg-slow="{{ i18n.t("queries-search-slow") }}">
     <p id="query-search-slow-status" role="status" hidden><span data-busy-label></span></p>
     <div class="toolbar">
-      <button class="btn" type="button" id="query-search-keep-waiting">{{ i18n.t("queries-search-keep-waiting") }}</button>
-      <button class="btn" type="button" id="query-search-slow-cancel">{{ i18n.t("queries-search-cancel") }}</button>
+      <button class="ds-btn" type="button" id="query-search-keep-waiting">{{ i18n.t("queries-search-keep-waiting") }}</button>
+      <button class="ds-btn" type="button" id="query-search-slow-cancel">{{ i18n.t("queries-search-cancel") }}</button>
     </div>
   </div>
 
-  <p class="query-plain" id="query-plain" hidden>
-    <span class="query-plain__pill">{{ i18n.t("plain-pill") }}</span>
+  <p class="ds-query-plain" id="query-plain" hidden>
+    <span class="ds-query-plain__pill">{{ i18n.t("plain-pill") }}</span>
     <span id="query-plain-text"></span>
-    <span class="query-plain__unknown" id="query-plain-unknown" data-template="{{ i18n.t("plain-unknown-param") }}" hidden></span>
+    <span class="ds-query-plain__unknown" id="query-plain-unknown" data-template="{{ i18n.t("plain-unknown-param") }}" hidden></span>
   </p>
   <script type="application/json" id="plain-english-msgs">
     {
@@ -121,7 +121,7 @@
   <datalist id="resource-type-options">
     {% for t in resource_types %}<option value="{{ t }}"></option>{% endfor %}
   </datalist>
-  <div class="builder-sections" id="builder-sections" hidden
+  <div class="ds-builder-sections" id="builder-sections" hidden
        data-msg-param="{{ i18n.t("queries-param-placeholder") }}"
        data-msg-param-none="{{ i18n.t("queries-param-none") }}"
        data-msg-param-unknown="{{ i18n.t("queries-param-unknown") }}"
@@ -155,22 +155,22 @@
        data-msg-info-binding="{{ i18n.t("sv-info-binding") }}"
        data-msg-info-targets="{{ i18n.t("sv-info-targets") }}">
     <div>
-      <h3 class="builder-section__title">{{ i18n.t("queries-conditions") }}</h3>
-      <div class="builder-rows" id="builder-conditions"></div>
-      <button class="btn builder-add" type="button" data-add="condition">+ {{ i18n.t("queries-add-condition") }}</button>
-      <button class="btn builder-add" type="button" data-add="has">{{ i18n.t("queries-add-has") }}</button>
+      <h3 class="ds-builder-section__title">{{ i18n.t("queries-conditions") }}</h3>
+      <div class="ds-builder-rows" id="builder-conditions"></div>
+      <button class="ds-btn ds-builder-add" type="button" data-add="condition">+ {{ i18n.t("queries-add-condition") }}</button>
+      <button class="ds-btn ds-builder-add" type="button" data-add="has">{{ i18n.t("queries-add-has") }}</button>
     </div>
     <div>
-      <h3 class="builder-section__title">{{ i18n.t("queries-related-heading") }}</h3>
-      <p class="builder-section__sub">{{ i18n.t("queries-related-sub") }}</p>
-      <div class="builder-rows" id="builder-includes"></div>
-      <button class="btn builder-add" type="button" data-add="include-fwd">→ {{ i18n.t("queries-related-add-include") }}</button>
-      <button class="btn builder-add" type="button" data-add="include-rev">← {{ i18n.t("queries-related-add-revinclude") }}</button>
+      <h3 class="ds-builder-section__title">{{ i18n.t("queries-related-heading") }}</h3>
+      <p class="ds-builder-section__sub">{{ i18n.t("queries-related-sub") }}</p>
+      <div class="ds-builder-rows" id="builder-includes"></div>
+      <button class="ds-btn ds-builder-add" type="button" data-add="include-fwd">→ {{ i18n.t("queries-related-add-include") }}</button>
+      <button class="ds-btn ds-builder-add" type="button" data-add="include-rev">← {{ i18n.t("queries-related-add-revinclude") }}</button>
     </div>
     <div>
-      <h3 class="builder-section__title">{{ i18n.t("queries-result-controls") }}</h3>
-      <div class="builder-rows" id="builder-controls"></div>
-      <button class="btn builder-add" type="button" data-add="control">+ _count</button>
+      <h3 class="ds-builder-section__title">{{ i18n.t("queries-result-controls") }}</h3>
+      <div class="ds-builder-rows" id="builder-controls"></div>
+      <button class="ds-btn ds-builder-add" type="button" data-add="control">+ _count</button>
     </div>
   </div>
 

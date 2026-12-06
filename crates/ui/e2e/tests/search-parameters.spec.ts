@@ -65,10 +65,10 @@ test("clicking a non-link cell of a row opens its detail", async ({ page, search
 });
 
 // #1719: every value in the detail panel — URL `<code>`, Name/Status text,
-// the FHIRPath `<pre class="detail__code">`, and the Type/Base/Target badge
+// the FHIRPath `<pre class="ds-detail__code">`, and the Type/Base/Target badge
 // rows — starts at one shared x-offset under its label, and chips in a
-// `.detail__tags` row sit exactly the row's 5px gap apart (no per-chip
-// `.tag` margin stacked on top). `clinical-patient` is a core parameter
+// `.ds-detail__tags` row sit exactly the row's 5px gap apart (no per-chip
+// `.ds-badge` margin stacked on top). `clinical-patient` is a core parameter
 // with many bases and two targets, so both chip rows have neighbours to
 // measure.
 test("detail panel values share one indent and chips keep the row gap", async ({
@@ -77,10 +77,10 @@ test("detail panel values share one indent and chips keep the row gap", async ({
 }) => {
   const url = "http://hl7.org/fhir/SearchParameter/clinical-patient";
   await searchParameters.goto(`?sel=${encodeURIComponent(url)}`);
-  await expect(page.locator(".detail .detail__field").first()).toBeVisible();
+  await expect(page.locator(".ds-detail .ds-detail__field").first()).toBeVisible();
 
-  const geometry = await page.locator(".detail").evaluate((panel) => {
-    const fields = Array.from(panel.querySelectorAll<HTMLElement>(":scope > .detail__field"));
+  const geometry = await page.locator(".ds-detail").evaluate((panel) => {
+    const fields = Array.from(panel.querySelectorAll<HTMLElement>(":scope > .ds-detail__field"));
     const values = fields.flatMap((field) =>
       Array.from(field.querySelectorAll<HTMLElement>(":scope > :not(:first-child)")).map(
         (value) => ({
@@ -89,10 +89,10 @@ test("detail panel values share one indent and chips keep the row gap", async ({
         }),
       ),
     );
-    const firstTag = panel.querySelector<HTMLElement>(":scope > .detail__field .tag")!;
-    const chipGaps = Array.from(panel.querySelectorAll<HTMLElement>(".detail__tags")).flatMap(
+    const firstTag = panel.querySelector<HTMLElement>(":scope > .ds-detail__field .ds-badge")!;
+    const chipGaps = Array.from(panel.querySelectorAll<HTMLElement>(".ds-detail__tags")).flatMap(
       (row) => {
-        const boxes = Array.from(row.querySelectorAll<HTMLElement>(":scope > .tag")).map((tag) =>
+        const boxes = Array.from(row.querySelectorAll<HTMLElement>(":scope > .ds-badge")).map((tag) =>
           tag.getBoundingClientRect(),
         );
         // Only same-line neighbours: a wrapped chip starts a new line.
@@ -277,16 +277,16 @@ test("a stored parameter can be created, offers Edit, and deletes", async ({
   await searchParameters.goto(`?refresh=1&sel=${encodeURIComponent(url)}`);
   // The primary action sits in the page-head row next to the title (the
   // Resources pattern), not in a standalone actions block under the lede.
-  await expect(page.locator(".ds-page-head--row > a.btn--primary")).toHaveAttribute(
+  await expect(page.locator(".ds-page-head--row > a.ds-btn--primary")).toHaveAttribute(
     "href",
     /^\/ui\/editor\?type=SearchParameter&return_to=/,
   );
-  await expect(page.locator(".detail__actions a.btn")).toHaveAttribute(
+  await expect(page.locator(".ds-detail__actions a.ds-btn")).toHaveAttribute(
     "href",
     new RegExp(`/ui/editor\\?type=SearchParameter&id=${id}&return_to=`),
   );
 
-  await page.locator(".detail__actions [data-crud-delete]").click();
+  await page.locator(".ds-detail__actions [data-crud-delete]").click();
   await acceptConfirm(page);
   await page.waitForURL("**/ui/search-parameters?refresh=1");
 
@@ -335,14 +335,14 @@ test("a failed delete shows the busy state, then re-enables the button", async (
       .catch(() => {});
   });
 
-  const del = page.locator(".detail__actions [data-crud-delete]");
+  const del = page.locator(".ds-detail__actions [data-crud-delete]");
   await del.click();
   await acceptConfirm(page);
   await expect(del).toHaveAttribute("aria-busy", "true");
   await expect(del).toBeDisabled();
 
   release();
-  await expect(page.locator(".detail__actions .alert")).toBeVisible();
+  await expect(page.locator(".ds-detail__actions .ds-alert")).toBeVisible();
   await expect(del).toBeEnabled();
   await expect(del).not.toHaveAttribute("aria-busy", "true");
 });
@@ -357,8 +357,8 @@ test("issue1772 SearchParameter editor deletion returns to its refreshed registr
   try {
     await waitSearchable(request, "SearchParameter", id);
     await searchParameters.goto(`?refresh=1&sel=${encodeURIComponent(url)}`);
-    await expect(page.locator(".detail__actions [data-crud-delete]")).toHaveAttribute("data-id", id);
-    await page.locator(".detail__actions a.btn").click();
+    await expect(page.locator(".ds-detail__actions [data-crud-delete]")).toHaveAttribute("data-id", id);
+    await page.locator(".ds-detail__actions a.ds-btn").click();
     await page.waitForURL(/\/ui\/editor/);
     await page.locator("#editor-delete").click();
     await acceptConfirm(page);

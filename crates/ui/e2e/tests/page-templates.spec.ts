@@ -183,7 +183,7 @@ async function seed(page: Page): Promise<void> {
       const el = page.locator(sel).first();
       if ((await el.count()) && (await el.isVisible()) && !(await el.inputValue())) await el.fill(val);
     }
-    const submit = page.locator("form button[type=submit].btn--primary").last();
+    const submit = page.locator("form button[type=submit].ds-btn--primary").last();
     if (!(await submit.count())) break;
     await Promise.all([page.waitForLoadState("networkidle"), submit.click()]);
   }
@@ -257,8 +257,14 @@ test.describe("page templates", () => {
     for (const [want, raw] of ROUTES) {
       const path = raw.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
       await page.goto(BASE + path, { waitUntil: "networkidle" });
-      const m = await measure(page);
       const at = (msg: string) => problems.push(`${path} [${want}]: ${msg}`);
+      // A route that renders no <main id="main"> (an error page, a redirect
+      // off the console) is a finding on that route, not a crash of the sweep.
+      const m = await measure(page).catch((e: unknown) => {
+        at(`cannot measure (${String(e).split("\n")[0].slice(0, 120)}) at ${page.url()}`);
+        return null;
+      });
+      if (!m) continue;
       if (m.type !== want) { at(`data-page-type="${m.type}"`); continue; }
       if (m.h1Count !== 1) at(`${m.h1Count} <h1>`);
       if (!m.head || !m.body) { at("no page head / body slot"); continue; }

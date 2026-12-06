@@ -47,7 +47,7 @@
         {% call ds::field_select(i18n.t("mgr-field-fhir-version"), "fhir_version", self.version_options()) %}{% endcall %}
       {% endcall %}
       {% call ds::grid(2) %}
-        <div class="ds-field ds-field{% if self.bad("name") %} mfield--error ds-field--error{% endif %}">
+        <div class="ds-field{% if self.bad("name") %} mfield--error ds-field--error{% endif %}">
           <label class="ds-field__label" for="f-name">{{ i18n.t("mgr-field-name") }} <span class="ds-field__req" aria-hidden="true">*</span></label>
           <input class="ds-field__control ds-mono" id="f-name" name="name" value="{{ nv.name }}" required aria-required="true" autocomplete="off"
                  pattern="[a-z][a-z0-9\-]{0,62}" data-slug-from="display_name" data-url-part
@@ -57,7 +57,7 @@
           <div id="name-check" aria-live="polite"></div>
           {% if self.bad("name") %}<p class="ds-field__error" id="f-name-err">{% call ui::icon("alert") %}{% endcall %}<span>{{ self.err("name") }}</span></p>{% endif %}
         </div>
-        <div class="ds-field ds-field{% if self.bad("path") %} mfield--error ds-field--error{% endif %}">
+        <div class="ds-field{% if self.bad("path") %} mfield--error ds-field--error{% endif %}">
           <label class="ds-field__label" for="f-path">{{ i18n.t("mgr-field-path") }}</label>
           <input class="ds-field__control ds-mono" id="f-path" name="path" value="{{ nv.path }}" autocomplete="off" placeholder="{{ i18n.t("mgr-field-path-same") }}" data-url-part
                  hx-get="/ui/endpoints/check" hx-trigger="input changed delay:300ms" hx-include="#f-name, #f-path" hx-target="#name-check"
@@ -162,7 +162,7 @@
   <div data-wizard-step>
   {% call ds::card() %}
     {% call ds::card_head(i18n.t("mgr-new-step-review"), i18n.t("mgr-new-step-review-desc"), "step5-title") %}
-      <button type="button" class="btn ds-btn" hx-post="/ui/endpoints/preview" hx-include="#new-endpoint" hx-target="#new-preview" hx-trigger="click, wizard:review from:body" data-wizard-preview>{% call ui::icon("eye") %}{% endcall %}<span>{{ i18n.t("mgr-new-preview") }}</span></button>
+      <button type="button" class="ds-btn" hx-post="/ui/endpoints/preview" hx-include="#new-endpoint" hx-target="#new-preview" hx-trigger="click, wizard:review from:body" data-wizard-preview>{% call ui::icon("eye") %}{% endcall %}<span>{{ i18n.t("mgr-new-preview") }}</span></button>
     {% endcall %}
     {% call ds::card_body() %}
       <div id="new-preview" aria-live="polite"></div>
@@ -172,9 +172,9 @@
 
   {% call ds::card_foot() %}
     {% call ds::link_button(i18n.t("action-cancel"), "/ui", variant="ghost") %}{% endcall %}
-    <button type="button" class="btn ds-btn" data-wizard-back hidden><span>{{ i18n.t("mgr-back") }}</span></button>
-    <button type="button" class="btn btn--primary ds-btn" data-wizard-next hidden><span>{{ i18n.t("mgr-next") }}</span>{% call ui::icon("arrow-right") %}{% endcall %}</button>
-    <button type="submit" class="btn btn--primary ds-btn" data-wizard-submit>{% call ui::icon("check") %}{% endcall %}<span>{{ i18n.t("mgr-action-create") }}</span></button>
+    <button type="button" class="ds-btn" data-wizard-back hidden><span>{{ i18n.t("mgr-back") }}</span></button>
+    <button type="button" class="ds-btn ds-btn--primary" data-wizard-next hidden><span>{{ i18n.t("mgr-next") }}</span>{% call ui::icon("arrow-right") %}{% endcall %}</button>
+    <button type="submit" class="ds-btn ds-btn--primary" data-wizard-submit>{% call ui::icon("check") %}{% endcall %}<span>{{ i18n.t("mgr-action-create") }}</span></button>
   {% endcall %}
 </form>
 {% endblock %}

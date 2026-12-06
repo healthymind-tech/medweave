@@ -27,7 +27,7 @@ fn ds_macros_render_in_the_hts_template_tree() {
     .render()
     .unwrap();
     assert!(html.contains(r#"<h1 class="page-head__title ds-page-head__title">CodeSystems</h1>"#));
-    assert!(html.contains(r#"class="data-table ds-table ds-table--dense""#));
+    assert!(html.contains(r#"class="ds-table ds-table--dense""#));
     assert!(html.contains(r#"<td class="num ds-num">358,000</td>"#));
 }
 

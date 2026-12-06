@@ -7,7 +7,7 @@
 {% import "ds/macros.html" as ds %}
 <table><tbody>
 {% if failed %}
-<tr data-older class="data-table__empty"><td colspan="5">{{ chrome.i18n.t("hts-browser-older-failed") }}</td></tr>
+<tr data-older class="ds-table__empty"><td colspan="5">{{ chrome.i18n.t("hts-browser-older-failed") }}</td></tr>
 {% endif %}
 {% for v in rows %}
 <tr data-older data-version="{{ v.version }}"{% if matched[loop.index0] %} data-match{% endif %}>

@@ -68,7 +68,7 @@
 
   // Every job row — on load, after an in-place navigation, and each row a
   // poll swaps in (outerHTML) — gets its Copy button revealed.
-  onPage("sql-export-job", ".job-card, [data-copy-job-id]", function (el) {
+  onPage("sql-export-job", ".ds-job-card, [data-copy-job-id]", function (el) {
     if (el.matches("[data-copy-job-id]")) reveal(el.parentNode || el);
     else reveal(el);
   });

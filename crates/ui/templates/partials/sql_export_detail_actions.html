@@ -8,14 +8,14 @@
       {% endif %}
       {% if detail.status == "failed" %}
       <form method="post" action="/ui/sql/export/{{ detail.id }}/retry">
-        <button type="submit" class="btn btn--primary ds-btn">
+        <button type="submit" class="ds-btn ds-btn--primary">
           <span class="icon">{% include "icons/sync.svg" %}</span>{{ i18n.t("sql-export-retry") }}
         </button>
       </form>
       {% endif %}
       {% if detail.status == "complete" || detail.status == "cancelled" %}
       <form method="post" action="/ui/sql/export/{{ detail.id }}/rerun">
-        <button type="submit" class="btn ds-btn">
+        <button type="submit" class="ds-btn">
           <span class="icon">{% include "icons/sync.svg" %}</span>{{ i18n.t("sql-export-run-again") }}
         </button>
       </form>
@@ -23,7 +23,7 @@
       {% if detail.status == "in-progress" %}
       {% if !detail.job_id.is_empty() %}
       <details class="menu" hidden>
-        <summary class="btn btn--icon btn--ghost" aria-label="{{ i18n.t("sql-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
+        <summary class="ds-btn ds-btn--icon ds-btn--ghost" aria-label="{{ i18n.t("sql-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
         <div class="menu__panel menu__panel--right menu__panel--compact">
           <button type="button" class="menu__option" hidden
                   data-copy-job-id="{{ detail.job_id }}"
@@ -34,7 +34,7 @@
       {% endif %}
       {% else %}
       <details class="menu">
-        <summary class="btn btn--icon btn--ghost" aria-label="{{ i18n.t("sql-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
+        <summary class="ds-btn ds-btn--icon ds-btn--ghost" aria-label="{{ i18n.t("sql-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
         <div class="menu__panel menu__panel--right menu__panel--compact">
           {% if !detail.job_id.is_empty() %}
           <button type="button" class="menu__option" hidden

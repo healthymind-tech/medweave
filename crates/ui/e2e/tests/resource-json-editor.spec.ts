@@ -165,7 +165,7 @@ test("loading a history version replaces the document, and Ctrl+Z restores the t
     await expect(ed.cm).toContainText('"VersionTwo"');
 
     // The list is newest first: the second entry is the first version.
-    const rows = page.locator("#editor-versions-list .editor-version");
+    const rows = page.locator("#editor-versions-list .ds-editor-version");
     await expect(rows).toHaveCount(2);
     await rows.nth(1).click();
     await expect(ed.cm).toContainText('"VersionOne"');

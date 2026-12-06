@@ -86,7 +86,7 @@
       setTimeout(function () { t.remove(); }, 200);
     }
     if (action) {
-      var b = el("button", "btn btn--ghost ds-access-toast__btn", action.label);
+      var b = el("button", "ds-btn ds-btn--ghost ds-access-toast__btn", action.label);
       b.type = "button";
       b.addEventListener("click", function () { leave(); action.run(); });
       t.appendChild(b);
@@ -529,7 +529,7 @@
       var quick = el("span", "ds-scopeb-line__quick");
       [["rs", "read-only"], ["cruds", "full"], ["", "clear"]].forEach(function (q) {
         if (q[0] === "" && !bits) return;
-        var b = el("button", "btn btn--ghost ds-scopeb-quick", self.msg(q[1]));
+        var b = el("button", "ds-btn ds-btn--ghost ds-scopeb-quick", self.msg(q[1]));
         b.type = "button";
         b.setAttribute("data-scopeb-quick", q[0]);
         b.setAttribute("data-ctx", ctx);
@@ -651,7 +651,7 @@
       li.appendChild(ic);
       li.appendChild(el("span", "ds-scopeb-finding__text", it.text));
       if (it.dup) {
-        var b = el("button", "btn btn--ghost ds-scopeb-finding__fix", self.msg("remove", { scope: it.dup }));
+        var b = el("button", "ds-btn ds-btn--ghost ds-scopeb-finding__fix", self.msg("remove", { scope: it.dup }));
         b.type = "button";
         b.setAttribute("data-scopeb-rm", it.dup);
         li.appendChild(b);

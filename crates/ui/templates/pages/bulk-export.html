@@ -17,7 +17,7 @@
 <!-- #735, Figma Export frame, on the design system: Basics (name + scope),
      Resource types, Narrow it down — one card each on the section rhythm —
      then the one primary action. -->
-<form method="post" action="/ui/bulk-export" class="bulk-export-form ds-sections ds-form" novalidate{% if rejected %} data-validation-started="true"{% endif %}>
+<form method="post" action="/ui/bulk-export" class="ds-bulk-export-form ds-sections ds-form" novalidate{% if rejected %} data-validation-started="true"{% endif %}>
   {% match error %}{% when Some(message) %}
   {% call ds::alert("danger", "", message) %}{% endcall %}
   {% when None %}{% endmatch %}
@@ -25,19 +25,19 @@
   {% call ds::card() %}
     {% call ds::card_head(i18n.t("bulk-export-basics")) %}{% endcall %}
     {% call ds::card_body() %}
-    <div class="ds-field bulk-export-form__name">
+    <div class="ds-field ds-bulk-export-form__name">
       <label class="ds-field__label" for="bulk-export-name">{{ i18n.t("bulk-export-field-name") }} <span class="ds-field__req" aria-hidden="true">*</span></label>
       <input class="ds-field__control" id="bulk-export-name" type="text" name="name" required autocomplete="off"
              value="{{ form.name }}"
              {% if name_error.is_some() %}autofocus aria-invalid="true" aria-describedby="bulk-export-name-error"{% endif %}
              placeholder="{{ i18n.t("bulk-export-field-name-placeholder") }}">
-      <span id="bulk-export-name-error" class="field__hint field__hint--error" role="alert"{% if name_error.is_none() %} hidden{% endif %}>{% match name_error %}{% when Some(message) %}{{ message }}{% when None %}{{ i18n.t("bulk-export-name-required") }}{% endmatch %}</span>
+      <span id="bulk-export-name-error" class="ds-field__hint ds-field__hint--error" role="alert"{% if name_error.is_none() %} hidden{% endif %}>{% match name_error %}{% when Some(message) %}{{ message }}{% when None %}{{ i18n.t("bulk-export-name-required") }}{% endmatch %}</span>
     </div>
 
     {% let scope_opts = [helios_ui_chrome::ds::Opt::new("system", i18n.t("bulk-export-scope-system")).desc(i18n.t("bulk-export-scope-system-hint")).selected(form.scope == "system"), helios_ui_chrome::ds::Opt::new("patient", i18n.t("bulk-export-scope-patient")).desc(i18n.t("bulk-export-scope-patient-hint")).selected(form.scope == "patient"), helios_ui_chrome::ds::Opt::new("group", i18n.t("bulk-export-scope-group")).desc(i18n.t("bulk-export-scope-group-hint")).selected(form.scope == "group")] %}
     {% call ds::radio_cards("scope", i18n.t("bulk-export-scope"), scope_opts) %}{% endcall %}
 
-    <div class="field--group-id">
+    <div class="ds-field--group-id">
     <div class="ds-field">
       <label class="ds-field__label" for="bulk-export-group-id">{{ i18n.t("bulk-export-field-group-id") }}</label>
       <input class="ds-field__control ds-mono" id="bulk-export-group-id" type="text" name="group_id" autocomplete="off"
@@ -55,7 +55,7 @@
       i18n.t("bulk-export-field-patients-fallback-placeholder"),
       i18n.t("bulk-export-field-patients-fallback-hint"),
       "/ui/lookup/patient-options?target=bulk-export-patients",
-      "combobox--scope-patient",
+      "ds-combobox--scope-patient",
       i18n.t("bulk-export-field-patients-id-only-hint"),
       "",
       "q",
@@ -68,7 +68,7 @@
 
   {% call ds::card() %}
     {% call ds::card_head(i18n.t("bulk-export-types")) %}
-      <button type="button" data-clear-types hidden class="btn btn--ghost ds-btn">{{ i18n.t("bulk-export-clear") }}</button>
+      <button type="button" data-clear-types hidden class="ds-btn ds-btn--ghost">{{ i18n.t("bulk-export-clear") }}</button>
     {% endcall %}
     {% call ds::card_body() %}
       <!-- Keep the individual inputs enabled in server-rendered HTML so a
@@ -79,11 +79,11 @@
         <label class="ds-check__label" for="bulk-export-all-types">{{ i18n.t("bulk-export-all-resources") }}</label>
         <p class="ds-check__hint" id="bulk-export-all-types-hint">{{ i18n.t_arg("bulk-export-all-types-hint", "count", resource_types.len()) }}</p>
       </div>
-      <div class="typegrid">
+      <div class="ds-typegrid">
         {% for t in resource_types %}
-        <label class="typegrid__item" data-full-name="{{ t }}" title="{{ t }}">
+        <label class="ds-typegrid__item" data-full-name="{{ t }}" title="{{ t }}">
           <input type="checkbox" name="types" value="{{ t }}"{% if form.has_type(t) %} checked{% endif %}>
-          <span class="typegrid__label">{{ t }}</span>
+          <span class="ds-typegrid__label">{{ t }}</span>
         </label>
         {% endfor %}
       </div>
@@ -116,7 +116,7 @@
                  data-pattern="([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?(Z|[+\-]((0[0-9]|1[0-3]):[0-5][0-9]|14:00))"
                  {% if since_custom_error.is_some() %}{% if name_error.is_none() %}autofocus {% endif %}aria-invalid="true" aria-describedby="bulk-export-since-custom-error"{% endif %}
                  placeholder="2026-08-01T00:00:00Z">
-          <span id="bulk-export-since-custom-error" class="field__hint field__hint--error" role="alert"{% if since_custom_error.is_none() %} hidden{% endif %}>{% match since_custom_error %}{% when Some(message) %}{{ message }}{% when None %}{{ i18n.t("bulk-export-since-invalid") }}{% endmatch %}</span>
+          <span id="bulk-export-since-custom-error" class="ds-field__hint ds-field__hint--error" role="alert"{% if since_custom_error.is_none() %} hidden{% endif %}>{% match since_custom_error %}{% when Some(message) %}{{ message }}{% when None %}{{ i18n.t("bulk-export-since-invalid") }}{% endmatch %}</span>
         </div>
         <!-- Until has no natural preset list the way Since does, so it is a
              single instant input. Left empty it is simply not sent, which keeps
@@ -129,14 +129,14 @@
                  {% if until_error.is_some() %}{% if name_error.is_none() && since_custom_error.is_none() %}autofocus {% endif %}aria-invalid="true" aria-describedby="bulk-export-until-hint bulk-export-until-error"{% else %}aria-describedby="bulk-export-until-hint"{% endif %}
                  placeholder="2026-08-01T00:00:00Z">
           <p id="bulk-export-until-hint" class="ds-field__hint">{{ i18n.t("bulk-export-field-until-hint") }}</p>
-          <span data-invalid-message="{{ i18n.t("bulk-export-since-invalid") }}" data-order-message="{{ i18n.t("bulk-export-until-before-since") }}" id="bulk-export-until-error" class="field__hint field__hint--error" role="alert"{% if until_error.is_none() %} hidden{% endif %}>{% match until_error %}{% when Some(message) %}{{ message }}{% when None %}{{ i18n.t("bulk-export-since-invalid") }}{% endmatch %}</span>
+          <span data-invalid-message="{{ i18n.t("bulk-export-since-invalid") }}" data-order-message="{{ i18n.t("bulk-export-until-before-since") }}" id="bulk-export-until-error" class="ds-field__hint ds-field__hint--error" role="alert"{% if until_error.is_none() %} hidden{% endif %}>{% match until_error %}{% when Some(message) %}{{ message }}{% when None %}{{ i18n.t("bulk-export-since-invalid") }}{% endmatch %}</span>
         </div>
       {% endcall %}
     {% endcall %}
   {% endcall %}
 
   {% call ds::card_foot() %}
-    <button type="submit" class="btn btn--primary ds-btn--busy-slot ds-btn">
+    <button type="submit" class="ds-btn ds-btn--primary ds-btn--busy-slot">
       <span class="icon">{% include "icons/export.svg" %}</span>
       {{ i18n.t("bulk-export-start") }}
     </button>

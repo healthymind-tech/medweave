@@ -61,7 +61,7 @@
     }
     // Without the shell this page has exactly one builder form.
     var go = function () {
-      var form = document.querySelector("form.bulk-export-form");
+      var form = document.querySelector("form.ds-bulk-export-form");
       if (form) init(form);
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go);
@@ -70,7 +70,7 @@
 
   // The SQL export builder's form only (Bulk Export's builder shares the
   // `bulk-export-form` class but posts elsewhere).
-  onPage("sql-export-form", 'form.bulk-export-form[action$="/sql/export"]', function (form) {
+  onPage("sql-export-form", 'form.ds-bulk-export-form[action$="/sql/export"]', function (form) {
 
     // #837: once this script is active, it alone decides whether a submit
     // proceeds — native constraint validation is disabled on this form.
@@ -210,7 +210,7 @@
           paramsRow: paramsRow,
           toggle: toggle,
           summary: summary,
-          fields: Array.prototype.slice.call(paramsRow.querySelectorAll(".field[data-param-name]")),
+          fields: Array.prototype.slice.call(paramsRow.querySelectorAll(".ds-field[data-param-name]")),
         };
       })
       .filter(Boolean);
@@ -230,7 +230,7 @@
     // already rendered an error. On a fresh page the span must therefore be
     // found inside the field, not through that attribute.
     function fieldError(field) {
-      return field.querySelector(".field__hint--error");
+      return field.querySelector(".ds-field__hint--error");
     }
 
     function fieldHasDefault(field) {
@@ -287,7 +287,7 @@
       });
     }
 
-    /* One `.tag--param`/`.tag--danger` chip per declared parameter: a value
+    /* One `.ds-badge--param`/`.ds-badge--danger` chip per declared parameter: a value
        (typed, or the declared default when the field is empty) reads
        `:name = value`; a still-missing required field reads
        `:name — {required}` in the alert tone. */
@@ -298,10 +298,10 @@
         var value = fieldValue(field);
         if (!value && fieldHasDefault(field)) value = field.dataset["default"];
         if (value) {
-          chip.className = "tag tag--param";
+          chip.className = "ds-badge ds-badge--param";
           chip.textContent = ":" + field.dataset.paramName + " = " + value;
         } else {
-          chip.className = "tag tag--danger";
+          chip.className = "ds-badge ds-badge--danger";
           chip.textContent =
             ":" + field.dataset.paramName + (paramRequiredChip ? " — " + paramRequiredChip : "");
         }

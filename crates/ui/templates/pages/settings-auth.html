@@ -59,8 +59,8 @@
       {#- UX-12: what to register at the identity provider, ready to copy. -#}
       <div id="oidc-register">
       {% call ds::dl(true) %}
-        {% call ds::dl_row(i18n.t("console-settings-redirect-uri")) %}<span class="ds-copy"><code class="ds-copy__value" data-absolute="/ui/callback">/ui/callback</code><button type="button" class="btn btn--ghost btn--icon ds-btn ds-copy__btn" data-copy="/ui/callback" data-absolute-copy="/ui/callback" aria-label="{{ i18n.t("mgr-copy") }}" title="{{ i18n.t("mgr-copy") }}">{% call ui::icon("copy") %}{% endcall %}</button></span>{% endcall %}
-        {% call ds::dl_row(i18n.t("console-settings-post-logout-uri")) %}<span class="ds-copy"><code class="ds-copy__value" data-absolute="/ui/login">/ui/login</code><button type="button" class="btn btn--ghost btn--icon ds-btn ds-copy__btn" data-copy="/ui/login" data-absolute-copy="/ui/login" aria-label="{{ i18n.t("mgr-copy") }}" title="{{ i18n.t("mgr-copy") }}">{% call ui::icon("copy") %}{% endcall %}</button></span>{% endcall %}
+        {% call ds::dl_row(i18n.t("console-settings-redirect-uri")) %}<span class="ds-copy"><code class="ds-copy__value" data-absolute="/ui/callback">/ui/callback</code><button type="button" class="ds-btn ds-btn--ghost ds-btn--icon ds-copy__btn" data-copy="/ui/callback" data-absolute-copy="/ui/callback" aria-label="{{ i18n.t("mgr-copy") }}" title="{{ i18n.t("mgr-copy") }}">{% call ui::icon("copy") %}{% endcall %}</button></span>{% endcall %}
+        {% call ds::dl_row(i18n.t("console-settings-post-logout-uri")) %}<span class="ds-copy"><code class="ds-copy__value" data-absolute="/ui/login">/ui/login</code><button type="button" class="ds-btn ds-btn--ghost ds-btn--icon ds-copy__btn" data-copy="/ui/login" data-absolute-copy="/ui/login" aria-label="{{ i18n.t("mgr-copy") }}" title="{{ i18n.t("mgr-copy") }}">{% call ui::icon("copy") %}{% endcall %}</button></span>{% endcall %}
       {% endcall %}
       <p class="ds-field__hint">{{ i18n.t("console-settings-register-title") }}</p>
       </div>

@@ -52,7 +52,7 @@ test("an out-of-value-set code shows a red issue inline in the editor", async ({
 
   const genderRow = resources.modal.editor.row("gender");
   await expect(genderRow).toHaveClass(/editor-row--error/);
-  await expect(genderRow.locator(".editor-row__error")).toContainText("administrative-gender");
+  await expect(genderRow.locator(".ds-editor-row__error")).toContainText("administrative-gender");
   // Hovering the row lights the lines of its node in the JSON editor.
   await genderRow.hover();
   await expect(

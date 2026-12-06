@@ -33,7 +33,7 @@
     return id;
   }
 
-  var page = document.querySelector(".search-page");
+  var page = document.querySelector(".ds-search-page");
   var pane = document.getElementById("nl-pane");
   var form = document.getElementById("saved-query-form");
   var urlInput = form && form.elements.url;
@@ -84,7 +84,7 @@
   function clearAnswer() {
     answer.textContent = "";
     answer.hidden = true;
-    answer.className = "nl-answer";
+    answer.className = "ds-nl-answer";
   }
 
   function note(className, message) {
@@ -98,8 +98,8 @@
    * and leave the query strip untouched. */
   function showMessage(className, message) {
     clearAnswer();
-    answer.className = "nl-answer " + className;
-    answer.appendChild(note("nl-answer__text", message));
+    answer.className = "ds-nl-answer " + className;
+    answer.appendChild(note("ds-nl-answer__text", message));
     answer.hidden = false;
   }
 
@@ -107,20 +107,20 @@
    * explanation and any caveats go under it. */
   function showTranslation(result) {
     clearAnswer();
-    answer.className = "nl-answer nl-answer--ok";
+    answer.className = "ds-nl-answer ds-nl-answer--ok";
 
     if (result.explanation)
-      answer.appendChild(note("nl-answer__text", result.explanation));
+      answer.appendChild(note("ds-nl-answer__text", result.explanation));
 
     var caveats = result.caveats || [];
     if (caveats.length) {
       var heading = document.createElement("p");
-      heading.className = "nl-answer__caveats-heading";
+      heading.className = "ds-nl-answer__caveats-heading";
       heading.textContent = messages.msgCaveats;
       answer.appendChild(heading);
 
       var list = document.createElement("ul");
-      list.className = "nl-answer__caveats";
+      list.className = "ds-nl-answer__caveats";
       caveats.forEach(function (caveat) {
         var item = document.createElement("li");
         item.textContent = caveat;
@@ -162,7 +162,7 @@
        re-entry: Enter and the example chips reach translate() while the
        submit button is disabled, so the button alone never could. */
     hfsBusy.during([submit], function () {
-      showMessage("nl-answer--working", messages.msgWorking);
+      showMessage("ds-nl-answer--working", messages.msgWorking);
 
       return fetch(fhirUrl("/$nl-search"), {
         method: "POST",
@@ -184,12 +184,12 @@
         })
         .then(function (result) {
           if (!result.ok) {
-            showMessage("nl-answer--error", outcomeText(result.body));
+            showMessage("ds-nl-answer--error", outcomeText(result.body));
             return;
           }
           if (!result.body || !result.body.supported) {
             showMessage(
-              "nl-answer--unsupported",
+              "ds-nl-answer--unsupported",
               (result.body && result.body.reason) || messages.msgUnsupported
             );
             return;
@@ -197,7 +197,7 @@
           showTranslation(result.body);
         })
         .catch(function () {
-          showMessage("nl-answer--error", messages.msgError);
+          showMessage("ds-nl-answer--error", messages.msgError);
         });
     });
   }

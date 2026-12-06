@@ -35,10 +35,10 @@
       {%- endif %}
       <div class="ds-verify-step__actions">
         {%- if let Some(f) = s.field_id %}{% if s.status == "fail" || s.status == "warn" %}
-        <a class="btn btn--ghost" href="#{{ f }}" data-verify-goto="{{ f }}">{{ i18n.t("verify-go-to-field") }}</a>
+        <a class="ds-btn ds-btn--ghost" href="#{{ f }}" data-verify-goto="{{ f }}">{{ i18n.t("verify-go-to-field") }}</a>
         {%- endif %}{% endif %}
         {%- for sug in s.suggestions %}
-        <button type="button" class="btn" data-verify-fill="{{ sug.field_id }}" data-verify-value="{{ sug.value }}">{{ sug.label }}</button>
+        <button type="button" class="ds-btn" data-verify-fill="{{ sug.field_id }}" data-verify-value="{{ sug.value }}">{{ sug.label }}</button>
         {%- endfor %}
       </div>
     </div>

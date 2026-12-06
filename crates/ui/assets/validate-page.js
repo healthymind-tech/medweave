@@ -70,7 +70,7 @@
         highlight: highlight ? [CM.syntaxHighlighting(highlight)] : [],
         extensions: CM.lintGutter ? [CM.lintGutter()] : [],
         fold: true,
-        wrapperClass: "batch-paste__editor",
+        wrapperClass: "ds-batch-paste__editor",
         id: "validate-editor",
       });
     }
@@ -115,7 +115,7 @@
         if (problem.line != null) {
           var jump = document.createElement("button");
           jump.type = "button";
-          jump.className = "batch-check__at";
+          jump.className = "ds-batch-check__at";
           jump.textContent = messages.msgCheckAt.replace("%line%", problem.line).replace("%col%", problem.col);
           jump.addEventListener("click", function () {
             jumpTo(problem.line, problem.col);
@@ -126,7 +126,7 @@
         list.appendChild(li);
       });
       var shown = report.errors.length && !empty;
-      checkErrors.querySelector(".batch-check__count").textContent = shown ? "·\u00a0" + report.errors.length : "";
+      checkErrors.querySelector(".ds-batch-check__count").textContent = shown ? "·\u00a0" + report.errors.length : "";
       checkErrors.hidden = !shown;
       checkPanel.hidden = !shown;
       runBtn.disabled = !!report.errors.length;
@@ -265,7 +265,7 @@
         resultCard.hidden = false;
         results.textContent = "";
         var note = document.createElement("p");
-        note.className = "alert";
+        note.className = "ds-alert ds-alert--danger";
         note.textContent = messages.msgSignInRequired;
         results.appendChild(note);
         return;
@@ -300,7 +300,7 @@
             if (e && e.name === "AbortError") return;
             progress.hidden = true;
             var p = document.createElement("p");
-            p.className = "alert";
+            p.className = "ds-alert ds-alert--danger";
             p.textContent = validateMessages.requestFailed.replace("%detail%", (e && e.message) || "");
             results.appendChild(p);
           });

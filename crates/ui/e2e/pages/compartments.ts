@@ -29,7 +29,7 @@ export class CompartmentsPage {
     return this.railItems.filter({ hasText: code });
   }
   tab(label: RegExp | string): Locator {
-    return this.page.locator("nav.ds-segmented a.segmented__item", { hasText: label });
+    return this.page.locator("nav.ds-segmented a.ds-segmented__item", { hasText: label });
   }
   /**
    * Click a rail item or tab and wait until the swapped page marks it current.

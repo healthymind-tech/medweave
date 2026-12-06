@@ -33,10 +33,10 @@ export class TenantsPage {
 
   get available(): Locator {
     // Present only when a tenant store is wired; otherwise a notice card shows.
-    return this.page.locator("section.table-card");
+    return this.page.locator("section.ds-table-card");
   }
   get unavailableNotice(): Locator {
-    return this.page.locator(".card.notice");
+    return this.page.locator(".ds-card.notice");
   }
   get search(): Locator {
     return this.page.locator(".toolbar__search input[name=q]");
@@ -64,7 +64,7 @@ export class TenantsPage {
   // prove a request really was queued behind one they are holding.
   async queuedRequests(): Promise<number> {
     return this.page.evaluate(() => {
-      const card = document.querySelector(".table-card") as
+      const card = document.querySelector(".ds-table-card") as
         | (Element & { "htmx-internal-data"?: { queuedRequests?: unknown[] } })
         | null;
       return card?.["htmx-internal-data"]?.queuedRequests?.length ?? 0;

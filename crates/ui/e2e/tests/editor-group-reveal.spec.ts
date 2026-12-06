@@ -104,8 +104,8 @@ for (const scenario of EDITOR_SCENARIOS) {
       await expect(ed.rowAt(first)).toHaveAccessibleName(`${scenario.complex}[0] — ${first}`);
       const group = ed.rowAt(scenario.complex);
       await expect(group).toHaveAttribute("data-collection", "");
-      await expect(group.locator(".editor-row__label")).toHaveText(scenario.complex);
-      await expect(ed.rowAt(first).locator(".editor-row__label")).toHaveText("[0]");
+      await expect(group.locator(".ds-editor-row__label")).toHaveText(scenario.complex);
+      await expect(ed.rowAt(first).locator(".ds-editor-row__label")).toHaveText("[0]");
       await expect(ed.collectionAdd(scenario.complex)).toHaveAttribute("data-add", "");
       await expect(ed.collectionAdd(scenario.complex)).toHaveAttribute("data-name", scenario.complex);
 
@@ -114,7 +114,7 @@ for (const scenario of EDITOR_SCENARIOS) {
       await ed.collectionAdd(scenario.complex).click();
       const second = `${scenario.complex}.1`;
       await expectStableReveal(ed, second, false);
-      await expect(ed.rowAt(second).locator(".editor-row__label")).toHaveText("[1]");
+      await expect(ed.rowAt(second).locator(".ds-editor-row__label")).toHaveText("[1]");
       expect((await ed.currentDoc())[scenario.complex]).toEqual([{}, {}]);
       await expect(ed.addUndo()).toHaveAttribute("data-remove", second);
       await expect(ed.addStatus).toContainText(`${scenario.complex} added`);
@@ -138,7 +138,7 @@ test("issue1720 base and target have distinct owners; direct append preserves va
   await ed.addFilter().fill("base");
   await ed.addItem("base").click();
   await expect(ed.form).toHaveAttribute("data-focus", "base.0");
-  await expect(ed.rowAt("base").locator(".editor-row__label")).toHaveText("base");
+  await expect(ed.rowAt("base").locator(".ds-editor-row__label")).toHaveText("base");
   await expect(ed.rowAt("base.0").locator("[data-set]")).toHaveAccessibleName("base[0] — base.0");
   await ed.rowAt("base.0").locator("[data-set]").fill("Patient");
   await ed.rowAt("base.0").locator("[data-set]").blur();
@@ -151,7 +151,7 @@ test("issue1720 base and target have distinct owners; direct append preserves va
   await ed.addFilter().fill("target");
   await ed.addItem("target").click();
   await expect(ed.form).toHaveAttribute("data-focus", "target.0");
-  await expect(ed.rowAt("target").locator(".editor-row__label")).toHaveText("target");
+  await expect(ed.rowAt("target").locator(".ds-editor-row__label")).toHaveText("target");
   await expect(ed.rowAt("target.0").locator("[data-set]")).toHaveAccessibleName("target[0] — target.0");
   await ed.rowAt("base.0").locator("[data-remove='base.0']").click();
   await expect(ed.rowAt("base.1")).toHaveCount(0);

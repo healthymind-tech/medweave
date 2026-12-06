@@ -25,7 +25,7 @@
   elements only) ever sees a selection made through this field.
 -->
 {% macro multi_select(id, name, label, placeholder, hint, fallback_placeholder, fallback_hint, endpoint, extra_class="", alternate_hint="", alternate_placeholder="", query_name="q", initial_value="", max="0", form="", resource_type="", invalid_message="") %}
-<fieldset id="{{ id }}" class="field combobox{% if !extra_class.is_empty() %} {{ extra_class }}{% endif %}"
+<fieldset id="{{ id }}" class="ds-field ds-combobox{% if !extra_class.is_empty() %} {{ extra_class }}{% endif %}"
           data-combobox data-combobox-name="{{ name }}" data-combobox-query-name="{{ query_name }}"
           {% if !resource_type.is_empty() %}data-combobox-resource-type="{{ resource_type }}" data-combobox-invalid-message="{{ invalid_message }}"{% endif %}
           {% if max != "0" %}data-combobox-max="{{ max }}"{% endif %}
@@ -38,23 +38,23 @@
           data-combobox-results-message="{{ i18n.t("ui-combobox-results-updated") }}"
           data-combobox-error-message="{{ i18n.t("ui-combobox-error") }}"
           data-combobox-remove-label="{{ i18n.t("ui-combobox-remove") }}">
-  <legend id="{{ id }}-label" class="field__label">{{ label }}</legend>
+  <legend id="{{ id }}-label" class="ds-field__label">{{ label }}</legend>
 
   <div data-combobox-fallback>
-    <textarea class="field__input" name="{{ name }}" rows="2"
+    <textarea class="ds-field__input" name="{{ name }}" rows="2"
               {% if !form.is_empty() %}form="{{ form }}"{% endif %}
               placeholder="{{ fallback_placeholder }}"
               aria-labelledby="{{ id }}-label"
               aria-describedby="{{ id }}-fallback-hint">{{ initial_value }}</textarea>
-    <span id="{{ id }}-fallback-hint" class="field__hint">{{ fallback_hint }}</span>
+    <span id="{{ id }}-fallback-hint" class="ds-field__hint">{{ fallback_hint }}</span>
   </div>
 
-  <div class="combobox__enhancement" data-combobox-enhancement hidden>
-    <div class="combobox__selections" data-combobox-selections role="list"
+  <div class="ds-combobox__enhancement" data-combobox-enhancement hidden>
+    <div class="ds-combobox__selections" data-combobox-selections role="list"
          aria-label="{{ i18n.t("ui-combobox-selected-label") }}" hidden></div>
-    <div class="combobox__control">
-      <span class="combobox__search-icon" aria-hidden="true">{% include "icons/search.svg" %}</span>
-      <input class="field__input combobox__input" type="search"
+    <div class="ds-combobox__control">
+      <span class="ds-combobox__search-icon" aria-hidden="true">{% include "icons/search.svg" %}</span>
+      <input class="ds-field__input ds-combobox__input" type="search"
              placeholder="{{ placeholder }}" autocomplete="off" disabled
              role="combobox" aria-autocomplete="list" aria-expanded="false"
              aria-labelledby="{{ id }}-label"
@@ -63,12 +63,12 @@
              hx-trigger="input changed delay:300ms, search"
              hx-target="#{{ id }}-listbox" hx-swap="innerHTML"
              hx-sync="this:replace" data-busy="off">
-      <div id="{{ id }}-listbox" class="combobox__listbox" data-combobox-listbox
+      <div id="{{ id }}-listbox" class="ds-combobox__listbox" data-combobox-listbox
            role="listbox" aria-multiselectable="true" hidden></div>
     </div>
-    {% if !resource_type.is_empty() %}<p id="{{ id }}-validation" class="field__hint field__hint--error" data-combobox-validation role="alert" hidden></p>{% endif %}
-    <div id="{{ id }}-message" class="combobox__message" data-combobox-message hidden></div>
-    <span id="{{ id }}-hint" class="field__hint" data-combobox-hint>{{ hint }}</span>
+    {% if !resource_type.is_empty() %}<p id="{{ id }}-validation" class="ds-field__hint ds-field__hint--error" data-combobox-validation role="alert" hidden></p>{% endif %}
+    <div id="{{ id }}-message" class="ds-combobox__message" data-combobox-message hidden></div>
+    <span id="{{ id }}-hint" class="ds-field__hint" data-combobox-hint>{{ hint }}</span>
     <p class="visually-hidden" data-combobox-status role="status"
        aria-live="polite" aria-atomic="true"></p>
   </div>
@@ -78,22 +78,22 @@
 <!-- Fixed choices retain the enabled native select as their sole submitted
      control. JS derives the enhanced popup from its localized options. -->
 {% macro fixed_select(id, name, label, selected, values, labels) %}
-<div id="{{ id }}" class="field combobox combobox--fixed" data-combobox data-combobox-mode="fixed">
-  <span id="{{ id }}-label" class="field__label">{{ label }}</span>
-  <select class="field__input" name="{{ name }}" aria-labelledby="{{ id }}-label" data-combobox-native>
+<div id="{{ id }}" class="ds-field ds-combobox ds-combobox--fixed" data-combobox data-combobox-mode="fixed">
+  <span id="{{ id }}-label" class="ds-field__label">{{ label }}</span>
+  <select class="ds-field__input" name="{{ name }}" aria-labelledby="{{ id }}-label" data-combobox-native>
     {% for value in values %}
     <option value="{{ value }}"{% if selected == *value %} selected{% endif %}>{{ labels[loop.index0] }}</option>
     {% endfor %}
   </select>
-  <div class="combobox__enhancement" data-combobox-enhancement hidden>
-    <div class="combobox__control">
-      <button class="field__input combobox__trigger" type="button" disabled role="combobox" data-combobox-trigger
+  <div class="ds-combobox__enhancement" data-combobox-enhancement hidden>
+    <div class="ds-combobox__control">
+      <button class="ds-field__input ds-combobox__trigger" type="button" disabled role="combobox" data-combobox-trigger
               aria-expanded="false" aria-haspopup="listbox" aria-labelledby="{{ id }}-label {{ id }}-value"
               aria-controls="{{ id }}-listbox">
         <span id="{{ id }}-value" data-combobox-value></span>
-        <span class="combobox__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
+        <span class="ds-combobox__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
       </button>
-      <div id="{{ id }}-listbox" class="combobox__listbox" data-combobox-listbox
+      <div id="{{ id }}-listbox" class="ds-combobox__listbox" data-combobox-listbox
            role="listbox" aria-labelledby="{{ id }}-label" hidden></div>
     </div>
   </div>

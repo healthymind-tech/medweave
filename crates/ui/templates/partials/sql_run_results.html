@@ -67,27 +67,27 @@
   hidden `.ds-run-busy` line) for that
   reason alone — no `.card`/`.table-card` renders, nothing is visible — so a
   first successful fragment always has a real element to replace via its
-  own OOB `outerHTML` swap into a genuine `<section class="card
-  table-card">`. Once that happens, every later run — success or failure —
+  own OOB `outerHTML` swap into a genuine `<section class="ds-card
+  ds-table-card">`. Once that happens, every later run — success or failure —
   targets the real card, no placeholder involved.
 #}
 {% match state %}
 
 {% when RunResultsState::Success(table, ms) %}
 {% if part.notice() %}<div id="run-notice" class="ds-run-notice"></div>
-{% endif %}{% if part.results() %}<section class="card ds-card ds-card--flush" id="run-results"{% if fragment %} hx-swap-oob="outerHTML"{% endif %}>
-  <div class="card-head ds-card__head">
+{% endif %}{% if part.results() %}<section class="ds-card ds-card--flush" id="run-results"{% if fragment %} hx-swap-oob="outerHTML"{% endif %}>
+  <div class="ds-card__head">
     <h3 class="ds-card__title">{{ i18n.t(heading_key) }}</h3>
-    <div class="card-head__tools ds-card__actions">
+    <div class="ds-card__tools ds-card__actions">
       <p class="ds-busy-status ds-run-busy" role="status" hidden data-busy-text="{{ i18n.t("vd-results-running") }}"><span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span></p>
       <span id="run-results-meta" class="ds-card-head__meta">{{ i18n.t_arg2("vd-results-meta", "rows", table.rows.len(), "ms", *ms) }}</span>
       {% if let Some(href) = export_href %}
-      <a class="btn" href="{{ href }}"><span class="icon">{% include "icons/export.svg" %}</span> {{ i18n.t("sql-run-export") }}</a>
+      <a class="ds-btn" href="{{ href }}"><span class="icon">{% include "icons/export.svg" %}</span> {{ i18n.t("sql-run-export") }}</a>
       {% endif %}
     </div>
   </div>
-  <div class="table-wrap ds-table-wrap" tabindex="0">
-    <table class="data-table ds-table">
+  <div class="ds-table-wrap" tabindex="0">
+    <table class="ds-table">
       <thead>
         <tr>{% for c in table.columns %}<th>{{ c }}</th>{% endfor %}</tr>
       </thead>
@@ -96,7 +96,7 @@
         <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
         {% endfor %}
         {% if table.rows.is_empty() %}
-        <tr class="data-table__empty"><td colspan="{{ table.columns.len() }}">{{ i18n.t("vd-results-empty") }}</td></tr>
+        <tr class="ds-table__empty"><td colspan="{{ table.columns.len() }}">{{ i18n.t("vd-results-empty") }}</td></tr>
         {% endif %}
       </tbody>
     </table>

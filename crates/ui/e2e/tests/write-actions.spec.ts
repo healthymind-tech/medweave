@@ -206,7 +206,7 @@ test("an htmx write button (Add parameter) is busy and a double-click sends one 
     const id = await seedLibrary(request, name, "sql-query");
     await page.goto(`/ui/sql/queries?lib=${id}`);
     const seen = await slowPost(page, "/ui/sql/queries/document");
-    await page.locator("#lib-params summary.editor-add__toggle").click();
+    await page.locator("#lib-params summary.ds-editor-add__toggle").click();
     await page.locator("input[name='param_name']").fill("ward");
     const add = page.locator("button[name='op'][value='add-parameter']");
     expect(await doubleClick(add)).toEqual({ busy: "true", disabled: true });
@@ -251,7 +251,7 @@ test("a GET form (the rail search) is not marked busy and is not guarded", async
   const result = await page.evaluate(() => {
     let submits = 0;
     window.addEventListener("submit", () => submits++);
-    const form = document.querySelector(".filter-rail__search") as HTMLFormElement;
+    const form = document.querySelector(".ds-filter-rail__search") as HTMLFormElement;
     (form.querySelector("input[type='search']") as HTMLInputElement).value = "zzz";
     form.requestSubmit();
     form.requestSubmit();
@@ -707,7 +707,7 @@ test.describe("confirm before creating over an existing id (#1751)", () => {
       const seen = record(page, id);
       await resources.modal.saveButton.click();
       const dialog = confirmDialog(page);
-      await expect(dialog.locator(".confirm-dialog__message")).toHaveText(MESSAGE(id));
+      await expect(dialog.locator(".ds-confirm-dialog__message")).toHaveText(MESSAGE(id));
       await expect(dialog.locator("[data-confirm-ok]")).toHaveText("Save new version");
       expect(seen.puts).toBe(0);
       await dismissConfirm(page);
@@ -1184,7 +1184,7 @@ test.describe("Enter in an editor form field does not submit the form", () => {
       const id = await seedQueryWithParam(request, name);
       await page.goto(`/ui/sql/queries?lib=${id}`);
       const posts = recordPosts(page);
-      await page.locator("#lib-params summary.editor-add__toggle").click();
+      await page.locator("#lib-params summary.ds-editor-add__toggle").click();
       const field = page.locator("input[name='param_name']");
       await field.fill("clinic");
       await field.press("Enter");
@@ -1246,7 +1246,7 @@ test.describe("Enter in an editor form field does not submit the form", () => {
   test("Create New: Enter in a single-line field saves nothing", async ({ page, request }) => {
     await page.goto("/ui/sql/queries?lib=new");
     const posts = recordPosts(page);
-    await page.locator("#lib-params summary.editor-add__toggle").click();
+    await page.locator("#lib-params summary.ds-editor-add__toggle").click();
     const field = page.locator("input[name='param_name']");
     await field.fill("clinic");
     await field.press("Enter");

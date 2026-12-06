@@ -121,7 +121,7 @@ function readFragment(html: string): Sample | null {
   const text = /<div>([^<]*)<\/div>/.exec(html)?.[1]?.trim() ?? "";
   return {
     text,
-    indeterminate: /progress-track--indeterminate/.test(html),
+    indeterminate: /ds-progress-track--indeterminate/.test(html),
     valuenow: /aria-valuenow="(\d+)"/.exec(html)?.[1] ?? null,
   };
 }
@@ -152,12 +152,12 @@ test("the pre-ingest phases name themselves under an indeterminate bar", async (
   const manifestUrl = `${providerBase}/manifest-ui-${Date.now()}.json`;
 
   await page.goto("/ui/bulk-import");
-  await page.locator("summary.btn", { hasText: "New Submission" }).click();
+  await page.locator("summary.ds-btn", { hasText: "New Submission" }).click();
   await page.locator("input[name='name']").fill(`e2e-953-${Date.now()}`);
   await page.locator("input[name='manifest_url']").fill(manifestUrl);
   // Not `button[type=submit]` alone: the dialog's Test authentication control
   // is also a submit button, distinguished only by its formaction.
-  await page.locator("form[action='/ui/bulk-import'] button[type='submit'].btn--primary").click();
+  await page.locator("form[action='/ui/bulk-import'] button[type='submit'].ds-btn--primary").click();
 
   await expect(page).toHaveURL(/\/ui\/bulk-import\/[^/]+$/);
   const detail = new URL(page.url()).pathname;

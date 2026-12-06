@@ -31,7 +31,7 @@
 
 {% block summary %}
   <dl class="ds-facts" aria-label="{{ chrome.i18n.t("tx-explore-eyebrow") }}">
-    <div class="detail__field--wide"><dt>{{ chrome.i18n.t("hts-detail-canonical-url") }}</dt><dd class="ds-mono">{{ system }}</dd></div>
+    <div class="ds-detail__field--wide"><dt>{{ chrome.i18n.t("hts-detail-canonical-url") }}</dt><dd class="ds-mono">{{ system }}</dd></div>
     {% if !version.is_empty() %}<div><dt>{{ chrome.i18n.t("hts-detail-version-label") }}</dt><dd class="ds-mono">{{ version }}</dd></div>{% endif %}
     {% if let Some(n) = concepts %}<div><dt>{{ chrome.i18n.t("tx-explore-concepts") }}</dt><dd>{{ chrome.i18n.num(*n) }}</dd></div>{% endif %}
     {% if !hierarchy_meaning.is_empty() %}<div><dt>hierarchyMeaning</dt><dd class="ds-mono">{{ hierarchy_meaning }}</dd></div>{% endif %}

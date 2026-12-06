@@ -9,7 +9,10 @@ const vm = require("node:vm");
 function documentDouble() {
   const listeners = new Map();
   return {
-    querySelector() { return { content: "tenant-lifecycle" }; },
+    // Only the tenant meta is stamped; no FHIR base prefix (served at the root).
+    querySelector(selector) {
+      return /^meta\[name="hfs-fhir-base"\]$/.test(selector) ? null : { content: "tenant-lifecycle" };
+    },
     addEventListener(type, listener) {
       const handlers = listeners.get(type) || [];
       handlers.push(listener);
@@ -145,7 +148,7 @@ test("JSON folds toggle once after repeated loading and stay delegated to new fr
   load(context, "json-view.js");
   const first = jsonView();
   click(first.target);
-  assert.equal(first.root.classList.contains("json-line--collapsed"), true);
+  assert.equal(first.root.classList.contains("ds-json-line--collapsed"), true);
   assert.equal(first.child.hidden, true);
   assert.equal(first.arrow.attributes["aria-expanded"], "false");
   click(first.target);
@@ -158,8 +161,8 @@ test("JSON folds toggle once after repeated loading and stay delegated to new fr
   click(replacement.target);
   assert.equal(replacement.child.hidden, false);
   click(replacement.control(true));
-  assert.equal(replacement.root.classList.contains("json-line--collapsed"), false);
-  assert.equal(replacement.child.classList.contains("json-line--collapsed"), true);
+  assert.equal(replacement.root.classList.contains("ds-json-line--collapsed"), false);
+  assert.equal(replacement.child.classList.contains("ds-json-line--collapsed"), true);
   click(replacement.control(false));
-  assert.equal(replacement.child.classList.contains("json-line--collapsed"), false);
+  assert.equal(replacement.child.classList.contains("ds-json-line--collapsed"), false);
 });

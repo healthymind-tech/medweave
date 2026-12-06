@@ -5,7 +5,7 @@ import type { Page } from "@playwright/test";
 
 const MESSAGE = "You have unsaved changes. Discard them and leave this page?";
 const ACTION = "Discard and leave";
-const cueSelector = "#vd-editor-form .tag--unsaved";
+const cueSelector = "#vd-editor-form .ds-badge--unsaved";
 const starter = (name: string) => ({ resourceType: "ViewDefinition", name, status: "active", resource: "Patient", select: [{ column: [{ name: "id", path: "getResourceKey()" }] }] });
 
 async function dirtyDraft(page: Page) {
@@ -44,7 +44,7 @@ for (const dismissal of ["cancel", "escape", "backdrop"] as const) {
     const trigger = page.locator("#vd-editor-cancel");
     await trigger.click();
     const dialog = confirmDialog(page);
-    await expect(dialog.locator(".confirm-dialog__message")).toHaveText(MESSAGE);
+    await expect(dialog.locator(".ds-confirm-dialog__message")).toHaveText(MESSAGE);
     await expect(dialog.locator("[data-confirm-ok]")).toHaveText(ACTION);
     await expect(dialog.locator("[data-confirm-cancel]")).toBeFocused();
     if (dismissal === "cancel") await dismissConfirm(page);
@@ -81,7 +81,7 @@ for (const action of ["rail", "create", "filter"] as const) {
       if (action === "rail") await page.locator(`#vd-rail-list a[data-type='${second}']`).click();
       else if (action === "create") await page.locator(".ds-ws-actions a[data-editor-link]").click();
       else {
-        const filter = page.locator("form.filter-rail__search input[name='filter']");
+        const filter = page.locator("form.ds-filter-rail__search input[name='filter']");
         await filter.fill("issue1880");
         await filter.press("Enter");
       }
@@ -299,12 +299,12 @@ for (const section of ["queries", "views"] as const) {
     await details.click();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText("{invalid");
-    await expect(page.locator("#lib-editor-form .tag--unsaved")).toBeVisible();
+    await expect(page.locator("#lib-editor-form .ds-badge--unsaved")).toBeVisible();
     await page.locator("#lib-editor-form button[value='save']").click();
     await expect(page.locator(".ds-alert--warn:not(#run-notice *)")).toContainText(/JSON|json/);
     await expect(page.locator("#lib-editor-form")).toHaveAttribute("data-unsaved-draft", "");
     await expect(page.locator("textarea[name='json']")).toHaveValue("{invalid");
-    await expect(page.locator("#lib-editor-form .tag--unsaved")).toBeVisible();
+    await expect(page.locator("#lib-editor-form .ds-badge--unsaved")).toBeVisible();
     expect(await page.evaluate(() => (window as any).HfsUnsaved.isDirty())).toBe(true);
     await page.locator("#lib-editor-cancel").click();
     await dismissConfirm(page, MESSAGE);
@@ -370,7 +370,7 @@ for (const [lang, message, action] of [
     await page.goto(`/ui/sql/view-definitions?vd=new&lang=${lang}`);
     await new VdEditor(page).setDoc(JSON.stringify(starter("translated_unsaved_navigation")));
     await page.locator("#vd-editor-cancel").click();
-    await expect(confirmDialog(page).locator(".confirm-dialog__message")).toHaveText(message);
+    await expect(confirmDialog(page).locator(".ds-confirm-dialog__message")).toHaveText(message);
     await expect(confirmDialog(page).locator("[data-confirm-ok]")).toHaveText(action);
     await dismissConfirm(page, message);
     await expect(page.locator(cueSelector)).toBeVisible();
@@ -399,7 +399,7 @@ for (const change of ["unchanged", "draft", "destination", "target", "source"] a
       await route.fulfill({ contentType: "text/html", body: '<p id="issue1880-sequential-result">Loaded</p>' });
     });
     await link.click();
-    const message = confirmDialog(page).locator(".confirm-dialog__message");
+    const message = confirmDialog(page).locator(".ds-confirm-dialog__message");
     await expect(message).toHaveText(MESSAGE);
     // The next question opens as the current dialog closes; the usual helper
     // deliberately expects zero dialogs and is unsuitable for this transition.
@@ -452,7 +452,7 @@ test("issue1880 pageshow revokes the second HTMX confirmation and a fresh attemp
     expect(route.request().headers()["hx-request"]).toBe("true");
     await route.fulfill({ contentType: "text/html", body: '<p id="issue1880-lifecycle-result">Loaded</p>' });
   });
-  const message = confirmDialog(page).locator(".confirm-dialog__message");
+  const message = confirmDialog(page).locator(".ds-confirm-dialog__message");
   await link.click();
   await expect(message).toHaveText(MESSAGE);
   await confirmDialog(page).locator("[data-confirm-ok]").click();

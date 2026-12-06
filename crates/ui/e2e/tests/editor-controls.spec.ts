@@ -39,7 +39,7 @@ test("the JSON editor mounts once after boosted navigation and folds on demand",
     await compartments.selectDefinition("Patient");
   }
   await compartments.selectDefinition("Device");
-  await page.locator(".detail__actions a.btn").click();
+  await page.locator(".ds-detail__actions a.ds-btn").click();
   await page.waitForURL("**/ui/editor?type=CompartmentDefinition&id=*");
   await page.waitForLoadState("networkidle");
   expect(await page.evaluate(() => (document as any).hfs1771Original)).toBe(true);
@@ -91,7 +91,7 @@ test("the value[x] choice select adds the chosen variant", async ({ resources, p
 
   // The value[x] choice select lives inside the add-node <details>, which
   // auto-opens on an empty document (#547) -- open it only when closed.
-  const panel = ed.root.locator(".editor-add", {
+  const panel = ed.root.locator(".ds-editor-add", {
     has: page.locator("select[data-declarer='value']"),
   });
   if ((await panel.getAttribute("open")) === null) {
@@ -119,11 +119,11 @@ test("an ad-hoc extension can be attached by URL", async ({ resources }) => {
   await ed.openAddPanel();
   await ed.openExtensions();
   await expect(ed.addGroup("extensions")).toHaveAttribute("open", "");
-  const ext = ed.root.locator(".editor-add__ext").first();
-  await ext.locator(".editor-add__ext-url").fill("http://example.org/fhir/StructureDefinition/e2e");
+  const ext = ed.root.locator(".ds-editor-add__ext").first();
+  await ext.locator(".ds-editor-add__ext-url").fill("http://example.org/fhir/StructureDefinition/e2e");
   // The ad-hoc button is the plain .btn; profiled-extension entries carry
-  // data-extension too but render as .editor-add__item (#363).
-  await ext.locator("button.btn[data-extension]").click();
+  // data-extension too but render as .ds-editor-add__item (#363).
+  await ext.locator("button.ds-btn[data-extension]").click();
 
   await expect.poll(async () => Object.keys(await ed.currentDoc())).toContain("extension");
   await expect(ed.form).toHaveAttribute("data-focus", "extension.0");
@@ -282,7 +282,7 @@ test("Extensions stay folded by default and unfold when the filter matches one",
 
   await ed.addFilter().fill("");
   await expect(extensions).not.toHaveAttribute("open");
-  const elements = ed.addPanel.locator("details.editor-add__group").first();
+  const elements = ed.addPanel.locator("details.ds-editor-add__group").first();
   await expect(elements).toHaveAttribute("open", "");
 });
 
@@ -356,8 +356,8 @@ test("saving a new resource with an id fills the Versions card", async ({ page }
   await expect(page.locator("#editor-announce")).toContainText(/saved/i);
 
   const versions = page.locator("#editor-versions-list");
-  await expect(versions.locator(".editor-version--current")).toHaveCount(1);
-  await expect(versions.locator(".editor-version")).toHaveCount(1);
+  await expect(versions.locator(".ds-editor-version--current")).toHaveCount(1);
+  await expect(versions.locator(".ds-editor-version")).toHaveCount(1);
   await expect(page.locator("#editor-subject")).toContainText(`Patient/${id}`);
 });
 
@@ -371,7 +371,7 @@ test("saving a new resource without an id adopts the server's id", async ({
   await page.locator("#editor-save").click();
 
   const versions = page.locator("#editor-versions-list");
-  await expect(versions.locator(".editor-version--current")).toHaveCount(1);
+  await expect(versions.locator(".ds-editor-version--current")).toHaveCount(1);
   await expect.poll(async () => (await ed.currentDoc()).id).toBeTruthy();
   const id = (await ed.currentDoc()).id as string;
   await expect(page.locator("#editor-subject")).toContainText(`Patient/${id}`);
@@ -379,7 +379,7 @@ test("saving a new resource without an id adopts the server's id", async ({
   // A second save updates that resource rather than creating another one.
   await ed.applyJson({ ...(await ed.currentDoc()), name: [{ family: "AssignedAgain" }] });
   await page.locator("#editor-save").click();
-  await expect(versions.locator(".editor-version")).toHaveCount(2);
+  await expect(versions.locator(".ds-editor-version")).toHaveCount(2);
   const saved = await request
     .get(`/Patient/${id}`, { headers: { Accept: "application/fhir+json" } })
     .then((r) => r.json());
@@ -424,7 +424,7 @@ test("a refused save lands its issue on the row the expression names", async ({
   await expect(page.locator("#editor-status")).toContainText("refused on save");
   const row = ed.rowAt("name.0.family");
   await expect(row).toHaveClass(/editor-row--error/);
-  await expect(row.locator(".editor-row__error")).toHaveText("pat-1: refused on save");
+  await expect(row.locator(".ds-editor-row__error")).toHaveText("pat-1: refused on save");
 });
 
 
@@ -435,7 +435,7 @@ test("issue1772 successful dirty Patient deletion returns to Resources without a
     await page.goto(`/ui/editor?type=Patient&id=${id}`, { waitUntil: "networkidle" });
     const editor = new Editor(page, page.locator("#editor-body"));
     await editor.applyJson({ ...(await editor.currentDoc()), gender: "female" });
-    await expect(page.locator("#editor .tag--unsaved")).toBeVisible();
+    await expect(page.locator("#editor .ds-badge--unsaved")).toBeVisible();
     dialogsSeen(page);
     await page.locator("#editor-delete").click();
     await acceptConfirm(page);
@@ -457,7 +457,7 @@ for (const outcome of ["cancelled", "rejected"] as const) {
       await page.goto(`/ui/editor?type=Patient&id=${id}`, { waitUntil: "networkidle" });
       const editor = new Editor(page, page.locator("#editor-body"));
       await editor.applyJson({ ...(await editor.currentDoc()), gender: "female" });
-      await expect(page.locator("#editor .tag--unsaved")).toBeVisible();
+      await expect(page.locator("#editor .ds-badge--unsaved")).toBeVisible();
       const before = page.url();
       await page.route(route, async intercepted => {
         if (intercepted.request().method() !== "DELETE") return intercepted.continue();
@@ -477,7 +477,7 @@ for (const outcome of ["cancelled", "rejected"] as const) {
         expect(deletes).toBe(1);
       }
       expect(page.url()).toBe(before);
-      await expect(page.locator("#editor .tag--unsaved")).toBeVisible();
+      await expect(page.locator("#editor .ds-badge--unsaved")).toBeVisible();
       expect((await request.get(path)).ok()).toBe(true);
       dialogsSeen(page);
       await page.goto("/ui/resources", { waitUntil: "networkidle" });

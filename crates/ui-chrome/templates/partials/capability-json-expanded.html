@@ -59,10 +59,10 @@
           <div class="ds-capability-json-bracket"><span class="ds-jt--punct">{{ page.closing }}</span></div>
           {% if page.has_previous || page.has_next %}
           <nav class="ds-capability-json-pagination" aria-label="{{ i18n.t("cap-json-pagination-label") }}">
-            <button type="button" class="btn" data-capability-json-page-direction="previous"{% if page.has_previous %}
+            <button type="button" class="ds-btn" data-capability-json-page-direction="previous"{% if page.has_previous %}
                     hx-get="{{ page.previous_url }}" hx-target="closest [data-capability-json-body]" hx-swap="innerHTML"{% else %} disabled{% endif %}>{{ i18n.t("cap-json-page-prev") }}</button>
             <span>{{ i18n.num(page.first_item) }}–{{ i18n.num(page.last_item) }} / {{ i18n.num(page.total_items) }}</span>
-            <button type="button" class="btn" data-capability-json-page-direction="next"{% if page.has_next %}
+            <button type="button" class="ds-btn" data-capability-json-page-direction="next"{% if page.has_next %}
                     hx-get="{{ page.next_url }}" hx-target="closest [data-capability-json-body]" hx-swap="innerHTML"{% else %} disabled{% endif %}>{{ i18n.t("cap-json-page-next") }}</button>
           </nav>
           {% endif %}
@@ -75,10 +75,10 @@
   <div class="ds-capability-json-bracket"><span class="ds-jt--punct">{{ expanded.root.closing }}</span></div>
   {% if expanded.root.has_previous || expanded.root.has_next %}
   <nav class="ds-capability-json-pagination" aria-label="{{ i18n.t("cap-json-pagination-label") }}">
-    <button type="button" class="btn" data-capability-json-page-direction="previous"{% if expanded.root.has_previous %}
+    <button type="button" class="ds-btn" data-capability-json-page-direction="previous"{% if expanded.root.has_previous %}
             hx-get="{{ expanded.root.previous_url }}" hx-target="closest [data-capability-json-body]" hx-swap="innerHTML"{% else %} disabled{% endif %}>{{ i18n.t("cap-json-page-prev") }}</button>
     <span>{{ i18n.num(expanded.root.first_item) }}–{{ i18n.num(expanded.root.last_item) }} / {{ i18n.num(expanded.root.total_items) }}</span>
-    <button type="button" class="btn" data-capability-json-page-direction="next"{% if expanded.root.has_next %}
+    <button type="button" class="ds-btn" data-capability-json-page-direction="next"{% if expanded.root.has_next %}
             hx-get="{{ expanded.root.next_url }}" hx-target="closest [data-capability-json-body]" hx-swap="innerHTML"{% else %} disabled{% endif %}>{{ i18n.t("cap-json-page-next") }}</button>
   </nav>
   {% endif %}

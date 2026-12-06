@@ -20,12 +20,12 @@ test("the add picker renders as nested native disclosures with JavaScript off", 
   await page.setContent(await response.text());
 
   // Empty document: the root picker auto-opens (#547).
-  const picker = page.locator("details.editor-add--picker");
+  const picker = page.locator("details.ds-editor-add--picker");
   await expect(picker).toHaveAttribute("open", "");
 
-  const elements = picker.locator("details.editor-add__group").first();
+  const elements = picker.locator("details.ds-editor-add__group").first();
   await expect(elements).toHaveAttribute("open", "");
-  const extensions = picker.locator("details.editor-add__group[data-add-group='extensions']");
+  const extensions = picker.locator("details.ds-editor-add__group[data-add-group='extensions']");
   await expect(extensions).not.toHaveAttribute("open");
 
   // The native <details> toggle needs no script — a plain click on the
@@ -45,9 +45,9 @@ test("issue1720 grouped arrays retain named headers and indexed native controls 
   });
   expect(response.ok()).toBeTruthy();
   await page.setContent(await response.text());
-  const group = page.locator(".editor-row[data-path='name.0.given']");
+  const group = page.locator(".ds-editor-row[data-path='name.0.given']");
   await expect(group).toHaveAttribute("data-collection", "");
-  await expect(group.locator(".editor-row__label")).toHaveText("given");
+  await expect(group.locator(".ds-editor-row__label")).toHaveText("given");
   await expect(group.locator("[data-collection-add]")).toHaveAttribute("data-add", "name.0");
   await expect(group.locator("[data-collection-add]")).toHaveAttribute("data-name", "given");
   await expect(page.locator("[data-set='name.0.given.0']")).toHaveValue("Ana");

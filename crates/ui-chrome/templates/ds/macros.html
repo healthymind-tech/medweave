@@ -96,9 +96,9 @@
     sectioned page reads head → tabs → content.
 -#}
 {% macro page_head(title, lede="", back_href="", back_label="", eyebrow="", id="", title_id="") %}
-<header class="page-head ds-page-head"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>
+<header class="ds-page-head"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>
   {%- if !back_href.is_empty() %}
-  <a class="back-link ds-back" href="{{ back_href }}">{% call icon("chevron-left") %}{% endcall %}<span>{{ back_label }}</span></a>
+  <a class="ds-back" href="{{ back_href }}">{% call icon("chevron-left") %}{% endcall %}<span>{{ back_label }}</span></a>
   {%- endif %}
   {%- if !eyebrow.is_empty() %}
   <p class="ds-page-head__eyebrow">{{ eyebrow }}</p>
@@ -108,7 +108,7 @@
     <div class="ds-page-head__actions">{{ caller() }}</div>
   </div>
   {%- if !lede.is_empty() %}
-  <p class="page-head__lede ds-page-head__lede">{{ lede }}</p>
+  <p class="ds-page-head__lede">{{ lede }}</p>
   {%- endif %}
 </header>
 {% endmacro %}
@@ -117,7 +117,7 @@
 
 {#- breadcrumbs(items, label): Crumb list; the last crumb has no href. -#}
 {% macro breadcrumbs(items, label) %}
-<nav class="crumbs ds-crumbs" aria-label="{{ label }}">
+<nav class="ds-crumbs" aria-label="{{ label }}">
   <ol class="ds-crumbs__list">
     {%- for c in items.iter() %}
     <li class="ds-crumbs__item">
@@ -148,10 +148,10 @@
     not fit the track scrolls inside itself); links with aria-current, so it
     works without JS. Page-level navigation between routes is route_tabs. -#}
 {% macro segmented(items, label) %}
-<nav class="segmented ds-segmented" aria-label="{{ label }}">
+<nav class="ds-segmented" aria-label="{{ label }}">
   {%- for t in items.iter() %}
-  <a class="segmented__item" href="{{ t.href }}"{% if t.current %} aria-current="true"{% endif %}>{{ t.label }}
-    {%- if let Some(n) = t.count %} <span class="segmented__count">{{ n }}</span>{% endif -%}
+  <a class="ds-segmented__item" href="{{ t.href }}"{% if t.current %} aria-current="true"{% endif %}>{{ t.label }}
+    {%- if let Some(n) = t.count %} <span class="ds-segmented__count">{{ n }}</span>{% endif -%}
   </a>
   {%- endfor %}
 </nav>
@@ -168,10 +168,10 @@
     card_foot()                               slot: footer (pagination, secondary actions)
 -#}
 {% macro card(title="", sub="", id="", dense=false, flush=false) %}
-<section class="card ds-card{% if dense %} ds-card--dense{% endif %}{% if flush %} ds-card--flush{% endif %}"
+<section class="ds-card{% if dense %} ds-card--dense{% endif %}{% if flush %} ds-card--flush{% endif %}"
   {%- if !id.is_empty() %} id="{{ id }}"{% if !title.is_empty() %} aria-labelledby="{{ id }}-title"{% endif %}{% endif %}>
   {%- if !title.is_empty() %}
-  <header class="card-head ds-card__head">
+  <header class="ds-card__head">
     <div class="ds-card__titles">
       <h2 class="ds-card__title"{% if !id.is_empty() %} id="{{ id }}-title"{% endif %}>{{ title }}</h2>
       {%- if !sub.is_empty() %}<p class="ds-card__sub">{{ sub }}</p>{% endif %}
@@ -183,7 +183,7 @@
 {% endmacro %}
 
 {% macro card_head(title, sub="", id="", level=2) %}
-<header class="card-head ds-card__head">
+<header class="ds-card__head">
   <div class="ds-card__titles">
     {%- if level == 3 %}
     <h3 class="ds-card__title"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>{{ title }}</h3>
@@ -196,7 +196,7 @@
 </header>
 {% endmacro %}
 
-{% macro card_body(dense=false) %}<div class="card__body ds-card__body{% if dense %} ds-card__body--dense{% endif %}">{{ caller() }}</div>{% endmacro %}
+{% macro card_body(dense=false) %}<div class="ds-card__body{% if dense %} ds-card__body--dense{% endif %}">{{ caller() }}</div>{% endmacro %}
 
 {% macro card_foot() %}<footer class="ds-card__foot">{{ caller() }}</footer>{% endmacro %}
 
@@ -266,8 +266,8 @@
     td_actions(label="")               slot: row action buttons (ghost/icon)
 -#}
 {% macro table(cols, label, dense=false, stack=false, empty=false, empty_text="") %}
-<div class="table-wrap ds-table-wrap" tabindex="0" role="region" aria-label="{{ label }}">
-  <table class="data-table ds-table{% if dense %} ds-table--dense{% endif %}{% if stack %} data-table--stack{% endif %}">
+<div class="ds-table-wrap" tabindex="0" role="region" aria-label="{{ label }}">
+  <table class="ds-table{% if dense %} ds-table--dense{% endif %}{% if stack %} ds-table--stack{% endif %}">
     <thead>
       <tr>
         {%- for c in cols.iter() %}
@@ -281,7 +281,7 @@
     </thead>
     <tbody>
       {%- if empty %}
-      <tr class="data-table__empty"><td colspan="{{ cols.len() }}">{{ empty_text }}</td></tr>
+      <tr class="ds-table__empty"><td colspan="{{ cols.len() }}">{{ empty_text }}</td></tr>
       {%- else %}
       {{ caller() }}
       {%- endif %}
@@ -307,10 +307,10 @@
 <nav class="ds-pagination" aria-label="{{ label }}">
   <span class="ds-pagination__summary">{{ summary }}</span>
   <span class="ds-pagination__links">
-    {%- if prev_href.is_empty() %}<span class="btn ds-btn--disabled" aria-disabled="true">{% call icon("chevron-left") %}{% endcall %}<span>{{ prev_label }}</span></span>
-    {%- else %}<a class="btn" href="{{ prev_href }}" rel="prev">{% call icon("chevron-left") %}{% endcall %}<span>{{ prev_label }}</span></a>{% endif %}
-    {%- if next_href.is_empty() %}<span class="btn ds-btn--disabled" aria-disabled="true"><span>{{ next_label }}</span>{% call icon("arrow-right") %}{% endcall %}</span>
-    {%- else %}<a class="btn" href="{{ next_href }}" rel="next"><span>{{ next_label }}</span>{% call icon("arrow-right") %}{% endcall %}</a>{% endif -%}
+    {%- if prev_href.is_empty() %}<span class="ds-btn ds-btn--disabled" aria-disabled="true">{% call icon("chevron-left") %}{% endcall %}<span>{{ prev_label }}</span></span>
+    {%- else %}<a class="ds-btn" href="{{ prev_href }}" rel="prev">{% call icon("chevron-left") %}{% endcall %}<span>{{ prev_label }}</span></a>{% endif %}
+    {%- if next_href.is_empty() %}<span class="ds-btn ds-btn--disabled" aria-disabled="true"><span>{{ next_label }}</span>{% call icon("arrow-right") %}{% endcall %}</span>
+    {%- else %}<a class="ds-btn" href="{{ next_href }}" rel="next"><span>{{ next_label }}</span>{% call icon("arrow-right") %}{% endcall %}</a>{% endif -%}
   </span>
 </nav>
 {% endmacro %}
@@ -356,7 +356,7 @@
     kpi(label, value, sub="", href="", tone="")  one stat tile; with href the tile is a link
 -#}
 {% macro badge(tone, text, icon_name="", note="") %}
-<span class="tag tag--{{ tone }} ds-badge ds-badge--{{ tone }}">
+<span class="ds-badge ds-badge--{{ tone }}">
   {%- if !icon_name.is_empty() %}{% call icon(icon_name) %}{% endcall %}
   {%- else if tone == "ok" %}{% call icon("check-circle") %}{% endcall %}
   {%- else if tone == "warn" %}{% call icon("alert") %}{% endcall %}
@@ -369,12 +369,12 @@
 
 {% macro kpi(label, value, sub="", href="", tone="") %}
 {%- if href.is_empty() %}
-<div class="card kpi ds-kpi{% if !tone.is_empty() %} ds-kpi--{{ tone }}{% endif %}">
+<div class="ds-card ds-kpi{% if !tone.is_empty() %} ds-kpi--{{ tone }}{% endif %}">
 {%- else %}
-<a class="card kpi ds-kpi ds-kpi--link{% if !tone.is_empty() %} ds-kpi--{{ tone }}{% endif %}" href="{{ href }}">
+<a class="ds-card ds-kpi ds-kpi--link{% if !tone.is_empty() %} ds-kpi--{{ tone }}{% endif %}" href="{{ href }}">
 {%- endif %}
   <span class="ds-kpi__label">{{ label }}</span>
-  <span class="kpi__value ds-kpi__value">{{ value }}</span>
+  <span class="ds-kpi__value">{{ value }}</span>
   {%- if !sub.is_empty() %}<span class="ds-kpi__sub">{{ sub }}</span>{% endif %}
 {%- if href.is_empty() %}
 </div>
@@ -412,7 +412,7 @@
       the same look on an <a> (navigation, never an action with side effects).
 -#}
 {% macro button(label, variant="secondary", kind="button", icon_name="", icon_only=false, disabled=false, name="", value="", id="", form="") %}
-<button type="{{ kind }}" class="btn{% if variant == "primary" %} btn--primary{% else if variant == "danger" %} btn--danger{% else if variant == "ghost" %} btn--ghost{% endif %}{% if icon_only %} btn--icon{% endif %} ds-btn"
+<button type="{{ kind }}" class="ds-btn{% if variant == "primary" %} ds-btn--primary{% else if variant == "danger" %} ds-btn--danger{% else if variant == "ghost" %} ds-btn--ghost{% endif %}{% if icon_only %} ds-btn--icon{% endif %}"
   {%- if icon_only %} aria-label="{{ label }}" title="{{ label }}"{% endif %}
   {%- if disabled %} disabled{% endif %}
   {%- if !name.is_empty() %} name="{{ name }}"{% endif %}
@@ -425,7 +425,7 @@
 {%- endmacro %}
 
 {% macro link_button(label, href, variant="secondary", icon_name="", icon_only=false, external=false) %}
-<a href="{{ href }}" class="btn{% if variant == "primary" %} btn--primary{% else if variant == "danger" %} btn--danger{% else if variant == "ghost" %} btn--ghost{% endif %}{% if icon_only %} btn--icon{% endif %} ds-btn"
+<a href="{{ href }}" class="ds-btn{% if variant == "primary" %} ds-btn--primary{% else if variant == "danger" %} ds-btn--danger{% else if variant == "ghost" %} ds-btn--ghost{% endif %}{% if icon_only %} ds-btn--icon{% endif %}"
   {%- if icon_only %} aria-label="{{ label }}" title="{{ label }}"{% endif %}
   {%- if external %} target="_blank" rel="noopener noreferrer"{% endif %}>
   {%- if !icon_name.is_empty() %}{% call icon(icon_name) %}{% endcall %}{% endif %}
@@ -448,9 +448,9 @@
 -#}
 {% macro field_input(label, name, value="", kind="text", hint="", error="", required=false, placeholder="", disabled=false, mono=false, id="", autocomplete="off", short=false) %}
 {%- let fid = helios_ui_chrome::ds::field_id(id, name) -%}
-<div class="ds-field ds-field{% if !error.is_empty() %} ds-field--error ds-field--error{% endif %}">
+<div class="ds-field{% if !error.is_empty() %} ds-field--error{% endif %}">
   <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="ds-field__req" aria-hidden="true">*</span>{% endif %}</label>
-  <input class="ds-field__control ds-field__control{% if mono %} ds-mono{% endif %}{% if short %} ds-field__control--short{% endif %}" id="{{ fid }}" name="{{ name }}" type="{{ kind }}" value="{{ value }}" autocomplete="{{ autocomplete }}"
+  <input class="ds-field__control{% if mono %} ds-mono{% endif %}{% if short %} ds-field__control--short{% endif %}" id="{{ fid }}" name="{{ name }}" type="{{ kind }}" value="{{ value }}" autocomplete="{{ autocomplete }}"
     {%- if required %} required aria-required="true"{% endif %}
     {%- if !placeholder.is_empty() %} placeholder="{{ placeholder }}"{% endif %}
     {%- if disabled %} disabled{% endif %}
@@ -467,7 +467,7 @@
 
 {% macro field_select(label, name, options, hint="", error="", required=false, disabled=false, id="") %}
 {%- let fid = helios_ui_chrome::ds::field_id(id, name) -%}
-<div class="ds-field ds-field{% if !error.is_empty() %} ds-field--error ds-field--error{% endif %}">
+<div class="ds-field{% if !error.is_empty() %} ds-field--error{% endif %}">
   <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="ds-field__req" aria-hidden="true">*</span>{% endif %}</label>
   <select class="ds-field__control ds-field__select" id="{{ fid }}" name="{{ name }}"
     {%- if required %} required aria-required="true"{% endif %}
@@ -489,9 +489,9 @@
 
 {% macro field_textarea(label, name, value="", rows=4, hint="", error="", required=false, placeholder="", disabled=false, mono=false, id="") %}
 {%- let fid = helios_ui_chrome::ds::field_id(id, name) -%}
-<div class="ds-field ds-field{% if !error.is_empty() %} ds-field--error ds-field--error{% endif %}">
+<div class="ds-field{% if !error.is_empty() %} ds-field--error{% endif %}">
   <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="ds-field__req" aria-hidden="true">*</span>{% endif %}</label>
-  <textarea class="ds-field__area ds-field__control ds-field__area{% if mono %} ds-mono{% endif %}" id="{{ fid }}" name="{{ name }}" rows="{{ rows }}"
+  <textarea class="ds-field__area ds-field__control{% if mono %} ds-mono{% endif %}" id="{{ fid }}" name="{{ name }}" rows="{{ rows }}"
     {%- if required %} required aria-required="true"{% endif %}
     {%- if !placeholder.is_empty() %} placeholder="{{ placeholder }}"{% endif %}
     {%- if disabled %} disabled{% endif %}
@@ -542,7 +542,7 @@
       fields on the right (stacked below 834px). Slot: fields; end with a
       ds::cluster of buttons. -#}
 {% macro settings_section(id, title, desc="") %}
-<section class="card ds-settings" id="{{ id }}" aria-labelledby="{{ id }}-title">
+<section class="ds-card ds-settings" id="{{ id }}" aria-labelledby="{{ id }}-title">
   <div class="ds-settings__intro">
     <h2 class="ds-settings__title" id="{{ id }}-title">{{ title }}</h2>
     {%- if !desc.is_empty() %}<p class="ds-settings__desc">{{ desc }}</p>{% endif %}
@@ -586,7 +586,7 @@
 
 {% macro more_filters(label, count="") %}
 <details class="ds-more"{% if !count.is_empty() %} open{% endif %}>
-  <summary class="btn btn--ghost ds-btn ds-more__toggle">{% call icon("sliders") %}{% endcall %}<span>{{ label }}</span>{% if !count.is_empty() %}<span class="ds-count">{{ count }}</span>{% endif %}</summary>
+  <summary class="ds-btn ds-btn--ghost ds-more__toggle">{% call icon("sliders") %}{% endcall %}<span>{{ label }}</span>{% if !count.is_empty() %}<span class="ds-count">{{ count }}</span>{% endif %}</summary>
   <div class="ds-more__body">{{ caller() }}</div>
 </details>
 {% endmacro %}
@@ -609,11 +609,11 @@
       data-* hook for the script (data-pkg-tab="market").
 -#}
 {% macro segmented_tabs(label, id="") %}
-<div class="segmented ds-segmented ds-segmented--tabs" role="tablist" aria-label="{{ label }}"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>{{ caller() }}</div>
+<div class="ds-segmented ds-segmented--tabs" role="tablist" aria-label="{{ label }}"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>{{ caller() }}</div>
 {% endmacro %}
 
 {% macro segmented_tab(label, id="", controls="", selected=false, data_name="", data_value="") %}
-<button type="button" class="segmented__item"{% if !id.is_empty() %} id="{{ id }}"{% endif %} role="tab" aria-selected="{% if selected %}true{% else %}false{% endif %}"
+<button type="button" class="ds-segmented__item"{% if !id.is_empty() %} id="{{ id }}"{% endif %} role="tab" aria-selected="{% if selected %}true{% else %}false{% endif %}"
   {%- if !controls.is_empty() %} aria-controls="{{ controls }}"{% endif %}
   {%- if !selected %} tabindex="-1"{% endif %}
   {%- if !data_name.is_empty() %} data-{{ data_name }}="{{ data_value }}"{% endif %}>{{ label }}</button>
@@ -625,8 +625,8 @@
       client-side previews). Rows it writes use the td_* classes (ds-num,
       ds-trunc-cell …) and data-label for the stacked phone layout. -#}
 {% macro table_live(cols, label, body_id, dense=false, stack=false) %}
-<div class="table-wrap ds-table-wrap" tabindex="0" role="region" aria-label="{{ label }}">
-  <table class="data-table ds-table{% if dense %} ds-table--dense{% endif %}{% if stack %} data-table--stack{% endif %}">
+<div class="ds-table-wrap" tabindex="0" role="region" aria-label="{{ label }}">
+  <table class="ds-table{% if dense %} ds-table--dense{% endif %}{% if stack %} ds-table--stack{% endif %}">
     <thead>
       <tr>
         {%- for c in cols.iter() %}
@@ -727,7 +727,7 @@
                            (base URLs, redirect URIs).
 -#}
 {% macro card_head_link(title, href, sub="", id="", level=2) %}
-<header class="card-head ds-card__head">
+<header class="ds-card__head">
   <div class="ds-card__titles">
     {%- if level == 3 %}
     <h3 class="ds-card__title"{% if !id.is_empty() %} id="{{ id }}"{% endif %}><a class="ds-card__title-link" href="{{ href }}">{{ title }}</a></h3>
@@ -742,12 +742,12 @@
 
 {% macro kpi_unknown(label, sub, unknown_label, href="") %}
 {%- if href.is_empty() %}
-<div class="card kpi ds-kpi">
+<div class="ds-card ds-kpi">
 {%- else %}
-<a class="card kpi ds-kpi ds-kpi--link" href="{{ href }}">
+<a class="ds-card ds-kpi ds-kpi--link" href="{{ href }}">
 {%- endif %}
   <span class="ds-kpi__label">{{ label }}</span>
-  <span class="kpi__value ds-kpi__value ds-kpi__value--unknown" role="img" aria-label="{{ unknown_label }}">&mdash;</span>
+  <span class="ds-kpi__value ds-kpi__value--unknown" role="img" aria-label="{{ unknown_label }}">&mdash;</span>
   {%- if !sub.is_empty() %}<span class="ds-kpi__sub">{{ sub }}</span>{% endif %}
 {%- if href.is_empty() %}
 </div>
@@ -820,7 +820,7 @@
 {% macro save_bar(label) %}<div class="ds-save-bar" role="region" aria-label="{{ label }}">{{ caller() }}</div>{% endmacro %}
 
 {% macro copy_value(value, label) %}
-<span class="ds-copy" title="{{ value }}"><code class="ds-copy__value">{{ value }}</code><button type="button" class="btn btn--ghost btn--icon ds-btn ds-copy__btn" data-copy="{{ value }}" aria-label="{{ label }}" title="{{ label }}">{% include "ds/icons/copy.svg" %}</button></span>
+<span class="ds-copy" title="{{ value }}"><code class="ds-copy__value">{{ value }}</code><button type="button" class="ds-btn ds-btn--ghost ds-btn--icon ds-copy__btn" data-copy="{{ value }}" aria-label="{{ label }}" title="{{ label }}">{% include "ds/icons/copy.svg" %}</button></span>
 {%- endmacro %}
 
 {#- ========================================================= Page context
@@ -829,7 +829,7 @@
                    endpoint in scope, never the current page (the <h1> is).
     crumb(text, href="")  one item; without href a plain label.
 -#}
-{% macro crumbs(label) %}<nav class="crumbs ds-crumbs" aria-label="{{ label }}"><ol class="ds-crumbs__list">{{ caller() }}</ol></nav>{% endmacro %}
+{% macro crumbs(label) %}<nav class="ds-crumbs" aria-label="{{ label }}"><ol class="ds-crumbs__list">{{ caller() }}</ol></nav>{% endmacro %}
 
 {% macro crumb(text, href="") %}<li class="ds-crumbs__item">{% if href.is_empty() %}<span>{{ text }}</span>{% else %}<a href="{{ href }}">{{ text }}</a>{% endif %}</li>{% endmacro %}
 
@@ -850,7 +850,7 @@
       one boolean data-attribute for scripts and tests; `wide` for content
       that needs columns (a type grid). -#}
 {% macro dialog_trigger(label, id, variant="primary", icon_name="plus", icon_only=false, trigger_id="") %}
-<a class="btn{% if variant == "primary" %} btn--primary{% else if variant == "danger" %} btn--danger{% else if variant == "ghost" %} btn--ghost{% endif %}{% if icon_only %} btn--icon{% endif %} ds-btn ds-dialog-trigger" href="#{{ id }}" role="button" aria-haspopup="dialog" aria-controls="{{ id }}" data-ds-dialog-open="{{ id }}"
+<a class="ds-btn{% if variant == "primary" %} ds-btn--primary{% else if variant == "danger" %} ds-btn--danger{% else if variant == "ghost" %} ds-btn--ghost{% endif %}{% if icon_only %} ds-btn--icon{% endif %} ds-dialog-trigger" href="#{{ id }}" role="button" aria-haspopup="dialog" aria-controls="{{ id }}" data-ds-dialog-open="{{ id }}"
   {%- if !trigger_id.is_empty() %} id="{{ trigger_id }}"{% endif %}
   {%- if icon_only %} aria-label="{{ label }}" title="{{ label }}"{% endif %}>
   {%- if !icon_name.is_empty() %}{% call icon(icon_name) %}{% endcall %}{% endif %}
@@ -863,7 +863,7 @@
   {%- if !marker.is_empty() %} {{ marker }}{% endif %}{% if open %} open data-ds-dialog-autoopen{% endif %}>
   <div class="ds-dialog__head">
     <h2 class="ds-dialog__title" id="{{ id }}-title">{{ title }}</h2>
-    <a class="btn btn--ghost btn--icon ds-btn ds-dialog__close" href="#" role="button" data-ds-dialog-close aria-label="{{ close_label }}" title="{{ close_label }}">{% call icon("x") %}{% endcall %}</a>
+    <a class="ds-btn ds-btn--ghost ds-btn--icon ds-dialog__close" href="#" role="button" data-ds-dialog-close aria-label="{{ close_label }}" title="{{ close_label }}">{% call icon("x") %}{% endcall %}</a>
   </div>
   <div class="ds-dialog__body">{{ caller() }}</div>
 </dialog>

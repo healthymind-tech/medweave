@@ -37,7 +37,7 @@
       <form method="post" action="/ui/leftover/{{ l.tenant }}/purge" data-busy-submit>
         {% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
         <input type="hidden" name="confirm" value="{{ l.tenant }}">
-        <button type="submit" class="btn btn--danger ds-btn" data-confirm="{{ i18n.t_arg2("mgr-leftover-confirm", "tenant", l.tenant.clone(), "count", i18n.num(l.total)) }}" data-busy-label="{{ i18n.t("mgr-leftover-busy") }}">{% call ui::icon("trash") %}{% endcall %}<span>{{ i18n.t("mgr-leftover-purge") }}</span></button>
+        <button type="submit" class="ds-btn ds-btn--danger" data-confirm="{{ i18n.t_arg2("mgr-leftover-confirm", "tenant", l.tenant.clone(), "count", i18n.num(l.total)) }}" data-busy-label="{{ i18n.t("mgr-leftover-busy") }}">{% call ui::icon("trash") %}{% endcall %}<span>{{ i18n.t("mgr-leftover-purge") }}</span></button>
       </form>
       {% endif %}
       {% endcall %}
@@ -122,7 +122,7 @@
         {% endcall %}
         {% if can_admin %}
         <details class="menu menu--end">
-          <summary class="btn btn--ghost btn--icon ds-btn" aria-label="{{ i18n.t_arg("mgr-more-actions", "endpoint", card.display_name.clone()) }}" title="{{ i18n.t_arg("mgr-more-actions", "endpoint", card.display_name.clone()) }}">{% include "icons/dots-vertical.svg" %}</summary>
+          <summary class="ds-btn ds-btn--ghost ds-btn--icon" aria-label="{{ i18n.t_arg("mgr-more-actions", "endpoint", card.display_name.clone()) }}" title="{{ i18n.t_arg("mgr-more-actions", "endpoint", card.display_name.clone()) }}">{% include "icons/dots-vertical.svg" %}</summary>
           <div class="menu__panel">
             <a class="menu__option" href="/ui/e/{{ card.name }}/config">{% call ui::icon("sliders") %}{% endcall %}<span class="menu__option-text">{{ i18n.t("mgr-nav-group-settings") }}</span></a>
             <a class="menu__option" href="/ui/e/{{ card.name }}/duplicate">{% call ui::icon("duplicate") %}{% endcall %}<span class="menu__option-text">{{ i18n.t("mgr-action-duplicate") }}</span></a>

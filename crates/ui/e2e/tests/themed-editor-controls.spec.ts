@@ -80,7 +80,7 @@ test("issue2080 RiskAssessment: Escape closes popup, Add, then modal; a pending 
   try {
     await waitSearchable(request, "RiskAssessment", risk);
     await page.goto(`/ui/resources?url=${encodeURIComponent(`/RiskAssessment?_id=${risk}`)}`, { waitUntil: "networkidle" });
-    const link = page.locator(`a.result-id[data-resource-id='${risk}']`);
+    const link = page.locator(`a.ds-result-id[data-resource-id='${risk}']`);
     await link.click();
     const ed = new Editor(page, page.locator("#resource-editor-body"));
     await ed.openAddPanel();
@@ -131,7 +131,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.goto(host === "Resources"
           ? `/ui/resources?url=${encodeURIComponent(`/RiskAssessment?_id=${id}`)}`
           : `/ui/sql/view-definitions?vd=${id}`, { waitUntil: "networkidle" });
-        if (host === "Resources") await page.locator(`a.result-id[data-resource-id='${id}']`).click();
+        if (host === "Resources") await page.locator(`a.ds-result-id[data-resource-id='${id}']`).click();
         const ed = new Editor(page, page.locator(host === "Resources" ? "#resource-editor-body" : "#vd-editor-grid"));
         await ed.openAddPanel();
         const name = host === "Resources" ? "occurrence" : "versionAlgorithm";

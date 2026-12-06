@@ -72,7 +72,7 @@
    * while a new resource is being created `refreshSubject` swaps it for the
    * "will be saved as" notice when the document carries a valid id (#1751). */
   function setSubject(text) {
-    subject.classList.remove("subject--target");
+    subject.classList.remove("ds-subject--target");
     subject.textContent = text;
   }
 
@@ -88,7 +88,7 @@
     subject.appendChild(document.createTextNode(text.slice(0, at)));
     subject.appendChild(code);
     subject.appendChild(document.createTextNode(text.slice(at + code.textContent.length)));
-    subject.classList.add("subject--target");
+    subject.classList.add("ds-subject--target");
   }
 
   /* The body element is swapped on every render, so listen on the modal. */
@@ -147,7 +147,7 @@
     ? window.HfsUnsaved.track({
         root: modal,
         read: readWithPending,
-        cue: modal.querySelector(".modal__actions"),
+        cue: modal.querySelector(".ds-modal__actions"),
       })
     : null;
 
@@ -183,7 +183,7 @@
     showTab("edit");
     syncDelete();
     status.textContent = "";
-    status.className = "modal__status";
+    status.className = "ds-modal__status";
     if (window.HfsDialog && !releaseTrap) releaseTrap = window.HfsDialog.trap(modalBox);
     modalBox.focus();
     // The clicked result id keeps focus and hover behind the modal; let the
@@ -354,7 +354,7 @@
   on(document, 
     "click",
     function (event) {
-      var link = event.target.closest("#query-results-body a.result-id");
+      var link = event.target.closest("#query-results-body a.ds-result-id");
       if (!link) return;
       var type = link.dataset.resourceType || "";
       var id = link.dataset.resourceId || "";
@@ -516,7 +516,7 @@
 
   function loadHistory() {
     if (!current.id) {
-      diffHost.innerHTML = "<p class=\"history__empty\">—</p>";
+      diffHost.innerHTML = "<p class=\"ds-history__empty\">—</p>";
       return;
     }
     document.getElementById("resource-history-subject").textContent =
@@ -548,16 +548,16 @@
     versions.forEach(function (v, i) {
       var row = document.createElement("button");
       row.type = "button";
-      row.className = "history-version" + (i === 0 ? " history-version--current" : "");
+      row.className = "ds-history-version" + (i === 0 ? " ds-history-version--current" : "");
       row.dataset.index = String(i);
       var idEl = document.createElement("span");
-      idEl.className = "history-version__id";
+      idEl.className = "ds-history-version__id";
       idEl.textContent = "v" + v.versionId;
       var whenEl = document.createElement("span");
-      whenEl.className = "history-version__when";
+      whenEl.className = "ds-history-version__when";
       whenEl.textContent = shortTime(v.lastUpdated);
       var kindEl = document.createElement("span");
-      kindEl.className = "history-version__kind history-version__kind--" + v.method;
+      kindEl.className = "ds-history-version__kind history-version__kind--" + v.method;
       kindEl.textContent = i === 0 ? historyEl.dataset.msgCurrent : opLabel(v.method);
       row.appendChild(idEl);
       row.appendChild(whenEl);
@@ -596,10 +596,10 @@
   function markSelected() {
     var from = Number(fromSel.value);
     var to = Number(toSel.value);
-    versionsHost.querySelectorAll(".history-version").forEach(function (row) {
+    versionsHost.querySelectorAll(".ds-history-version").forEach(function (row) {
       var index = Number(row.dataset.index);
-      row.classList.toggle("history-version--from", index === from);
-      row.classList.toggle("history-version--to", index === to);
+      row.classList.toggle("ds-history-version--from", index === from);
+      row.classList.toggle("ds-history-version--to", index === to);
     });
   }
 
@@ -633,7 +633,7 @@
 
   function say(text, kind) {
     status.textContent = text;
-    status.className = "modal__status modal__status--" + (kind || "");
+    status.className = "ds-modal__status modal__status--" + (kind || "");
   }
   /* The saved confirmation for assistive technology only (#1649); see
    * editor.js's `announce`. */
