@@ -624,6 +624,8 @@ editor-expand-all = Expandir todo
 json-view-toggle-fold = Alternar sección JSON
 editor-versions = Versiones
 editor-versions-none = Sin versiones anteriores.
+editor-versions-diff = Diferencias
+editor-versions-all = Todas las versiones y diferencias
 ## Historial y versiones (#236)
 
 ## Espacio de recursos (#282)

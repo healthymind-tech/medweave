@@ -2956,7 +2956,7 @@ async fn editor_page_renders_the_shell() {
 
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
-    // Brett's three panels on one screen: JSON, guided form, version rail.
+    // JSON and guided form share the width; versions are the bar switcher.
     assert!(html.contains(r#"id="editor-body""#));
     assert!(html.contains(r#"id="editor-versions""#));
     // The resource is fetched by the browser from the FHIR API; the UI crate

@@ -72,6 +72,10 @@
 
   /* ---- load the history feed ------------------------------------------- */
 
+  // `&vid=N` on a deep link (the editor's version switcher, "view diff"):
+  // compare that version with the one before it instead of the newest pair.
+  var focusVersion = "";
+
   function load(type, id) {
     resourceType = type;
     resourceId = id;
@@ -180,8 +184,16 @@
     });
 
     // Default: newest vs the one before it — the adjacent comparison the
-    // decision doc chose.
-    if (versions.length >= 2) {
+    // decision doc chose; a deep-linked version against its predecessor.
+    var focus = -1;
+    versions.forEach(function (version, index) {
+      if (focusVersion && version.versionId === focusVersion) focus = index;
+    });
+    focusVersion = "";
+    if (focus > 0) {
+      toSel.value = String(focus);
+      fromSel.value = String(Math.min(focus + 1, versions.length - 1));
+    } else if (versions.length >= 2) {
       fromSel.value = "1";
       toSel.value = "0";
     } else {
@@ -458,6 +470,7 @@
   var linkType = params.get("type");
   var linkId = params.get("id");
   if (linkType && linkId) {
+    focusVersion = params.get("vid") || "";
     locateForm.elements.type.value = linkType;
     locateForm.elements.id.value = linkId;
     load(linkType, linkId);

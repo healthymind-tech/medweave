@@ -9,7 +9,8 @@
   Structure is load-bearing, not decorative. `crates/ui/e2e/tests/
   design-system.spec.ts` asserts, at three viewports, that this card is
   `section.card > .card__body > .kv-grid > .detail__field` with exactly seven
-  fields, the first two spanning two columns of the `ds-facts` grid. The responsive column rules in
+  fields, the first two spanning two of the `ds-facts` grid's four columns
+  (one column below four). The responsive column rules in
   `crates/ui/assets/app.css` key off that shape.
 
   Contract: `i18n` is a `&dyn ChromeLabels`; `summary` is a

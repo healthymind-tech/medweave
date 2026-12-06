@@ -39,7 +39,7 @@ test("the JSON editor mounts once after boosted navigation and folds on demand",
     await compartments.selectDefinition("Patient");
   }
   await compartments.selectDefinition("Device");
-  await page.locator(".ds-detail__actions a.ds-btn").click();
+  await page.locator("a[data-editor-link]:not(#cmp-new)").click();
   await page.waitForURL("**/ui/editor?type=CompartmentDefinition&id=*");
   await page.waitForLoadState("networkidle");
   expect(await page.evaluate(() => (document as any).hfs1771Original)).toBe(true);
@@ -347,7 +347,7 @@ test("the standalone editor page loads a resource and round-trips a JSON edit", 
 // #1667: a resource first saved from the standalone page — a PUT under an id
 // the document already carries, or a POST the server assigns one — shows its
 // new version in the Versions card straight away, without a reload.
-test("saving a new resource with an id fills the Versions card", async ({ page }) => {
+test("saving a new resource with an id fills the version switcher", async ({ page }) => {
   const id = `e2e-versions-${Date.now()}`;
   await page.goto("/ui/editor?type=Patient", { waitUntil: "networkidle" });
   const ed = new Editor(page, page.locator("#editor-body"));
@@ -358,6 +358,8 @@ test("saving a new resource with an id fills the Versions card", async ({ page }
   const versions = page.locator("#editor-versions-list");
   await expect(versions.locator(".ds-editor-version--current")).toHaveCount(1);
   await expect(versions.locator(".ds-editor-version")).toHaveCount(1);
+  await expect(page.locator("#editor-versions")).toBeVisible();
+  await expect(page.locator("#editor-versions-label")).toContainText("v1");
   await expect(page.locator("#editor-subject")).toContainText(`Patient/${id}`);
 });
 

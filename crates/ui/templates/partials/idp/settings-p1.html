@@ -1,6 +1,7 @@
 {#- P1 settings: MFA, lockout backoff, account & e-mail. Needs `p1: RealmExtras`, `revision`.
-    Settings sections (label left, fields right, G5-13); the form's Save
-    closes its last section. -#}
+    Settings sections (header row over full-width fields, DESIGN.md § 6);
+    each switch and its options disclosure is a ds-settings__pair. The
+    form's Save closes its last section. -#}
 <form method="post" action="{{ head.href("/settings/mfa-account") }}" novalidate data-idp-track id="mfa-account" class="ds-sections">
   <input type="hidden" name="revision" value="{{ revision }}">
   {% call ds::settings_section("mfa", i18n.t("idpc-mfa-title"), i18n.t("idpc-mfa-desc")) %}
@@ -12,6 +13,7 @@
       <p class="ds-field__hint" id="f-security.mfa-hint">{{ i18n.t("idpc-mfa-policy-hint") }}</p>
       {% if !self.err("security.mfa").is_empty() %}<p class="ds-field__error">{% call ds::icon("alert") %}{% endcall %}<span>{{ self.err("security.mfa") }}</span></p>{% endif %}
     </fieldset>
+    <div class="ds-settings__pair">
     {% call ds::field_checkbox(i18n.t("idpc-otp-enabled"), "security.otp.enabled", p1.otp_enabled, i18n.t("idpc-otp-enabled-hint")) %}{% endcall %}
     <details class="ds-disclosure"{% if p1.otp_enabled || !self.err("security.otp.skew").is_empty() %} open{% endif %}>
       <summary class="ds-disclosure__summary"><span>{{ i18n.t("idpc-otp-options") }}</span></summary>
@@ -24,6 +26,8 @@
     {% endcall %}
       </div>
     </details>
+    </div>
+    <div class="ds-settings__pair">
     {% call ds::field_checkbox(i18n.t("idpc-lockout-backoff"), "security.lockoutBackoff", p1.backoff, i18n.t("idpc-lockout-backoff-hint")) %}{% endcall %}
     <details class="ds-disclosure"{% if p1.backoff || !self.err("security.lockoutMaxSecs").is_empty() || !self.err("security.lockoutIpFactor").is_empty() %} open{% endif %}>
       <summary class="ds-disclosure__summary"><span>{{ i18n.t("idpc-lockout-options") }}</span></summary>
@@ -34,6 +38,7 @@
     {% endcall %}
       </div>
     </details>
+    </div>
   {% endcall %}
   {% call ds::settings_section("account", i18n.t("idpc-account-title"), i18n.t("idpc-account-desc")) %}
     {% call ds::grid(2) %}

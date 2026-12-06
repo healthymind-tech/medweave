@@ -17,7 +17,7 @@
 {% block main %}
 <!--
   Resource editor (#264), following the Figma "Resources - Edit" frame: the
-  Guided form / JSON toggle, the version rail, Save & Delete. The shell is
+  Guided form / JSON toggle, the version switcher, Save & Delete. The shell is
   Brett's; what fills the Guided form is not a fixed list of friendly fields but
   the resource's actual schema, so it can add a second address, an extension on
   a name, or a value[x] the designer never thought of.
@@ -43,7 +43,29 @@
   {#- The page head already names the resource (G6-28): this bar holds
       only the subject line and the actions. -#}
   <div class="ds-editor__bar ds-cluster ds-gap-sm ds-justify-between">
-    <span class="ds-editor__subject ds-mono" id="editor-subject"></span>
+    <div class="ds-editor__lead ds-cluster ds-gap-sm">
+      <span class="ds-editor__subject ds-mono" id="editor-subject"></span>
+      {#- Version history is a head-bar switcher (DESIGN.md § 4b: a column
+          must earn its width): hydrated from the ordinary _history API,
+          hidden until there is a version to list. The shared `.menu`
+          popover: addbox.js owns Esc / outside click / focus return,
+          menu-float.js keeps the panel inside the viewport. -#}
+      <details class="menu ds-editor-versions" id="editor-versions" hidden>
+        <summary class="ds-btn ds-btn--ghost ds-editor-versions__toggle" aria-label="{{ i18n.t("editor-versions") }}">
+          <span class="ds-editor-versions__label" id="editor-versions-label">{{ i18n.t("editor-versions") }}</span>
+          {%- call ds::icon("chevron-down") %}{% endcall %}
+        </summary>
+        <div class="menu__panel ds-editor-versions__panel">
+          <p class="menu__heading">{{ i18n.t("editor-versions") }}</p>
+          <div class="ds-editor-versions__list" id="editor-versions-list"
+               data-msg-current="{{ i18n.t("history-current") }}"
+               data-msg-none="{{ i18n.t("editor-versions-none") }}"
+               data-msg-diff="{{ i18n.t("editor-versions-diff") }}"
+               data-history="/ui/history"></div>
+          <a class="menu__option ds-editor-versions__all" id="editor-versions-all" href="{{ self.history_href() }}">{{ i18n.t("editor-versions-all") }}</a>
+        </div>
+      </details>
+    </div>
     <div class="ds-editor__actions ds-cluster ds-gap-sm">
       <button type="button" class="ds-btn ds-btn--danger ds-btn--busy-slot" id="editor-delete" hidden>{{ i18n.t("editor-delete") }}</button>
       <a class="ds-btn" id="editor-cancel" href="{{ return_to }}" hx-boost="false">{{ i18n.t("action-cancel") }}</a>
@@ -58,20 +80,12 @@
   <span class="visually-hidden" id="editor-announce" role="status"></span>
 
   <!--
-    Three panels on one screen, following Brett's Resource Editor: the JSON and
-    the guided form side by side over one document, and a version rail. The body
-    (JSON + form) is server-rendered and swapped whole on every mutation; the
-    version rail is hydrated from the ordinary _history API.
+    The JSON and the guided form side by side over one document, sharing the
+    full width (the version history is the switcher in the bar above). The
+    body is server-rendered and swapped whole on every mutation.
   -->
   <div class="ds-editor__layout">
     <div id="editor-body"></div>
-
-    <aside class="ds-card ds-editor-versions" id="editor-versions" aria-label="{{ i18n.t("editor-versions") }}">
-      <div class="ds-card__head"><h3 class="ds-card__title">{{ i18n.t("editor-versions") }}</h3></div>
-      <div class="ds-editor-versions__list" id="editor-versions-list"
-           data-msg-current="{{ i18n.t("history-current") }}"
-           data-msg-none="{{ i18n.t("editor-versions-none") }}"></div>
-    </aside>
   </div>
 </div>
 

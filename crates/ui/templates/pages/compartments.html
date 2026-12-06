@@ -80,7 +80,7 @@
           <span>{{ i18n.t("cmp-field-experimental") }}</span>
           <div>{% if view.def.experimental %}{{ i18n.t("cmp-yes") }}{% else %}{{ i18n.t("cmp-no") }}{% endif %}</div>
         </div>
-        <div class="ds-detail__field ds-detail__field--wide"><span>{{ i18n.t("cmp-field-description") }}</span><div>{{ view.def.description }}</div></div>
+        <div class="ds-detail__field ds-detail__field--full"><span>{{ i18n.t("cmp-field-description") }}</span><div>{{ view.def.description }}</div></div>
       </div>
       <p class="ds-field__hint">{{ i18n.t("cmp-search-why") }}</p>
       {% if !view.def.id.is_empty() %}

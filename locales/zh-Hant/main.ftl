@@ -586,6 +586,8 @@ editor-expand-all = 全部展開
 json-view-toggle-fold = 切換 JSON 區段
 editor-versions = 版本
 editor-versions-none = 沒有先前的版本。
+editor-versions-diff = 比較
+editor-versions-all = 所有版本與比較
 
 ## Resources workspace (#282)
 

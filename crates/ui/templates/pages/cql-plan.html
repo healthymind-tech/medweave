@@ -37,7 +37,7 @@
         {% for l in view.header.libraries %}<li>{% if let Some(h) = l.href %}<a href="{{ h }}">{{ l.label }}</a>{% else %}{{ l.label }} {% call ds::badge("warn", i18n.t("cql-decl-not-found")) %}{% endcall %}{% endif %} <code class="ds-cql-canonical">{{ l.canonical }}</code></li>{% endfor %}
       </ul>
     </dd></div>
-    {% if let Some(d) = view.header.description %}<div class="ds-detail__field ds-detail__field--wide"><dt>{{ i18n.t("cql-field-description") }}</dt><dd>{{ d }}</dd></div>{% endif %}
+    {% if let Some(d) = view.header.description %}<div class="ds-detail__field ds-detail__field--full"><dt>{{ i18n.t("cql-field-description") }}</dt><dd>{{ d }}</dd></div>{% endif %}
   </dl>
 {% endblock %}
 

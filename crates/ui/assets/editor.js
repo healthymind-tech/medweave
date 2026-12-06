@@ -289,7 +289,7 @@
     }).catch(function (error) {
       if (!root.isConnected) return;
       /* Nothing loaded, so there is nothing to save or delete: `ready` stays
-         false (the action bar is inert) and the Versions rail is hidden
+         false (the action bar is inert) and the version switcher stays hidden
          instead of showing live buttons over an empty editor. A 404 is told
          apart from every other failure, because "no such id" and "the server
          is down" call for different next steps (fork hm/p25-backlog). */
@@ -307,9 +307,16 @@
     });
   }
 
-  /* ---- version history panel ------------------------------------------- */
+  /* ---- version switcher (head bar) ------------------------------------- */
 
+  /* The resource's versions are a compact switcher in the editor bar, not a
+     column (DESIGN.md § 4b): a `.menu` <details> whose summary names the
+     version shown ("v3 · current"). Each row opens that version in the
+     editor; "diff" opens the history page comparing it with the one before.
+     addbox.js closes the menu on Esc / outside click and returns focus. */
+  var versionsMenu = document.getElementById("editor-versions");
   var versionsHost = document.getElementById("editor-versions-list");
+  var versionsLabel = document.getElementById("editor-versions-label");
 
   function loadVersions() {
     if (!versionsHost || !resourceId) return;
@@ -323,8 +330,23 @@
       .catch(function () {});
   }
 
+  // The history page of the resource as it is now: a new resource has its
+  // id only after the first save.
+  function historyHref(version) {
+    var base = versionsHost.dataset.history || "/ui/history";
+    return base + "?type=" + encodeURIComponent(resourceType) + "&id=" + encodeURIComponent(resourceId) +
+      (version ? "&vid=" + encodeURIComponent(version) : "");
+  }
+
+  function versionLabel(version, current) {
+    return "v" + version + (current ? "\u00a0·\u00a0" + versionsHost.dataset.msgCurrent : "");
+  }
+
   function renderVersions(entries) {
     versionsHost.textContent = "";
+    if (versionsMenu) versionsMenu.hidden = false;
+    var all = document.getElementById("editor-versions-all");
+    if (all) all.href = historyHref("");
     if (!entries.length) {
       var none = document.createElement("p");
       none.className = "ds-editor-versions__none";
@@ -343,20 +365,23 @@
       var kind =
         method === "POST" ? "create" : method === "PATCH" ? "patch" :
         method === "DELETE" ? "delete" : "update";
+      var current = index === 0;
+
+      var item = document.createElement("div");
+      item.className = "ds-editor-version" + (current ? " ds-editor-version--current" : "");
 
       var row = document.createElement("button");
       row.type = "button";
-      row.className = "ds-editor-version" + (index === 0 ? " ds-editor-version--current" : "");
-
+      row.className = "menu__option ds-editor-version__open";
+      if (current) row.setAttribute("aria-current", "true");
       var id = document.createElement("span");
       id.className = "ds-editor-version__id";
       id.textContent = "v" + version;
       var meta = document.createElement("span");
       meta.className = "ds-editor-version__meta";
       meta.textContent =
-        (index === 0 ? versionsHost.dataset.msgCurrent : kind) +
+        (current ? versionsHost.dataset.msgCurrent : kind) +
         (when ? "\u00a0·\u00a0" + new Date(when).toLocaleString() : "");
-
       row.appendChild(id);
       row.appendChild(meta);
       // Load this version into the editor.
@@ -364,8 +389,21 @@
         if (saving) return;
         showDocument(JSON.stringify(resource, null, 2));
         subject.textContent = resourceType + "/" + resourceId + "\u00a0·\u00a0v" + version;
+        if (versionsLabel) versionsLabel.textContent = versionLabel(version, current);
+        if (versionsMenu) versionsMenu.open = false;
       });
-      versionsHost.appendChild(row);
+      item.appendChild(row);
+
+      // Compare this version with the one before it on the history page.
+      if (index < entries.length - 1) {
+        var diff = document.createElement("a");
+        diff.className = "ds-editor-version__diff";
+        diff.href = historyHref(version);
+        diff.textContent = versionsHost.dataset.msgDiff;
+        item.appendChild(diff);
+      }
+      versionsHost.appendChild(item);
+      if (current && versionsLabel) versionsLabel.textContent = versionLabel(version, true);
     });
   }
 

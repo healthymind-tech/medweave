@@ -90,7 +90,7 @@
     {% endcall %}
   {% else %}
   <p class="ds-visually-hidden" role="status">{{ i18n.t_arg("mgr-showing", "count", shown) }}</p>
-  {% call ds::grid(3) %}
+  {% call ds::grid("fit") %}
     {% for card in cards %}
     {% call ds::card() %}
       {% call ds::card_head_link(card.display_name, format!("/ui/e/{}", card.name), self.card_sub(card)) %}

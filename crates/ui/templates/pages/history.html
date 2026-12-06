@@ -39,6 +39,13 @@
        the back button always describe what is on screen. -->
   {% call ds::card() %}
     {% call ds::card_body() %}
+  {#- What to look at (one instance, or a type / the system feed) and which
+      instance, in one card: no row of its own for the switch (§ 4b). -#}
+  {% call ds::segmented_tabs(i18n.t("history-tabs-label")) %}
+    {% call ds::segmented_tab(i18n.t("history-tab-instance"), "history-tab-instance", "history-panel-instance", true, "tab", "instance") %}{% endcall %}
+    {% call ds::segmented_tab(i18n.t("history-tab-type"), "history-tab-type", "history-panel-feed", false, "tab", "type") %}{% endcall %}
+    {% call ds::segmented_tab(i18n.t("history-tab-system"), "history-tab-system", "history-panel-feed", false, "tab", "system") %}{% endcall %}
+  {% endcall %}
   <form class="ds-history__locate" id="history-locate" method="get" action="/ui/history">
     <div class="ds-cluster ds-gap-sm ds-align-end">
       <div class="ds-field">
@@ -56,11 +63,6 @@
     {% endcall %}
   {% endcall %}
 
-  {% call ds::segmented_tabs(i18n.t("history-tabs-label")) %}
-    {% call ds::segmented_tab(i18n.t("history-tab-instance"), "history-tab-instance", "history-panel-instance", true, "tab", "instance") %}{% endcall %}
-    {% call ds::segmented_tab(i18n.t("history-tab-type"), "history-tab-type", "history-panel-feed", false, "tab", "type") %}{% endcall %}
-    {% call ds::segmented_tab(i18n.t("history-tab-system"), "history-tab-system", "history-panel-feed", false, "tab", "system") %}{% endcall %}
-  {% endcall %}
 
   <!-- Type Feed and System Feed (#1674): /{type}/_history and /_history,
        newest first, one page at a time; each row links to that resource's

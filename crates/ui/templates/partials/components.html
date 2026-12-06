@@ -108,9 +108,9 @@
 <span class="ds-badge ds-badge--{{ tone }}">{% call icon(icon_name) %}{% endcall %}<span class="ds-badge__text">{{ text }}</span></span>
 {%- endmacro %}
 
-{#- form_section: the settings layout (ds::settings_section): title and
-    description on the left (240 px), the fields on the right, stacked
-    below 900 px (audit X10). -#}
+{#- form_section: the settings layout (ds::settings_section): a header row
+    (title + description, an optional `.ds-settings__control` on the right)
+    over the fields in a full-width responsive grid (DESIGN.md § 6). -#}
 {% macro form_section(id, title, desc="") %}
 <section class="ds-card ds-settings" aria-labelledby="{{ id }}-title" id="{{ id }}">
   <div class="ds-settings__intro">
@@ -180,7 +180,9 @@
     it; the section's own fields are hidden — not greyed out — while the
     value is inherited (fieldset.ds-inherit-target:disabled). -#}
 <div class="ds-inherit">
-  <label class="ds-switch" for="f-{{ name }}">
+  {#- The switch is the section-level control: ds::settings_section lifts it
+      into the section's header row (.ds-settings__control). -#}
+  <label class="ds-switch ds-settings__control" for="f-{{ name }}">
     <input type="checkbox" class="ds-switch__input" role="switch" id="f-{{ name }}" name="{{ name }}" value="on"
            data-inherit-target="{{ target }}"{% if checked %} checked{% endif %}{% if disabled %} disabled{% endif %}
            aria-describedby="f-{{ name }}-summary">

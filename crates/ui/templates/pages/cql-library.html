@@ -36,7 +36,7 @@
       {% else %}{% call ds::badge("muted", i18n.t("cql-elm-none")) %}{% endcall %}{% endif %}
     </dd></div>
     {% if let Some(u) = url %}<div class="ds-detail__field ds-detail__field--wide"><dt>{{ i18n.t("cql-field-url") }}</dt><dd class="ds-mono">{{ u }}</dd></div>{% endif %}
-    {% if let Some(d) = description %}<div class="ds-detail__field ds-detail__field--wide"><dt>{{ i18n.t("cql-field-description") }}</dt><dd>{{ d }}</dd></div>{% endif %}
+    {% if let Some(d) = description %}<div class="ds-detail__field ds-detail__field--full"><dt>{{ i18n.t("cql-field-description") }}</dt><dd>{{ d }}</dd></div>{% endif %}
     {% if !used_by.is_empty() %}
     <div class="ds-detail__field ds-detail__field--wide"><dt>{{ i18n.t("cql-field-used-by") }}</dt><dd>
       <ul class="ds-cql-inline-list">

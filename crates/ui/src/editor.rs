@@ -217,6 +217,17 @@ pub struct EditorPage {
     pub return_to: String,
 }
 
+impl EditorPage {
+    /// The resource's history page (every version, with diffs), linked from
+    /// the editor's version switcher.
+    pub fn history_href(&self) -> String {
+        format!(
+            "/ui/history?{}",
+            type_query(&self.resource_type, Some(&self.resource_id))
+        )
+    }
+}
+
 /// `?type=…` (and `&id=…`) as a query string, values form-encoded.
 fn type_query(resource_type: &str, id: Option<&str>) -> String {
     let mut query = form_urlencoded::Serializer::new(String::new());

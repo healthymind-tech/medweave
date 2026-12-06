@@ -1,4 +1,5 @@
-import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import { BASE, ROUTES, routePath, seed, signIn } from "../pages/manager-routes";
 
 // Page-template structural guard (DESIGN.md § 6, Phase C).
 //
@@ -11,18 +12,14 @@ import { test, expect, type APIRequestContext, type Page } from "@playwright/tes
 //   content     x = main's left padding, full content width, for every type
 //   cards       radius 10 px; list card flush with its toolbar on top
 //   tables      header row 36 px, body rows ≥ 36 px
-//   settings    every section's label column and field column on one x
+//   settings    every section is a header row over full-width fields, all
+//               sections' titles on one x
 //   dashboard   KPI tiles ≤ 96 px tall, one row
 // plus "no route without a page type": every route listed here and every
 // sidebar / route-tab link reachable from them declares one.
 //
 // Runs against the manager leg: HFS_E2E_MANAGER=1 node boot.mjs (see
 // .github/workflows/hm-ui.yml), base URL HFS_E2E_MANAGER_BASE_URL.
-
-const BASE = process.env.HFS_E2E_MANAGER_BASE_URL || "http://127.0.0.1:8090";
-const PASSWORD = process.env.HFS_E2E_ADMIN_PASSWORD || "e2e-breakglass-local-1";
-
-type PageType = "list" | "detail" | "settings" | "dashboard" | "wizard" | "message" | "auth";
 
 // Shared per-type geometry (px). Change DESIGN.md § 6 and ds.css § page
 // templates together with these.
@@ -40,154 +37,6 @@ const G = {
   kpiMax: 96,
   tol: 1.5,
 };
-
-// [type, path]. Paths with {placeholders} are discovered after seeding.
-const ROUTES: [PageType, string][] = [
-  ["dashboard", "/ui"],
-  ["dashboard", "/ui/e/default"],
-  ["dashboard", "/ui/e/default/data"],
-  ["dashboard", "/ui/e/default/data/validation-scan"],
-  ["dashboard", "/ui/e/default/data/subscriptions"],
-  ["dashboard", "/ui/idp/main"],
-  ["dashboard", "/ui/terminology"],
-  ["list", "/ui/find?q=patient"],
-  ["list", "/ui/e/default/sync"],
-  ["list", "/ui/e/default/audit"],
-  ["list", "/ui/e/twcore/history"],
-  ["list", "/ui/e/default/data/resources?type=Patient"],
-  ["list", "/ui/e/default/data/search?type=Patient"],
-  ["list", "/ui/e/default/data/bulk-import"],
-  ["list", "/ui/e/default/data/bulk-export"],
-  ["list", "/ui/e/default/data/search-parameters"],
-  ["list", "/ui/e/default/data/compartments"],
-  ["list", "/ui/tenants"],
-  ["list", "/ui/packages"],
-  ["list", "/ui/e/default/data/cql"],
-  ["list", "/ui/e/default/data/sql/export"],
-  ["list", "/ui/sync"],
-  ["list", "/ui/settings/users"],
-  ["list", "/ui/idp"],
-  ["list", "/ui/idp/main/clients"],
-  ["list", "/ui/idp/main/users"],
-  ["list", "/ui/idp/main/roles"],
-  ["list", "/ui/idp/main/apis"],
-  ["list", "/ui/idp/main/keys"],
-  ["list", "/ui/idp/main/sessions"],
-  ["list", "/ui/terminology/code-systems"],
-  ["list", "/ui/terminology/value-sets"],
-  ["list", "/ui/terminology/concept-maps"],
-  ["list", "/ui/terminology/jobs"],
-  ["list", "/ui/terminology/manage"],
-  ["detail", "/ui/about"],
-  ["detail", "/ui/e/default/data/editor?type=Patient&id={patient}"],
-  ["detail", "/ui/e/default/data/history?type=Patient&id={patient}"],
-  ["detail", "/ui/e/default/data/capability-statement"],
-  ["detail", "/ui/e/default/data/sql/view-definitions"],
-  ["detail", "/ui/e/default/data/sql/queries"],
-  ["detail", "/ui/e/default/data/sql/views"],
-  ["detail", "/ui/sync/{syncjob}"],
-  ["detail", "/ui/terminology/code-systems/e2e-depts"],
-  ["detail", "/ui/terminology/capability-statement"],
-  ["settings", "/ui/e/twcore/config"],
-  ["settings", "/ui/e/twcore/security"],
-  ["settings", "/ui/e/twcore/validation"],
-  ["settings", "/ui/e/twcore/terminology"],
-  ["settings", "/ui/settings/auth"],
-  ["settings", "/ui/account"],
-  ["settings", "/ui/idp/main/settings"],
-  ["wizard", "/ui/endpoints/new"],
-  ["wizard", "/ui/e/twcore/duplicate"],
-  ["wizard", "/ui/e/default/data/batch"],
-  ["wizard", "/ui/e/default/data/validate"],
-  ["wizard", "/ui/e/default/data/bulk-export/new"],
-  ["wizard", "/ui/e/default/data/sql/export/new"],
-  ["wizard", "/ui/sync/new"],
-  ["wizard", "/ui/idp/new"],
-  ["wizard", "/ui/idp/main/test"],
-  ["wizard", "/ui/terminology/import"],
-  ["message", "/ui/this-does-not-exist"],
-  ["message", "/ui/e/nope"],
-  ["message", "/ui/terminology/code-systems/does-not-exist"],
-];
-
-async function csrf(req: APIRequestContext, path: string): Promise<string> {
-  const html = await (await req.get(BASE + path)).text();
-  const m = html.match(/name="_csrf" value="([^"]+)"/) || html.match(/name="csrf-token" content="([^"]+)"/);
-  return m ? m[1] : "";
-}
-
-async function signIn(page: Page): Promise<void> {
-  const res = await page.request.post(BASE + "/ui/login/local", {
-    form: { username: "admin", password: PASSWORD, next: "/ui" },
-    headers: { Origin: BASE },
-    maxRedirects: 0,
-  });
-  expect([302, 303], `break-glass sign-in answered ${res.status()}`).toContain(res.status());
-}
-
-const vars: Record<string, string> = {};
-
-async function seed(page: Page): Promise<void> {
-  const req = page.request;
-  const H = { Origin: BASE };
-  // A second endpoint (settings, history, duplicate pages) and some data.
-  let c = await csrf(req, "/ui/endpoints/new");
-  await req.post(BASE + "/ui/endpoints", {
-    headers: H,
-    maxRedirects: 0,
-    form: {
-      _csrf: c, display_name: "TW Core 沙箱", name: "twcore", fhir_version: "R4", data_source: "empty",
-      description: "e2e", labels: "env=test", auth_choice: "inherit", val_choice: "inherit", term_choice: "inherit",
-    },
-  });
-  for (let i = 1; i <= 3; i++) {
-    await req.post(BASE + "/Patient", {
-      headers: { "Content-Type": "application/fhir+json" },
-      data: JSON.stringify({ resourceType: "Patient", name: [{ family: `Demo${i}`, given: ["Ann"] }], gender: "female" }),
-    });
-  }
-  const bundle = await (await req.get(BASE + "/Patient?_count=1")).json();
-  vars.patient = bundle.entry?.[0]?.resource?.id ?? "example";
-  // A sync job (list + detail).
-  c = await csrf(req, "/ui/sync/new");
-  const job = await req.post(BASE + "/ui/sync/new", {
-    headers: H,
-    maxRedirects: 0,
-    form: {
-      _csrf: c, name: "default to twcore", source_kind: "endpoint", source_endpoint: "default", target_kind: "endpoint",
-      target_endpoint: "twcore", initial_load: "paged-read", trigger: "manual", conflict: "source-wins", batch_size: "50",
-      enabled: "on",
-    },
-  });
-  vars.syncjob = (job.headers()["location"] || "").split("/").pop() || "";
-  if (!vars.syncjob) {
-    // Already seeded (a rerun against the same server): use the listed job.
-    const list = await (await req.get(BASE + "/ui/sync")).text();
-    vars.syncjob = (list.match(/\/ui\/sync\/([0-9a-f-]{36})/) || [])[1] || "";
-  }
-  // A code system in the embedded terminology server (terminology detail).
-  c = await csrf(req, "/ui/terminology");
-  await req.put(BASE + "/tx/CodeSystem/e2e-depts", {
-    headers: { ...H, "Content-Type": "application/fhir+json", "X-CSRF-Token": c },
-    data: JSON.stringify({
-      resourceType: "CodeSystem", id: "e2e-depts", status: "active", content: "complete",
-      url: "https://terminology.example-hospital-network.org/fhir/CodeSystem/clinical-departments-and-specialty-service-lines",
-      name: "Departments", title: "臨床科別 Clinical departments", version: "2026.12.0",
-      concept: [{ code: "D1", display: "Internal medicine" }, { code: "D2", display: "Surgery" }],
-    }),
-  });
-  // An IdP realm `main`, through the new-realm wizard.
-  await page.goto(BASE + "/ui/idp/new", { waitUntil: "networkidle" });
-  for (let i = 0; i < 12 && page.url().includes("/ui/idp/new"); i++) {
-    for (const [sel, val] of [["input[name=name]", "main"], ["input[name=display_name]", "Main sign-in"], ["input[name=title]", "Main"]]) {
-      const el = page.locator(sel).first();
-      if ((await el.count()) && (await el.isVisible()) && !(await el.inputValue())) await el.fill(val);
-    }
-    const submit = page.locator("form button[type=submit].ds-btn--primary").last();
-    if (!(await submit.count())) break;
-    await Promise.all([page.waitForLoadState("networkidle"), submit.click()]);
-  }
-}
 
 async function measure(page: Page) {
   return page.evaluate(() => {
@@ -213,8 +62,21 @@ async function measure(page: Page) {
     const table = body ? Array.from(body.querySelectorAll("table.ds-table")).find(vis) ?? null : null;
     const headRow = table?.querySelector("thead tr") ?? null;
     const rows = table ? Array.from(table.querySelectorAll("tbody tr")).filter(vis).map((r) => r.getBoundingClientRect().height) : [];
-    const intros = Array.from(main.querySelectorAll(".ds-pg-sections .ds-settings__intro")).filter(vis).map((e) => e.getBoundingClientRect().left);
-    const bodies = Array.from(main.querySelectorAll(".ds-pg-sections .ds-settings__body")).filter(vis).map((e) => e.getBoundingClientRect().left);
+    // Settings sections: header row (.ds-settings__intro) over the body,
+    // both spanning the section card.
+    const sections = Array.from(main.querySelectorAll(".ds-pg-sections .ds-settings")).filter(vis).map((sec) => {
+      const r = sec.getBoundingClientRect();
+      const head = sec.querySelector(":scope > .ds-settings__intro")?.getBoundingClientRect();
+      const body = sec.querySelector(":scope > .ds-settings__body")?.getBoundingClientRect();
+      const title = sec.querySelector(":scope > .ds-settings__intro > .ds-settings__title")?.getBoundingClientRect();
+      // The card's padding box: header row and body sit inside its border.
+      return {
+        x: r.left + sec.clientLeft, w: sec.clientWidth,
+        head: head ? { x: head.left, w: head.width, bottom: head.bottom } : null,
+        body: body ? { x: body.left, w: body.width, top: body.top } : null,
+        titleX: title ? title.left : NaN,
+      };
+    });
     const kpis = Array.from(main.querySelectorAll(".ds-kpi")).filter(vis).map((e) => box(e)!);
     return {
       type: main.getAttribute("data-page-type") || "",
@@ -231,8 +93,7 @@ async function measure(page: Page) {
       toolbar: box(toolbar),
       headRow: headRow ? headRow.getBoundingClientRect().height : 0,
       rows,
-      intros,
-      bodies,
+      sections,
       kpis,
       hscroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     };
@@ -249,13 +110,11 @@ test.describe("page templates", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page);
     await seed(page);
-    const users = await (await page.request.get(BASE + "/ui/idp/main/users")).text();
-    vars.idpuser = (users.match(/href="(\/ui\/idp\/main\/users\/[^"]+)"/) || [])[1] || "";
 
     const problems: string[] = [];
     const near = (a: number, b: number) => Math.abs(a - b) <= G.tol;
     for (const [want, raw] of ROUTES) {
-      const path = raw.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
+      const path = routePath(raw);
       await page.goto(BASE + path, { waitUntil: "networkidle" });
       const at = (msg: string) => problems.push(`${path} [${want}]: ${msg}`);
       // A route that renders no <main id="main"> (an error page, a redirect
@@ -293,9 +152,15 @@ test.describe("page templates", () => {
         else if (m.toolbar && !near(m.toolbar.y, m.listCard.y + 1)) at("toolbar is not the list card's first row");
       }
       if (want === "settings") {
-        if (!m.intros.length) at("no settings sections");
-        if (new Set(m.intros.map(Math.round)).size > 1) at(`label columns at ${[...new Set(m.intros.map(Math.round))]}`);
-        if (new Set(m.bodies.map(Math.round)).size > 1) at(`field columns at ${[...new Set(m.bodies.map(Math.round))]}`);
+        if (!m.sections.length) at("no settings sections");
+        for (const sec of m.sections) {
+          if (!sec.head || !sec.body) { at("settings section without header row / body"); continue; }
+          if (!near(sec.head.x, sec.x) || !near(sec.head.w, sec.w)) at(`settings header row not spanning its card (x ${sec.head.x}, w ${sec.head.w})`);
+          if (!near(sec.body.x, sec.x) || !near(sec.body.w, sec.w)) at(`settings fields not spanning the card width (x ${sec.body.x}, w ${sec.body.w})`);
+          if (sec.body.top < sec.head.bottom - G.tol) at("settings fields beside the header instead of below it");
+        }
+        const titleXs = [...new Set(m.sections.map((sec) => Math.round(sec.titleX)))];
+        if (titleXs.length > 1) at(`settings titles at ${titleXs}`);
       }
       if (want === "dashboard") {
         if (m.kpis.some((k) => k.h > G.kpiMax)) at(`KPI tile taller than ${G.kpiMax}`);

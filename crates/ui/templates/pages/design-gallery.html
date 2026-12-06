@@ -288,7 +288,8 @@
 {# -------------------------------------------------------- Page templates #}
 <div class="ds-gallery__section" id="page-templates" data-ds-section="page-templates">
 {% call ds::stack("md") %}
-  {% call ds::settings_section("settings-demo", "Settings section", "Settings pages stack one of these per topic: what it controls on the left, the fields on the right, the save action at the end.") %}
+  {% call ds::settings_section("settings-demo", "Settings section", "Settings pages stack one of these per topic: a header row (what it controls, a section-level control on the right), the fields across the full width below, the save action at the end.") %}
+    <label class="ds-switch ds-settings__control" for="g-inherit"><input type="checkbox" class="ds-switch__input" role="switch" id="g-inherit" name="g_inherit" checked><span class="ds-switch__label">Inherit from server</span></label>
     {% call ds::field_input("Session lifetime (minutes)", "g_session", "480", "number", "Signed-in console sessions end after this long.") %}{% endcall %}
     {% call ds::field_checkbox("Require two-factor sign-in", "g_2fa", false, "Applies to administrators.") %}{% endcall %}
     {% call ds::cluster() %}{% call ds::button("Save", "primary", "submit") %}{% endcall %}{% endcall %}

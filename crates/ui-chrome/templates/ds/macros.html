@@ -64,7 +64,8 @@
     sections()            the page body: cards/sections 24px apart (use once per page)
     stack(gap)            vertical flow inside a section (fields, paragraphs)
     cluster(gap, justify) wrapping inline row; justify = "start" | "between" | "end"
-    grid(cols, gap)       equal columns, cols = 2 | 3 | 4; collapses at 834/390
+    grid(cols, gap)       equal columns, cols = 2 | 3 | 4 (collapse at 900/640) or
+                          "fit" (auto-fit cards of --ds-card-min; fewer cards share the row)
     split(aside)          main column + side column (aside = "right" | "left")
 -#}
 {% macro sections() %}<div class="ds-sections">{{ caller() }}</div>{% endmacro %}
@@ -538,9 +539,15 @@
 {% endmacro %}
 
 {#- settings_section(id, title, desc="")
-      One section of a settings page: title + description on the left,
-      fields on the right (stacked below 834px). Slot: fields; end with a
-      ds::cluster of buttons. -#}
+      One section of a settings page: a header row (title, description
+      under it) over the fields, which use the full card width in a
+      responsive grid — a short field takes a column (three at 1440, two at
+      1024, one on phones), anything wide the whole row. Slot: fields; end
+      with a ds::cluster of buttons.
+      Section-level control: give the slot's first element (or a control
+      inside it) the class `ds-settings__control` and it sits on the right
+      of the header row — read after the title and description, back in
+      flow on phones (the inherit switch, ui::inherit_toggle, does this). -#}
 {% macro settings_section(id, title, desc="") %}
 <section class="ds-card ds-settings" id="{{ id }}" aria-labelledby="{{ id }}-title">
   <div class="ds-settings__intro">

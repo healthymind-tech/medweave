@@ -620,7 +620,7 @@ test("Capability cards share edge-to-edge headers and compact interaction spacin
 
 for (const viewport of [
   { width: 1440, height: 900, columns: 4 },
-  { width: 1024, height: 800, columns: 2 },
+  { width: 1024, height: 800, columns: 3 },
   { width: 390, height: 844, columns: 1 },
 ] as const) {
   test(`Capability Summary follows the shared metadata grid at ${viewport.width}px`, async ({
@@ -668,9 +668,10 @@ for (const viewport of [
       };
     });
 
-    // ds-facts (DESIGN.md § 5): 4 / 2 / 1 columns, 16 px rows, 24 px
+    // ds-facts (DESIGN.md § 5): 4 / 3 / 2 / 1 columns, 16 px rows, 24 px
     // columns, 4 px label gap, the card body's 16 px inset; the two wide
-    // facts (description, URL) span two columns.
+    // facts (description, URL) span two of four columns and take one column
+    // below that (spanning would leave space empty, § 4b).
     expect(metrics.columns).toBe(viewport.columns);
     expect(metrics.rowGap).toBe("16px");
     expect(metrics.columnGap).toBe("24px");
@@ -678,12 +679,14 @@ for (const viewport of [
     expect(metrics.fieldGap).toBe("4px");
     expect(Math.abs(metrics.bottomInset - 16)).toBeLessThanOrEqual(1);
     expect(metrics.documentOverflows).toBe(false);
-    const wide = viewport.columns === 4 ? (metrics.gridWidth - 24) / 2 : metrics.gridWidth;
+    const n = viewport.columns;
+    const wide = n === 4 ? (metrics.gridWidth - 24) / 2 : (metrics.gridWidth - 24 * (n - 1)) / n;
     expect(Math.abs(metrics.boxes[0].width - wide)).toBeLessThanOrEqual(1);
 
     if (viewport.columns > 1) {
-      expect(Math.abs(metrics.boxes[2].y - metrics.boxes[3].y)).toBeLessThanOrEqual(1);
-      expect(metrics.boxes[3].x).toBeGreaterThan(metrics.boxes[2].x);
+      // Kind and date share a row at 4, 3 and 2 columns.
+      expect(Math.abs(metrics.boxes[4].y - metrics.boxes[5].y)).toBeLessThanOrEqual(1);
+      expect(metrics.boxes[5].x).toBeGreaterThan(metrics.boxes[4].x);
     } else {
       for (const box of metrics.boxes) {
         expect(Math.abs(box.width - metrics.gridWidth)).toBeLessThanOrEqual(1);

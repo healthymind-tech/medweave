@@ -105,11 +105,11 @@ test("valid JSON re-renders the guided form live, and a guided edit lands in the
   await ed.fillRaw({ resourceType: "Patient", gender: "male" });
 
   // The form catches up on its own (debounced live sync)…
-  await expect(page.locator('[data-set="gender"]')).toHaveValue("male", { timeout: 5000 });
+  await expect(page.locator('[data-set-select="gender"]')).toHaveValue("male", { timeout: 5000 });
 
   // The other direction: a guided edit refreshes the editor in place.
-  await page.fill('[data-set="gender"]', "female");
-  await page.locator('[data-set="gender"]').evaluate((n) => (n as HTMLElement).blur());
+  await page.selectOption('[data-set-select="gender"]', "female", { force: true });
+  await page.locator('[data-set-select="gender"]').evaluate((n) => (n as HTMLElement).blur());
   await expect.poll(async () => (await ed.jsonText()).includes('"female"')).toBe(true);
   await expect(ed.cm).toContainText('"female"');
 });
@@ -119,7 +119,7 @@ test("the caret lights the row of the node it sits in", async ({ page }) => {
   const ed = standalone(page);
   const doc = JSON.stringify({ resourceType: "Patient", id: "x", gender: "male" }, null, 2);
   await ed.setJson(doc);
-  await expect(page.locator('[data-set="gender"]')).toHaveCount(1, { timeout: 5000 });
+  await expect(page.locator('[data-set-select="gender"]')).toHaveCount(1, { timeout: 5000 });
 
   await ed.setCursor(doc.indexOf('"male"') + 2);
   await expect(page.locator('.ds-editor-row--hit[data-path="gender"]')).toHaveCount(1, { timeout: 3000 });
