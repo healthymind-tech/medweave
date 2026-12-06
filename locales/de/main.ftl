@@ -1717,7 +1717,7 @@ packages-upgrade-to = Auf %version% aktualisieren
 packages-remove = Entfernen…
 packages-remove-title = %package% entfernen
 packages-remove-lede = Löscht die Ressourcen, die nur dieses Paket mitgebracht hat, meldet seine Profile ab und entfernt seine Terminologie vom Terminologieserver. Mit anderen Paketen geteilte oder schon vorher vorhandene Ressourcen bleiben.
-packages-remove-blocked = Es kann nicht entfernt werden, solange %packages% davon abhängen.
+packages-remove-blocked = Es kann nicht entfernt werden, solange diese Pakete davon abhängen: %packages%.
 packages-remove-confirm = Geben Sie %name% zur Bestätigung ein
 packages-remove-submit = Paket entfernen
 packages-removing = Wird entfernt…
@@ -1951,16 +1951,16 @@ vscan-hint-none = Noch kein Validierungslauf: gespeicherte Ressourcen, die die V
 vscan-hint-run = Prüfen Sie den gespeicherten Bestand, bevor Sie „Erzwingen“ einschalten.
 vscan-hint-open = Validierungslauf öffnen
 vscan-exclude-legend = Was übersprungen wird
-vscan-exclude-packages = Von IG-Paketen installierte Ressourcen überspringen
-vscan-exclude-packages-hint = Konformitätsressourcen und Beispiele, die ein installiertes Paket geschrieben hat, sind keine Daten dieses Endpunkts; ihre eigenen Mängel würden das Ergebnis überdecken.
+vscan-exclude-packages = IG-Paketressourcen und eingebaute Definitionen überspringen
+vscan-exclude-packages-hint = Konformitätsressourcen und Beispiele, die ein installiertes Paket geschrieben hat, und die Suchparameter und Compartment-Definitionen, die der Server aus der FHIR-Spezifikation lädt, sind keine Daten dieses Endpunkts; ihre eigenen Mängel würden das Ergebnis überdecken.
 vscan-exclude-audit = AuditEvent überspringen
 vscan-exclude-audit-hint = Der Server schreibt Audit-Ereignisse und ändert sie nie, daher kann Enforce sie nicht betreffen. Wird AuditEvent oben ausgewählt, wird es trotzdem geprüft.
-vscan-exclude-packages-short = Paketressourcen überspringen
+vscan-exclude-packages-short = Paket- und eingebaute Ressourcen überspringen
 vscan-exclude-audit-short = Ohne AuditEvent
-vscan-col-skipped = Übersprungen (Paket)
+vscan-col-skipped = Übersprungen (Paket / eingebaut)
 vscan-skipped-packages = { $n ->
-    [one] { $count } Paketressource übersprungen
-   *[other] { $count } Paketressourcen übersprungen
+    [one] { $count } Paket- oder eingebaute Ressource übersprungen
+   *[other] { $count } Paket- oder eingebaute Ressourcen übersprungen
 }
 vscan-skipped-audit = { $n ->
     [one] { $count } AuditEvent übersprungen
@@ -1981,7 +1981,7 @@ vscan-kpi-of = von { $planned } geplant
 vscan-kpi-invalid-sub = Von Enforce beim Update abgelehnt
 vscan-kpi-warnings-sub = Gültig, mit Warnungen
 vscan-kpi-skipped = Übersprungen
-vscan-kpi-skipped-sub = Paketressourcen und AuditEvents
+vscan-kpi-skipped-sub = Paket- und eingebaute Ressourcen, AuditEvents
 vscan-types-show-all = Alle { $count } Typen anzeigen
 vscan-types-only-findings = Nur Typen mit Befunden
 vscan-types-all-clean = Alle gescannten Typen sind fehlerfrei.

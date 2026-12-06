@@ -579,9 +579,45 @@ pub struct FailurePage {
     pub items: Vec<FailingResource>,
 }
 
+/// A definition the server seeds itself from the FHIR specification (the
+/// core SearchParameters and CompartmentDefinitions, canonical URLs under
+/// `http://hl7.org/fhir/`). Like package-installed resources it is not the
+/// endpoint's own data, and its spec-level warnings (spd-0 on `_content`, …)
+/// would drown a fresh endpoint's verdict, so `exclude_package_resources`
+/// skips it too.
+pub fn is_builtin_definition(resource_type: &str, resource: Option<&serde_json::Value>) -> bool {
+    matches!(resource_type, "SearchParameter" | "CompartmentDefinition")
+        && resource
+            .and_then(|r| r.get("url"))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|url| url.starts_with("http://hl7.org/fhir/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builtin_definitions_are_the_spec_seeded_search_parameters_and_compartments() {
+        let sp = serde_json::json!({"resourceType": "SearchParameter", "url": "http://hl7.org/fhir/SearchParameter/Patient-name"});
+        let cd = serde_json::json!({"resourceType": "CompartmentDefinition", "url": "http://hl7.org/fhir/CompartmentDefinition/patient"});
+        let own = serde_json::json!({"resourceType": "SearchParameter", "url": "https://example.org/fhir/SearchParameter/mrn"});
+        let core_profile = serde_json::json!({"resourceType": "StructureDefinition", "url": "http://hl7.org/fhir/StructureDefinition/Patient"});
+        assert!(is_builtin_definition("SearchParameter", Some(&sp)));
+        assert!(is_builtin_definition("CompartmentDefinition", Some(&cd)));
+        // The endpoint's own definitions are its data.
+        assert!(!is_builtin_definition("SearchParameter", Some(&own)));
+        // Only the kinds the server seeds; no url, no resource: not built in.
+        assert!(!is_builtin_definition(
+            "StructureDefinition",
+            Some(&core_profile)
+        ));
+        assert!(!is_builtin_definition(
+            "SearchParameter",
+            Some(&serde_json::json!({"resourceType": "SearchParameter"}))
+        ));
+        assert!(!is_builtin_definition("SearchParameter", None));
+    }
 
     fn issue(sev: &str, code: &str, path: &str) -> ScanIssue {
         ScanIssue::new(sev, code, path, "m")

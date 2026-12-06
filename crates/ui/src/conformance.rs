@@ -908,6 +908,18 @@ impl ConformanceSource for HttpConformanceSource {
                 None => break,
             }
         }
+        // Seeding writes the spec definitions into the default tenant only,
+        // but every endpoint's searches and compartments run on them: an
+        // endpoint created later stores none (or only its own), and its
+        // Compartments and Search parameters pages said "no definitions"
+        // while compartment search worked. Its listing is the spec set plus
+        // what it stores (stored ones win by id).
+        if !tenant.is_empty()
+            && matches!(resource_type, "SearchParameter" | "CompartmentDefinition")
+            && let Ok(spec) = self.fetch_spec_bundle(resource_type, version).await
+        {
+            resources = with_builtin_definitions(resources, spec);
+        }
         Ok(resources)
     }
 
@@ -1501,6 +1513,22 @@ fn rebase_link(link: &str, base_url: &str, resource_type: &str) -> String {
     format!("{}{}", base_url, &path[from..])
 }
 
+/// A tenant's stored definitions plus the built-in (spec) ones it does not
+/// store: a stored resource with the same id replaces the built-in one.
+fn with_builtin_definitions(stored: Vec<Value>, builtin: Vec<Value>) -> Vec<Value> {
+    let ids: std::collections::HashSet<String> = stored
+        .iter()
+        .filter_map(|r| r.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let mut out = stored;
+    out.extend(builtin.into_iter().filter(|r| {
+        r.get("id")
+            .and_then(Value::as_str)
+            .is_none_or(|id| !ids.contains(id))
+    }));
+    out
+}
+
 /// Pulls `entry[].resource` out of a searchset Bundle.
 fn extract_bundle_resources(bundle: &Value) -> Vec<Value> {
     bundle
@@ -2024,6 +2052,27 @@ mod console_session_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_endpoint_lists_the_builtin_definitions_it_does_not_store() {
+        let stored = vec![
+            serde_json::json!({"resourceType": "SearchParameter", "id": "Patient-name", "name": "custom-name"}),
+            serde_json::json!({"resourceType": "SearchParameter", "id": "mrn", "name": "mrn"}),
+        ];
+        let builtin = vec![
+            serde_json::json!({"resourceType": "SearchParameter", "id": "Patient-name", "name": "name"}),
+            serde_json::json!({"resourceType": "SearchParameter", "id": "Patient-gender", "name": "gender"}),
+        ];
+        let merged = with_builtin_definitions(stored, builtin.clone());
+        let names: Vec<&str> = merged.iter().filter_map(|r| r["name"].as_str()).collect();
+        // The stored override wins, the endpoint's own stays, the missing built-in joins.
+        assert_eq!(names, vec!["custom-name", "mrn", "gender"]);
+        // An endpoint that stores nothing lists the built-in set.
+        assert_eq!(
+            with_builtin_definitions(Vec::new(), builtin.clone()),
+            builtin
+        );
+    }
     use super::*;
 
     #[test]

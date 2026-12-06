@@ -10,7 +10,7 @@
  * "unsaved" flag. Undoing an edit back to the loaded state clears the flag.
  *
  * Shared across every tracker on the page:
- *   - a pill (`.ds-badge.tag--unsaved`) prepended into a tracker's own `cue`;
+ *   - a pill (`.ds-badge.ds-badge--unsaved`) prepended into a tracker's own `cue`;
  *   - one `beforeunload` listener on `window`, guarding real navigation;
  *   - delegated internal links and GET forms ask through `HfsConfirm`
  *     before abandoning a draft, preserving its loaded baseline;

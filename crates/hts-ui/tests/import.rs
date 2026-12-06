@@ -616,3 +616,31 @@ async fn import_pre_flight_empty_bundle_returns_outcome_without_calling_hts() {
 // paste-mode textarea id is present on the full-page cell. That
 // keeps the `import.rs` ring at the ≤ 6 `#[tokio::test]` budget
 // (matches the constraint from the Slice F task brief).
+
+/// C9: the success summary names the endpoint by path only, like the review
+/// step: the upstream origin (an in-process placeholder host, loopback or an
+/// internal service name) is not an address the operator can open.
+#[tokio::test]
+async fn import_success_shows_the_endpoint_path_not_the_upstream_origin() {
+    let (base, state) = start_mock().await;
+    state.set_canned(CannedResponse::import_ok()).await;
+    let response = app_pointing_at(&base)
+        .oneshot(
+            axum::http::Request::builder()
+                .method(Method::POST)
+                .uri("/ui/hts/import")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("HX-Request", "true")
+                .body(Body::from(encode_form(&[("bundle", VALID_BUNDLE)])))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let html = body_text(response).await;
+    assert!(html.contains("Import complete"));
+    assert!(html.contains("/import"), "the endpoint path is shown");
+    assert!(
+        !html.contains(&base),
+        "the upstream origin {base} leaked: {html}"
+    );
+}

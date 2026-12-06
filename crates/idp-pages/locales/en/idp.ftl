@@ -45,6 +45,7 @@ idp-picker-none = No patients match your search.
 idp-picker-empty = No patient records are linked to your account. Ask your provider to link your record.
 idp-picker-born = Born { $date }
 idp-picker-continue = Continue
+idp-picker-cancel = Cancel and return to the app
 idp-picker-choose = Select { $name }
 idp-picker-invalid = Choose one of the patients listed.
 idp-consent-title = Allow { $app } to access your data?

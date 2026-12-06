@@ -6,6 +6,7 @@
 <section class="ds-card ds-access" id="access" aria-labelledby="access-title"
          data-access data-base="{{ access.base }}" data-page-href="/ui/idp/{{ head.name }}/users/{{ user.id }}"
          data-can-edit="{% if access.can_edit %}1{% else %}0{% endif %}"
+         data-identity-types="{{ access.identity_types }}" data-identity-eps="{{ access.identity_eps }}"
          data-msg-copied="{{ i18n.t("idpa-copied") }}"
          data-msg-copied-one="{{ i18n.t("idpa-copied-one") }}"
          data-msg-select-all="{{ i18n.t("idpa-select-all-matching") }}"

@@ -328,7 +328,9 @@ for (const theme of THEMES) {
       const { ed, cleanup } = await openEditorScenario(page, request, scenario);
       try {
         await addFromRoot(ed, scenario.primitive);
-        await expect(ed.rowAt(scenario.primitivePath).locator("[data-set]")).toBeFocused();
+        // Focus moves into the created field, whatever its control is (a
+        // text input, a canonical / reference input, a code select).
+        await expect(ed.rowAt(scenario.primitivePath).locator(":focus")).toHaveCount(1);
         await expect(ed.addUndo()).toBeVisible();
         await expect(ed.root.locator(".ds-editor-add__added")).toHaveCount(0);
         await expectNoViolations(page, `${scenario.name}: created primitive and Undo`);

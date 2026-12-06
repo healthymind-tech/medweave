@@ -284,6 +284,20 @@ async fn rows_fragment_filters_by_search_term() {
     let (_, filtered) = get(&router, "/ui/tenants/rows?q=river").await;
     assert!(filtered.contains("Riverside Diagnostics"));
     assert!(!filtered.contains("Acme Health"));
+    // The filter is URL-backed (DESIGN.md § 6b): the search carries the
+    // live-filter state marker, and the page itself honours ?q= (a reload,
+    // Back, or a detail page's back link show the same filtered list).
+    let (_, page) = get(&router, "/ui/tenants?q=river").await;
+    let input = &page[page.find("id=\"tenants-q\"").expect("search input")..];
+    let input = &input[..input.find('>').unwrap()];
+    assert!(input.contains("data-url-state"), "{input}");
+    assert!(input.contains("value=\"river\""), "{input}");
+    let rows = &page[page.find("id=\"tenant-rows\"").expect("rows region")..];
+    assert!(rows.contains("Riverside Diagnostics"));
+    assert!(
+        !rows.contains("Acme Health"),
+        "the page renders the filtered rows"
+    );
 }
 
 #[tokio::test]

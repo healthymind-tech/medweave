@@ -279,6 +279,8 @@ svg {
   font-family: Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
   background: var(--bg);
   color: var(--text);
+  /* Disclosures can animate to their content height (Chromium). */
+  interpolate-size: allow-keywords;
 }
 
 [data-theme="dark"] {
@@ -2391,12 +2393,6 @@ tr[data-older] > td {
     opacity: 0;
     transform: translateY(-4px);
   }
-}
-
-/* Disclosures fade their content in and out (Chromium; elsewhere they
-     snap as before). Menus are excluded: their panel floats. */
-:root {
-  interpolate-size: allow-keywords;
 }
 
 /* Opacity only (motion audit: transform / opacity, never layout). */

@@ -45,6 +45,7 @@ idp-picker-none = Ningún paciente coincide con su búsqueda.
 idp-picker-empty = No hay historias clínicas de pacientes vinculadas a su cuenta. Pida a su proveedor de atención médica que vincule su historia.
 idp-picker-born = Nacido/a el { $date }
 idp-picker-continue = Continuar
+idp-picker-cancel = Cancelar y volver a la aplicación
 idp-picker-choose = Seleccionar a { $name }
 idp-picker-invalid = Elija uno de los pacientes de la lista.
 idp-consent-title = ¿Permitir que { $app } acceda a sus datos?

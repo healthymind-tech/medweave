@@ -2402,8 +2402,17 @@
     background: var(--surface-2);
   }
 
-  .ds-meter__bar::-webkit-progress-value, .ds-bars__bar::-webkit-progress-value,
-  .ds-meter__bar::-moz-progress-bar, .ds-bars__bar::-moz-progress-bar {
+  /* Two rules on purpose: a selector list with an engine's unknown
+     pseudo-element (::-moz-* in Chromium, ::-webkit-* in Firefox) is
+     dropped whole, so the vendor pseudo-elements never share a list. */
+  .ds-meter__bar::-webkit-progress-value,
+  .ds-bars__bar::-webkit-progress-value {
+    border-radius: var(--r-full);
+    background: var(--accent-strong);
+  }
+
+  .ds-meter__bar::-moz-progress-bar,
+  .ds-bars__bar::-moz-progress-bar {
     border-radius: var(--r-full);
     background: var(--accent-strong);
   }
@@ -5723,7 +5732,8 @@
       display: inline-flex;
       align-items: center;
       max-width: 70px;
-      height: 22px;
+      /* 24 px: the WCAG 2.2 minimum target (2.5.8), not 22. */
+      height: 24px;
       padding: 0 calc(var(--s1) * 1.75);
       overflow: hidden;
       white-space: nowrap;
@@ -14667,30 +14677,8 @@
     .ds-card__body > .ds-page-head__lede {
         margin-bottom: var(--s3);
       }
-    .ds-page-head--back-link {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas: "back-link ."
-        "copy action";
-        column-gap: var(--s4);
-        align-items: start;
-      }
-    .ds-page-head--back-link > .ds-back {
-        grid-area: back-link;
-        justify-self: start;
-      }
     .ds-page-head [data-rebuild-notice] {
         margin-top: var(--s3);
-      }
-    .ds-back,
-      .ds-back:visited {
-        display: inline-flex;
-        align-items: center;
-        gap: var(--s2);
-        margin-bottom: var(--s5);
-        font-size: var(--fs-sm);
-        color: var(--accent-text);
-        text-decoration: none;
       }
     .ds-back:hover {
         text-decoration: underline;

@@ -45,6 +45,7 @@ idp-picker-none = Keine Patienten entsprechen Ihrer Suche.
 idp-picker-empty = Mit Ihrem Konto sind keine Patientenakten verknüpft. Bitten Sie Ihre Behandlungseinrichtung, Ihre Akte zu verknüpfen.
 idp-picker-born = Geboren am { $date }
 idp-picker-continue = Weiter
+idp-picker-cancel = Abbrechen und zur App zurückkehren
 idp-picker-choose = { $name } auswählen
 idp-picker-invalid = Wählen Sie einen der aufgeführten Patienten aus.
 idp-consent-title = { $app } Zugriff auf Ihre Daten erlauben?

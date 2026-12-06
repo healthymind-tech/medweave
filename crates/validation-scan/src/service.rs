@@ -661,8 +661,10 @@ impl ScanService {
                 .await
                 .map_err(|e| Stop::Failed(format!("reading {rt}: {e}")))?;
             let n = page.items.len();
+            let exclude = scan.spec.exclude_package_resources;
             let (skip, items): (Vec<_>, Vec<_>) = page.items.into_iter().partition(|item| {
-                !packaged.is_empty() && packaged.contains(&(rt.clone(), item.id.clone()))
+                (!packaged.is_empty() && packaged.contains(&(rt.clone(), item.id.clone())))
+                    || (exclude && crate::model::is_builtin_definition(&rt, item.resource.as_ref()))
             });
             for _ in &skip {
                 counters.add_skipped_package(&rt);

@@ -2203,7 +2203,7 @@ impl NewPage {
     }
 
     fn data_source_options(&self) -> Vec<helios_ui_chrome::ds::Opt> {
-        view::options(
+        let mut opts = view::options(
             &self.i18n,
             &[
                 ("empty", "mgr-data-empty", "mgr-data-empty-desc"),
@@ -2211,7 +2211,19 @@ impl NewPage {
                 ("duplicate", "mgr-data-duplicate", "mgr-data-duplicate-desc"),
             ],
             &self.nv.data_source,
-        )
+        );
+        // With every tenant bound to an endpoint there is nothing to adopt:
+        // the choice is shown disabled with the reason, instead of leading
+        // to a "choose the tenant to adopt" error for a field that is not
+        // there (C9).
+        if self.tenants.is_empty() {
+            if let Some(adopt) = opts.iter_mut().find(|o| o.value == "adopt") {
+                adopt.disabled = true;
+                adopt.selected = false;
+                adopt.desc = self.i18n.t("mgr-data-adopt-none");
+            }
+        }
+        opts
     }
 
     fn duplicate_data_options(&self) -> Vec<helios_ui_chrome::ds::Opt> {

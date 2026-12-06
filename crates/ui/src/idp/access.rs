@@ -267,6 +267,11 @@ pub(crate) struct AccessCard {
     pub q: TableQuery,
     pub max_import: i64,
     pub default_ep: String,
+    /// Space-separated resource types that can be this user's identity
+    /// (helios_idp::access::identity_types), for "Automatic" in the picker.
+    pub identity_types: String,
+    /// Space-separated endpoints where the user already has an identity.
+    pub identity_eps: String,
 }
 
 impl AccessCard {
@@ -802,6 +807,7 @@ pub(crate) async fn card(
     c: &IdpConsole,
     rec: &RealmRecord,
     user: &str,
+    user_kind: helios_idp::user::UserKind,
     q: TableQuery,
 ) -> AccessCard {
     let edit = can_edit(rt);
@@ -850,6 +856,13 @@ pub(crate) async fn card(
         q,
         max_import: access::MAX_IMPORT as i64,
         default_ep,
+        identity_types: access::identity_types(user_kind).join(" "),
+        identity_eps: list
+            .iter()
+            .filter(|e| e.kind == AccessKind::FhirUser)
+            .map(|e| e.endpoint.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }
 

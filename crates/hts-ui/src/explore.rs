@@ -491,6 +491,14 @@ async fn explore_page(
     };
     let p = pairs(raw.as_deref());
     let system = first(&p, "system").unwrap_or_default().to_string();
+    if system.is_empty() {
+        // The explorer is opened from a code system; without one (a bare
+        // link, a typed URL) the code-system browser is where to pick it.
+        // Rendering the empty explorer showed a page with no title and an
+        // untranslated "system is required" error (C9).
+        return axum::response::Redirect::to(&crate::paths::link("/ui/hts/code-systems"))
+            .into_response();
+    }
     let version = first(&p, "version").unwrap_or_default().to_string();
     let requested = first(&p, "kind").and_then(Kind::parse);
     let cfg = kind_for(&system, requested, overrides());
@@ -508,14 +516,6 @@ async fn explore_page(
         outcome: None,
         degraded: None,
     };
-    if system.is_empty() {
-        page.outcome = Some(OutcomeView::invalid_input(
-            "system is required (explore?system=…&version=…)",
-        ));
-        let mut r = crate::render_page(page.render());
-        *r.status_mut() = StatusCode::BAD_REQUEST;
-        return r;
-    }
     let mut q = vec![
         ("mode".to_string(), "stats".to_string()),
         ("system".to_string(), system.clone()),

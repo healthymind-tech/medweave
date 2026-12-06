@@ -9888,6 +9888,28 @@ async fn package_detail_page_carries_the_package_and_rejects_odd_names() {
 /// The page script is served from the embedded assets and only ever writes
 /// remote package metadata as text.
 #[tokio::test]
+async fn package_remove_blocked_message_reads_for_one_or_many_dependents() {
+    // C9: "It cannot be removed while hl7.fhir.fi.smart#2.0.0 depend on it"
+    // with a single dependent. The message now introduces the list.
+    helios_ui::set_package_admin(true);
+    let response = app()
+        .oneshot(
+            Request::builder()
+                .uri("/ui/packages")
+                .header("cookie", "hfs_lang=en")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let html = body_text(response).await;
+    assert!(
+        html.contains(r#"data-m-remove-blocked="It cannot be removed while these packages depend on it: %packages%.""#),
+        "remove-blocked message"
+    );
+}
+
+#[tokio::test]
 async fn packages_script_is_served_and_builds_dom_as_text() {
     let response = app()
         .oneshot(

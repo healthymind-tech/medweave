@@ -270,6 +270,19 @@ impl EnvBootstrap {
             env.min_password_length,
             field::MIN_PASSWORD_LENGTH
         );
+        // The policy never accepts passwords shorter than the floor, and the
+        // settings page validates 8..=128: a smaller value from the
+        // environment used to make every save of the sign-in settings fail
+        // ("between 8 and 128") while the pages advertised it (C9).
+        if let Some(v) = env.min_password_length
+            && v < super::password::MIN_LENGTH_FLOOR
+        {
+            let floor = super::password::MIN_LENGTH_FLOOR;
+            warnings.push(format!(
+                "HFS_CONSOLE_PASSWORD_MIN_LENGTH={v} is below the minimum of {floor}; using {floor}"
+            ));
+            env.min_password_length = Some(floor);
+        }
         num!(
             "HFS_CONSOLE_LOCKOUT_FAILURES",
             env.lockout_failures,
@@ -279,6 +292,50 @@ impl EnvBootstrap {
             "HFS_CONSOLE_LOCKOUT_MINUTES",
             env.lockout_minutes,
             field::LOCKOUT_MINUTES
+        );
+        // A value outside what the settings page accepts is ignored like a
+        // non-number: pinned, it would make every save of the page fail.
+        macro_rules! in_range {
+            ($name:literal, $slot:expr, $path:expr, $lo:expr, $hi:expr) => {
+                if let Some(v) = $slot
+                    && !($lo..=$hi).contains(&v)
+                {
+                    warnings.push(format!(
+                        "{}={} is outside {}..={}; ignored",
+                        $name, v, $lo, $hi
+                    ));
+                    $slot = None;
+                    env.pinned.remove($path);
+                }
+            };
+        }
+        in_range!(
+            "HFS_CONSOLE_SESSION_IDLE_MINUTES",
+            env.session_idle,
+            field::SESSION_IDLE,
+            5,
+            10_080
+        );
+        in_range!(
+            "HFS_CONSOLE_SESSION_ABSOLUTE_HOURS",
+            env.session_absolute,
+            field::SESSION_ABSOLUTE,
+            1,
+            720
+        );
+        in_range!(
+            "HFS_CONSOLE_LOCKOUT_FAILURES",
+            env.lockout_failures,
+            field::LOCKOUT_FAILURES,
+            1,
+            100
+        );
+        in_range!(
+            "HFS_CONSOLE_LOCKOUT_MINUTES",
+            env.lockout_minutes,
+            field::LOCKOUT_MINUTES,
+            1,
+            1_440
         );
         if let Some(v) = var("HFS_CONSOLE_BREAK_GLASS") {
             env.break_glass = Some(matches!(
@@ -573,6 +630,31 @@ mod tests {
         assert!(e.pinned.is_empty());
         assert!(!e.explicit_mode);
         assert_eq!(e.apply(None), ConsoleAuthSettings::default());
+    }
+
+    #[test]
+    fn an_env_minimum_below_the_floor_is_raised_so_the_settings_still_save() {
+        // C9: production runs with HFS_CONSOLE_PASSWORD_MIN_LENGTH below 8;
+        // the pinned 5 failed "between 8 and 128" on every save of the
+        // sign-in settings.
+        let e = env(&[("HFS_CONSOLE_PASSWORD_MIN_LENGTH", "5")]);
+        assert!(e.is_pinned(field::MIN_PASSWORD_LENGTH));
+        assert_eq!(e.warnings.len(), 1, "{:?}", e.warnings);
+        let s = e.apply(None);
+        assert_eq!(
+            s.local.min_password_length,
+            super::super::password::MIN_LENGTH_FLOOR
+        );
+        assert!(
+            validate(&s, false)
+                .iter()
+                .all(|err| err.field != field::MIN_PASSWORD_LENGTH)
+        );
+        // Other numbers out of the page's range are ignored, not pinned.
+        let e = env(&[("HFS_CONSOLE_SESSION_IDLE_MINUTES", "1")]);
+        assert!(!e.is_pinned(field::SESSION_IDLE));
+        assert_eq!(e.warnings.len(), 1);
+        assert!(validate(&e.apply(None), false).is_empty());
     }
 
     #[test]

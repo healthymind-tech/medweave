@@ -1204,6 +1204,18 @@ async fn step_authorization_code(cx: &mut Ctx, jwks_ok: bool) -> (Step, Option<T
             }
         }
     }
+    // A SMART sign-in names its FHIR endpoint as the audience (aud). With no
+    // endpoint bound there is none to name, and the authorization server
+    // rightly refuses ("aud is required"): that is the missing binding the
+    // Configuration step already reports, not a sign-in failure (C9).
+    if cx.aud.is_none() {
+        s.push(Check::skipped(
+            "authorization-code.flow",
+            "signin-needs-endpoint",
+            "Sign-in is tested once a FHIR endpoint is bound: a SMART sign-in names one as its audience (aud).",
+        ));
+        return (s, None);
+    }
     let (body, nonce, state) = match code_flow(cx, "authorization-code.flow").await {
         Ok(v) => v,
         Err(c) => {
@@ -1987,6 +1999,17 @@ async fn step_backend(cx: &mut Ctx) -> Step {
         );
         return s;
     };
+    // Like sign-in, a backend token names a bound endpoint as its target;
+    // with none bound the server rightly refuses (invalid_target). That is
+    // the missing binding the Configuration step reports, not a failure (C9).
+    if cx.aud.is_none() {
+        s.push(Check::skipped(
+            "backend.token",
+            "backend-needs-endpoint",
+            "Backend Services is tested once a FHIR endpoint is bound: a backend token names one as its target.",
+        ));
+        return s;
+    }
     let url = cx.ep("token_endpoint", "token");
     let scope = cx.cfg.fixture.backend_scope.clone();
     let a = assertion(cx, &client, &key, 240);

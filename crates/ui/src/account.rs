@@ -160,7 +160,9 @@ fn render(
                 .strip_prefix("local:")
                 .unwrap_or(&p.display_name)
                 .to_string(),
-            min_password_length: console.settings().local.min_password_length,
+            min_password_length: helios_admin_auth::console::password::effective_min_length(
+                console.settings().local.min_password_length,
+            ),
             error: banner,
             field,
             field_text,
@@ -189,7 +191,9 @@ fn render(
             .collect(),
         local: p.via == ConsoleVia::Local,
         must_change: resolved.session.must_change_password,
-        min_password_length: console.settings().local.min_password_length,
+        min_password_length: helios_admin_auth::console::password::effective_min_length(
+            console.settings().local.min_password_length,
+        ),
         notice,
         error,
         reveal_html: helios_ui_chrome::password_toggle(&I18n::new(ctx.locale)).unwrap_or_default(),

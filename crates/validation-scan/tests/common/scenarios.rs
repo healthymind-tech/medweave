@@ -524,3 +524,62 @@ pub async fn exclusions(store: Arc<dyn ScanStore>, cluster: Arc<dyn ClusterJobSt
     let c = s.get(&scan.id).await.unwrap().counters;
     assert_eq!((c.scanned, c.invalid, c.skipped_audit_events), (4, 2, 0));
 }
+
+/// `excludePackageResources` also skips the server's built-in definitions:
+/// the SearchParameters / CompartmentDefinitions it seeds from the FHIR
+/// specification (canonical URLs under http://hl7.org/fhir/). A fresh
+/// endpoint's verdict is about its own data, not about spec-level warnings
+/// on `_content`; the endpoint's own definitions are still scanned.
+pub async fn builtin_definitions(store: Arc<dyn ScanStore>, cluster: Arc<dyn ClusterJobStore>) {
+    use serde_json::json;
+    let engine = Arc::new(FakeEngine::default());
+    engine.seed("bi", 5, 1);
+    engine.put(
+        "bi",
+        vec![
+            json!({"resourceType": "SearchParameter", "id": "Patient-name", "url": "http://hl7.org/fhir/SearchParameter/Patient-name", "bad": false, "warn": true}),
+            json!({"resourceType": "SearchParameter", "id": "Resource-content", "url": "http://hl7.org/fhir/SearchParameter/Resource-content", "bad": false, "warn": true}),
+            json!({"resourceType": "SearchParameter", "id": "mrn", "url": "https://example.org/fhir/SearchParameter/mrn", "bad": true, "warn": false}),
+            json!({"resourceType": "CompartmentDefinition", "id": "patient", "url": "http://hl7.org/fhir/CompartmentDefinition/patient", "bad": false, "warn": true}),
+        ],
+    );
+    let s = service(store, cluster, engine.clone(), &["bi"], "i1");
+    let w = WorkerId::new("w1");
+
+    let scan = s.start("bi", ScanSpec::default(), None).await.unwrap();
+    drain(&s, &w).await;
+    let done = s.get(&scan.id).await.unwrap();
+    assert_eq!(done.state, ScanState::Completed, "{:?}", done.error);
+    let c = &done.counters;
+    assert_eq!(c.skipped_package, 3, "the three spec-seeded definitions");
+    assert_eq!(c.by_type["SearchParameter"].skipped, 2);
+    assert_eq!(
+        c.by_type["SearchParameter"].scanned, 1,
+        "the endpoint's own SearchParameter"
+    );
+    assert_eq!(c.by_type["CompartmentDefinition"].skipped, 1);
+    assert_eq!(
+        c.invalid,
+        2 + 1,
+        "seeded p000 and o000, and the own SearchParameter"
+    );
+    assert_eq!(c.percent(), Some(100));
+
+    // Off: the built-in definitions are scanned like everything else.
+    let scan = s
+        .start(
+            "bi",
+            ScanSpec {
+                exclude_package_resources: false,
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    drain(&s, &w).await;
+    let c = s.get(&scan.id).await.unwrap().counters;
+    assert_eq!(c.skipped_package, 0);
+    assert_eq!(c.by_type["SearchParameter"].scanned, 3);
+    s.shutdown();
+}

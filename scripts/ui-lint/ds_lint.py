@@ -21,6 +21,9 @@ Rules
   tpl-card             hand-written card markup (class token `card`)
   tpl-tabs             hand-written tab markup (role="tablist" or a *tabs class)
   tpl-inline-style     style="…" attribute
+  css-vendor-list      a vendor pseudo-element in a selector list with another
+                       engine's or a plain selector (the browser drops the whole
+                       rule) — zero baseline
   tpl-script-swap      a page's <script src> without data-swap-safe: the
                        persistent shell would drop the in-place swap and load
                        the page as a full document (crates/ui/assets/shell.js).
@@ -81,7 +84,10 @@ RULES = {
     "tpl-inline-style": "inline style attribute — use a ds macro or class",
     "tpl-script-swap": "page <script src> without data-swap-safe — make the script lifecycle-clean (HM.page) and mark it",
     "tpl-page-layout": "page template must extend a page-type layout (ds/pages/*.html) or an auth layout (DESIGN.md § 6)",
+    "css-vendor-list": "a vendor pseudo (::-webkit-* / ::-moz-* / :-ms-*) shares a selector list with another engine's or a plain selector — browsers drop the whole rule; give each engine its own rule",
 }
+
+VENDOR_PSEUDO_RE = re.compile(r"::?-(moz|webkit|ms)-")
 
 SCRIPT_SRC_RE = re.compile(r"<script\b[^>]*\bsrc\s*=[^>]*>", re.I)
 
@@ -210,6 +216,10 @@ def scan_css(rel: str, text: str, out: list):
             in_keyframes = any(p.startswith("@keyframes") or p.startswith("@font-face") for p in ctx)
             if in_keyframes:
                 continue
+            parts = [p.strip() for p in item.split(",")]
+            engines = {m for p in parts for m in VENDOR_PSEUDO_RE.findall(p)}
+            if engines and len(parts) > 1 and (len(engines) > 1 or any(not VENDOR_PSEUDO_RE.search(p) for p in parts)):
+                out.append((rel, "css-vendor-list", f"{media_of(ctx)} :: {norm(item)}", line))
             if rel in ZERO_BASELINE_CSS:
                 touch_layer = any("pointer: coarse" in p for p in ctx)
                 if layer == "ds-touch" and not touch_layer:
@@ -334,7 +344,7 @@ def main() -> int:
     for f in findings:
         by_key[key(f)].append(f)
 
-    zero = [f for f in findings if f[0] in ZERO_BASELINE_CSS or f[1] in ("ds-css-scope", "tpl-page-layout", "tpl-script-swap")]
+    zero = [f for f in findings if f[0] in ZERO_BASELINE_CSS or f[1] in ("ds-css-scope", "tpl-page-layout", "tpl-script-swap", "css-vendor-list")]
 
     per_rule = Counter(f[1] for f in findings)
     if args.summary:

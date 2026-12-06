@@ -60,3 +60,9 @@ async fn package_and_audit_event_exclusions() {
     let (s, c) = stores();
     scenarios::exclusions(s, c).await;
 }
+
+#[tokio::test]
+async fn builtin_definitions_are_skipped_with_package_resources() {
+    let (s, c) = stores();
+    scenarios::builtin_definitions(s, c).await;
+}

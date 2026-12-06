@@ -373,10 +373,15 @@
     // Only a primitive's own value control edits the created node. A complex
     // row's data-choose selector adds a child arm from inside its picker;
     // matching that parent's path does not make it the created node's input.
-    var controls = row.querySelectorAll("[data-set]");
+    // Value controls name their path in data-set (text), data-set-select
+    // (codes), data-set-bool (booleans) or, for the typed FHIR inputs
+    // (reference, canonical, quantity, multi), data-focus-key.
+    var controls = row.querySelectorAll("[data-set], [data-set-select], [data-set-bool], [data-focus-key]");
     var target = null;
     for (var i = 0; i < controls.length; i++) {
-      if (controls[i].dataset.set === createdPath) { target = controls[i]; break; }
+      var d = controls[i].dataset;
+      var key = d.set || d.setSelect || d.setBool || d.focusKey;
+      if (key === createdPath) { target = controls[i]; break; }
     }
     if (operation && operation.pickerPath !== null) {
       var owner = rowByPath(container, operation.pickerPath);

@@ -200,3 +200,17 @@ async fn diagnostic_cleans_up_its_fixture_even_when_unreachable() {
     c.delete_realm("every", &actor()).await.unwrap();
     assert!(c.history("every").is_empty());
 }
+
+/// C9: finishing the wizard without choosing an endpoint (allowed) records
+/// one test run, not the same run twice: with nothing bound in between, the
+/// first run already is the result.
+#[tokio::test]
+async fn finishing_without_endpoints_records_one_run() {
+    let (c, _) = console(true).await;
+    c.create_draft("solo", "Solo", Template::Everything)
+        .await
+        .unwrap();
+    let out = c.finish("solo", &actor()).await.unwrap();
+    assert!(out.bound.is_empty() && out.not_bound.is_empty());
+    assert_eq!(c.history("solo").len(), 1, "one run in the history");
+}

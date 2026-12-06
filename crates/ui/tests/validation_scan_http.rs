@@ -489,7 +489,10 @@ async fn validation_scan_page_end_to_end() {
     );
     assert_eq!(
         select(&html, "#vscan-skipped .ds-status"),
-        vec!["2 package resources skipped", "3 AuditEvents skipped"]
+        vec![
+            "2 package or built-in resources skipped",
+            "3 AuditEvents skipped"
+        ]
     );
     let (_, _, types) = send(&app, get(&format!("{loc3}&tab=types&all=1"))).await;
     assert_eq!(
@@ -522,7 +525,7 @@ async fn validation_scan_page_end_to_end() {
     let (_, _, zh) = send(&app, get(&format!("{loc3}&lang=zh-Hant"))).await;
     assert_eq!(
         select(&zh, "#vscan-skipped .ds-status"),
-        vec!["已略過 2 筆套件資源", "已略過 3 筆 AuditEvent"]
+        vec!["已略過 2 筆套件或內建資源", "已略過 3 筆 AuditEvent"]
     );
 
     // Translated.

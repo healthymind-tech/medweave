@@ -135,11 +135,13 @@
   }
 
   // One badge vocabulary (DESIGN.md: ds::badge): the legacy kind names map
-  // onto the design-system tones; the tag--kind class stays for old hooks.
+  // onto the design-system tones; the kind stays readable as data-kind.
   var TONES = { complete: "ok", "in-progress": "info", failed: "danger", cancelled: "muted", conflict: "warn", type: "muted", muted: "muted", ok: "ok", warn: "warn", danger: "danger", info: "info" };
   function tag(text, kind) {
     var tone = TONES[kind] || "muted";
-    return h("span", { class: "ds-badge ds-badge--" + tone + (kind ? " tag--" + kind : "") }, [h("span", { class: "ds-badge__text", text: text })]);
+    var attrs = { class: "ds-badge ds-badge--" + tone };
+    if (kind) attrs["data-kind"] = kind;
+    return h("span", attrs, [h("span", { class: "ds-badge__text", text: text })]);
   }
 
   function stateTag(status, role) {
@@ -356,10 +358,19 @@
 
     // ---- jobs
     var jobsList = document.getElementById("pkg-jobs");
+    var jobsTimer = null;
     function loadJobs() {
+      clearTimeout(jobsTimer);
+      // The page may have been swapped away in place: stop polling.
+      if (!jobsList.isConnected) return Promise.resolve();
       return api("/jobs").then(function (res) {
         clear(jobsList);
         var jobs = (res.body && res.body.jobs) || [];
+        // While a listed job is still queued or running, the list follows it
+        // to its end; it used to stay "running" until the page was reloaded.
+        if (jobs.some(function (j) { return j.status === "queued" || j.status === "running"; })) {
+          jobsTimer = setTimeout(loadJobs, 2000);
+        }
         if (!jobs.length) {
           jobsList.appendChild(h("tr", { class: "ds-table__empty" }, [h("td", { colspan: "5", text: M("jobs-empty") })]));
           return;

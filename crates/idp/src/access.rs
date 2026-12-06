@@ -93,6 +93,21 @@ impl AccessKind {
     }
 }
 
+/// The resource types that can be a user's identity (`fhirUser`), by kind
+/// of user: a patient is a Patient, a practitioner a Practitioner (or the
+/// PractitionerRole they act in), a caregiver a RelatedPerson; staff have
+/// no FHIR identity. "Automatic" in the console uses this: a user's first
+/// resource of their own type on an endpoint becomes their identity.
+pub fn identity_types(kind: crate::user::UserKind) -> &'static [&'static str] {
+    use crate::user::UserKind;
+    match kind {
+        UserKind::Patient => &["Patient"],
+        UserKind::Practitioner => &["Practitioner", "PractitionerRole"],
+        UserKind::RelatedPerson => &["RelatedPerson"],
+        UserKind::Staff => &[],
+    }
+}
+
 /// One granted reference.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1097,6 +1112,18 @@ pub fn patch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_types_follow_the_kind_of_user() {
+        use crate::user::UserKind;
+        assert_eq!(identity_types(UserKind::Patient), ["Patient"]);
+        assert_eq!(
+            identity_types(UserKind::Practitioner),
+            ["Practitioner", "PractitionerRole"]
+        );
+        assert_eq!(identity_types(UserKind::RelatedPerson), ["RelatedPerson"]);
+        assert!(identity_types(UserKind::Staff).is_empty());
+    }
 
     fn link(ep: &str, r: &str, me: bool, ps: &[&str]) -> FhirLink {
         FhirLink {

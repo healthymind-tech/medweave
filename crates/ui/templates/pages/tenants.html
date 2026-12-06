@@ -69,7 +69,7 @@
 #}
 {% block toolbar %}{% if available %}
   {% call ds::toolbar(i18n.t("tenants-search-placeholder")) %}
-    {% call ds::search_live("q", i18n.t("tenants-search-placeholder"), q, i18n.t("tenants-search-placeholder"), "tenants-q", "/ui/tenants/rows", "#tenant-rows", "innerHTML", "", "#tenants-card:queue all") %}{% endcall %}
+    {% call ds::search_live("q", i18n.t("tenants-search-placeholder"), q, i18n.t("tenants-search-placeholder"), "tenants-q", "/ui/tenants/rows", "#tenant-rows", "innerHTML", "", "#tenants-card:queue all", true) %}{% endcall %}
     {% call ds::toolbar_spacer() %}{% endcall %}
     {% include "partials/tenant_counts_status.html" %}
   {% endcall %}

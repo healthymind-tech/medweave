@@ -44,6 +44,7 @@ idp-picker-none = 找不到符合的病人。
 idp-picker-empty = 您的帳號尚未連結任何病人紀錄，請聯絡您的醫療機構協助連結。
 idp-picker-born = 生於 { $date }
 idp-picker-continue = 繼續
+idp-picker-cancel = 取消並返回應用程式
 idp-picker-choose = 選擇 { $name }
 idp-picker-invalid = 請從清單中選擇一位病人。
 idp-consent-title = 要允許 { $app } 存取您的資料嗎？

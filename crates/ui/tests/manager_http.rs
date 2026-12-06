@@ -392,6 +392,30 @@ async fn availability_check_and_new_preview() {
 }
 
 #[tokio::test]
+async fn adopt_is_disabled_with_the_reason_when_no_tenant_is_free() {
+    // C9: with every tenant bound to an endpoint the wizard offered "Adopt an
+    // existing tenant" and then refused it ("choose the tenant to adopt")
+    // for a field it never showed, reopening on the wrong step.
+    let f = fixture().await;
+    let (status, html) = get(&f.app, "/ui/endpoints/new").await;
+    assert_eq!(status, StatusCode::OK);
+    let adopt = html
+        .split("<label")
+        .find(|l| l.contains(r#"name="data_source" value="adopt""#))
+        .expect("the adopt card");
+    assert!(
+        adopt.contains(" disabled"),
+        "adopt is not selectable: {adopt}"
+    );
+    assert!(adopt.contains("ds-radio-card--disabled"));
+    assert!(
+        adopt.contains("Every tenant is already bound to an endpoint."),
+        "{adopt}"
+    );
+    assert!(!html.contains(r#"name="adopt_tenant""#));
+}
+
+#[tokio::test]
 async fn disabling_and_deleting_with_typed_confirmation() {
     let f = fixture().await;
     let (status, headers, _) =

@@ -475,6 +475,23 @@ async fn idp_console_p1_roles_mfa_account_settings() {
         "off by default"
     );
     let base_form = "security.otp.digits=6&security.otp.period=30&security.otp.skew=1&security.otp.algorithm=SHA1&security.lockoutMaxSecs=86400&security.lockoutIpFactor=4&account.resetLinkTtlSecs=1800&account.verifyLinkTtlSecs=86400";
+    // C9: a new realm stores "optional" second factors with no method on,
+    // which is off in effect: the page shows "off", and "optional" without
+    // a method is refused instead of silently doing nothing.
+    assert!(
+        html.contains(r#"name="security.mfa" value="off" checked"#),
+        "no method on: second factors show as off"
+    );
+    let (s, _, html2) = send(
+        &app,
+        post(
+            "/ui/idp/corp/settings/mfa-account",
+            &format!("{base_form}&security.mfa=optional"),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html2.contains("href=\"#f-security.mfa\""), "{html2}");
     let (s, _, html) = send(
         &app,
         post(
@@ -489,7 +506,7 @@ async fn idp_console_p1_roles_mfa_account_settings() {
         &app,
         post(
             "/ui/idp/corp/settings/mfa-account",
-            "security.otp.digits=7&security.otp.period=30&security.otp.skew=1&security.lockoutMaxSecs=86400&security.lockoutIpFactor=4&account.resetLinkTtlSecs=1800&account.verifyLinkTtlSecs=86400",
+            "security.mfa=off&security.otp.digits=7&security.otp.period=30&security.otp.skew=1&security.lockoutMaxSecs=86400&security.lockoutIpFactor=4&account.resetLinkTtlSecs=1800&account.verifyLinkTtlSecs=86400",
         ),
     )
     .await;
@@ -522,7 +539,7 @@ async fn idp_console_p1_roles_mfa_account_settings() {
     );
     // Blank password keeps; "clear" removes; switching SMTP off removes it.
     let keep = format!(
-        "{base_form}&security.mfa=optional&smtp_on=on&account.smtp.host=smtp2.example.org&account.smtp.port=465&account.smtp.encryption=tls&account.smtp.from=no-reply%40example.org&account.smtp.password="
+        "{base_form}&security.mfa=optional&security.otp.enabled=on&smtp_on=on&account.smtp.host=smtp2.example.org&account.smtp.port=465&account.smtp.encryption=tls&account.smtp.from=no-reply%40example.org&account.smtp.password="
     );
     let (s, _, _) = send(&app, post("/ui/idp/corp/settings/mfa-account", &keep)).await;
     assert_eq!(s, StatusCode::SEE_OTHER);
@@ -554,7 +571,7 @@ async fn idp_console_p1_roles_mfa_account_settings() {
         &app,
         post(
             "/ui/idp/corp/settings/mfa-account",
-            &format!("{base_form}&security.mfa=optional&smtp_on=on&account.smtp.host=h.example.org&account.smtp.from=not-an-address"),
+            &format!("{base_form}&security.mfa=optional&security.otp.enabled=on&smtp_on=on&account.smtp.host=h.example.org&account.smtp.from=not-an-address"),
         ),
     )
     .await;

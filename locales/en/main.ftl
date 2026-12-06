@@ -1830,7 +1830,7 @@ packages-upgrade-to = Upgrade to %version%
 packages-remove = Remove…
 packages-remove-title = Remove %package%
 packages-remove-lede = Deletes the resources only this package brought in, unregisters its profiles and removes its terminology from the terminology server. Resources shared with other packages, or that existed before the install, stay.
-packages-remove-blocked = It cannot be removed while %packages% depend on it.
+packages-remove-blocked = It cannot be removed while these packages depend on it: %packages%.
 packages-remove-confirm = Type %name% to confirm
 packages-remove-submit = Remove package
 packages-removing = Removing…
@@ -2068,16 +2068,16 @@ vscan-hint-none = No validation scan yet: stored resources that fail validation 
 vscan-hint-run = Check what is already stored before you enable enforce.
 vscan-hint-open = Open validation scan
 vscan-exclude-legend = What to skip
-vscan-exclude-packages = Skip resources installed by IG packages
-vscan-exclude-packages-hint = Conformance resources and examples an installed package wrote are not this endpoint's data; their own defects would drown the verdict.
+vscan-exclude-packages = Skip IG package resources and built-in definitions
+vscan-exclude-packages-hint = Conformance resources and examples an installed package wrote, and the search parameters and compartment definitions the server seeds from the FHIR specification, are not this endpoint's data; their own defects would drown the verdict.
 vscan-exclude-audit = Skip AuditEvent
 vscan-exclude-audit-hint = The server writes audit events and never changes them, so enforce cannot affect them. Selecting AuditEvent above scans them anyway.
-vscan-exclude-packages-short = Skip package resources
+vscan-exclude-packages-short = Skip package and built-in resources
 vscan-exclude-audit-short = Skip AuditEvent
-vscan-col-skipped = Skipped (package)
+vscan-col-skipped = Skipped (package / built-in)
 vscan-skipped-packages = { $n ->
-    [one] { $count } package resource skipped
-   *[other] { $count } package resources skipped
+    [one] { $count } package or built-in resource skipped
+   *[other] { $count } package or built-in resources skipped
 }
 vscan-skipped-audit = { $n ->
     [one] { $count } AuditEvent skipped
@@ -2098,7 +2098,7 @@ vscan-kpi-of = of { $planned } planned
 vscan-kpi-invalid-sub = Refused by enforce on update
 vscan-kpi-warnings-sub = Valid, with warnings
 vscan-kpi-skipped = Skipped
-vscan-kpi-skipped-sub = Package resources and AuditEvents
+vscan-kpi-skipped-sub = Package and built-in resources, AuditEvents
 vscan-types-show-all = Show all { $count } types
 vscan-types-only-findings = Only types with findings
 vscan-types-all-clean = Every scanned type is clean.

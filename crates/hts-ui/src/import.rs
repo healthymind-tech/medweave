@@ -207,7 +207,11 @@ impl StatusView {
             counts_concepts: cc,
             issues: result.issues,
             outcome: result.outcome,
-            request_url: result.request_url,
+            // The path only, as the review step shows it: the upstream
+            // origin is where this process reaches HTS (an in-process
+            // placeholder host, loopback or an internal service name), not
+            // an address the operator can open (C9).
+            request_url: crate::raw_fold::public_path(&result.request_url).to_string(),
             raw_body: result.raw_body,
             raw_body_json: String::new(),
             degraded_reason: None,

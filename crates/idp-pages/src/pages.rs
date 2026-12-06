@@ -1747,6 +1747,10 @@ pub struct PickerForm {
     csrf: String,
     #[serde(default)]
     patient: String,
+    /// `cancel`: the user backs out of the sign-in (always offered, and the
+    /// only way on when no patient record is linked to the account).
+    #[serde(default)]
+    decision: String,
 }
 
 fn rows(i18n: &I18n, list: Vec<PatientSummary>) -> Vec<PickerRow> {
@@ -1875,6 +1879,19 @@ async fn picker_submit(
     let Some((user, _, mut progress)) = bound_user(&pages, &step, &headers).await else {
         return redirect(&step.path("login"), step.cookies(&pages));
     };
+    // Backing out returns to the app with access_denied, as the consent
+    // page's Deny does. Without it a user with no linked patient record was
+    // stranded on the picker with nowhere to go (C9).
+    if form.decision == "cancel" {
+        return deny(
+            &pages,
+            &step,
+            &headers,
+            OAuthErrorCode::AccessDenied,
+            "the user cancelled at patient selection",
+        )
+        .await;
+    }
     let id = form.patient.trim().to_string();
     // The patient must be in the user's selectable set: linked patients for
     // patients / caregivers, readable with their own permissions for

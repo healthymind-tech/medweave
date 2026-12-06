@@ -29,7 +29,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use axum_htmx::HxRequest;
+use axum_htmx::{HxRequest, HxTrigger};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -627,6 +627,7 @@ async fn inventory_page(
     // only for handlers that read the header. The stats-pending refresh
     // swaps a selection of the full page, so both requests get the page.
     HxRequest(_is_htmx): HxRequest,
+    HxTrigger(trigger): HxTrigger,
     locale: RequestLocale,
     Query(q): Query<InvQuery>,
 ) -> Response {
@@ -722,9 +723,22 @@ async fn inventory_page(
     let push = page.page_href(page.offset);
     let mut response = render_page(page.render());
     if _is_htmx && let Ok(v) = axum::http::HeaderValue::from_str(&push) {
-        response.headers_mut().insert("HX-Push-Url", v);
+        response
+            .headers_mut()
+            .insert(history_header(trigger.as_deref()), v);
     }
     response
+}
+
+/// How an htmx answer of the inventory updates the address (DESIGN.md
+/// § 6b): a request from an element with an id — the filter form while the
+/// user types, the stats-pending refresh — REPLACES the history entry; a
+/// paging or tab link (no id) PUSHES one.
+pub(crate) fn history_header(trigger: Option<&str>) -> &'static str {
+    match trigger {
+        Some(id) if !id.is_empty() => "HX-Replace-Url",
+        _ => "HX-Push-Url",
+    }
 }
 
 /// The inventory's sort: real content first by default (UIF defect 2).

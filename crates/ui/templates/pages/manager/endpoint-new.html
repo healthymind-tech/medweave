@@ -81,13 +81,12 @@
     {% call ds::card_body() %}
       {% call ds::radio_cards("data_source", i18n.t("mgr-new-step-data"), self.data_source_options()) %}{% endcall %}
       {% if self.bad("dataSource") %}<p class="ds-field__error">{% call ui::icon("alert") %}{% endcall %}<span>{{ self.err("dataSource") }}</span></p>{% endif %}
+      {#- Without an adoptable tenant the Adopt card is disabled with the reason. -#}
+      {% if !tenants.is_empty() %}
       <div data-show-when="data_source=adopt">
-        {% if tenants.is_empty() %}
-        {% call ds::alert("info", "", i18n.t("mgr-data-adopt-none")) %}{% endcall %}
-        {% else %}
         {% call ds::field_select(i18n.t("mgr-data-adopt-tenant"), "adopt_tenant", self.tenant_options(), error=self.err("storage.tenantId")) %}{% endcall %}
-        {% endif %}
       </div>
+      {% endif %}
       <div class="ds-fieldset" data-show-when="data_source=duplicate">
         {% call ds::field_select(i18n.t("mgr-data-duplicate-from"), "duplicate_from", self.endpoint_options(), error=self.err("duplicateFrom")) %}{% endcall %}
         {% call ds::radio_cards("duplicate_data", i18n.t("mgr-data-duplicate-what"), self.duplicate_data_options()) %}{% endcall %}
