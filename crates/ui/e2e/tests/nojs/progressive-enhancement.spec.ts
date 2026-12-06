@@ -191,7 +191,7 @@ for (const { path, list, recent, param } of SQL_RAILS) {
       await expect(recentGroup.locator(`[data-type='${id}']`)).toBeVisible();
       await page.goto(`${path}?filter=zzzznomatch_${stamp}`);
       await expect(recentGroup).toBeHidden();
-      await expect(recentGroup.locator(".filter-rail__item")).toHaveCount(0);
+      await expect(recentGroup.locator(".ds-filter-rail__item")).toHaveCount(0);
     } finally {
       await deleteResources(request, type, [id]);
     }
@@ -279,7 +279,7 @@ test("Bulk Import one-shot create and delete work without JavaScript", async ({ 
   await expect(create.locator("input[name='output_format']")).toBeVisible();
   await create.getByRole("button", { name: "Submit", exact: true }).click();
   await expect(page).toHaveURL(/\/ui\/bulk-import\/[0-9a-f-]+$/);
-  await expect(page.locator(".kv-grid")).toContainText("https://example.test/manifest.json");
+  await expect(page.locator(".ds-kv-grid")).toContainText("https://example.test/manifest.json");
 
   await page.locator("form[action$='/delete'] > button").click();
   await expect(page).toHaveURL(/\/ui\/bulk-import$/);
@@ -512,7 +512,7 @@ test("Bulk Export lifecycle works without JavaScript", async ({ page }) => {
   await expect(backLink).toHaveAttribute("href", "/ui/bulk-export");
   const form = page.locator('form[action="/ui/bulk-export"]');
   await expect(form).toHaveAttribute("method", "post");
-  await expect(form.locator(".form-actions > a")).toHaveCount(0);
+  await expect(form.locator(".ds-form-actions > a")).toHaveCount(0);
   const startExport = form.getByRole("button", { name: "Start Export" });
   await expect(startExport).toBeVisible();
   await expect(startExport).toBeEnabled();

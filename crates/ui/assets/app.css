@@ -713,21 +713,8 @@ button.menu__option {
    marked aria-current. Sits at the topbar's left, after the hamburger on
    touch widths (UI/UX review §4.2). */
 
-
-
-
-
-
-
 /* Breadcrumb trail (shared markup: helios-ui-chrome breadcrumb.html). The
    separator is drawn here so screen readers announce only the steps. */
-
-
-
-
-
-
-
 
 /* The theme switcher (shared markup: helios-ui-chrome theme-toggle.html):
    ONE round button that cycles system -> light -> dark (theme.js). It shows
@@ -1140,16 +1127,8 @@ html.theme-fade *::after {
    action (the lede's own margin is 0 for the page head, where the section
    gap already separates it). */
 
-
 /* Stat tiles share the endpoint-home KPI tile's geometry (.kpi-grid / .kpi):
    one tile size, one gap across Home, Dashboard, Subscriptions, Tenants. */
-
-.stat {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 16px 18px;
-}
 
 }
 
@@ -1244,27 +1223,10 @@ html.theme-fade *::after {
    let a more specific override win normally instead of requiring every
    future consumer to out-`!important` this utility too. */
 
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-@media (max-width: 900px) {
-  .toolbar {
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-}
-
 /* Same scale as .card-head h3 — a toolbar is the in-card section header. */
 
 /* A .toolbar__count inside a .btn (e.g. "Active Exports N") stays plain and
    matches the label color; only the gap separates it from the text (#608). */
-
-
 
 /* Required-field marker (#680): the `required` attribute on the input is the
    single source of truth, and this is the single point of flip. It reaches
@@ -1280,33 +1242,21 @@ html.theme-fade *::after {
    templates. Child combinator (`> :required`) keeps bulk-import's
    `fieldset.field` (which nests its own `label.field` fields) from matching
    on a nested required input and marking the fieldset's legend instead. */
-.query-builder__row:has(> .query-builder__url:required) > .query-builder__tag::after {
-  content: " *" / "";
-  color: var(--accent);
-  font-style: normal;
-}
-
 
 /* Multi-line variant (#685): sized by its rows= within the panel, never able
    to widen the dialog. */
 
-
 /* SQL numeric parameters retain their native value, step and keyboard
    semantics. Only the JS-enhanced presentation removes OS spinner arrows. */
-
-
 
 /* The native dropdown arrow hugs the border regardless of padding, so draw
    our own chevron with the same inset the text gets. The muted gray reads on
    both themes. */
 
-
 /* A radio option inside a `fieldset.field` (#1108): the control and its
    label text share the first row, and the hint sits on the second row
    indented under the text — not under the radio. The 16px control plus the
    10px gap match `.ds-choice-card`, so the two radio treatments read alike. */
-
-
 
 /* Add Tenant dialog's own submit-error slot (#681 adenda): sits below the
    fields, above the action row (see #tenant-add-error in tenants.html and
@@ -1326,14 +1276,11 @@ html.theme-fade *::after {
    "working". Under reduced motion the ring remains as a static glyph (the
    animation stops above). */
 
-
 /* The same ring for htmx-driven forms: while a request is in flight htmx
    marks the form `.htmx-request`, and `hx-disabled-elt` has already
    disabled the submit button, so the button shows it is working instead of
    looking merely greyed out (the hts workbenches' Run, the lists' Load
    more). */
-
-
 
 /* A button busy.js can mark busy carries .ds-btn--busy-slot, so the ring's
    room (14px ring + 6px gap) is there before the click and the button never
@@ -1367,23 +1314,13 @@ html.theme-fade *::after {
    has one keyboard-focusable scroll owner. Every nested outline and shared
    JSON fragment remains overflow-visible inside it. */
 
-
 /* The one error treatment (#676): danger tokens, so it holds in both themes.
    Block by default; the inline variant sits next to the button that raised
    the error. */
 
-.col-num {
-  font-variant-numeric: tabular-nums;
-}
-
 /* A leading checkbox column (SQL Export's subjects table, #834): just wide
    enough for the control, never stretching to carry column weight. */
 
-.col-tenant {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
 }
 
 @layer pages {
@@ -1406,9 +1343,6 @@ html.theme-fade *::after {
 
 /* Failed provisioning job row (#581), matching .btn--danger's tokens. */
 
-
-
-
 /* ---------- Narrow screens: stack the shell ---------- */
 
 }
@@ -1427,8 +1361,6 @@ html.theme-fade *::after {
    switcher and the compartment viewer's pill links); the blocks used to be
    defined twice and render their cascade-merge, which this preserves. */
 
-
-
 /* ---- version rail ---- */
 
 /* The two versions being compared get a visible from/to marker. */
@@ -1439,9 +1371,6 @@ html.theme-fade *::after {
 @layer components {
 /* ---- Saved queries (#234) ---------------------------------------------- */
 
-
-
-
 /* #835: the job detail header's status row (status chip, contextual
    action, overflow) — a peer of .job-card__actions, right-aligned like it. */
 
@@ -1451,13 +1380,10 @@ html.theme-fade *::after {
    .content > .card ~ .card spacing rule ("Stacked section cards keep the
    page's vertical rhythm", further down this file) never reaches it. */
 
-
 /* #1184: give the rebuild notice a small gap above it so it reads as its own
    element, not a continuation of the lede. Scoped to `.page-head` so the shared
    `.notice` rule (used flush inside cards) is untouched, and so the dashboard's
    in-chart notice keeps its own spacing. */
-
-
 
 }
 
@@ -1465,14 +1391,9 @@ html.theme-fade *::after {
 /* The one button scale (DESIGN.md § Density): 32px, 13px / 500, the input
    radius. Emphasis variants never change geometry. */
 
-
 /* The app's own focus indicator (#682): keyboard focus gets the accent ring,
    and a mouse click never leaves the UA's default ring behind — buttons and
    the <summary class="btn"> dialog toggles alike. */
-
-
-
-
 
 }
 
@@ -1537,12 +1458,8 @@ html.theme-fade *::after {
 @layer components {
 /* ---- Registry viewers: shared filter layout (#237/#238) ----------------- */
 
-
-
 /* The other tones of the legacy notice (hand-written and script-built
    notices that are not ds::alert yet; ds::alert no longer emits the twin). */
-
-
 
 /* The shell's own notice (#1560), between the topbar and the page: aligned
    with the content gutter, the page's top padding is the gap below it. Styled
@@ -1620,36 +1537,10 @@ html.theme-fade *::after {
 
 /* The JSON / SQL editor pane (#649): the design's inner inset box — mono at
    an explicit size, generous height, vertical resize only. */
-.json-editor {
-  display: block;
-  width: 100%;
-  min-height: 320px;
-  padding: 14px;
-  box-sizing: border-box;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--r-md);
-  background: var(--input-bg, var(--surface));
-  color: var(--text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  resize: vertical;
-}
 
 /* Right-aligned actions row at the foot of a form pane. */
-.form-actions {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-}
 
 /* Paired editors keep Cancel, Save and the dirty cue within their card. */
-#vd-editor-form .form-actions,
-#lib-editor-form .form-actions {
-  flex-wrap: wrap;
-}
 
 /* The Library pages' preview notice sits inside the SQL card, between the
    editor and the Save row. Its empty states (nothing has run, or the load
@@ -1662,24 +1553,12 @@ html.theme-fade *::after {
   display: none;
 }
 
-
 /* The "nothing to export yet" card's actions (SQL Export, #834): left-aligned
    like the rest of that card's body copy, not trailing off to the right. */
 
 /* Shared labelled-value compositions. The flush modifier sets the value that
    the existing key/value grid consumes in the later page layer, so component
    ownership does not depend on !important or layer-breaking specificity. */
-
-
-.kv-grid--flush {
-  --kv-grid-margin-bottom: 0;
-}
-
-.json-editor:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
 
 /* The collapsible JSON fold's summary rides .card-head; the chevron flips
    when the fold opens, like the app's other disclosures. #839 retired
@@ -1690,9 +1569,6 @@ html.theme-fade *::after {
 
 /* An estimated rail count ("≈1234"): its title explains the estimate, so
    the cursor advertises the tooltip. */
-.count--approximate {
-  cursor: help;
-}
 
 /* Appended to <body> and positioned from the focused/hovered truncated-name
    item so the full label is not clipped by rail or grid overflow. One shared
@@ -1705,18 +1581,6 @@ html.theme-fade *::after {
    (`hl7.terminology.r4.CodeSystem-*`) don't crowd Title. */
 
 /* Facet chip rows */
-
-.facets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  padding: 12px 14px;
-}
-
-
-
-
 
 /* A native radio/checkbox carries a UA margin that .chip's
    align-items: center centers by margin box, not visible box — the
@@ -1738,21 +1602,8 @@ html.theme-fade *::after {
    `position: relative` keeps visually hidden children inside the scroller
    (RWD-13). */
 
-
-
 /* Long canonical URLs wrap at any point inside their own cell, but the cell
    never shrinks below a readable width nor grows past a sane one. */
-
-
-
-
-
-.empty-state {
-  margin: 0;
-  color: var(--muted);
-  text-align: center;
-  padding: 32px 12px;
-}
 
 /* Merge of two independent intents, 2026-08-28:
    - main excluded the empty-state row from hover highlighting, so "no
@@ -1761,27 +1612,6 @@ html.theme-fade *::after {
      element in this file already uses (.chip, .tab, .nav-item,
      .filter-rail__item), so a selected row paints like everything else.
    They touch different selectors in the same list; both are kept. */
-
-
-.row-link {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  color: inherit;
-  text-decoration: none;
-}
-
-.row-link .code {
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
-.url {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: var(--fs-xs);
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
 
 /* Result id chip (#1106): long ids never wrap past one line — the label
    shows an 8-character prefix and the full id stays the link's accessible
@@ -1799,45 +1629,23 @@ html.theme-fade *::after {
    content length; the full value surfaces in the shared tooltip
    (resource-filter.js) on hover and, for the id, on keyboard focus. */
 
-
 /* Paging controls in the foot: Previous/Next page links and the Load-more
    button side by side, then a compact jump-to-offset form. Everything wraps
    on a narrow screen. */
 
-.pagination {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-
 /* Status tags (small pills). Distinct from .pill, the large control chip. */
 
-
 /* ds::badge also emits tag--<tone>; the ds-badge tones paint info and accent. */
-
-
-
-
-
 
 /* FHIR publication-status tags (HTS browsers + resource detail headers).
    Distinct from the .tag--stored/config/conflict family: those describe
    configuration/lint outcomes, these describe a resource's own status. */
 
-
-
 /* Unsaved-changes pill (#1240), same tokens as .tag--draft. */
-
-
 
 /* Subscription states (#580, reshaped to the frame in #767): the cards and
    the STATUS column share a dot vocabulary — green delivers, amber has no
    listeners, red needs attention. */
-
-
-
-
 
 /* A failing row carries the frame's red left edge. */
 
@@ -1907,19 +1715,6 @@ html.theme-fade *::after {
    amber marks a listener-less websocket. */
 /* Bulk Export job states (#537) — the same status-pill vocabulary. */
 
-
-
-
-.subs-sort summary.ds-btn {
-  list-style: none;
-}
-
-
-.subs-sort__label {
-  color: var(--muted);
-  font-size: var(--fs-xs);
-}
-
 }
 
 @layer pages {
@@ -1948,7 +1743,6 @@ html.theme-fade *::after {
   }
 }
 
-
 /* Advanced-options fold in the create dialog: a native disclosure whose
    chevron flips while open, matching the sort menus' affordance. */
 
@@ -1959,14 +1753,7 @@ html.theme-fade *::after {
    taller. The dialog folds this pattern was written for are not in a
    `.panel`, so they keep the default. */
 
-
-
-
-
-
-
 /* Detail panel (right rail on the SearchParameter viewer) */
-
 
 /* Vertical gap between the stacked .form-panel/table-card sections of the
    bulk export form (#608). */
@@ -1981,29 +1768,12 @@ html.theme-fade *::after {
 
 /* Textual layer: paired lines with +/- gutters, diff2html's language. */
 
-.diff-line--add {
-  background: rgb(26 127 55 / 12%);
-}
-
-.diff-line--del {
-  background: rgb(207 34 46 / 12%);
-}
-
 /* The word-level highlight: only the changed run inside a changed line. */
-
-.diff-line--add mark { background: rgb(26 127 55 / 32%); }
-.diff-line--del mark { background: rgb(207 34 46 / 32%); }
 
 @media (max-width: 900px) {
     font-size: var(--fs-md);
   color: var(--text-strong);
 }
-
-
-
-
-
-
 
 /* #1719: `.tag`'s own margin-left is for a chip following a heading. Inside a
    field it would offset the value's leading chip from plain-text values and
@@ -2019,26 +1789,10 @@ html.theme-fade *::after {
    right after (not inside the pill, unlike .detail__tags' own single-node
    pills), so the two flow and wrap together like ordinary inline content. */
 
-
-
-
 /* Lint findings (the validation surface the editor grows into) */
 
 /* Compartment viewer: tabs, members, tester. The .tabs / .tab primitives are
    defined once, with the history feed switcher. */
-
-
-.panel {
-  padding: 18px;
-}
-
-.kv-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px 18px;
-  margin-bottom: var(--kv-grid-margin-bottom, 14px);
-}
-
 
 /* Job detail facts: pack the label/value pairs from the left at their
    natural width. In a wide card the two-column `1fr 1fr` grid left the
@@ -2046,52 +1800,15 @@ html.theme-fade *::after {
    with, and ids rendered in `code` were smaller (11.5px) than the other
    13px values. Wide fields (manifest URL, subjects) take a row of their own. */
 
-.members {
-  display: flex;
-  flex-direction: column;
-  max-height: 560px;
-  overflow-y: auto;
-}
-
-.member {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 6px;
-  border-bottom: 1px solid var(--surface-border);
-  font-size: var(--fs-sm);
-}
-
-@media (max-width: 1250px) {
-
-  .filter-rail {
-    position: static;
-    max-height: none;
-  }
-
-  
-  .kv-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
 /* Visual builder rows (conditions / includes / result controls) */
 
 /* The projection keeps the original control's place in the builder's flex
    rows; its shared component owns the button and popup styling. */
-.ds-combobox--inline:has(> .builder-row__key) { --combobox-width: 190px; }
-.ds-combobox--inline:has(> .builder-row__modifier) { --combobox-width: 110px; }
-.ds-combobox--inline:has(> .builder-row__comparator) { --combobox-width: 72px; }
-.ds-combobox--inline:has(> .builder-row__ctype) { --combobox-width: 130px; }
-.ds-combobox--inline:has(> .builder-row__itarget) { --combobox-width: 120px; }
 
 /* At least 16 characters wide: on a narrow row (a phone) the value wraps
    onto its own full-width line instead of shrinking to a 78 px box (RWD-15). */
 
 /* Condition rows can grow a full-width modifier panel. */
-#builder-conditions > .builder-row {
-  flex-wrap: wrap;
-}
 
 /* In-page results card */
 
@@ -2110,10 +1827,6 @@ html.theme-fade *::after {
    same editable QUERY strip, so the mode is a way of writing, not a separate
    search path.
    --------------------------------------------------------------------------- */
-
-
-
-
 
 /* The natural-language pane and the builder rows are the two modes; the QUERY
    strip below them belongs to neither, and is always visible. Driven by CSS
@@ -2145,23 +1858,6 @@ html.theme-fade *::after {
 
 /* #1723: let editing actions wrap without a long logical id pushing Cancel
    or Save outside a narrow viewport. Keep the rule local to these hosts. */
-#editor .editor__bar,
-#editor .editor__actions {
-  flex-wrap: wrap;
-}
-#editor .editor__subject {
-  overflow-wrap: anywhere;
-}
-@media (max-width: 640px) {
-  #editor .editor__actions {
-    margin-left: 0;
-    width: 100%;
-  }
-}
-
-.editor__status--error {
-  color: var(--text);
-}
 
 /* Three panels on one screen (Brett's Resource Editor): JSON + guided form side
    by side, with a version rail to the right. */
@@ -2229,14 +1925,10 @@ html.theme-fade *::after {
   display: none;
 }
 
-
-
 /* A `<details class="card">` whose `<summary>` is itself a `.card-head`
    (SQL Export's "Advanced" disclosure, #836): a card that opens and closes
    like every other native disclosure in this file, without a second markup
    language for "collapsible card" versus "collapsible section". */
-
-
 
 /* The Format button of the two JSON editor cards (#1757): it reuses
    `.editor-json__act`; the hint and the invalid-JSON status sit before it
@@ -2265,7 +1957,6 @@ html.theme-fade *::after {
 
 /* ---- version rail ---- */
 
-
 /* ---- the tree ---- */
 
 /* Extensions are normal FHIR. Tinted, not exiled. */
@@ -2274,13 +1965,6 @@ html.theme-fade *::after {
    one must stop processing. It gets an outline, not a tint. */
 
 /* ---- "what can I add here?" ---- */
-
-.editor-add__choice .ds-combobox--inline {
-  --combobox-height: 26px;
-  --combobox-font-size: 12px;
-  --combobox-width: min(65%, 320px);
-  margin-left: auto;
-}
 
 /* The ad-hoc extension: any URL, at any node. The thing the surveyed editors
    cannot do without a profile. */
@@ -2329,14 +2013,6 @@ html.theme-fade *::after {
 @layer pages {
 /* ---- the Edit Resource modal (shadowbox) ---- */
 
-.modal__status--error {
-  color: var(--danger);
-  font-weight: 600;
-  background: var(--danger-soft);
-  border-top: 1px solid var(--danger);
-  border-bottom: 1px solid var(--danger);
-}
-
 /* The embedded editor's own bar (subject + view toggle) is redundant inside the
    modal, which already has a title and actions — hide it. */
 
@@ -2369,11 +2045,6 @@ html.theme-fade *::after {
 
 /* Results sort (#416). */
 
-.query-results__sort .ds-combobox--inline {
-  text-transform: none;
-  letter-spacing: normal;
-}
-
 /* Related-data rows (#396). */
 
 /* In plain English (#395). */
@@ -2383,14 +2054,8 @@ html.theme-fade *::after {
 /* Conformance CRUD (#237, #238): New in the page head, Edit/Delete in the
    detail panels. */
 
-
-
-
 /* The shared in-page confirmation (#1667, confirm.js): a modal <dialog> in
    the top layer, so it needs no z-index band of its own. */
-
-
-
 
 }
 @layer pages {
@@ -2448,17 +2113,6 @@ html.theme-fade *::after {
 /* Shared HTMX-backed multi-select combobox (#655). Domain-specific search and
    result rendering stay in each caller; this block owns the reusable control. */
 
-
-
-
-
-
-
-
-
-
-
-
 /* Fixed choices share the lookup popup, with an enduring selection marker
    independent of the keyboard's active option. */
 /* Adopted selects keep their native business classes. Callers can size this
@@ -2474,30 +2128,9 @@ html.theme-fade *::after {
 
 /* Infinite-scroll sentinel — the page script observes it. */
 
-
-
-
-
 /* Shared single-value typeahead (#1643). */
 
 /* Close affordances for menus and panels (#545). */
-
-.addbox__x {
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font-size: var(--fs-xl);
-  line-height: 1;
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: var(--r-sm);
-}
-
-.addbox__x:hover,
-.addbox__x:focus-visible {
-  color: var(--text-strong);
-  background: var(--accent-soft);
-}
 
 }
 
@@ -2505,10 +2138,6 @@ html.theme-fade *::after {
 /* The Recent/Saved dropdown scrolls instead of growing unbounded (#542):
    the recents are capped at ten, but every saved query renders in the same
    panel, and a long collection was pushing it off-screen. */
-.query-recent #recent-searches {
-  max-height: min(420px, 60vh);
-  overflow-y: auto;
-}
 
 /* Issues that have no field yet (#546): a bounded, styled panel instead of a
    wall of bare red lines under the tree. */
@@ -2530,22 +2159,11 @@ html.theme-fade *::after {
 /* A small standalone section heading between cards. */
 
 /* The app's radio-group treatment: one selectable card per choice. */
-.ds-choice-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 14px;
-}
 
 /* SQL Export's CSV header switch (#1716): a CSV-only sub-option right under
    the format cards, its hint indented to line up with the checkbox label. */
 
 /* Uppercase-labelled filter fields side by side. */
-.field-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 14px;
-}
-
 
 /* ---- Exports builder and job cards (#735, #795, #832) ---------------- */
 
@@ -2554,13 +2172,6 @@ html.theme-fade *::after {
 }
 
 /* #835: the card title links to the job's own detail page. */
-.progress {
-  height: 8px;
-  margin: 12px 0 10px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  overflow: hidden;
-}
 
 /* #835: the Output files table's Files column reuses .job-card__files for
    its download pills, but as a table cell's sole content — the top margin
@@ -2588,48 +2199,6 @@ html.theme-fade *::after {
 /* CodeMirror theme overrides (C7 F1): unlayered on purpose — CodeMirror injects its own
    base theme as unlayered <style> rules, which no @layer rule can override. Every other
    editor rule lives in ds.css (C7 F1 block). Tokens only. */
-
-
-
-
-
-
-.editor-json .code-editor--resource .cm-editor {
-  height: 100%;
-  min-height: 320px;
-  max-height: 70vh;
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /* ---------------------------------------------------------------------------
    Shared CodeMirror 6 chrome (#838, generalized out of #753's
@@ -2730,10 +2299,6 @@ html.theme-fade *::after {
    kept; `order` below only changes the visual sequence. The severity cue is
    a dot instead of the side stripe (the stripe is the bottom panel's). */
 
-
-
-
-
 /* CM6's own `.cm-diagnostic` base sets `marginLeft: -1px` so a diagnostic's
    severity bar sits flush against its container's 1px border. Zeroed back
    when the hover card still drew that bar: against the card's rounded,
@@ -2751,7 +2316,6 @@ html.theme-fade *::after {
    secondary-button recipe (`.btn`'s own surface/border/radius, scaled down
    to the diagnostic row's small type size) instead. The hover card's own
    `.cm-tooltip-lint .cm-diagnosticAction` rule above resizes them (#1757). */
-
 
 /* The app's own focus indicator (#682, same recipe as `.btn:focus-visible`
    above) - these buttons are reached by Tab while the tooltip/panel has
@@ -2780,10 +2344,6 @@ html.theme-fade *::after {
    `.cm-tooltip` surface above. One `__group` per diagnostic (its message as
    `__label`), one `__item` button per fix. */
 
-
-
-
-
 /* The bottom lint panel (#821: opened by Ctrl-Shift-M, `lintKeymap`; F8 only
    jumps to the next diagnostic) - CM6 appends it as a sibling of
    `.cm-scroller` inside `.cm-editor`'s own flex column, so it only ever
@@ -2797,8 +2357,6 @@ html.theme-fade *::after {
    those same rules; only the panel's own chrome (surface, the scrollable
    list CM6 caps at 100px tall by default, the selected row, and the close
    button) needs its own recoloring here. */
-
-
 
 /* #821: the panel's own `<li>` no longer carries `[aria-selected]` at all
    (`vd-editor.js`'s own update listener strips it, alongside `role="option"`,
@@ -2817,8 +2375,6 @@ html.theme-fade *::after {
    under the 24x24 minimum. Fixed to the same `.icon-button` recipe (above)
    every other icon-only control in this crate already uses, rather than a
    one-off size just for this button. */
-
-
 
 /* Completion popup chrome (#821, code-editor.js's `completion` option):
    `.cm-tooltip-autocomplete` is itself a `.cm-tooltip` (recolored as an app
@@ -2854,11 +2410,6 @@ html.theme-fade *::after {
    without measuring anything in JS.
    --------------------------------------------------------------------------- */
 
-.editor__doc .cm-editor {
-  min-height: 320px;
-  max-height: 70vh;
-}
-
 /* Inside the guided-form pairing (#843): the row itself already caps total
    height at 70vh and stretches both cards to match, so `.cm-editor`
    becomes its wrapper's `flex: 1` scrolling area — `height: 100%` of
@@ -2877,11 +2428,6 @@ html.theme-fade *::after {
    `.json-editor` itself, which every other page keeps its own sizing for —
    the Library-backed SQL pane below gets the identical treatment, scoped to
    its own smaller editor's dimensions (#839). */
-.editor__doc textarea.json-editor {
-  min-height: 320px;
-  max-height: 70vh;
-  overflow-y: auto;
-}
 
 /* Same reasoning as `.cm-editor` above for `max-height`: inside the stretch
    pairing the row supplies the 70vh cap, so this fallback's own copy of it
@@ -2918,22 +2464,12 @@ html.theme-fade *::after {
    injected language). Not `.editor__doc` itself: the SQL pane is not part
    of a `.editor__grid--stretch` pairing. */
 
-.sql-editor .cm-editor {
-  min-height: 180px;
-  max-height: 60vh;
-}
-
 /* #839: the SQL pane's plain `<textarea>` fallback matches the mounted
    CodeMirror editor's own min-height/max-height above — the same
    "nojs footprint equals the mounted one" contract `.editor__doc
    textarea.json-editor` gives a JSON editor pane, scoped here to
    `#lib-editor-form` instead since `.json-editor` itself keeps its generic
    sizing for every other page. */
-#lib-editor-form textarea.json-editor {
-  min-height: 180px;
-  max-height: 60vh;
-  overflow-y: auto;
-}
 
 /* SQL token colors — one class per @codemirror/lang-sql tag group this
    editor assigns (sql-editor.js has the full tag -> class mapping and why
@@ -2952,8 +2488,7 @@ html.theme-fade *::after {
    Toolbars wrap, long values break, and a table too wide to fit scrolls in
    its own container. */
 @media (max-width: 480px) {
-                  .toolbar { flex-wrap: wrap; }
-  #tenant-rows { overflow-x: auto; }
+                    #tenant-rows { overflow-x: auto; }
 }
 
 /* ======================================================================
@@ -2967,37 +2502,7 @@ html.theme-fade *::after {
 
 /* Wizard */
 
-.pkg-log {
-  margin-top: 12px;
-}
-
-.pkg-log pre {
-  max-height: 280px;
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  overflow: auto;
-  border-radius: var(--r-md);
-  background: var(--input-bg);
-  font-size: var(--fs-xs);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 /* Detail */
-
-.pkg-dialog {
-  width: min(560px, calc(100vw - 32px));
-  padding: 0;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--r-md);
-  background: var(--bg-content);
-  color: var(--text);
-  box-shadow: 0 18px 48px rgb(0 0 0 / 25%);
-}
-
-.pkg-dialog::backdrop {
-  background: var(--scrim);
-}
 
 @media (max-width: 640px) {
   
@@ -3015,16 +2520,6 @@ html.theme-fade *::after {
   }
 
 /* Administrator sign-in form: HFS /ui/admin/login and HTS /ui/hts/login. */
-.admin-login {
-  max-width: 28rem;
-  padding: 24px;
-}
-
-.admin-login form {
-  display: grid;
-  gap: 16px;
-}
-
 
 /* ==========================================================================
    MedWeave manager console (design §10, package P5)
@@ -3049,13 +2544,7 @@ html.theme-fade *::after {
   top: 12px;
 }
 
-.muted {
-  color: var(--muted);
-}
-
 /* Status / mode pill: icon + text, never colour alone. */
-
-
 
 /* Form fields of the manager pages (label, input, hint, error). */
 
@@ -3064,10 +2553,6 @@ html.theme-fade *::after {
 /* "Inherit from server" switch. */
 /* Radio cards (auth mode, validation mode, data source). */
 
-.reveal {
-  margin-bottom: 8px;
-}
-
 html.js .reveal:not(.is-shown) {
   display: none;
 }
@@ -3075,14 +2560,6 @@ html.js .reveal:not(.is-shown) {
 /* Secret fields: write-only. */
 
 /* Empty state. */
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 8px;
-  padding: 40px 24px;
-}
 
 /* Job progress. */
 
@@ -3095,11 +2572,7 @@ html.js .reveal:not(.is-shown) {
 
 /* Breadcrumbs. */
 
-
-
 /* Segmented filter. */
-
-
 
 .menu__option-text small {
   color: var(--muted);
@@ -3276,7 +2749,6 @@ html.js .reveal:not(.is-shown) {
   color: var(--text-strong);
 }
 
-
 .content:focus {
   outline: none;
 }
@@ -3306,29 +2778,6 @@ html.js .reveal:not(.is-shown) {
 
 /* ---------- Overview ---------- */
 
-.endpoint-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-@media (max-width: 1400px) {
-  .endpoint-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-@media (max-width: 640px) {
-  .endpoint-grid { grid-template-columns: 1fr; }
-}
-
-.sparkline {
-  width: 100%;
-  height: 28px;
-  color: var(--brand-mid);
-}
-
 .menu--end .menu__panel {
   right: 0;
   left: auto;
@@ -3336,64 +2785,7 @@ html.js .reveal:not(.is-shown) {
 
 /* ---------- Endpoint pages ---------- */
 
-
-
-
-
-.summary-list dd a {
-  color: var(--text);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.summary-list dd a:hover {
-  color: var(--accent-text);
-  text-decoration: underline;
-}
-
-.summary-list__mono {
-  font-family: ui-monospace, monospace;
-  font-size: var(--fs-xs);
-  color: var(--muted);
-}
-
-
-.probe {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.probe__lines {
-  margin: 0;
-  padding-left: 18px;
-}
-
-.danger-zone {
-  margin-top: 24px;
-  border-color: color-mix(in srgb, var(--danger) 45%, var(--surface-border));
-}
-
 /* ---------- New endpoint wizard ---------- */
-.stepper {
-  display: flex;
-  gap: 6px;
-  margin: 0 0 18px;
-  padding: 0;
-  list-style: none;
-  overflow-x: auto;
-}
-
-.availability {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  font-size: 12.5px;
-  font-weight: 600;
-}
 
 /* ---------- Error & about ---------- */
 
@@ -3409,35 +2801,17 @@ html.js .reveal:not(.is-shown) {
 
 /* Descriptions and ledes: no one-character orphan on the last line (zh-Hant
    wrapped "…FHIR 版 / 本。"). */
-.ds-page-head__lede,
-.ds-alert,
-.empty-state p {
-  text-wrap: pretty;
-}
 
 /* Editor JSON toolbar: "Collapse all" broke onto two lines at 390px. */
 
 /* Headings: no single character left on the last line (zh-Hant "…管理平 / 台"). */
-.ds-card__head h2 {
-  text-wrap: balance;
-}
 
 /* A link with a leading icon: icon inline, not on a line of its own. */
 
 /* A tag never breaks inside (zh-Hant "預 / 設" stacked vertically). */
-.ds-badge,
-.status-pill {
-  white-space: nowrap;
-}
 
 /* Toolbars with a search field: the field takes its own row on phones so
    its placeholder is not cut ("Search by name or"). */
-@media (max-width: 640px) {
-  .toolbar:has(.toolbar__search) {
-    flex-wrap: wrap;
-  }
-
-  }
 
 /* One-line empty states inside cards read as quiet notes, not body copy. */
 
@@ -3481,7 +2855,6 @@ html.js .reveal:not(.is-shown) {
 /* "Set by ENV_VAR": an inline chip next to the label, not a stray line. */
 
 /* Compact controls inside tables and inline rows. */
-
 
 @media (max-width: 640px) {
   /* Overview health strip: two per row instead of five full-width cards. */
@@ -3616,9 +2989,6 @@ html.theme-vt .content {
 
 /* ---------- Verify panels (configure-then-verify, UX-02/07/08) ---------- */
 @layer components {
-  .error-summary p { margin: 0 0 4px; font-weight: 600; }
-      }
-@layer components {
   /* UX-16: while a list is being filtered, its count reads "Searching…". */
 }
 
@@ -3647,13 +3017,7 @@ html.theme-vt .content {
    closed (it read as a stray underline under a pill). Menus, dialogs and
    other custom summaries (.menu, .addbox, .editor-add, capability JSON,
    IdP diagnostic steps…) have their own classes and are not touched. */
-details:not([class]) > summary:not([class]),
-  .ds-verify__token > summary,
-  .ds-verify-block__details > summary,
-  .pkg-log > summary,
-  .ds-auth-detail > summary,
-  .ds-auth-notice__detail > summary,
-  .diff__textual > summary {
+details:not([class]) > summary:not([class]) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -3674,25 +3038,13 @@ details:not([class]) > summary:not([class]),
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-details:not([class]) > summary:not([class])::-webkit-details-marker,
-  .ds-verify__token > summary::-webkit-details-marker,
-  .ds-verify-block__details > summary::-webkit-details-marker,
-  .pkg-log > summary::-webkit-details-marker,
-  .ds-auth-detail > summary::-webkit-details-marker,
-  .ds-auth-notice__detail > summary::-webkit-details-marker,
-  .diff__textual > summary::-webkit-details-marker {
+details:not([class]) > summary:not([class])::-webkit-details-marker {
   display: none;
 }
 
 /* The CSS chevron (right → down). The SVG chevrons some templates still
    carry are hidden so every inline disclosure shows exactly one marker. */
-details:not([class]) > summary:not([class])::before,
-  .ds-verify__token > summary::before,
-  .ds-verify-block__details > summary::before,
-  .pkg-log > summary::before,
-  .ds-auth-detail > summary::before,
-  .ds-auth-notice__detail > summary::before,
-  .diff__textual > summary::before {
+details:not([class]) > summary:not([class])::before {
   content: "";
   flex: none;
   width: 6px;
@@ -3704,18 +3056,11 @@ details:not([class]) > summary:not([class])::before,
   transition: transform 120ms ease;
 }
 
-
 details[open] > summary:not([class])::before {
   transform: rotate(45deg);
 }
 
-details:not([class]) > summary:not([class]):hover,
-  .ds-verify__token > summary:hover,
-  .ds-verify-block__details > summary:hover,
-  .pkg-log > summary:hover,
-  .ds-auth-detail > summary:hover,
-  .ds-auth-notice__detail > summary:hover,
-  .diff__textual > summary:hover {
+details:not([class]) > summary:not([class]):hover {
   color: var(--text);
   background: var(--accent-soft);
 }
@@ -3726,27 +3071,13 @@ details > summary:focus-visible {
 }
 
 /* Space between an open inline summary and what it reveals. */
-details:not([class])[open] > summary:not([class]),
-  .ds-verify__token[open] > summary,
-  .ds-verify-block__details[open] > summary,
-  .pkg-log[open] > summary,
-  .ds-auth-detail[open] > summary,
-  .ds-auth-notice__detail[open] > summary,
-  .diff__textual[open] > summary {
+details:not([class])[open] > summary:not([class]) {
   margin-bottom: 8px;
 }
 
 /* A summary's own inline hint/code keeps the summary's colour. */
 
 /* Card disclosures. */
-
-
-
-
-
-
-
-
 
 /* ---------- Vertical rhythm between cards ----------
    `.content > .card ~ .card` only spaced cards that are direct siblings;
@@ -4117,7 +3448,6 @@ details:not([class])[open] > summary:not([class]),
     padding: var(--s6) var(--s6) var(--s7);
   }
 
-
   
   
   
@@ -4273,12 +3603,7 @@ details:not([class])[open] > summary:not([class]),
     color: var(--text-3);
   }
 
-  .modal__box,
-  .pkg-dialog {
-    border-radius: var(--r-md);
-    box-shadow: var(--shadow-2);
-  }
-
+  
   code,
   kbd,
   pre,
@@ -4293,9 +3618,6 @@ details:not([class])[open] > summary:not([class]),
 
 /* Card-head tool rows wrap inside narrow cards (32px buttons at 13px are a
    little wider than the old 30px/12px ones); a chip there stays one line. */
-@layer pages {
-  
-  }
 
 /* ==========================================================================
    Console redesign — navigation (REDESIGN.md §5): sidebar blocks, the
@@ -4609,12 +3931,7 @@ details:not([class])[open] > summary:not([class]),
      the gutter of whichever item starts a line — the first one or one that
      wrapped — falls outside the clip and is never painted. */
 
-  .meta-line__inh {
-    margin-left: 4px;
-    font-size: var(--fs-xs);
-    color: var(--text-3);
-  }
-
+  
   
 
   /* Copy: inline mono text with a 24px ghost button. */
@@ -4683,12 +4000,6 @@ details:not([class])[open] > summary:not([class]),
      until something changed (or a stale revision offers Overwrite). */
 
   
-  @media (prefers-reduced-motion: reduce) {
-    .config-form > .ds-save-bar,
-    .config-form .ds-radio-card__title {
-      transition: none;
-    }
-  }
 }
 
 /* Overview (console redesign §6): server health as one line, calm endpoint
@@ -4747,23 +4058,9 @@ details:not([class])[open] > summary:not([class]),
   /* Row actions: a ⋯ menu, visible on row hover or focus. */
   
   
-  .row-menu > summary {
-    font-size: var(--fs-lg);
-    line-height: 1;
-    transition: opacity var(--dur-1) var(--ease-std);
-  }
-
-  .row-menu > .menu__panel {
-    min-width: 220px;
-    max-width: 320px;
-    text-align: left;
-  }
-
-  .ds-table tr:has(.row-menu[open]) {
-    position: relative;
-    z-index: 5;
-  }
-
+  
+  
+  
   /* Rows rise in (stagger set by shell.js); `backwards` so a finished row
      keeps no transform (a transform would trap its row menu). */
   @keyframes hm-row-in {
@@ -4780,16 +4077,6 @@ details:not([class])[open] > summary:not([class]),
    counts are one stat strip. */
 
 /* Type rails: types with data first; the empty ones behind a toggle. */
-@layer pages {
-  html.js .filter-rail:has([data-rail-empty-toggle]):not(.show-empty) .filter-rail__list > .filter-rail__item[data-empty]:not([aria-current]) {
-    display: none;
-  }
-
-  
-  
-  
-  
-  }
 
 /* ==========================================================================
    Console redesign — motion and polish (REDESIGN.md §7, Phase 5): animated
@@ -4856,21 +4143,12 @@ details:not([class])[open] > summary:not([class]),
   }
 
   /* Press feedback on every small control. */
-  .ds-icon-button:active,
-  .ds-copy-inline__btn:active,
   .theme-toggle:active,
-  .nav-toggle:active {
+.nav-toggle:active {
     transform: scale(0.94);
   }
 
   
-  @media (prefers-reduced-motion: reduce) {
-    .ds-toast,
-  .ds-toast.is-leaving {
-      animation: none;
-    }
-
-      }
 }
 
 /* A global reduced-motion kill switch (REDESIGN.md §7). */
@@ -4924,24 +4202,9 @@ details:not([class])[open] > summary:not([class]),
 /* Stacked tables and the raw-response disclosure under them (concept
    identity: designations, properties, raw) keep the card rhythm instead of
    touching. */
-@layer pages {
-  }
 
 /* The endpoint path prefix truncates inside its own box (a flex box cannot
    ellipsize its text); a sync job's definition sits inside its card. */
-@layer pages {
-  
-  
-  .code-block {
-    margin: 0;
-    padding: var(--s4) var(--s5);
-    overflow: auto;
-    font-family: var(--font-mono);
-    font-size: var(--fs-xs);
-    line-height: 1.6;
-    color: var(--text-2);
-  }
-}
 
 /* Loaded terminologies: row actions stay on one line (Explore + ⋯), so a
    row is one line of text tall; numbers right-aligned. */
@@ -4956,8 +4219,7 @@ details:not([class])[open] > summary:not([class]),
    :focus-visible; outline icons at 16px, muted.
    ========================================================================== */
 @layer pages {
-  .user-menu__seg,
-  .seg-radios {
+  .user-menu__seg {
     display: inline-flex;
     flex-wrap: nowrap;
     align-items: stretch;
@@ -4976,8 +4238,7 @@ details:not([class])[open] > summary:not([class]),
     scrollbar-width: none;
   }
 
-  .user-menu__seg a,
-  .seg-radios > label {
+  .user-menu__seg a {
     position: relative;
     display: inline-flex;
     flex: 1 0 auto;
@@ -5005,17 +4266,13 @@ details:not([class])[open] > summary:not([class]),
       box-shadow var(--dur-2) var(--ease-out);
   }
 
-  .user-menu__seg a:hover,
-  .seg-radios > label:hover {
+  .user-menu__seg a:hover {
     color: var(--text);
     background: transparent;
     text-decoration: none;
   }
 
-  .modal__tab[aria-selected="true"],
-  .modal__tab--on,
-  .user-menu__seg a[aria-current="true"],
-  .seg-radios > label:has(> input:checked) {
+  .user-menu__seg a[aria-current="true"] {
     color: var(--text);
     background: var(--surface);
     border: 0;
@@ -5023,9 +4280,7 @@ details:not([class])[open] > summary:not([class]),
     box-shadow: 0 1px 2px rgb(0 0 0 / 12%), 0 0 0 1px var(--border);
   }
 
-  .modal__tab:focus-visible,
-  .user-menu__seg a:focus-visible,
-  .seg-radios > label:has(> input:focus-visible) {
+  .user-menu__seg a:focus-visible {
     outline: 2px solid var(--color-focus-ring);
     outline-offset: 1px;
   }
@@ -5048,16 +4303,7 @@ details:not([class])[open] > summary:not([class]),
   
   /* Radio inputs inside a segment cover it, transparent, so pointer,
      keyboard and automation act on the real input. */
-  .seg-radios > label > input {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    opacity: 0;
-    cursor: pointer;
-  }
-
+  
   /* Card-head icons: outline, muted, 16px. */
   
   /* Choice cards (SQL Export format, Bulk export scope) and the wizard's
@@ -5081,12 +4327,6 @@ details:not([class])[open] > summary:not([class]),
    One row per canonical URL; "+N older" inserts the other versions under
    it (`shell.js`). The grouped row's date and the older rows read as
    secondary text; the older rows repeat no URL. */
-@layer pages {
-  
-  
-  
-  
-  }
 
 /* ── Redesign: master-detail regions (shell.js `mdSwap`) ─────────────
    The selection highlight glides between rail items (a stand-in `.md-ink`
@@ -5094,11 +4334,7 @@ details:not([class])[open] > summary:not([class]),
    slower than 120 ms dims behind a skeleton; the leaving detail is a frozen
    `.md-ghost` above the new one. Transform and opacity only. */
 @layer pages {
-  [data-md-rail] .filter-rail__list,
-  [data-md-rail] {
-    position: relative;
-  }
-
+  
   
   .md-ink {
     z-index: 0;
@@ -5173,10 +4409,6 @@ html[data-nav-dir]::view-transition-old(hm-main) {
 
 /* Version grouping: the toggle sits on its own line under the name (never
    clipped by the name cell); a version that matches the filters is marked. */
-@layer pages {
-  
-  
-  }
 
 /* Version switcher on narrow screens: the chip wraps instead of running out
    of its pane; the version count is dropped first. The "+N older" toggle
@@ -5185,16 +4417,10 @@ html[data-nav-dir]::view-transition-old(hm-main) {
 
 /* Batch upload card: the mode switch and the drop zone sit inside the card's
    padding instead of on its border. */
-@layer pages {
-
-}
 
 /* Terminology browsers below 1280px: the listed version's day goes under
    the version, canonical URLs clip shorter and a map's scope URIs wrap, so
    the six columns fit the content column instead of scrolling the page. */
-@layer pages {
-}
-
 
 /* ==========================================================================
    List-and-editor workspace (hm/vd-layout): View Definitions, SQL Queries,
@@ -5385,11 +4611,7 @@ html[data-nav-dir]::view-transition-old(hm-main) {
       transition: width var(--dur-3) var(--ease-out);
     }
 
-    :root.sb-anim .config-form > .ds-save-bar {
-      transition: left var(--dur-3) var(--ease-out), width var(--dur-3) var(--ease-out),
-        transform var(--dur-3) var(--ease-out), opacity var(--dur-2) var(--ease-std);
-    }
-
+    
     /* Brand: the MedWeave icon alone, centred. */
     :root[data-sb="collapsed"] .sidebar .brand {
       justify-content: center;
@@ -5544,24 +4766,6 @@ html[data-nav-dir]::view-transition-old(hm-main) {
    open/close the card already has its end width, so the columns change
    once, at the start. */
 
-@container md-list (max-width: 720px) {
-  .md-col-expr {
-    display: none;
-  }
-}
-
-@container md-list (max-width: 560px) {
-  .md-col-base {
-    display: none;
-  }
-}
-
-@container md-list (max-width: 400px) {
-  .md-col-type {
-    display: none;
-  }
-}
-
 /* Its columns adapt instead, so the phone-width table floor (600px, which
    scrolls sideways) does not apply to it. */
 
@@ -5572,9 +4776,6 @@ html[data-nav-dir]::view-transition-old(hm-main) {
 }
 
 /* The open detail's heading row: title, then the close (×) link. */
-
-
-
 
 /* ---- Validation scan (/ui/e/{ep}/data/validation-scan, src/validation_scan.rs) ----
    Page head (scan options in the head's dialog, validator settings as one
@@ -5609,12 +4810,7 @@ html[data-nav-dir]::view-transition-old(hm-main) {
   
   
   
-  .ds-fhir-input[aria-invalid="true"],
-  [data-fhir-check][aria-invalid="true"] {
-    border-color: var(--danger);
-    box-shadow: 0 0 0 1px var(--danger);
-  }
-
+  
   
   
   
@@ -5631,10 +4827,7 @@ html[data-nav-dir]::view-transition-old(hm-main) {
   /* Date / time: the text box keeps partial dates; the panel offers the
      native pickers. */
   
-  .fhir-date__picker {
-    position: relative;
-  }
-
+  
   
   
   
@@ -5711,33 +4904,8 @@ html[data-nav-dir]::view-transition-old(hm-main) {
 @layer pages {
   /* Per-kind hooks for the typed controls (one wrapper, styled above; the
      modifier names the kind for tests and future per-kind tweaks). */
-  .editor-control--text,
-  .editor-control--textarea,
-  .editor-control--switch,
-  .editor-control--integer,
-  .editor-control--decimal,
-  .editor-control--date,
-  .editor-control--datetime,
-  .editor-control--instant,
-  .editor-control--time,
-  .editor-control--uri,
-  .editor-control--url,
-  .editor-control--canonical,
-  .editor-control--code-select,
-  .editor-control--code-combo,
-  .editor-control--coding,
-  .editor-control--concept,
-  .editor-control--quantity,
-  .editor-control--reference,
-  .editor-control--multi {
-    position: relative;
-  }
-
-  .editor-control--textarea {
-    flex-basis: 100%;
-    max-width: 640px;
-  }
-
+  
+  
   
   
   
@@ -5765,12 +4933,7 @@ html[data-nav-dir]::view-transition-old(hm-main) {
   
   /* Under the label, not in the shared .ds-check grid's second column. */
   /* The overview's "Leftover data" note: tenants a deleted endpoint kept. */
-  .leftover-note {
-    margin: 0 0 16px;
-    padding: 14px 18px;
-    border-color: color-mix(in srgb, var(--warn) 45%, var(--surface-border));
-  }
-
+  
   
   
   
@@ -5794,13 +4957,7 @@ html[data-nav-dir]::view-transition-old(hm-main) {
 @layer pages {
   /* Filter grid: labelled `.field`s side by side that wrap on narrow
      screens, the reset/apply buttons last (same shape as `.cql-filter`). */
-  .filter-form {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 12px 16px;
-  }
-
+  
   
   
   
@@ -5826,13 +4983,6 @@ html[data-nav-dir]::view-transition-old(hm-main) {
    toolbar row of facet groups over a dense table whose rows stay two short
    lines (code + canonical URL, each on one line, full text in the title).
    ========================================================================== */
-@layer pages {
-  
-  
-  
-  
-  
-}
 
 /* ==========================================================================
    [hm/ui-consistency] Shared page-head text column and the in-page tab
@@ -5889,8 +5039,6 @@ html[data-nav-dir]::view-transition-old(hm-main) {
    with only the empty row it pushed the sentence off the right edge
    ("No submissions yet. Creat…").
    ========================================================================== */
-@layer pages {
-}
 
 /* ==========================================================================
    [hm/ui-consistency] Console settings → "Register these addresses": the
@@ -5906,34 +5054,12 @@ html[data-nav-dir]::view-transition-old(hm-main) {
    and on a phone each log entry is a "time · level" line over a full-width
    message instead of a label/value grid that broke words mid-token.
    ========================================================================== */
-@layer pages {
-  
-  
-  
-  
-  
-  
-  
-  
-  @media (max-width: 640px) {
-    
-    .sync-log td {
-      display: block;
-      padding: 0;
-    }
-
-    
-      }
-}
 
 /* ==========================================================================
    [hm/ui-consistency] Labelled values written as <dt>/<dd> (CQL library
    facts) take the same label/value look as the <span>/<div> pair: no
    browser dd indent. Sections that follow a facts card get the 24px rhythm.
    ========================================================================== */
-@layer pages {
-
-  }
 
 /* ==========================================================================
    [hm/ui-consistency] Capability Statement → Operations: the definition
@@ -5948,40 +5074,7 @@ html[data-nav-dir]::view-transition-old(hm-main) {
    pattern) instead of floating inset with a short divider. Anything else
    in the card keeps the 16px inset.
    ========================================================================== */
-@layer pages {
-  
-  
-  }
 
 /* HTS terminology tables: id-scoped column limits (unlayered so they beat the ds table rules). */
-@media (max-width: 1280px) {
-  :is(#hts-cs-rows, #hts-vs-rows, #hts-cm-rows) .ds-table .cell-sub {
-    display: block;
-    margin-left: 0;
-  }
-}
-@media (min-width: 641px) and (max-width: 1280px) {
-  :is(#hts-cs-rows, #hts-vs-rows, #hts-cm-rows) .ds-table .col-name {
-    max-width: 160px;
-  }
-}
-@media (min-width: 641px) and (max-width: 1280px) {
-  :is(#hts-cs-rows, #hts-vs-rows, #hts-cm-rows) .ds-table td:nth-child(2) {
-    max-width: 22ch;
-    overflow-wrap: anywhere;
-  }
-}
 
 /* C7 round 2 G2: id-scoped overrides of ds primitives (unlayered so they beat the ds layer). */
-#tenant-add-error.ds-alert {
-  margin-top: 16px;
-}
-#lib-editor-form #run-notice > .ds-alert {
-  margin: 0;
-}
-#bulk-status .ds-detail__actions {
-  margin-bottom: 0;
-}
-#batch-upload-error.ds-alert {
-  margin-top: 16px;
-}

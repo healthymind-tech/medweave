@@ -65,10 +65,10 @@
     <div class="ds-batch-pane ds-stack ds-gap-sm" id="batch-pane-paste" role="tabpanel" aria-labelledby="batch-mode-paste" hidden>
       <div class="ds-cluster ds-gap-sm">
         <button type="button" class="ds-btn" id="batch-format"><span class="icon">{% include "icons/code.svg" %}</span> {{ i18n.t("batch-format") }}</button>
-        <span class="muted ds-batch-paste__hint">{{ i18n.t("batch-paste-hint") }}</span>
+        <span class="ds-muted ds-batch-paste__hint">{{ i18n.t("batch-paste-hint") }}</span>
       </div>
-      <div class="editor__doc ds-batch-paste__doc">
-        <textarea class="json-editor" id="batch-paste" spellcheck="false" autocomplete="off" autocapitalize="off"
+      <div class="ds-editor__doc ds-batch-paste__doc">
+        <textarea class="ds-json-editor" id="batch-paste" spellcheck="false" autocomplete="off" autocapitalize="off"
                   aria-label="{{ i18n.t("batch-paste-label") }}" placeholder="{{ i18n.t("batch-paste-placeholder") }}"></textarea>
       </div>
     </div>
@@ -94,7 +94,7 @@
     <p class="ds-alert ds-alert--danger" id="batch-upload-error" role="alert" hidden></p>
 
     <div class="ds-cluster ds-gap-sm ds-justify-end" id="batch-paste-actions" hidden>
-      <span class="muted ds-batch-check__blocked" id="batch-continue-blocked" hidden>{{ i18n.t("batch-check-blocked") }}</span>
+      <span class="ds-muted ds-batch-check__blocked" id="batch-continue-blocked" hidden>{{ i18n.t("batch-check-blocked") }}</span>
       <button type="button" class="ds-btn ds-btn--primary" id="batch-continue" disabled>{{ i18n.t("batch-continue") }}</button>
     </div>
     {% endcall %}
@@ -122,7 +122,7 @@
         <input type="checkbox" class="ds-check__input" id="batch-validate-per-entry" aria-describedby="batch-validate-hint">
         <label class="ds-check__label" for="batch-validate-per-entry">{{ i18n.t("validate-per-entry") }}</label>
       </div>
-      <span class="muted ds-field__hint" id="batch-validate-hint">{{ i18n.t("validate-run-hint") }}</span>
+      <span class="ds-muted ds-field__hint" id="batch-validate-hint">{{ i18n.t("validate-run-hint") }}</span>
     </div>
 
     <div class="ds-request-strip">

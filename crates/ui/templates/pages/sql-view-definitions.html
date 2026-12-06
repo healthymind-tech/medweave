@@ -91,9 +91,9 @@
     resizable editor/form split (`partials/workspace.html`, `workspace.js`).
     `data-rail-few`: a short, unfiltered, single-page list starts collapsed
     until the user opens the rail themselves. -#}
-  <aside class="filter-rail ds-rail" id="ws-rail" aria-label="{{ i18n.t("vd-rail-label") }}">
+  <aside class="ds-filter-rail ds-rail" id="ws-rail" aria-label="{{ i18n.t("vd-rail-label") }}">
     <div class="ds-filter-rail__top">
-      <div class="filter-rail__heading">{{ i18n.t("vd-rail-heading") }}</div>
+      <div class="ds-filter-rail__heading">{{ i18n.t("vd-rail-heading") }}</div>
       {% call ws::rail_toggle("ws-rail") %}{% endcall %}
     </div>
     <form class="ds-filter-rail__search" method="get" action="/ui/sql/view-definitions" role="search">
@@ -116,11 +116,11 @@
              hx-replace-url="true" hx-headers='{"X-Rail-Filter":"1"}'>
     </form>
     {% call recent::group("vd-rail-recent", "vd-rail-list", rail_page, max_recent, i18n.t("sp-rail-recent"), recent_entries, false) %}{% endcall %}
-    <div class="filter-rail__divider" aria-hidden="true"></div>
-    <div class="filter-rail__heading ds-filter-rail__heading--group">{{ i18n.t("vd-rail-all-heading") }}</div>
-    <div class="filter-rail__list" id="vd-rail-list">
+    <div class="ds-filter-rail__divider" aria-hidden="true"></div>
+    <div class="ds-filter-rail__heading ds-filter-rail__heading--group">{{ i18n.t("vd-rail-all-heading") }}</div>
+    <div class="ds-filter-rail__list" id="vd-rail-list">
       {% for item in rail %}
-      <a class="filter-rail__item" data-type="{{ item.id }}" data-full-name="{{ item.name }}"
+      <a class="ds-filter-rail__item" data-type="{{ item.id }}" data-full-name="{{ item.name }}"
          href="/ui/sql/view-definitions?vd={{ item.id }}" title="{{ item.name }}"
          {%- if let Some(sel) = selected %}{% if sel.id == item.id %} aria-current="true"{% endif %}{% endif %}>
         <span class="ds-filter-rail__label">{{ item.name }}</span>
@@ -131,7 +131,7 @@
       <p class="ds-filter-rail__empty" id="sql-rail-empty">{% if filter.is_empty() %}{{ i18n.t("vd-none") }}{% else %}{{ i18n.t_arg("sql-rail-no-match", "filter", filter.clone()) }}{% endif %}</p>
       {% endif %}
     </div>
-    <nav class="pagination" id="vd-rail-pagination" aria-label="{{ i18n.t("vd-pagination-label") }}"{% if prev_href.is_none() && next_href.is_none() %} hidden{% endif %}>
+    <nav class="ds-pagination__links" id="vd-rail-pagination" aria-label="{{ i18n.t("vd-pagination-label") }}"{% if prev_href.is_none() && next_href.is_none() %} hidden{% endif %}>
       {% if let Some(href) = prev_href %}
       <a class="ds-btn" href="{{ href }}">{{ i18n.t("vd-page-prev") }}</a>
       {% endif %}
@@ -241,18 +241,18 @@
             <button type="button" class="ds-btn ds-btn--ghost" data-editor-format hidden
                     title="{{ i18n.t("editor-format-title") }} (Shift+Alt+F)" aria-keyshortcuts="Shift+Alt+F">{% call ds::icon("sliders") %}{% endcall %}<span>{{ i18n.t("editor-format") }}</span></button>
         {% endcall %}
-        <form method="post" action="/ui/sql/view-definitions" id="vd-editor-form" class="ds-card__body editor__doc"{% if save_error.is_some() %} data-unsaved-draft{% endif %}>
+        <form method="post" action="/ui/sql/view-definitions" id="vd-editor-form" class="ds-card__body ds-editor__doc"{% if save_error.is_some() %} data-unsaved-draft{% endif %}>
           <input type="hidden" name="id" value="{{ sel.id }}">
           {% if let Some(return_to) = navigation.return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
           <input type="hidden" name="current_path" value="{{ navigation.current_path }}">
-          <textarea class="json-editor" name="json" spellcheck="false"
+          <textarea class="ds-json-editor" name="json" spellcheck="false"
                     hx-post="/ui/sql/view-definitions/run"
                     data-busy-region=".ds-run-busy"
                     hx-trigger="input changed delay:500ms"
                     hx-sync="this:replace"
                     hx-target="#run-notice" hx-swap="outerHTML"
                     aria-label="{{ i18n.t("vd-json-heading") }}">{{ sel.json }}</textarea>
-          <div class="form-actions ds-cluster ds-gap-sm ds-justify-end">
+          <div class="ds-form-actions ds-cluster ds-gap-sm ds-justify-end">
             <a class="ds-btn" id="vd-editor-cancel" href="{{ navigation.cancel_href }}" hx-boost="false">{{ i18n.t("action-cancel") }}</a>
             <button type="submit" class="ds-btn ds-btn--primary ds-btn--busy-slot" name="action" value="save">{{ i18n.t("vd-save") }}</button>
           </div>

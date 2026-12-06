@@ -272,7 +272,7 @@ fn assert_back_link(source: &str, page: &str, href: &str, key: &str) {
         .unwrap_or_else(|| panic!("{page} must name its list `{marker}` in head_context"));
     assert!(head < back, "{page}'s crumb belongs to its head_context");
     assert!(
-        !source.contains("class=\"row-link\"") && !source.contains("page-head__back"),
+        !source.contains("class=\"ds-link-stack\"") && !source.contains("page-head__back"),
         "{page} must not hand-write the old back link",
     );
 }

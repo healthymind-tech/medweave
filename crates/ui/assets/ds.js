@@ -22,7 +22,7 @@
 (function () {
   "use strict";
 
-  var STRIPS = ".ds-route-tabs, .ds-segmented, .ds-scroll-x, .ds-rail .filter-rail__list";
+  var STRIPS = ".ds-route-tabs, .ds-segmented, .ds-scroll-x, .ds-rail .ds-filter-rail__list";
   var CURRENT = '[aria-current]:not([aria-current="false"]), [aria-selected="true"]';
 
   function edges(strip) {

@@ -63,7 +63,7 @@ async function jsHookClasses(request: APIRequestContext, sources: Set<string>): 
 // deliberately not added to ROUTES/this sweep (nor to a11y.spec.ts's or
 // no-cdn.spec.ts's own ROUTES-driven loops), unlike `seedBulkImportDetail`.
 // Every class its templates render — `.ds-job-card`, `.ds-badge`, `.progress`,
-// `.kv-grid`, `.ds-detail__tags`, `.ds-job-card__files` — is exercised, name for
+// `.ds-kv-grid`, `.ds-detail__tags`, `.ds-job-card__files` — is exercised, name for
 // name, by the Rust template-rendering coverage in `sql_export_http.rs`
 // (fast, seeded fixtures covering every status) and by this same file's own
 // "every exercised detail field" test just above (a real, end-to-end
@@ -157,14 +157,14 @@ test("data tables share one alignment contract", async ({ page }) => {
       <thead>
         <tr>
           <th data-probe="ordinary-header">Name</th>
-          <th class="col-num" data-probe="numeric-header">Count</th>
+          <th class="ds-col-num" data-probe="numeric-header">Count</th>
           <th class="col-actions" data-probe="actions-header">Actions</th>
         </tr>
       </thead>
       <tbody>
         <tr>
           <td data-probe="ordinary-cell">Example</td>
-          <td class="col-num" data-probe="numeric-cell">123</td>
+          <td class="ds-col-num" data-probe="numeric-cell">123</td>
           <td class="col-actions" data-probe="actions-cell"></td>
         </tr>
         <tr class="ds-table__empty">
@@ -288,7 +288,7 @@ test("shared query-builder actions stay 32px while their inputs keep the field s
     }
     await expect(form.locator("#query-copy")).toHaveCSS("width", "32px");
     await expect(form.locator("#query-copy")).toHaveCSS("padding-left", "0px");
-    await expect(form.locator(".query-builder__url")).toHaveCSS("height", "38px");
+    await expect(form.locator(".ds-query-builder__url")).toHaveCSS("height", "38px");
 
   }
 
@@ -548,7 +548,7 @@ test("every exercised detail field gets external spacing from its direct parent"
     await expect(page.locator("h1")).toHaveCount(1);
 
     await page.goto("/ui/search-parameters", { waitUntil: "networkidle" });
-    await page.locator("a.row-link").first().click();
+    await page.locator("a.ds-link-stack").first().click();
     await expect(page.locator(".ds-detail .ds-detail__field").first()).toBeVisible();
     await expectDetailFieldSpacing(page, "Search Parameters detail");
 
@@ -633,7 +633,7 @@ for (const viewport of [
     // shared capability Summary card is the first card of the workbench.
     const summary = page.locator("section.ds-card:not(#page-summary)").first();
     const body = summary.locator(":scope > .ds-card__body");
-    const grid = body.locator(":scope > .kv-grid");
+    const grid = body.locator(":scope > .ds-kv-grid");
     const fields = grid.locator(":scope > .ds-detail__field");
     await expect(fields).toHaveCount(7);
 
@@ -648,7 +648,7 @@ for (const viewport of [
 
     const metrics = await summary.evaluate((element) => {
       const body = element.querySelector<HTMLElement>(":scope > .ds-card__body")!;
-      const grid = body.querySelector<HTMLElement>(":scope > .kv-grid")!;
+      const grid = body.querySelector<HTMLElement>(":scope > .ds-kv-grid")!;
       const fields = Array.from(grid.querySelectorAll<HTMLElement>(":scope > .ds-detail__field"));
       const bodyBox = body.getBoundingClientRect();
       const gridBox = grid.getBoundingClientRect();

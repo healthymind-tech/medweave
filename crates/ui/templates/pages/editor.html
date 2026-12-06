@@ -42,9 +42,9 @@
 
   {#- The page head already names the resource (G6-28): this bar holds
       only the subject line and the actions. -#}
-  <div class="editor__bar ds-cluster ds-gap-sm ds-justify-between">
-    <span class="editor__subject ds-mono" id="editor-subject"></span>
-    <div class="editor__actions ds-cluster ds-gap-sm">
+  <div class="ds-editor__bar ds-cluster ds-gap-sm ds-justify-between">
+    <span class="ds-editor__subject ds-mono" id="editor-subject"></span>
+    <div class="ds-editor__actions ds-cluster ds-gap-sm">
       <button type="button" class="ds-btn ds-btn--danger ds-btn--busy-slot" id="editor-delete" hidden>{{ i18n.t("editor-delete") }}</button>
       <a class="ds-btn" id="editor-cancel" href="{{ return_to }}" hx-boost="false">{{ i18n.t("action-cancel") }}</a>
       <button type="button" class="ds-btn ds-btn--primary ds-btn--busy-slot" id="editor-save">{{ i18n.t("editor-save") }}</button>

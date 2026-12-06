@@ -365,7 +365,7 @@ async fn the_detail_page_uses_the_shared_full_width_components() {
     let (status, html) = get(&ctx, &detail_path).await;
     assert_eq!(status, StatusCode::OK);
 
-    assert!(html.contains(r#"<dl class="summary-list ds-dl ds-dl--dense">"#));
+    assert!(html.contains(r#"<dl class="ds-summary-list ds-dl ds-dl--dense">"#));
     assert_eq!(html.matches("bulk-import-section").count(), 0);
     assert!(!html.contains(r#"class="ds-card ds-detail""#));
 

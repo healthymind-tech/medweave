@@ -116,7 +116,7 @@
       store(KEY_RAIL, state);
     }
     syncToggles(layout);
-    var rail = layout.querySelector(".filter-rail");
+    var rail = layout.querySelector(".ds-filter-rail");
     var m = motion();
     if (state === "open" && rail && m) {
       // The column (or the overlay) grows through its CSS transition; the
@@ -129,7 +129,7 @@
     }
     if (opts.focus && state === "open" && rail) {
       var input = rail.querySelector(".ds-filter-rail__search input[type=search]");
-      var current = rail.querySelector(".filter-rail__item[aria-current='true']");
+      var current = rail.querySelector(".ds-filter-rail__item[aria-current='true']");
       var target = opts.focus === "search" ? input : current || input;
       if (target) target.focus({ preventScroll: false });
     }
@@ -163,7 +163,7 @@
     });
     bound(layout, document, "pointerdown", function (event) {
       if (!narrow() || railState(layout) !== "open") return;
-      var rail = layout.querySelector(".filter-rail");
+      var rail = layout.querySelector(".ds-filter-rail");
       if (!rail || rail.contains(event.target)) return;
       if (event.target.closest && event.target.closest("[data-rail-toggle]")) return;
       setRail(layout, "collapsed");
@@ -199,12 +199,12 @@
     function collect() {
       var seen = {};
       var out = [];
-      var links = rail.querySelectorAll("a.filter-rail__item");
+      var links = rail.querySelectorAll("a.ds-filter-rail__item");
       for (var i = 0; i < links.length; i++) {
         var a = links[i];
         var href = a.getAttribute("href");
         if (!href || seen[href]) continue;
-        if (a.closest(".filter-rail__group[hidden]")) continue;
+        if (a.closest(".ds-filter-rail__group[hidden]")) continue;
         seen[href] = true;
         var label = a.querySelector(".ds-filter-rail__label");
         var meta = a.querySelector(".ds-filter-rail__meta, .count");
@@ -454,7 +454,7 @@
   function initPair(grid) {
     if (grid.__ws) return;
     grid.__ws = true;
-    var json = grid.querySelector(":scope > .ds-card:not(.editor-form)");
+    var json = grid.querySelector(":scope > .ds-card:not(.ds-editor-form)");
     if (!json) return;
     var handle = document.createElement("div");
     handle.className = "ds-ws-split";

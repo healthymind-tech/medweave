@@ -33,7 +33,7 @@ for (const scenario of EDITOR_SCENARIOS) {
       await page.keyboard.press("ArrowDown");
       await expect(fixedControl(native).getByRole("listbox")).toBeVisible();
       // Moving the actual editor pane dismisses a popup whose anchor moved.
-      const tree = ed.root.locator(".editor-tree");
+      const tree = ed.root.locator(".ds-editor-tree");
       await tree.evaluate(node => { node.scrollTop = node.scrollHeight; });
       await expect(trigger).toHaveAttribute("aria-expanded", "false");
       await trigger.focus();
@@ -66,8 +66,8 @@ for (const scenario of EDITOR_SCENARIOS) {
       await ed.chooseType(choice.name, choice.arm);
       await expect.poll(async () => Object.keys(await ed.currentDoc())).toContain(choice.arm);
       expect(selected).toEqual([choice.arm, choice.arm]);
-      const selects = await ed.root.locator("section.editor-form select[data-combobox-select]").count();
-      await expect(ed.root.locator("section.editor-form [data-combobox-generated]")).toHaveCount(selects);
+      const selects = await ed.root.locator("section.ds-editor-form select[data-combobox-select]").count();
+      await expect(ed.root.locator("section.ds-editor-form [data-combobox-generated]")).toHaveCount(selects);
     } finally { await cleanup(); }
   });
 }

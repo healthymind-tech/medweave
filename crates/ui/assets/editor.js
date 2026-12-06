@@ -90,7 +90,7 @@
       root: root,
       checkOnExit: true,
       read: readWithPending,
-      cue: root.querySelector(".editor__actions"),
+      cue: root.querySelector(".ds-editor__actions"),
     });
   }
 

@@ -40,8 +40,8 @@ test("the page renders its cards and empty table when the engine is on", async (
 test("the sort control works as plain links", async ({ page }) => {
   const unavailable = await page.locator(".ds-card.notice").count();
   test.skip(unavailable > 0, "hfs built without the subscriptions feature");
-  await page.locator(".subs-sort summary").click();
-  await page.locator('.subs-sort a[href*="sort=sent"]').click();
+  await page.locator(".ds-subs-sort summary").click();
+  await page.locator('.ds-subs-sort a[href*="sort=sent"]').click();
   await expect(page).toHaveURL(/sort=sent/);
-  await expect(page.locator(".subs-sort summary")).toContainText(/most sent/i);
+  await expect(page.locator(".ds-subs-sort summary")).toContainText(/most sent/i);
 });

@@ -156,7 +156,7 @@
   /* The shared dialog behaviour (ds.js HfsDialog, DESIGN.md § 4a): focus
    * moves into the dialog and Tab stays there until it closes, then returns
    * to whatever opened it (RWD-24). */
-  var modalBox = modal.querySelector(".modal__box");
+  var modalBox = modal.querySelector(".ds-modal__box");
   var opener = null;
   var releaseTrap = null;
 
@@ -245,7 +245,7 @@
     });
     modal.querySelectorAll("[data-modal-tab]").forEach(function (tab) {
       var on = tab.dataset.modalTab === name;
-      tab.classList.toggle("modal__tab--on", on);
+      tab.classList.toggle("ds-modal__tab--on", on);
       tab.setAttribute("aria-selected", on ? "true" : "false");
       tab.tabIndex = on ? 0 : -1;
     });
@@ -633,7 +633,7 @@
 
   function say(text, kind) {
     status.textContent = text;
-    status.className = "ds-modal__status modal__status--" + (kind || "");
+    status.className = "ds-modal__status ds-modal__status--" + (kind || "");
   }
   /* The saved confirmation for assistive technology only (#1649); see
    * editor.js's `announce`. */

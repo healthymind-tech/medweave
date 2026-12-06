@@ -30,14 +30,14 @@
 {% block list_attrs %} hx-boost="true" data-ws{% endblock %}
 
 {% block rail %}
-  <aside class="filter-rail ds-rail" id="ws-rail" aria-label="{{ i18n.t("cmp-rail-label") }}">
+  <aside class="ds-filter-rail ds-rail" id="ws-rail" aria-label="{{ i18n.t("cmp-rail-label") }}">
     <div class="ds-filter-rail__top">
-      <div class="filter-rail__heading">{{ i18n.t("cmp-rail-heading") }}</div>
+      <div class="ds-filter-rail__heading">{{ i18n.t("cmp-rail-heading") }}</div>
       {% call ws::rail_toggle("ws-rail") %}{% endcall %}
     </div>
-    <div class="filter-rail__list">
+    <div class="ds-filter-rail__list">
       {% for item in view.rail %}
-      <a class="filter-rail__item" href="{{ item.href }}"{% if item.current %} aria-current="true"{% endif %}>
+      <a class="ds-filter-rail__item" href="{{ item.href }}"{% if item.current %} aria-current="true"{% endif %}>
         <span>{{ item.code }}</span>
         <span class="count">{{ i18n.num(item.members) }} / {{ i18n.num(item.total) }}</span>
       </a>
@@ -66,7 +66,7 @@
       <!-- Definition metadata. Definitions the server stores (they carry an
            id) can be edited in the schema-driven editor or deleted; ones it
            synthesizes without an id stay read-only. -->
-      <div class="kv-grid ds-facts">
+      <div class="ds-kv-grid ds-facts">
         <div class="ds-detail__field"><span>{{ i18n.t("cmp-field-code") }}</span><div>{{ view.def.code }}</div></div>
         <div class="ds-detail__field"><span>{{ i18n.t("cmp-field-status") }}</span><div>{% if view.def.status == "active" %}{% call ds::badge("ok", view.def.status) %}{% endcall %}{% else %}{% call ds::badge("muted", view.def.status) %}{% endcall %}{% endif %}</div></div>
         <div class="ds-detail__field"><span>{{ i18n.t("cmp-field-version") }}</span><div>{{ view.def.version }}</div></div>

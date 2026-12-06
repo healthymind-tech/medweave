@@ -34,9 +34,9 @@
           <td class="ds-nowrap ds-mono" data-label="{{ i18n.t("cap-col-operation") }}">${{ op.name }}</td>
           <td class="ds-trunc-cell" data-label="{{ i18n.t("cap-col-definition") }}">
             {% if !op.definition_href.is_empty() %}
-            <a class="url ds-trunc ds-mono" href="{{ op.definition_href }}" target="_blank" rel="noopener" title="{{ op.definition }}">{{ op.definition }}</a>
+            <a class="ds-url ds-trunc ds-mono" href="{{ op.definition_href }}" target="_blank" rel="noopener" title="{{ op.definition }}">{{ op.definition }}</a>
             {% else %}
-            <span class="url ds-trunc ds-mono" title="{{ op.definition }}">{{ op.definition }}</span>
+            <span class="ds-url ds-trunc ds-mono" title="{{ op.definition }}">{{ op.definition }}</span>
             {% endif %}
           </td>
         </tr>

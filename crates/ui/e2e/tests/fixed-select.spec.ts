@@ -207,13 +207,13 @@ for (const theme of ["light", "dark"] as const) {
       const api = (window as any).HfsCombobox.refresh(select);
       const dialog = document.createElement("div");
       dialog.id = "fixed-fixture-dialog";
-      dialog.className = "ds-card editor-form";
+      dialog.className = "ds-card ds-editor-form";
       dialog.setAttribute("role", "dialog");
       dialog.setAttribute("aria-modal", "true");
       dialog.setAttribute("aria-label", "Test editor");
       dialog.style.cssText = "position:fixed;right:16px;bottom:16px;width:320px;height:160px;overflow:hidden;z-index:110;padding:8px";
       const tree = document.createElement("div");
-      tree.className = "editor-tree";
+      tree.className = "ds-editor-tree";
       tree.style.cssText = "height:120px;overflow:auto";
       const spacer = document.createElement("div");
       spacer.style.height = "200px";
@@ -237,11 +237,11 @@ for (const theme of ["light", "dark"] as const) {
     })).toBe(true);
     await page.keyboard.press("End");
     await expect.poll(() => f.listbox.evaluate(list => list.scrollTop)).toBeGreaterThan(0);
-    expect(await page.locator("#fixed-fixture-dialog .editor-tree").evaluate(tree => tree.scrollTop)).toBe(scrollBefore);
+    expect(await page.locator("#fixed-fixture-dialog .ds-editor-tree").evaluate(tree => tree.scrollTop)).toBe(scrollBefore);
     const { violations } = await new AxeBuilder({ page }).include("#fixed-fixture-dialog")
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(violations).toEqual([]);
-    await page.locator("#fixed-fixture-dialog .editor-tree").evaluate(tree => { tree.scrollTop -= 10; });
+    await page.locator("#fixed-fixture-dialog .ds-editor-tree").evaluate(tree => { tree.scrollTop -= 10; });
     await expect(f.listbox).toBeHidden();
     await f.trigger.click();
     await page.setViewportSize({ width: 620, height: 460 });

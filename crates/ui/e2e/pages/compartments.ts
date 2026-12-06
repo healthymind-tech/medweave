@@ -17,7 +17,7 @@ export class CompartmentsPage {
   }
 
   get railItems(): Locator {
-    return this.page.locator(".filter-rail__item");
+    return this.page.locator(".ds-filter-rail__item");
   }
   /**
    * One rail item by its compartment code. There is no `data-*` attribute on

@@ -32,7 +32,7 @@ for (const viewport of VIEWPORTS) {
 
     const summaryLayout = await bulkImport.summary.evaluate((element) => {
       const style = getComputedStyle(element);
-      const grid = element.querySelector<HTMLElement>(".kv-grid")!;
+      const grid = element.querySelector<HTMLElement>(".ds-kv-grid")!;
       return {
         position: style.position,
         maxHeight: style.maxHeight,

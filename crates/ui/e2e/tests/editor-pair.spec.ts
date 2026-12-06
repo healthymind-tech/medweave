@@ -13,7 +13,7 @@ test("the invalid-JSON chip still lights up after a guided-form round trip", asy
   await expect(ed.validity).toHaveClass(/editor-validity--ok/);
   const validText = await ed.validity.textContent();
 
-  // A guided-form round trip through `editor-form.js`: the `.editor-form`
+  // A guided-form round trip through `editor-form.js`: the `.ds-editor-form`
   // card it swaps in (`editor-form-pane.html`) always renders with
   // `needs_js` false — only a page's own inline first paint sets it — so
   // its chip carries no `data-msg-invalid-json` attribute at all. Reading

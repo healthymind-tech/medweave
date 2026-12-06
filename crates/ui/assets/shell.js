@@ -736,11 +736,11 @@
       if (mdStrip(rail) === mdStrip(nrail) && mdCopySelection(rail, nrail)) {
         motion.glide(before, mdSelected(rail), "md-ink");
       } else {
-        var lists = rail.querySelectorAll("[data-md-scroll], .filter-rail__list");
+        var lists = rail.querySelectorAll("[data-md-scroll], .ds-filter-rail__list");
         var tops = [];
         for (var li = 0; li < lists.length; li++) tops.push(lists[li].scrollTop);
         rail = mdReplace(rail, nrail);
-        var nlists = rail.querySelectorAll("[data-md-scroll], .filter-rail__list");
+        var nlists = rail.querySelectorAll("[data-md-scroll], .ds-filter-rail__list");
         for (var lj = 0; lj < nlists.length && lj < tops.length; lj++) nlists[lj].scrollTop = tops[lj];
       }
     }
@@ -1458,7 +1458,7 @@
     // Type rails: types without data stay folded until asked for.
     var empty = e.target.closest && e.target.closest("[data-rail-empty-toggle]");
     if (empty) {
-      var rail = empty.closest(".filter-rail");
+      var rail = empty.closest(".ds-filter-rail");
       var on = empty.getAttribute("aria-pressed") !== "true";
       empty.setAttribute("aria-pressed", on ? "true" : "false");
       if (rail) rail.classList.toggle("show-empty", on);

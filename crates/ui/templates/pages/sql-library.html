@@ -102,9 +102,9 @@
 {#- `hx-history="false"`: the rail filter replaces the URL (#1275); htmx must not
     snapshot this page — editor text, `$sql-run` rows — into localStorage for it. -#}
 {#- `data-ws`/`data-rail-few`: see `sql-view-definitions.html` (hm/vd-layout). -#}
-  <aside class="filter-rail ds-rail" id="ws-rail" aria-label="{{ i18n.t(title_key) }}">
+  <aside class="ds-filter-rail ds-rail" id="ws-rail" aria-label="{{ i18n.t(title_key) }}">
     <div class="ds-filter-rail__top">
-      <div class="filter-rail__heading">{{ i18n.t(title_key) }}</div>
+      <div class="ds-filter-rail__heading">{{ i18n.t(title_key) }}</div>
       {% call ws::rail_toggle("ws-rail") %}{% endcall %}
     </div>
     <form class="ds-filter-rail__search" method="get" action="{{ base_href }}" role="search">
@@ -127,11 +127,11 @@
              hx-replace-url="true" hx-headers='{"X-Rail-Filter":"1"}'>
     </form>
     {% call recent::group("lib-rail-recent", "lib-rail-list", rail_page, max_recent, i18n.t("sp-rail-recent"), recent_entries, false) %}{% endcall %}
-    <div class="filter-rail__divider" aria-hidden="true"></div>
-    <div class="filter-rail__heading ds-filter-rail__heading--group">{{ i18n.t(all_heading_key) }}</div>
-    <div class="filter-rail__list" id="lib-rail-list">
+    <div class="ds-filter-rail__divider" aria-hidden="true"></div>
+    <div class="ds-filter-rail__heading ds-filter-rail__heading--group">{{ i18n.t(all_heading_key) }}</div>
+    <div class="ds-filter-rail__list" id="lib-rail-list">
       {% for item in rail %}
-      <a class="filter-rail__item" data-type="{{ item.id }}" data-full-name="{{ item.name }}"
+      <a class="ds-filter-rail__item" data-type="{{ item.id }}" data-full-name="{{ item.name }}"
          href="{{ base_href }}?lib={{ item.id }}" title="{{ item.name }}"
          {%- if let Some(sel) = selected %}{% if sel.id == item.id %} aria-current="true"{% endif %}{% endif %}>
         <span class="ds-filter-rail__label">{{ item.name }}</span>
@@ -229,13 +229,13 @@
             <button type="button" class="ds-btn ds-btn--ghost" data-editor-format hidden
                     title="{{ i18n.t("editor-format-title") }} (Shift+Alt+F)" aria-keyshortcuts="Shift+Alt+F">{% call ds::icon("sliders") %}{% endcall %}<span>{{ i18n.t("editor-format") }}</span></button>
         {% endcall %}
-        <div class="ds-card__body editor__doc">
+        <div class="ds-card__body ds-editor__doc">
           {#- #1233: `hx-sync` shares one scope with the SQL textarea below -
               a sync-driven write on either side and a manual edit of the
               other can each queue their own 500ms live-run; whichever
               request lands second replaces the first in flight, instead of
               a stale response settling after a fresher one. -#}
-          <textarea class="json-editor" name="json" form="lib-editor-form" spellcheck="false"
+          <textarea class="ds-json-editor" name="json" form="lib-editor-form" spellcheck="false"
                     hx-post="{{ run_href }}"
                     data-busy-region=".ds-run-busy"
                     hx-trigger="input changed delay:500ms"
@@ -281,7 +281,7 @@
         <input type="hidden" name="current_path" value="{{ navigation.current_path }}">
         {#- #1233: same `hx-sync` scope as the Details JSON textarea above -
             see that textarea's own comment for why. -#}
-        <textarea class="json-editor" name="sql" spellcheck="false"
+        <textarea class="ds-json-editor" name="sql" spellcheck="false"
                   hx-post="{{ run_href }}"
                   data-busy-region=".ds-run-busy"
                   hx-trigger="input changed delay:500ms"
@@ -297,7 +297,7 @@
         {% when LibRunNotice::UnknownTables(notice) %}
         {{ notice.render()?|safe }}
         {% endmatch %}
-        <div class="form-actions ds-cluster ds-gap-sm ds-justify-end">
+        <div class="ds-form-actions ds-cluster ds-gap-sm ds-justify-end">
           <a class="ds-btn" id="lib-editor-cancel" href="{{ navigation.cancel_href }}" hx-boost="false">{{ i18n.t("action-cancel") }}</a>
           <button type="submit" class="ds-btn ds-btn--primary ds-btn--busy-slot" name="action" value="save">{{ i18n.t("vd-save") }}</button>
         </div>

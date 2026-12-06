@@ -16,7 +16,7 @@
  *
  * `window.HfsEditorForm.attach(root, host)` wires all of that inside `root`
  * — an element that already contains the hidden `#editor-form` state, the
- * guided-form `section.editor-form` card, and this document's `<datalist>`s,
+ * guided-form `section.ds-editor-form` card, and this document's `<datalist>`s,
  * normally server-rendered on first paint (`editor::build_form_pane`) — and
  * drives `host` as the document's other half:
  *
@@ -134,13 +134,13 @@
       var fresh = new DOMParser().parseFromString(html, "text/html");
 
       var freshState = fresh.querySelector("#editor-form");
-      var freshCard = fresh.querySelector("section.editor-form");
+      var freshCard = fresh.querySelector("section.ds-editor-form");
       if (!freshState || !freshCard) return false;
       var oldState = root.querySelector("#editor-form");
       if (freshState && oldState) oldState.replaceWith(freshState);
       else if (freshState) root.appendChild(freshState);
 
-      var oldCard = root.querySelector("section.editor-form");
+      var oldCard = root.querySelector("section.ds-editor-form");
       if (oldCard && window.HfsCombobox) window.HfsCombobox.destroy(oldCard);
       if (freshCard && oldCard) oldCard.replaceWith(freshCard);
       else if (freshCard) root.appendChild(freshCard);
@@ -170,7 +170,7 @@
     /* ---- collapsible rows ------------------------------------------------ */
 
     function applyFolds() {
-      var rows = root.querySelectorAll(".editor-tree > .ds-editor-row");
+      var rows = root.querySelectorAll(".ds-editor-tree > .ds-editor-row");
       var closed = [];
       rows.forEach(function (row) {
         var path = row.dataset.path || "";
@@ -248,7 +248,7 @@
       var dotted = String(expression).replace(/\[(\d+)\]/g, ".$1");
       var cut = dotted.indexOf(".");
       var path = cut < 0 ? "" : dotted.slice(cut + 1);
-      var rows = root.querySelectorAll(".editor-tree > [data-path]");
+      var rows = root.querySelectorAll(".ds-editor-tree > [data-path]");
       // The longest row path the expression starts with owns the issue.
       var best = null;
       rows.forEach(function (row) {
@@ -304,7 +304,7 @@
           p.textContent = text;
           wrap.appendChild(p);
         });
-        var card = root.querySelector("section.editor-form");
+        var card = root.querySelector("section.ds-editor-form");
         if (card) card.appendChild(wrap);
       }
     }
@@ -320,7 +320,7 @@
      * editor state to carry across the swap. */
     function captureUiState() {
       var state = { focus: null, pickers: [], scroll: 0 };
-      var tree = root.querySelector(".editor-tree");
+      var tree = root.querySelector(".ds-editor-tree");
       if (tree) state.scroll = tree.scrollTop;
       var active = document.activeElement;
       if (active && root.contains(active) && active.dataset && (active.dataset.set || active.dataset.focusKey)) {
@@ -358,7 +358,7 @@
         }
       }
 
-      var tree = root.querySelector(".editor-tree");
+      var tree = root.querySelector(".ds-editor-tree");
       if (tree) tree.scrollTop = state.scroll;
       if (picker) picker.restoreUndoFocus(root, operation);
     }

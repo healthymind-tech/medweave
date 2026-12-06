@@ -389,14 +389,14 @@
     dl_row(term, mono=false)     slot: the value (pills, links, code)
 -#}
 {% macro summary(rows, dense=false) %}
-<dl class="summary-list ds-dl{% if dense %} ds-dl--dense{% endif %}">
+<dl class="ds-summary-list ds-dl{% if dense %} ds-dl--dense{% endif %}">
   {%- for r in rows.iter() %}
   <div class="ds-dl__row"><dt>{{ r.term }}</dt><dd{% if r.mono %} class="ds-mono"{% endif %}>{{ r.value }}</dd></div>
   {%- endfor %}
 </dl>
 {% endmacro %}
 
-{% macro dl(dense=false) %}<dl class="summary-list ds-dl{% if dense %} ds-dl--dense{% endif %}">{{ caller() }}</dl>{% endmacro %}
+{% macro dl(dense=false) %}<dl class="ds-summary-list ds-dl{% if dense %} ds-dl--dense{% endif %}">{{ caller() }}</dl>{% endmacro %}
 
 {% macro dl_row(term, mono=false) %}<div class="ds-dl__row"><dt>{{ term }}</dt><dd{% if mono %} class="ds-mono"{% endif %}>{{ caller() }}</dd></div>{% endmacro %}
 

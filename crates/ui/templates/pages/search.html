@@ -23,9 +23,9 @@
       (select, pushState, one queued settings write). Boosted, the persistent
       shell would also reload the page — a second, server-side settings write
       racing the client's into a 412. -#}
-  <aside class="filter-rail ds-rail" aria-label="{{ i18n.t("queries-rail-heading") }}" hx-boost="false"
+  <aside class="ds-filter-rail ds-rail" aria-label="{{ i18n.t("queries-rail-heading") }}" hx-boost="false"
          data-selected-type="{{ selected_type }}">
-    <div class="filter-rail__heading">{{ i18n.t("queries-rail-heading") }}</div>
+    <div class="ds-filter-rail__heading">{{ i18n.t("queries-rail-heading") }}</div>
     <div class="ds-filter-rail__search">
       <span class="icon">{% include "icons/search.svg" %}</span>
       <input type="search" id="type-rail-filter"
@@ -33,9 +33,9 @@
              aria-label="{{ i18n.t("queries-rail-filter") }}">
     </div>
     {% call recent::group("type-rail-recent", "type-rail-list", rail_page, max_recent, i18n.t("sp-rail-recent"), recent_entries, rail_counts_approximate) %}{% endcall %}
-    <div class="filter-rail__divider" aria-hidden="true"></div>
-    <div class="filter-rail__heading ds-filter-rail__heading--group">{{ i18n.t("rail-all-types-heading") }}</div>
-    <div class="filter-rail__list" id="type-rail-list">
+    <div class="ds-filter-rail__divider" aria-hidden="true"></div>
+    <div class="ds-filter-rail__heading ds-filter-rail__heading--group">{{ i18n.t("rail-all-types-heading") }}</div>
+    <div class="ds-filter-rail__list" id="type-rail-list">
       {% call rail::rail_items(rail_entries, rail_counts_approximate) %}{% endcall %}
     </div>
   </aside>

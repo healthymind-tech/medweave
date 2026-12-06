@@ -139,13 +139,13 @@
     try {
       var wrapper = document.createElement("div");
       wrapper.className = options.wrapperClass
-        ? "code-editor " + options.wrapperClass
-        : "code-editor";
+        ? "ds-code-editor " + options.wrapperClass
+        : "ds-code-editor";
       if (options.id) wrapper.id = options.id;
 
       // Shared CodeMirror chrome (#838/#753), moved from app.css (C7 round 2):
       // an EditorView.theme mounts after CodeMirror's base theme, so these
-      // win the same specificity ties the old unlayered `.code-editor .cm-*`
+      // win the same specificity ties the old unlayered `.ds-code-editor .cm-*`
       // rules won by stacking an extra class.
       var CHROME_THEME = {
         "& .cm-scroller": {

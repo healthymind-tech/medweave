@@ -59,9 +59,9 @@
           <details class="ds-vscan-advanced ds-disclosure">
             <summary class="ds-disclosure__summary"><span class="icon ds-disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>{{ i18n.t("vscan-settings-title") }}</summary>
             <p class="ds-field__hint">{{ i18n.t("vscan-settings-lede") }}</p>
-            <dl class="summary-list ds-dl ds-dl--dense" id="vscan-settings">
+            <dl class="ds-summary-list ds-dl ds-dl--dense" id="vscan-settings">
               {% for r in settings %}
-              <div class="ds-dl__row"><dt>{{ r.label }}</dt><dd{% if r.mono %} class="summary-list__mono ds-vscan-pre"{% else %} class="ds-vscan-pre"{% endif %}>{{ r.value }}</dd></div>
+              <div class="ds-dl__row"><dt>{{ r.label }}</dt><dd{% if r.mono %} class="ds-summary-list__mono ds-vscan-pre"{% else %} class="ds-vscan-pre"{% endif %}>{{ r.value }}</dd></div>
               {% endfor %}
             </dl>
           </details>

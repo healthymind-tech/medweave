@@ -37,7 +37,7 @@
 
     {% for row in rows %}
     <tr>
-      <td class="col-tenant" data-label="{{ i18n.t("tenants-col-tenant") }}">
+      <td class="ds-col-tenant" data-label="{{ i18n.t("tenants-col-tenant") }}">
         <span class="avatar" aria-hidden="true">{{ row.initials() }}</span>
         <span class="ds-tenant-id">
           <span class="ds-tenant-id__name">
@@ -48,7 +48,7 @@
         </span>
       </td>
       {% if row.provisioning %}
-      <td class="col-num num ds-num" data-label="{{ i18n.t("tenants-col-resources") }}">
+      <td class="ds-col-num num ds-num" data-label="{{ i18n.t("tenants-col-resources") }}">
         <span class="ds-busy-status" role="status">
           <span class="ds-spinner" aria-hidden="true"></span>
           {{ i18n.t("tenants-row-provisioning") }}
@@ -57,7 +57,7 @@
       <td data-label="{{ i18n.t("tenants-col-created") }}">—</td>
       <td class="col-actions" data-label="{{ i18n.t("tenants-col-actions") }}"></td>
       {% else if let Some(msg) = row.failed %}
-      <td class="col-num num ds-num" data-label="{{ i18n.t("tenants-col-resources") }}">
+      <td class="ds-col-num num ds-num" data-label="{{ i18n.t("tenants-col-resources") }}">
         <span title="{{ msg }}">{% call ds::badge("danger", i18n.t("tenants-row-failed")) %}{% endcall %}</span>
       </td>
       <td data-label="{{ i18n.t("tenants-col-created") }}">—</td>
@@ -73,7 +73,7 @@
       </td>
       {% else %}
       {% let count = row.count_view(i18n) %}
-      <td class="col-num num ds-num" data-label="{{ i18n.t("tenants-col-resources") }}" data-count-state="{{ count.state }}"{% if count.stale %} data-count-stale="true"{% endif %}>
+      <td class="ds-col-num num ds-num" data-label="{{ i18n.t("tenants-col-resources") }}" data-count-state="{{ count.state }}"{% if count.stale %} data-count-stale="true"{% endif %}>
         {%- if let Some(note) = count.note -%}
         <span class="{{ count.class }}" title="{{ note }}"><span aria-hidden="true">{{ count.text }}</span><span class="visually-hidden">{{ count.spoken }}</span></span>
         {%- else -%}

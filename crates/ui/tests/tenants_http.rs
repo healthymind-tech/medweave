@@ -165,7 +165,7 @@ fn cell_state(html: &str, id: &str) -> Option<String> {
                 .any(|s| s.text() == id)
         })
         .map(|row| {
-            row.one("td.col-num")
+            row.one("td.ds-col-num")
                 .attr("data-count-state")
                 .unwrap_or("none")
                 .to_string()
@@ -1270,7 +1270,7 @@ async fn a_failed_recount_keeps_the_last_counts_as_stale() {
     assert_eq!(counts_state(&stale), "stale");
     let dom = Dom::page(&stale);
     let cell = dom
-        .all("td.col-num")
+        .all("td.ds-col-num")
         .into_iter()
         .find(|td| td.attr("data-count-state") == Some("number"))
         .expect("the last count stays on show");
@@ -1378,7 +1378,7 @@ async fn deregistration_keeps_leftover_data_as_an_unregistered_row() {
         .expect("the data keeps the row");
     assert_eq!(row.one(".ds-badge--muted").text(), "unregistered");
     assert_eq!(
-        row.one("td.col-num").attr("data-count-state"),
+        row.one("td.ds-col-num").attr("data-count-state"),
         Some("number")
     );
 }

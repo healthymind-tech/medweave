@@ -2,7 +2,7 @@
  * ViewDefinition editor mount (#753; generalized for #838; the guided-form
  * pairing extracted onto `editor-pair.js` in #840).
  *
- * Progressive enhancement over the plain `<textarea class="json-editor"
+ * Progressive enhancement over the plain `<textarea class="ds-json-editor"
  * name="json">` in `#vd-editor-form` on `/ui/sql/view-definitions`: if the
  * vendored CodeMirror 6 bundle (`/ui/assets/vendor/codemirror.bundle.js`,
  * global `window.HfsCodeMirror`) and the shared mount helper
@@ -1503,7 +1503,7 @@
         completion: [vdCompletionSource],
         fold: true,
         format: "json",
-        wrapperClass: "vd-editor",
+        wrapperClass: "ds-vd-editor",
         id: "vd-editor",
       });
 
@@ -1620,7 +1620,7 @@
         checkOnExit: true,
         form: form,
         read: function () { return root.HfsUnsaved.withPending(root.HfsUnsaved.serialize(form), grid); },
-        cue: form.querySelector(".form-actions"),
+        cue: form.querySelector(".ds-form-actions"),
       });
     }
 

@@ -30,7 +30,7 @@
    data-fhir-input="unit"       <input> — UCUM unit combobox (common units
                         embedded below; free text allowed).
    data-fhir-input="date"       wrapper <span> holding the text input
-       (`[data-fhir-date-text]`) and a `<details class="fhir-date__picker">`
+       (`[data-fhir-date-text]`) and a `<details class="ds-fhir-date__picker">`
        with native pickers; data-kind = date | datetime | instant | time.
        Partial dates (YYYY, YYYY-MM) stay typeable in the text box.
    data-fhir-check="KIND"       any <input>/<textarea> — live validation.
@@ -1036,7 +1036,7 @@
 
   function enhanceDate(wrap) {
     var text = wrap.querySelector("[data-fhir-date-text]");
-    var picker = wrap.querySelector("details.fhir-date__picker");
+    var picker = wrap.querySelector("details.ds-fhir-date__picker");
     if (!text || !picker) return null;
     var kind = wrap.dataset.kind || "date";
     var native = picker.querySelector("[data-fhir-date-native]");

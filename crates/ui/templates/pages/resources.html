@@ -44,7 +44,7 @@
       (select, pushState, one queued settings write). Boosted, the persistent
       shell would also reload the page — a second, server-side settings write
       racing the client's into a 412. -#}
-  <aside class="filter-rail ds-rail" id="resources" aria-label="{{ i18n.t("queries-rail-heading") }}" hx-boost="false" data-md-rail
+  <aside class="ds-filter-rail ds-rail" id="resources" aria-label="{{ i18n.t("queries-rail-heading") }}" hx-boost="false" data-md-rail
          data-selected-type="{{ selected_type }}"
          data-create-eligible="{% if create_disabled %}false{% else %}true{% endif %}"
          data-create-target="{% if create_disabled %}{% else %}{{ selected_type }}{% endif %}"
@@ -56,7 +56,7 @@
          data-msg-create-not-advertised="{{ i18n.t("resources-create-not-advertised") }}"
          data-msg-create-schema-unavailable="{{ i18n.t("resources-create-schema-unavailable") }}"
          data-msg-create-metadata-unavailable="{{ i18n.t("resources-create-metadata-unavailable") }}">
-    <div class="filter-rail__heading">{{ i18n.t("resources-types-heading") }}</div>
+    <div class="ds-filter-rail__heading">{{ i18n.t("resources-types-heading") }}</div>
     <div class="ds-filter-rail__search">
       <span class="icon">{% include "icons/search.svg" %}</span>
       <input type="search" id="type-rail-filter"
@@ -64,14 +64,14 @@
              aria-label="{{ i18n.t("queries-rail-filter") }}">
     </div>
     {% call recent::group("type-rail-recent", "type-rail-list", rail_page, max_recent, i18n.t("sp-rail-recent"), recent_entries, rail_counts_approximate) %}{% endcall %}
-    <div class="filter-rail__divider" aria-hidden="true"></div>
-    <div class="filter-rail__heading ds-filter-rail__heading--group">
+    <div class="ds-filter-rail__divider" aria-hidden="true"></div>
+    <div class="ds-filter-rail__heading ds-filter-rail__heading--group">
       <span>{{ i18n.t("rail-all-types-heading") }}</span>
       {#- Console redesign §6: types with data by default; the empty ones
           are one click away (and always listed without JavaScript). -#}
       <button type="button" class="ds-rail-empty-toggle" data-rail-empty-toggle aria-pressed="false">{{ i18n.t("rail-show-empty") }}</button>
     </div>
-    <div class="filter-rail__list" id="type-rail-list">
+    <div class="ds-filter-rail__list" id="type-rail-list">
       {% call rail::rail_items(rail_entries, rail_counts_approximate) %}{% endcall %}
     </div>
   </aside>
@@ -169,7 +169,7 @@ HFS_NL_SEARCH_MODEL={{ nl.model }}</code></pre>
      data-msg-load-error="{{ i18n.t("editor-load-error") }}"
      data-msg-save-blocked="{{ i18n.t("resources-save-blocked") }}"
      data-msg-save-invalid="{{ i18n.t("resources-save-invalid") }}">
-  <div class="modal__box" tabindex="-1">
+  <div class="ds-modal__box" tabindex="-1">
     <header class="ds-modal__head">
       <div class="ds-modal__title">
         <h2 id="resource-modal-title">{{ i18n.t("resources-edit-title") }}</h2>

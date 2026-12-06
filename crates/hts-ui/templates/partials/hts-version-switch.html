@@ -9,7 +9,7 @@
 <details class="menu ds-version-switch">
   <summary class="ds-btn" aria-label="{{ chrome.i18n.t("hts-version-switch") }}: {{ summary.version }} ({{ chrome.i18n.t_arg("hts-version-switch-count", "count", versions.len().to_string()) }})">
     {{ chrome.i18n.t("hts-detail-version-label") }} <span class="count">{{ summary.version }}</span>
-    <span class="ds-version-switch__n muted">{{ chrome.i18n.t_arg("hts-version-switch-count", "count", versions.len().to_string()) }}</span>
+    <span class="ds-version-switch__n ds-muted">{{ chrome.i18n.t_arg("hts-version-switch-count", "count", versions.len().to_string()) }}</span>
     <span class="icon" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
   </summary>
   <div class="menu__panel menu__panel--right" role="list">

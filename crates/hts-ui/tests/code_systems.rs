@@ -320,7 +320,7 @@ async fn lookup_run_without_code_renders_invalid_input_outcome() {
 // ── V2 "top strip" browser layout (#551 browser redesign) ───────────────
 //
 // The browser used to be a two-column `.filter-layout--two` with a sticky
-// left `.filter-rail`. It is now a horizontal filter strip over a
+// left `.ds-filter-rail`. It is now a horizontal filter strip over a
 // full-width table: a `.toolbar` of `.toolbar__search` inputs plus a
 // `.facets.facets--bare` status chip row, inside one `.ds-card.table-card`.
 // These tests pin the shell, the chip semantics, and the fact that no
@@ -676,7 +676,7 @@ fn cs_detail_templates_only_use_classes_that_exist_in_app_css() {
 /// The detail page follows the console's detail-page pattern (CQL library,
 /// package detail): a `.ds-page-head--row` with a `.page-head__back` link and
 /// `.ds-ws-actions`, then `.detail-split` — the work area beside one
-/// `.ds-card.panel` of facts (`.kv-grid--facts`, every field visible) — and the
+/// `.ds-card.panel` of facts (`.ds-kv-grid--facts`, every field visible) — and the
 /// operation tabs on the console's in-page tab control (`.ds-batch-tabs`).
 #[test]
 fn cs_detail_page_uses_the_console_detail_shape() {

@@ -17,7 +17,7 @@ test("the rail search filters the type list (htmx)", async ({ page, searchParame
   // htmx swaps #sp-rail-list; the Patient row survives, an unrelated one drops.
   await expect(searchParameters.railItem("Patient")).toBeVisible();
   await expect
-    .poll(async () => searchParameters.railList.locator(".filter-rail__item").count())
+    .poll(async () => searchParameters.railList.locator(".ds-filter-rail__item").count())
     .toBeLessThan(50);
 });
 
@@ -54,7 +54,7 @@ test("clicking a non-link cell of a row opens its detail", async ({ page, search
   await page.evaluate(() => {
     (document as any).hfs1771RowActivations = 0;
     document.addEventListener("click", (event) => {
-      if ((event.target as Element).closest("a.row-link")) (document as any).hfs1771RowActivations++;
+      if ((event.target as Element).closest("a.ds-link-stack")) (document as any).hfs1771RowActivations++;
     }, true);
   });
   await searchParameters.rows.first().locator("td:last-child").click();

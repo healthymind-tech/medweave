@@ -327,7 +327,7 @@
           h("tr", null, [
             h("td", { class: "col-name", "data-label": M("col-name") }, [
               h("a", { href: packageHref(p.name, p.version), title: p.name, text: p.name }),
-              p.title ? h("div", { class: "muted ds-pkg-subtitle", title: p.title, text: p.title }) : null,
+              p.title ? h("div", { class: "ds-muted ds-pkg-subtitle", title: p.title, text: p.title }) : null,
             ]),
             h("td", { "data-label": M("col-version") }, [h("code", { text: p.version })]),
             h("td", { "data-label": M("col-fhir"), text: (p.fhirVersions || []).join(", ") }),
@@ -462,9 +462,9 @@
           entry.category ? tag(entry.category, "type") : null,
         ]),
         h("code", { class: "ds-pkg-card__name", text: entry.name }),
-        meta ? h("p", { class: "muted ds-pkg-card__meta", text: meta }) : null,
+        meta ? h("p", { class: "ds-muted ds-pkg-card__meta", text: meta }) : null,
         entry.description ? h("p", { class: "ds-pkg-card__desc", text: entry.description }) : null,
-        entry.canonical ? h("p", { class: "ds-pkg-card__canonical muted" }, [h("code", { text: entry.canonical })]) : null,
+        entry.canonical ? h("p", { class: "ds-pkg-card__canonical ds-muted" }, [h("code", { text: entry.canonical })]) : null,
         h("p", { class: "ds-pkg-card__versions" }, [
           entry.latest ? h("span", { text: M("latest", { version: entry.latest }) }) : null,
           entry.installed && entry.installed.length ? tag(M("installed-versions", { versions: entry.installed.join(", ") }), "complete") : null,
@@ -526,7 +526,7 @@
         });
         show(registryBox, true);
         if (!results.length) {
-          registryList.appendChild(h("li", { class: "muted", text: M("registry-results-empty") }));
+          registryList.appendChild(h("li", { class: "ds-muted", text: M("registry-results-empty") }));
           return;
         }
         results.slice(0, 40).forEach(function (r) {
@@ -537,7 +537,7 @@
                 r.fhirVersion ? " " : null,
                 r.fhirVersion ? tag(r.fhirVersion, "muted") : null,
                 r.installed && r.installed.length ? tag(M("installed-versions", { versions: r.installed.join(", ") }), "complete") : null,
-                r.description ? h("div", { class: "muted ds-pkg-subtitle", text: r.description }) : null,
+                r.description ? h("div", { class: "ds-muted ds-pkg-subtitle", text: r.description }) : null,
               ]),
               h("button", {
                 type: "button",
@@ -849,7 +849,7 @@
         var head = h("div", { class: "ds-pkg-node__head" }, [
           h("code", { class: "ds-pkg-node__name", text: n.name + (n.version ? "#" + n.version : "") }),
           tag(a[0], a[1]),
-          n.title && !again ? h("span", { class: "muted ds-pkg-node__title", text: n.title }) : null,
+          n.title && !again ? h("span", { class: "ds-muted ds-pkg-node__title", text: n.title }) : null,
         ]);
         if (skippable && !again) {
           var box = h("input", { type: "checkbox" });
@@ -860,7 +860,7 @@
           head.appendChild(h("label", { class: "ds-pkg-check ds-pkg-node__skip" }, [box, " " + M("skip-dependency")]));
         }
         var li = h("li", { class: "ds-pkg-node" + (again ? " ds-pkg-node--repeat" : "") }, [head]);
-        if (lines.length) li.appendChild(h("p", { class: "muted ds-pkg-node__counts", text: lines.join("\u00a0·\u00a0") }));
+        if (lines.length) li.appendChild(h("p", { class: "ds-muted ds-pkg-node__counts", text: lines.join("\u00a0·\u00a0") }));
         if (!again && children[key] && children[key].length) {
           var ul = h("ul", { class: "ds-pkg-tree__children" });
           children[key].forEach(function (child) {
@@ -947,7 +947,7 @@
       }
       verdict.className = "ds-pkg-verdict ds-pkg-verdict--" + kind;
       verdict.appendChild(h("strong", { text: text }));
-      if (installed) verdict.appendChild(h("p", { class: "muted", text: result.installed.join(", ") }));
+      if (installed) verdict.appendChild(h("p", { class: "ds-muted", text: result.installed.join(", ") }));
 
       var notes = clear(document.getElementById("pkg-notes"));
       // Non-fatal problems (a dependency the registry no longer serves, a
@@ -965,7 +965,7 @@
           var headers = { Accept: "application/fhir+json", Prefer: "respond-async" };
           if (TENANT) headers["X-Tenant-ID"] = TENANT;
           fetch(FHIR_BASE + "/$reindex", { method: "POST", headers: headers, credentials: "same-origin" }).then(function (r) {
-            notes.appendChild(h("p", { class: "muted", text: r.ok ? M("reindex-started") : M("request-failed", { detail: "HTTP " + r.status }) }));
+            notes.appendChild(h("p", { class: "ds-muted", text: r.ok ? M("reindex-started") : M("request-failed", { detail: "HTTP " + r.status }) }));
           });
         });
         notes.appendChild(reindex);
@@ -1109,7 +1109,7 @@
         if (r.target === "hfs" && r.id) {
           idCell.appendChild(h("a", { class: "ds-trunc", title: r.id, href: "/ui/resources?url=" + encodeURIComponent(type + "?_id=" + r.id), text: r.id }));
         } else {
-          idCell.appendChild(h("span", { class: "muted", text: "—" }));
+          idCell.appendChild(h("span", { class: "ds-muted", text: "—" }));
         }
         var cells = [idCell];
         if (hasUrl) {

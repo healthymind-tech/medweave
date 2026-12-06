@@ -33,10 +33,10 @@
         <button type="button" class="ds-btn" id="validate-upload"><span class="icon">{% include "icons/import.svg" %}</span> {{ i18n.t("batch-mode-file") }}</button>
         <input type="file" id="validate-file" accept=".json,application/json,application/fhir+json" hidden>
         <button type="button" class="ds-btn" id="validate-format"><span class="icon">{% include "icons/code.svg" %}</span> {{ i18n.t("batch-format") }}</button>
-        <span class="muted ds-batch-paste__hint" id="validate-file-name"></span>
+        <span class="ds-muted ds-batch-paste__hint" id="validate-file-name"></span>
       </div>
-      <div class="editor__doc ds-batch-paste__doc">
-        <textarea class="json-editor" id="validate-text" spellcheck="false" autocomplete="off" autocapitalize="off"
+      <div class="ds-editor__doc ds-batch-paste__doc">
+        <textarea class="ds-json-editor" id="validate-text" spellcheck="false" autocomplete="off" autocapitalize="off"
                   aria-label="{{ i18n.t("validate-input-label") }}" placeholder="{{ i18n.t("validate-input-placeholder") }}"></textarea>
       </div>
 

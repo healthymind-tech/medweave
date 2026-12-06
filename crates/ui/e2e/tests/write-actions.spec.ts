@@ -347,7 +347,7 @@ test.describe("resource editor and modal writes", () => {
     id: string,
   ) {
     await resources.goto("Patient");
-    await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+    await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
     await page.locator("[data-intent='run']").click();
     await resources.results.waitShown();
     await resources.results.rows.first().locator("td:last-child").click();
@@ -606,7 +606,7 @@ test.describe("create save-target rule (#1751)", () => {
       const id = await createResource(request, "Patient", { name: [{ family }] });
       await waitSearchable(request, "Patient", id);
       await resources.goto("Patient");
-      await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+      await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
       await page.locator("[data-intent='run']").click();
       await resources.results.waitShown();
       await resources.results.rows.first().locator("td:last-child").click();
@@ -868,7 +868,7 @@ test.describe("confirm before creating over an existing id (#1751)", () => {
       const seen = record(page, id);
 
       await resources.goto("Patient");
-      await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+      await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
       await page.locator("[data-intent='run']").click();
       await resources.results.waitShown();
       await resources.results.rows.first().locator("td:last-child").click();

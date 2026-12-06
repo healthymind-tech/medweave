@@ -223,7 +223,7 @@ test("the SQL editor highlights keywords, follows the theme, and syncs typed key
   await page.goto(`/ui/sql/queries?lib=${queryLibId}`);
 
   const textarea = page.locator("textarea[name='sql']");
-  const editor = page.locator(".sql-editor .cm-content[role='textbox']");
+  const editor = page.locator(".ds-sql-editor .cm-content[role='textbox']");
   await expect(editor).toBeVisible();
   await expect(textarea).toBeHidden();
   // The decoded SQL, not the base64 attachment data.
@@ -254,12 +254,12 @@ test("the SQL editor highlights keywords, follows the theme, and syncs typed key
   await page.locator("button[name='action'][value='save']").click();
   await page.waitForURL(/saved=1/);
   await expect(page.locator("textarea[name='sql']")).toHaveValue(updated);
-  await expect(page.locator(".sql-editor .cm-content")).toContainText(updated);
+  await expect(page.locator(".ds-sql-editor .cm-content")).toContainText(updated);
 
   // The same mount happens on /ui/sql/views for a sql-view Library.
   const viewLibId = await createSqlLibrary(request, "sql-view", sql);
   await page.goto(`/ui/sql/views?lib=${viewLibId}`);
-  const viewEditor = page.locator(".sql-editor .cm-content[role='textbox']");
+  const viewEditor = page.locator(".ds-sql-editor .cm-content[role='textbox']");
   await expect(viewEditor).toBeVisible();
   await expect(viewEditor).toContainText(sql);
   await expect(viewEditor.locator(".ds-cmt-sql-keyword").first()).toBeVisible();
@@ -357,7 +357,7 @@ for (const [route, code] of [
       await expect(filter).toBeFocused();
 
       await filter.fill(`zzzznomatch_${stamp}`);
-      await expect(page.locator("#lib-rail-list .filter-rail__item")).toHaveCount(0);
+      await expect(page.locator("#lib-rail-list .ds-filter-rail__item")).toHaveCount(0);
       await expect(recent).toBeHidden();
 
       await filter.fill("");
@@ -374,7 +374,7 @@ for (const route of ["/ui/sql/queries", "/ui/sql/views"] as const) {
     page,
   }) => {
     await page.goto(`${route}?lib=new&lang=en`, { waitUntil: "networkidle" });
-    const sql = page.locator(".sql-editor .cm-content[role='textbox']");
+    const sql = page.locator(".ds-sql-editor .cm-content[role='textbox']");
     await sql.click();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText("SELECT 1 AS dirty_marker");
@@ -474,7 +474,7 @@ for (const { code, path, failed } of LIVE_RUN_KINDS) {
 
     // Replacing the SQL with another valid query — a different column —
     // refreshes the table live, with no navigation.
-    const editor = page.locator(".sql-editor .cm-content[role='textbox']");
+    const editor = page.locator(".ds-sql-editor .cm-content[role='textbox']");
     await editor.click();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText("SELECT id AS newcol FROM v");
@@ -564,10 +564,10 @@ test("a parse error's line is tinted in the SQL editor; an execution error and a
   await page.goto(`/ui/sql/queries?lib=${libId}`);
   await expect(page.locator("#run-results .ds-table th")).toHaveText(["pid"]);
 
-  const editor = page.locator(".sql-editor .cm-content[role='textbox']");
+  const editor = page.locator(".ds-sql-editor .cm-content[role='textbox']");
   const notice = page.locator(".ds-alert--warn");
-  const lines = page.locator(".sql-editor .cm-line");
-  const taggedLines = page.locator(".sql-editor .cm-line.ds-sql-editor__error-line");
+  const lines = page.locator(".ds-sql-editor .cm-line");
+  const taggedLines = page.locator(".ds-sql-editor .cm-line.ds-sql-editor__error-line");
 
   // Two lines, the second one broken ("FRM" — sqlparser's own error names
   // line 2). The first line is untouched.
@@ -699,7 +699,7 @@ test.describe("Details", () => {
       timeout: 3000,
     });
 
-    const sqlEditor = page.locator(".sql-editor .cm-content[role='textbox']");
+    const sqlEditor = page.locator(".ds-sql-editor .cm-content[role='textbox']");
     await sqlEditor.click();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText("SELECT 2");
@@ -780,7 +780,7 @@ test.describe("Details", () => {
     expect(jsonBox!.height).toBeLessThanOrEqual(viewportHeight * 0.7 + 1);
 
     const scroller = page.locator("#lib-details-editor .cm-scroller");
-    const tree = page.locator("#lib-details-grid .editor-tree");
+    const tree = page.locator("#lib-details-grid .ds-editor-tree");
     await expect
       .poll(async () => scroller.evaluate((el) => el.scrollHeight - el.clientHeight))
       .toBeGreaterThan(0);
@@ -859,7 +859,7 @@ test.describe("Details <-> SQL sync (#1233)", () => {
     await waitSearchable(request, "Library", libId);
 
     await page.goto(`/ui/sql/queries?lib=${libId}`);
-    const sqlEditor = page.locator(".sql-editor .cm-content[role='textbox']");
+    const sqlEditor = page.locator(".ds-sql-editor .cm-content[role='textbox']");
     await sqlEditor.click();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText("SELECT 2");
@@ -918,7 +918,7 @@ test.describe("Details <-> SQL sync (#1233)", () => {
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText(edited);
 
-    await expect(page.locator(".sql-editor .cm-content[role='textbox']")).toContainText(
+    await expect(page.locator(".ds-sql-editor .cm-content[role='textbox']")).toContainText(
       "SELECT 3",
       { timeout: 3000 },
     );
@@ -950,7 +950,7 @@ test.describe("Details <-> SQL sync (#1233)", () => {
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText(wholeLibrary);
 
-    await expect(page.locator(".sql-editor .cm-content[role='textbox']")).toContainText(
+    await expect(page.locator(".ds-sql-editor .cm-content[role='textbox']")).toContainText(
       "SELECT 4",
       { timeout: 3000 },
     );
@@ -968,7 +968,7 @@ test.describe("Details <-> SQL sync (#1233)", () => {
     await waitSearchable(request, "Library", libId);
 
     await page.goto(`/ui/sql/queries?lib=${libId}`);
-    const sqlEditor = page.locator(".sql-editor .cm-content[role='textbox']");
+    const sqlEditor = page.locator(".ds-sql-editor .cm-content[role='textbox']");
     await sqlEditor.click();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText("SELECT 5");
@@ -998,7 +998,7 @@ test.describe("Details <-> SQL sync (#1233)", () => {
 
     await page.goto(`/ui/sql/queries?lib=${libId}`);
     const stateChip = page.locator("#sql-attachment-state");
-    const sqlEditor = page.locator(".sql-editor .cm-content[role='textbox']");
+    const sqlEditor = page.locator(".ds-sql-editor .cm-content[role='textbox']");
     const jsonPane = page.locator("textarea[name='json']");
     const jsonEditor = page.locator("#lib-details-editor .cm-content");
 
@@ -1266,7 +1266,7 @@ test.describe("Parameters card", () => {
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText(JSON.stringify(library, null, 2));
 
-    await page.locator(".sql-editor .cm-content[role='textbox']").click();
+    await page.locator(".ds-sql-editor .cm-content[role='textbox']").click();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText("SELECT id FROM v WHERE :min_height > 0");
 
@@ -1332,7 +1332,7 @@ test.describe("Parameters card", () => {
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText(JSON.stringify(library, null, 2));
 
-    await page.locator(".sql-editor .cm-content[role='textbox']").click();
+    await page.locator(".ds-sql-editor .cm-content[role='textbox']").click();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText("SELECT id, family FROM v WHERE family = :fam");
 
@@ -1453,7 +1453,7 @@ test.describe("Parameters card", () => {
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText(JSON.stringify(library, null, 2));
 
-    await page.locator(".sql-editor .cm-content[role='textbox']").click();
+    await page.locator(".ds-sql-editor .cm-content[role='textbox']").click();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText(
       [
@@ -1804,13 +1804,13 @@ test.describe("Unknown-table lint and Columns", () => {
     // Typing an unknown table name never reaches $sql-run: the notice
     // names it, the previous table (and Columns) stay on screen with a
     // stale meta, and the editor underlines the table's own text.
-    const editor = page.locator(".sql-editor .cm-content[role='textbox']");
+    const editor = page.locator(".ds-sql-editor .cm-content[role='textbox']");
     await editor.click();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText("SELECT id FROM vv");
     const notice = page.locator(".ds-alert--warn");
     await expect(notice).toContainText("Unknown table vv — line 1.", { timeout: 3000 });
-    await expect(page.locator(".sql-editor .cm-line").first()).toHaveClass(/\bsql-editor__error-line\b/);
+    await expect(page.locator(".ds-sql-editor .cm-line").first()).toHaveClass(/\bsql-editor__error-line\b/);
     await expect(page.locator("#run-results .ds-table th")).toHaveText(["id"]);
     await expect(page.locator("#run-results-meta")).toHaveText("last successful run");
     await expect(columnsCard.locator("#lib-columns-meta")).toHaveText("last successful run");
@@ -1819,13 +1819,13 @@ test.describe("Unknown-table lint and Columns", () => {
 
     // The underline carries a hover tooltip, and there is a marker in the
     // lint gutter.
-    const underline = page.locator(".sql-editor .cm-lintRange-error");
+    const underline = page.locator(".ds-sql-editor .cm-lintRange-error");
     await expect(underline).toBeVisible();
     await underline.hover();
     await expect(page.locator(".cm-tooltip-lint")).toContainText("Unknown table vv — line 1.", {
       timeout: 3000,
     });
-    await expect(page.locator(".sql-editor .cm-gutter-lint .cm-lint-marker-error")).toBeVisible();
+    await expect(page.locator(".ds-sql-editor .cm-gutter-lint .cm-lint-marker-error")).toBeVisible();
 
     // Reads from gained its own red row with a Declare button.
     const tablesCard = page.locator("#lib-tables");
@@ -1854,7 +1854,7 @@ test.describe("Unknown-table lint and Columns", () => {
     await expect(unknownRow.locator(".ds-badge--failed")).toHaveCount(0, { timeout: 3000 });
     await expect(tablesCard.locator(".ds-lib-tables__row", { hasText: "vv" }).locator("a")).toBeVisible();
     await expect(notice).toHaveCount(0, { timeout: 3000 });
-    await expect(page.locator(".sql-editor .cm-lintRange-error")).toHaveCount(0);
+    await expect(page.locator(".ds-sql-editor .cm-lintRange-error")).toHaveCount(0);
     await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows · [\d,]+ ms$/, { timeout: 3000 });
     const resolvedColumnsRow = columnsCard.locator("tbody tr").first();
     await expect(resolvedColumnsRow.locator("td").nth(0)).toHaveText("id");
@@ -1953,7 +1953,7 @@ test.describe("Format JSON (#1757)", () => {
     await page.evaluate(() => {
       (window as any).__fmtHits = [];
       document.addEventListener("hfs:editor-format", (e) =>
-        (window as any).__fmtHits.push((e.target as HTMLElement).closest(".code-editor")?.id),
+        (window as any).__fmtHits.push((e.target as HTMLElement).closest(".ds-code-editor")?.id),
       );
     });
     await page.keyboard.press("Shift+Alt+F");

@@ -259,8 +259,8 @@ for (const theme of THEMES) {
     const builder = new SearchBuilder(page);
     await builder.run("Observation?subject:Patient.name=a&_count=5&_include=Observation:subject");
     const triggers = page.locator("#builder-sections [data-combobox-trigger]:visible");
-    await expect(fixedTrigger(page.locator("select.builder-row__key").first())).toBeVisible();
-    await expect(fixedTrigger(page.locator("select.builder-row__itarget").first())).toBeVisible();
+    await expect(fixedTrigger(page.locator("select.ds-builder-row__key").first())).toBeVisible();
+    await expect(fixedTrigger(page.locator("select.ds-builder-row__itarget").first())).toBeVisible();
     await expect(page.locator("#builder-sections select:visible")).toHaveCount(0);
     for (const trigger of await triggers.all()) await expect(trigger).toHaveAccessibleName(/.+/);
     await expectNoViolations(page, "the search builder showing chain, control and include rows");
@@ -330,7 +330,7 @@ for (const theme of THEMES) {
         await addFromRoot(ed, scenario.primitive);
         await expect(ed.rowAt(scenario.primitivePath).locator("[data-set]")).toBeFocused();
         await expect(ed.addUndo()).toBeVisible();
-        await expect(ed.root.locator(".editor-add__added")).toHaveCount(0);
+        await expect(ed.root.locator(".ds-editor-add__added")).toHaveCount(0);
         await expectNoViolations(page, `${scenario.name}: created primitive and Undo`);
         await addFromRoot(ed, scenario.complex);
         await expect(ed.rowAt(`${scenario.complex}.0`)).toBeFocused();
@@ -404,7 +404,7 @@ for (const theme of THEMES) {
     const builder = new SearchBuilder(page);
     await builder.run("Patient?_id=issue1577-axe");
     await expect(builder.status).toBeVisible();
-    await expect(fixedTrigger(page.locator(".builder-row__modifier"))).toHaveAccessibleName("Modifiers is");
+    await expect(fixedTrigger(page.locator(".ds-builder-row__modifier"))).toHaveAccessibleName("Modifiers is");
     await expect(builder.status).toBeInViewport();
     await page.clock.resume();
     await expectNoViolations(page, "pending search");

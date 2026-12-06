@@ -99,7 +99,7 @@
     <form class="ds-access-dialog__form" data-access-add-form>
       <header class="ds-access-dialog__head">
         <h2 class="ds-access-dialog__title" id="access-add-title">{{ i18n.t("idpa-add-title") }}</h2>
-        <button type="button" class="addbox__x" data-access-close aria-label="{{ i18n.t("ui-close") }}">×</button>
+        <button type="button" class="ds-addbox__x" data-access-close aria-label="{{ i18n.t("ui-close") }}">×</button>
       </header>
       <div class="ds-access-dialog__body">
         <div class="ds-access-pick__opts">
@@ -119,7 +119,7 @@
         </div>
         <div class="ds-field" role="group" aria-labelledby="access-type-label">
           <span class="ds-field__label" id="access-type-label">{{ i18n.t("idpa-col-type") }}</span>
-          <div class="seg-radios ds-access-pick__types">
+          <div class="ds-seg-radios ds-access-pick__types">
             {% for t in access.link_types %}<label><input type="radio" name="type" value="{{ t }}"{% if loop.first %} checked{% endif %} data-access-pick-type>{{ t }}</label>{% endfor %}
           </div>
         </div>
@@ -145,7 +145,7 @@
     <form class="ds-access-dialog__form" data-access-paste-form>
       <header class="ds-access-dialog__head">
         <h2 class="ds-access-dialog__title" id="access-paste-title">{{ i18n.t("idpa-paste-title") }}</h2>
-        <button type="button" class="addbox__x" data-access-close aria-label="{{ i18n.t("ui-close") }}">×</button>
+        <button type="button" class="ds-addbox__x" data-access-close aria-label="{{ i18n.t("ui-close") }}">×</button>
       </header>
       <div class="ds-access-dialog__body">
         <div data-access-step="input">
@@ -171,7 +171,7 @@
             {% endif %}
             <div class="ds-field" role="group" aria-labelledby="access-mode-label">
               <span class="ds-field__label" id="access-mode-label">{{ i18n.t("idpa-mode") }}</span>
-              <div class="seg-radios">
+              <div class="ds-seg-radios">
                 <label><input type="radio" name="mode" value="add" checked data-access-mode>{{ i18n.t("idpa-mode-add") }}</label>
                 <label><input type="radio" name="mode" value="replace" data-access-mode>{{ i18n.t("idpa-mode-replace") }}</label>
               </div>

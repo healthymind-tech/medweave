@@ -182,7 +182,7 @@ test("adding an element closes its picker, clears the filter and announces it wi
   await expect(ed.addPanel).not.toHaveAttribute("open");
   await expect(ed.addFilter()).toHaveValue("");
   await expect(ed.addStatus).toContainText("birthDate added");
-  await expect(ed.root.locator(".editor-add__added")).toHaveCount(0);
+  await expect(ed.root.locator(".ds-editor-add__added")).toHaveCount(0);
   // The filter happened to match Extensions too, but the user never opened
   // that group by hand — clearing the filter folds it back (#1239).
   await expect(ed.addGroup("extensions")).not.toHaveAttribute("open");

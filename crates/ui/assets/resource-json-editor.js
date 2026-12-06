@@ -235,7 +235,7 @@
         highlight: CM.syntaxHighlighting(CodeEditor.jsonHighlight()),
         fold: true,
         format: "json",
-        wrapperClass: "code-editor--resource",
+        wrapperClass: "ds-code-editor--resource",
         extensions: [
           CM.linter(makeLinter(CM, body), {
             delay: 300,

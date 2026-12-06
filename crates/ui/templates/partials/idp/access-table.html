@@ -37,7 +37,7 @@
           <td data-label="{{ i18n.t("idpa-col-kind") }}">{% if r.kind == "fhirUser" %}{% call ds::badge("accent", i18n.t(r.kind_key)) %}{% endcall %}{% else %}<span class="ds-access-t__kind">{{ i18n.t(r.kind_key) }}</span>{% endif %}</td>
           <td data-label="{{ i18n.t("idpa-col-status") }}">{% call ds::badge(r.seen.tone(), i18n.t(r.seen.key())) %}{% endcall %}</td>
           <td class="col-actions">
-            <details class="menu menu--actions row-menu">
+            <details class="menu menu--actions ds-row-menu">
               <summary class="ds-btn ds-btn--ghost ds-btn--icon" aria-label="{{ i18n.t_arg("idpa-row-actions", "reference", r.reference.clone()) }}" title="{{ i18n.t("idpa-col-actions") }}">⋯</summary>
               <div class="menu__panel" role="menu">
                 <button type="button" class="menu__option" role="menuitem" data-access-copy-one="{{ r.reference }}"><span class="menu__option-text">{{ i18n.t("idpa-copy-reference") }}</span></button>

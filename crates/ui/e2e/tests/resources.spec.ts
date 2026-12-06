@@ -342,7 +342,7 @@ test("switching away and back cannot reuse a stale builder serialization", async
   if (await builderMode.count()) await builderMode.click();
   await resources.builder.addButton("condition").click();
   const firstRow = resources.builder.conditionRows.first();
-  await firstRow.locator(".builder-row__key").fill("name");
+  await firstRow.locator(".ds-builder-row__key").fill("name");
   await firstRow.locator(".ds-builder-row__value").fill("BeforeSwitch");
   await expect(resources.builder.url).toHaveValue("GET /Patient?name=BeforeSwitch&_summary=true");
 
@@ -358,7 +358,7 @@ test("switching away and back cannot reuse a stale builder serialization", async
 
   await resources.builder.addButton("condition").click();
   const patientRow = resources.builder.conditionRows.first();
-  await patientRow.locator(".builder-row__key").fill("name");
+  await patientRow.locator(".ds-builder-row__key").fill("name");
   await patientRow.locator(".ds-builder-row__value").fill("AfterSwitch");
   await expect(resources.builder.url).toHaveValue("GET /Patient?name=AfterSwitch&_summary=true");
   await expect(page.locator("#query-plain-text")).toContainText("AfterSwitch");
@@ -413,7 +413,7 @@ test("URL encoding: Resources and deep links retain visual ampersands", async ({
     await switchToBuilderMode(resources);
     await resources.builder.addButton("condition").click();
     const row = resources.builder.conditionRows.first();
-    await row.locator(".builder-row__key").fill("name");
+    await row.locator(".ds-builder-row__key").fill("name");
     await row.locator(".ds-builder-row__value").fill(literal);
     await expect(resources.builder.url).toHaveValue(expected);
 
@@ -706,7 +706,7 @@ test("picking rail types repaints the recently-used group in MRU order, capped a
   await expect(resources.generalHeading).toBeVisible();
 
   const types = await resources.recentGroup
-    .locator("a.filter-rail__item[data-type]")
+    .locator("a.ds-filter-rail__item[data-type]")
     .evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.type!));
   expect(types).toEqual([
     "AllergyIntolerance",
@@ -726,7 +726,7 @@ test("picking rail types repaints the recently-used group in MRU order, capped a
   // The list scrolls the selected type into view, so measure from the top.
   await page.evaluate(() => {
     document.querySelector("#type-rail-list")!.scrollTop = 0;
-    document.querySelector(".filter-rail")!.scrollTop = 0;
+    document.querySelector(".ds-filter-rail")!.scrollTop = 0;
   });
   const gapBelow = async (heading: import("@playwright/test").Locator, item: import("@playwright/test").Locator) => {
     const h = await heading.boundingBox();
@@ -735,11 +735,11 @@ test("picking rail types repaints the recently-used group in MRU order, capped a
   };
   const recentGap = await gapBelow(
     resources.recentGroup.locator(".ds-filter-rail__heading--group"),
-    resources.recentGroup.locator("a.filter-rail__item").first(),
+    resources.recentGroup.locator("a.ds-filter-rail__item").first(),
   );
   const allGap = await gapBelow(
     resources.generalHeading,
-    page.locator("#type-rail-list a.filter-rail__item").first(),
+    page.locator("#type-rail-list a.ds-filter-rail__item").first(),
   );
   expect(Math.abs(recentGap - allGap)).toBeLessThanOrEqual(1);
 });
@@ -772,7 +772,7 @@ test("the recently-used selection survives a reload", async ({ resources, page }
   await resources.goto();
   await expect(resources.recentGroup).toBeVisible();
   const types = await resources.recentGroup
-    .locator("a.filter-rail__item[data-type]")
+    .locator("a.ds-filter-rail__item[data-type]")
     .evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.type!));
   expect(types).toEqual(["Observation", "Encounter"]);
 });
@@ -819,7 +819,7 @@ async function assertRecentsStayPinnedWhileScrolling(resources: ResourcesPage) {
   const allTypes = resources.generalHeading;
   const pinned = recent.or(divider).or(allTypes);
   const list = resources.typeList;
-  const firstType = list.locator("a.filter-rail__item[data-type]").first();
+  const firstType = list.locator("a.ds-filter-rail__item[data-type]").first();
 
   await expect(recent).toBeVisible();
   await expect(divider).toBeVisible();
@@ -900,7 +900,7 @@ test("clicking a recently-used entry selects that type for real", async ({ resou
 
 test("Create new does not register a recently-used entry", async ({ resources }) => {
   // Create is a <button>, not a rail `<a>`, so search-builder.js's rail click
-  // handler (scoped to `a.filter-rail__item` inside the list or the group,
+  // handler (scoped to `a.ds-filter-rail__item` inside the list or the group,
   // #754/#755) never matches it — even though the default selection
   // (Patient, unpicked) still names it in the button's label. `goto()` with
   // no explicit `?type=` resolves to that default without recording it —
@@ -961,7 +961,7 @@ test("a result under a public path prefix still opens in the modal", async ({
   });
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(queryPath.slice(1));
+  await page.locator("input.ds-query-builder__url[name=url]").fill(queryPath.slice(1));
   await page.locator("[data-intent='run']").click();
 
   const resultLink = page.locator("#query-results-body a.ds-result-id").first();
@@ -988,7 +988,7 @@ test("a long result id shows a head…tail chip on one line and a short id stays
   await waitSearchable(request, "Patient", shortId);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${longId},${shortId}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${longId},${shortId}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1009,7 +1009,7 @@ test("clicking a non-id cell opens the result in the modal", async ({ resources,
   await waitSearchable(request, "Patient", id);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1027,7 +1027,7 @@ test("selecting text in a result row does not open the modal", async ({
   await waitSearchable(request, "Patient", id);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1055,7 +1055,7 @@ test("a created resource can be deleted from its modal", async ({ resources, pag
 
   // Open it in the modal by searching for it and clicking the result row.
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await page.locator(`#query-results-body a.ds-result-id`).first().click();
   await resources.modal.waitOpen();
@@ -1080,7 +1080,7 @@ test("the dialog stays put across tab switches and status messages", async ({
   const id = await createResource(request, "Patient", { name: [{ family: "Anchored" }] });
   await waitSearchable(request, "Patient", id);
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await page.locator("#query-results-body a.ds-result-id").first().click();
   await resources.modal.waitOpen();
@@ -1130,7 +1130,7 @@ test("the copy button puts the full id on the clipboard and confirms", async ({
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1171,7 +1171,7 @@ test("without the Clipboard API no copy button is rendered", async ({ resources,
   await waitSearchable(request, "Patient", id);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1184,7 +1184,7 @@ test("the copy label is translated", async ({ page, request, resources }) => {
   await waitSearchable(request, "Patient", id);
 
   await page.goto("/ui/resources?type=Patient&lang=es", { waitUntil: "networkidle" });
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1207,7 +1207,7 @@ test("a long result value stays on one line and reveals itself in the shared too
   await waitSearchable(request, "Patient", id);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1234,7 +1234,7 @@ test("a short result value shows no tooltip", async ({ resources, page, request 
   await waitSearchable(request, "Patient", id);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1255,7 +1255,7 @@ test("an abbreviated id shows the full id on hover and on keyboard focus", async
   await waitSearchable(request, "Patient", id);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1288,7 +1288,7 @@ test("an abbreviated id's tooltip hides when its click opens the editor modal", 
   await waitSearchable(request, "Patient", id);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1327,7 +1327,7 @@ test("an abbreviated id keeps its focus tooltip while the pointer rests on a sho
   await waitSearchable(request, "Patient", id);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1361,7 +1361,7 @@ test("rows with short and long values have the same height", async ({
 
   await resources.goto("Patient");
   await page
-    .locator("input.query-builder__url[name=url]")
+    .locator("input.ds-query-builder__url[name=url]")
     .fill(`Patient?_id=${shortId},${longId}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
@@ -1571,7 +1571,7 @@ test("a result cell's tooltip does not sit beside the cell", async ({
   await waitSearchable(request, "Patient", id);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await resources.results.waitDone();
 
@@ -1606,7 +1606,7 @@ test("the modal History tab lists versions as rows with date and operation", asy
   await waitSearchable(request, "Patient", id);
 
   await resources.goto("Patient");
-  await page.locator("input.query-builder__url[name=url]").fill(`Patient?_id=${id}`);
+  await page.locator("input.ds-query-builder__url[name=url]").fill(`Patient?_id=${id}`);
   await page.locator("[data-intent='run']").click();
   await page.locator("#query-results-body a.ds-result-id").first().click();
   await resources.modal.waitOpen();

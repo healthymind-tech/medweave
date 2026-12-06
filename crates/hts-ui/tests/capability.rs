@@ -388,7 +388,7 @@ async fn capability_page_mirrors_hfs_and_declares_terminology_capabilities() {
     );
     assert!(
         html.contains(
-            r#"<a class="url ds-trunc ds-mono" href="http://hl7.org/fhir/OperationDefinition/CodeSystem-lookup""#
+            r#"<a class="ds-url ds-trunc ds-mono" href="http://hl7.org/fhir/OperationDefinition/CodeSystem-lookup""#
         ),
         "operation definitions should link when the canonical is safe",
     );

@@ -54,7 +54,7 @@
     <tr>
       <td class="ds-primary-cell" data-label="{{ i18n.t("cql-col-name") }}"><a class="ds-row-link" href="{{ r.href }}"><span class="ds-trunc" title="{{ r.name }}">{{ r.name }}</span></a>{% if let Some(t) = r.title %}<span class="ds-cell-sub ds-trunc" title="{{ t }}">{{ t }}</span>{% endif %}</td>
       <td data-label="{{ i18n.t("cql-col-type") }}"><span class="ds-cluster ds-gap-xs">{% call ds::badge("muted", r.resource_type) %}{% endcall %}{% if let Some(k) = r.kind_code %}<span class="ds-cell-sub">{{ k }}</span>{% endif %}</span></td>
-      <td class="ds-trunc-cell" data-label="{{ i18n.t("cql-col-canonical") }}">{% if let Some(c) = r.canonical %}<span class="ds-trunc ds-mono" title="{{ c }}">{{ c }}</span>{% else %}<span class="muted ds-mono">{{ r.id }}</span>{% endif %}</td>
+      <td class="ds-trunc-cell" data-label="{{ i18n.t("cql-col-canonical") }}">{% if let Some(c) = r.canonical %}<span class="ds-trunc ds-mono" title="{{ c }}">{{ c }}</span>{% else %}<span class="ds-muted ds-mono">{{ r.id }}</span>{% endif %}</td>
       <td data-label="{{ i18n.t("cql-col-status") }}">{% if !r.status.is_empty() %}{% call ds::badge(crate::status_tone(r.status_class), r.status) %}{% endcall %}{% endif %}</td>
       <td data-label="{{ i18n.t("cql-col-deps") }}" class="num ds-num">{{ i18n.num(r.deps) }}</td>
     </tr>
@@ -81,7 +81,7 @@
     <li><span class="ds-cql-swatch ds-cql-swatch--missing" aria-hidden="true"></span>{{ i18n.t("cql-node-missing") }}</li>
   </ul>
   <div class="ds-cql-graph" id="cql-map-graph" data-graph="{{ json }}" data-mode="map" tabindex="0" role="region" aria-label="{{ i18n.t("cql-map-graph") }}">
-    <p class="muted">{{ i18n.t("cql-graph-needs-js") }}</p>
+    <p class="ds-muted">{{ i18n.t("cql-graph-needs-js") }}</p>
   </div>
   {% endcall %}
   {% else if graph_too_big %}

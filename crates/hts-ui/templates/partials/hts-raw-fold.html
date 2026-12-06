@@ -24,7 +24,7 @@
   <div class="ds-card__body json-fold-body">
     {#- 1. The request URL -#}
     {% if !view.raw.request_url.is_empty() %}
-    <div class="kv-grid" style="margin-bottom:14px">
+    <div class="ds-kv-grid" style="margin-bottom:14px">
       <div class="ds-detail__field ds-detail__field--wide">
         <span>{{ chrome.i18n.t("hts-workbench-copy-url") }}</span>
         <code>{{ view.raw.request_path() }}</code>

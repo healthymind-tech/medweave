@@ -24,7 +24,7 @@ export class SearchParametersPage {
   }
   /** The "All types" row: the one `#sp-rail-list` item with no `data-type`. */
   get allTypesLink(): Locator {
-    return this.page.locator("#sp-rail-list > a.filter-rail__item:not([data-type])");
+    return this.page.locator("#sp-rail-list > a.ds-filter-rail__item:not([data-type])");
   }
   recentItem(type: string): Locator {
     return this.page.locator(`#sp-rail-recent [data-type='${type}']`);
@@ -37,10 +37,10 @@ export class SearchParametersPage {
     return this.page.locator("table.ds-table tbody tr");
   }
   get rowLinks(): Locator {
-    return this.page.locator("a.row-link");
+    return this.page.locator("a.ds-link-stack");
   }
   get pagination(): Locator {
-    return this.page.locator("nav.pagination");
+    return this.page.locator("nav.ds-pagination__links");
   }
   get detailTitle(): Locator {
     return this.page.locator(".ds-detail .ds-detail__title");

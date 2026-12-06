@@ -277,7 +277,7 @@ test.describe("in the Resources modal", () => {
       await expect(ed.rowAt("name.0.given.2")).toHaveCount(0);
       await resources.modal.close({ discard: true });
     }
-    await expect(page.locator("#resource-editor-body .code-editor--resource")).toHaveCount(0);
+    await expect(page.locator("#resource-editor-body .ds-code-editor--resource")).toHaveCount(0);
   });
 
   test("closing and reopening the modal destroys the previous code editor", async ({ resources, page }) => {

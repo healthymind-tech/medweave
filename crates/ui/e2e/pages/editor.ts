@@ -20,7 +20,7 @@ export class Editor {
   }
   // The mounted code editor of the JSON card (#1756).
   get codeEditor(): Locator {
-    return this.root.locator(".code-editor--resource");
+    return this.root.locator(".ds-code-editor--resource");
   }
   get cm(): Locator {
     return this.codeEditor.locator(".cm-content");

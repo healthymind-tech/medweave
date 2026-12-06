@@ -760,7 +760,7 @@ fn assert_recent_types_are_pinned_above_the_list(html: &str) {
         .find(r#"id="type-rail-recent""#)
         .expect("Recently used group");
     let divider = html
-        .find(r#"class="filter-rail__divider""#)
+        .find(r#"class="ds-filter-rail__divider""#)
         .expect("recent-types divider");
     let all_types = html.find(">All Types<").expect("All Types heading");
     let list = html
@@ -1575,7 +1575,7 @@ async fn capability_statement_page_renders_summary_and_degrades() {
         .unwrap();
     let html = body_text(response).await;
     assert!(html.contains("4.0.1"));
-    assert!(html.contains(r#"<div class="kv-grid kv-grid--flush ds-facts">"#));
+    assert!(html.contains(r#"<div class="ds-kv-grid ds-kv-grid--flush ds-facts">"#));
     assert!(html.contains(
         r#"<div class="ds-detail__field ds-detail__field--wide"><span>Description</span>"#
     ));
@@ -2048,7 +2048,7 @@ async fn search_parameters_page_serves_the_registry_view() {
     assert!(row_count > 0);
     assert_eq!(
         table_body
-            .matches(r#"class="row-link ds-row-link""#)
+            .matches(r#"class="ds-link-stack ds-row-link""#)
             .count(),
         row_count
     );
@@ -2057,9 +2057,9 @@ async fn search_parameters_page_serves_the_registry_view() {
     // The rail matches the flat Resources look (#603 follow-up): no bordered
     // card wrapper, and a divider + "All Types" heading separate the
     // Recently used group from the general list.
-    assert!(!html.contains(r#"class="ds-card filter-rail""#));
-    assert!(html.contains(r#"class="filter-rail ds-rail""#));
-    assert!(html.contains(r#"class="filter-rail__divider""#));
+    assert!(!html.contains(r#"class="ds-card ds-filter-rail""#));
+    assert!(html.contains(r#"class="ds-filter-rail ds-rail""#));
+    assert!(html.contains(r#"class="ds-filter-rail__divider""#));
     // "All Types" now renders twice: the new section heading, and the
     // existing "clear filter" row it sits above.
     assert_eq!(html.matches(">All Types<").count(), 2);
@@ -2138,7 +2138,7 @@ async fn search_parameters_without_a_selection_render_no_detail_column() {
         assert!(!html.contains("data-md-empty"), "{uri}");
         assert!(!html.contains("No parameter selected"), "{uri}");
         assert!(!html.contains(r#"aria-selected="true""#), "{uri}");
-        for col in ["md-col-type", "md-col-base", "md-col-expr"] {
+        for col in ["ds-md-col-type", "ds-md-col-base", "ds-md-col-expr"] {
             assert!(
                 html.contains(&format!(r#"<th class="{col}">"#)),
                 "{uri}: {col}"
@@ -2580,7 +2580,7 @@ async fn nl_search_configured_renders_the_translator_over_an_editable_query() {
     assert!(html.contains(r#"data-mode-btn="builder""#), "both modes");
     // The generated query lands in a plain editable input, not a read-only
     // display — reviewing and correcting it before running is the contract.
-    assert!(html.contains(r#"class="query-builder__url""#));
+    assert!(html.contains(r#"class="ds-query-builder__url""#));
     assert!(!html.contains("readonly"));
     // The key itself never reaches the page.
     assert!(!html.contains("HFS_NL_SEARCH_API_KEY"));
@@ -3069,10 +3069,10 @@ async fn editor_body_renders_a_single_editable_json_pane() {
 
     // Both halves are present, side by side.
     assert!(html.contains("editor-tree"));
-    assert!(html.contains(r#"class="ds-card editor-json""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-json""#));
     // The editable pane: the textarea is not wrapped in anything hidden.
     assert_eq!(html.matches(r#"id="editor-source""#).count(), 1);
-    assert!(!html.contains(r#"class="editor-json__raw""#));
+    assert!(!html.contains(r#"class="ds-editor-json__raw""#));
     assert!(html.contains("Duck"));
     // Format and the fold controls the script reveals on mount.
     assert!(html.contains("data-editor-format"));
@@ -3307,11 +3307,11 @@ async fn editor_pane_form_renders_only_the_guided_form() {
     // - only the View Definitions page's inline server-side render
     // (crate::render_vd_form_pane, which calls build_form_pane directly)
     // passes true.
-    assert!(html.contains(r#"class="ds-card editor-form""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-form""#));
     assert!(!html.contains(r#"editor-form needs-js"#));
     // Never the JSON pane's own markup - that stays in editor-body.html.
     assert!(!html.contains(r#"class="ds-editor__grid""#));
-    assert!(!html.contains(r#"class="ds-card editor-json""#));
+    assert!(!html.contains(r#"class="ds-card ds-editor-json""#));
     assert!(!html.contains(r#"id="json-view""#));
     assert!(!html.contains(r#"id="editor-json-raw""#));
 }
@@ -3326,7 +3326,7 @@ async fn editor_pane_form_renders_only_the_guided_form() {
 async fn editor_full_body_never_carries_needs_js() {
     let html = edit("doc=%7B%22resourceType%22%3A%22Patient%22%7D&op=").await;
 
-    assert!(html.contains(r#"class="ds-card editor-form""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-form""#));
     assert!(!html.contains(r#"editor-form needs-js"#));
     assert!(!html.contains(r#"data-msg-invalid-json="#));
 }
@@ -3423,7 +3423,7 @@ async fn editor_pane_form_does_not_duplicate_the_validators_own_binding_error() 
 /// leave the Save guard permanently blind (adenda, iter 1).
 /// Slices out the `.ds-editor-validity` chip's own opening tag — from
 /// `<div class="ds-editor-validity` up to its closing `>` — so an assertion on
-/// it cannot accidentally match the unrelated, always-present `data-error-count` `#editor-form` (`editor-hidden-form.html`), which carries same number for a different reason.
+/// it cannot accidentally match the unrelated, always-present `data-error-count` `#ds-editor-form` (`editor-hidden-form.html`), which carries same number for a different reason.
 fn chip_html(html: &str) -> &str {
     let start = html
         .find(r#"<div class="ds-editor-validity"#)
@@ -3551,14 +3551,14 @@ async fn editor_pane_form_view_definition_gets_its_own_legend() {
         "resource": "Patient"
     });
     let html = edit(&form_pane_body(&vd, &[])).await;
-    assert!(html.contains("editor-legend__live"));
+    assert!(html.contains("ds-editor-legend__live"));
     assert!(!html.contains("ds-editor-legend__save"));
     // The ViewDefinition-specific key, not the Resource Editor's generic one.
     assert!(html.contains("FHIRPath syntax"));
 
     let patient = serde_json::json!({ "resourceType": "Patient" });
     let html = edit(&form_pane_body(&patient, &[])).await;
-    assert!(html.contains("editor-legend__live"));
+    assert!(html.contains("ds-editor-legend__live"));
     assert!(html.contains("ds-editor-legend__save"));
     assert!(!html.contains("FHIRPath syntax"));
 }
@@ -3623,7 +3623,7 @@ async fn editor_pane_form_sql_library_legend_shows_its_own_three_lines() {
     let doc = serde_json::json!({ "resourceType": "Library", "status": "draft" });
     let html = edit(&form_pane_body(&doc, &[("legend", "sql-library")])).await;
 
-    assert!(html.contains("editor-legend__live"));
+    assert!(html.contains("ds-editor-legend__live"));
     assert!(html.contains("ds-editor-legend__save"));
     assert!(html.contains("SQL on FHIR Library type"));
     assert!(html.contains(
@@ -3742,7 +3742,7 @@ async fn resources_page_has_the_filter_search_and_create_button() {
     // The rail is handled in place by search-builder.js, never boosted by
     // the persistent shell (a boosted reload raced its settings write).
     let aside = html
-        .split(r#"<aside class="filter-rail ds-rail""#)
+        .split(r#"<aside class="ds-filter-rail ds-rail""#)
         .nth(1)
         .and_then(|rest| rest.split('>').next())
         .unwrap_or_default();
@@ -3817,7 +3817,7 @@ async fn resources_deep_links_focus_the_selected_type() {
         "rail entry mismatch; rendered around the anchor: {:?}",
         html.find(anchor).map(|i| &html[i..html.len().min(i + 220)]),
     );
-    assert!(html.contains(r#"class="filter-rail ds-rail" id="resources""#));
+    assert!(html.contains(r#"class="ds-filter-rail ds-rail" id="resources""#));
     // Create and the builder prefill both follow the deep-linked type.
     assert!(html.contains("Create new Observation"));
     assert!(html.contains(r#"value="GET /Observation?_summary=true""#));
@@ -4396,7 +4396,7 @@ async fn editor_picker_renders_the_accordion_with_extensions_folded() {
     assert!(dom.one("[data-add-undo-note]").has_attr("hidden"));
     assert_eq!(dom.one("[data-add-undo]").text(), "Undo");
     assert_eq!(
-        dom.count(".editor-add__added"),
+        dom.count(".ds-editor-add__added"),
         0,
         "no visible success block"
     );
@@ -4914,7 +4914,9 @@ async fn sql_library_page_offers_export_only_for_a_saved_query_and_drops_the_jso
     // this checks the fold's own class rather than every `<details>`.
     assert!(!html.contains("ds-json-fold"));
     assert!(!html.contains("run=1"));
-    assert!(html.contains(r#"<textarea class="json-editor" name="json" form="lib-editor-form""#));
+    assert!(
+        html.contains(r#"<textarea class="ds-json-editor" name="json" form="lib-editor-form""#)
+    );
     assert!(!html.contains(r#"<input type="hidden" name="json""#));
     assert!(html_unescape(&html).contains(r#""resourceType": "Library""#));
     // The SQL attachment is part of the full document shown here — the SQL
@@ -5034,7 +5036,7 @@ async fn sql_library_details_json_shows_the_full_library_while_the_form_hides_co
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
 
-    assert!(html.contains(r#"class="ds-card editor-form ds-needs-js""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-form ds-needs-js""#));
     assert!(html.contains(r#"id="lib-details-grid""#));
     let json_field = lib_json_textarea_value(&html);
     assert!(json_field.contains("text/plain"), "{json_field}");
@@ -5985,7 +5987,7 @@ async fn view_definitions_workspace_lists_edits_and_previews() {
     // empty notice is always present.
     assert!(!html.contains("run=1"));
     assert!(!html.contains("ds-json-fold"));
-    assert!(html.contains("editor-legend__live"));
+    assert!(html.contains("ds-editor-legend__live"));
     assert!(html.contains(r#"id="run-notice""#));
     assert!(html.contains(r#"hx-post="/ui/sql/view-definitions/run""#));
     // No server-side results yet, so the notice's own empty shell carries
@@ -6056,7 +6058,7 @@ async fn view_definitions_page_renders_the_stretch_grid_and_the_guided_form_inli
     assert!(html.contains(r#"class="ds-editor__grid ds-editor__grid--stretch""#));
     // The guided-form card, hidden without JavaScript — built inline, never
     // fetched, so it is present on this very response.
-    assert!(html.contains(r#"class="ds-card editor-form ds-needs-js""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-form ds-needs-js""#));
     // The starter document's `resource: "Patient"` row, flattened by the
     // same engine the `pane=form` tests above exercise directly.
     let row = row_html(&html, "resource");
@@ -6064,7 +6066,7 @@ async fn view_definitions_page_renders_the_stretch_grid_and_the_guided_form_inli
     assert!(row.contains(r#"data-code-path="resource""#), "row: {row}");
     assert!(row.contains(r#"value="Patient""#), "row: {row}");
     // The JSON editor's own textarea, unchanged (same form, same name).
-    assert!(html.contains(r#"<textarea class="json-editor" name="json""#));
+    assert!(html.contains(r#"<textarea class="ds-json-editor" name="json""#));
 
     // The three scripts the guided-form loop needs, in the order it needs
     // them: the CodeMirror bundle and its mount helper (already asserted
@@ -6284,7 +6286,7 @@ async fn view_definitions_save_error_rerenders_the_guided_form_panel_from_the_su
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
     assert!(html.contains("invalid JSON"));
-    assert!(html.contains(r#"class="ds-card editor-form ds-needs-js""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-form ds-needs-js""#));
     assert!(html.contains("class=\"ds-alert ds-alert--danger\""));
     assert!(html.contains("{nope"));
     assert!(!html.contains("ds-editor-row"));
@@ -6312,7 +6314,7 @@ async fn view_definitions_save_error_rerenders_the_guided_form_panel_from_the_su
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
     assert!(html.contains("must have resourceType"));
-    assert!(html.contains(r#"class="ds-card editor-form ds-needs-js""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-form ds-needs-js""#));
 }
 
 /// #752: `?vd=<id>&saved=1` (Save's own redirect) renders the just-stored
@@ -9289,7 +9291,7 @@ async fn view_definitions_rail_paginates_across_pages_of_fifty() {
     // Page 1 is the implicit default, so the "previous" link omits `?page=`
     // entirely rather than spelling out `page=1`.
     assert!(
-        html.contains(r#"class="pagination""#)
+        html.contains(r#"class="ds-pagination__links""#)
             && html.contains(r#"href="/ui/sql/view-definitions""#),
         "a previous link back to the bare route (page 1)"
     );
@@ -9716,7 +9718,7 @@ async fn batch_page_offers_paste_mode_checks_and_validation() {
     let html = body_text(response).await;
     assert!(html.contains(r#"id="batch-mode-file" role="tab" aria-selected="true""#));
     assert!(html.contains(r#"id="batch-mode-paste" role="tab" aria-selected="false""#));
-    assert!(html.contains(r#"<textarea class="json-editor" id="batch-paste""#));
+    assert!(html.contains(r#"<textarea class="ds-json-editor" id="batch-paste""#));
     assert!(html.contains(r#"id="batch-format""#));
     assert!(html.contains(r#"id="batch-continue" disabled"#));
     assert!(html.contains(r#"id="batch-check" aria-live="polite" hidden"#));
@@ -9865,7 +9867,7 @@ async fn package_detail_page_carries_the_package_and_rejects_odd_names() {
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
     assert!(html.contains(r#"data-name="tw.gov.mohw.twcore" data-version="1.0.0""#));
-    assert!(html.contains(r#"<dialog class="pkg-dialog" id="pkg-remove-dialog""#));
+    assert!(html.contains(r#"<dialog class="ds-pkg-dialog" id="pkg-remove-dialog""#));
     assert!(html.contains(r#"id="pkg-remove-submit" disabled"#));
     assert!(html.contains(r#"href="/ui/packages" aria-current="page""#));
     assert!(html.contains(r#"src="/ui/assets/packages.js""#));
@@ -10699,7 +10701,11 @@ async fn run_busy_status_is_unique_and_every_preview_trigger_points_at_it() {
     let html = body_text(response).await;
     assert_eq!(run_busy_count(&html), 1, "view definitions");
     assert!(html.contains(RUN_BUSY_ELEMENT));
-    let textarea = text_between(&html, r#"<textarea class="json-editor" name="json""#, ">");
+    let textarea = text_between(
+        &html,
+        r#"<textarea class="ds-json-editor" name="json""#,
+        ">",
+    );
     assert!(
         textarea.contains(r#"data-busy-region=".ds-run-busy""#),
         "{textarea}"
@@ -10731,12 +10737,16 @@ async fn run_busy_status_is_unique_and_every_preview_trigger_points_at_it() {
         let html = body_text(response).await;
         assert_eq!(run_busy_count(&html), 1, "{route}");
         assert!(html.contains(RUN_BUSY_ELEMENT), "{route}");
-        let json = text_between(&html, r#"<textarea class="json-editor" name="json""#, ">");
+        let json = text_between(
+            &html,
+            r#"<textarea class="ds-json-editor" name="json""#,
+            ">",
+        );
         assert!(
             json.contains(r#"data-busy-region=".ds-run-busy""#),
             "{route}: {json}"
         );
-        let sql = text_between(&html, r#"<textarea class="json-editor" name="sql""#, ">");
+        let sql = text_between(&html, r#"<textarea class="ds-json-editor" name="sql""#, ">");
         assert!(
             sql.contains(r#"data-busy-region=".ds-run-busy""#),
             "{route}: {sql}"
@@ -11096,7 +11106,7 @@ async fn run_notice_sits_between_the_sql_editor_and_the_save_row() {
         assert_eq!(html.matches(r#"id="run-results""#).count(), 1, "{route}");
         let sql = find_from(&html, r#"name="sql""#, 0);
         let notice = find_from(&html, r#"id="run-notice""#, 0);
-        let actions = find_from(&html, r#"class="form-actions"#, notice);
+        let actions = find_from(&html, r#"class="ds-form-actions"#, notice);
         let tables = find_from(&html, r#"id="lib-tables-panel""#, 0);
         let results = find_from(&html, r#"id="run-results""#, 0);
         assert!(sql < notice, "{route}: notice after the SQL textarea");
@@ -11138,7 +11148,7 @@ async fn run_notice_failure_renders_under_the_sql_editor_on_a_full_page() {
     let sql = find_from(&html, r#"name="sql""#, 0);
     let warn = find_from(&html, r#"<p class="ds-alert ds-alert--warn"#, 0);
     let text = find_from(&html, "Could not run the view.", warn);
-    let actions = find_from(&html, r#"class="form-actions"#, warn);
+    let actions = find_from(&html, r#"class="ds-form-actions"#, warn);
     let tables = find_from(&html, r#"id="lib-tables-panel""#, 0);
     assert!(sql < warn && text < actions, "warning under the SQL editor");
     assert!(actions < tables, "warning before the tables panel");
@@ -11171,7 +11181,7 @@ async fn run_notice_unknown_tables_render_under_the_sql_editor_on_a_full_page() 
     let sql = find_from(&html, r#"name="sql""#, 0);
     let notice = find_from(&html, r#"id="run-notice""#, 0);
     let diagnostics = find_from(&html, "data-diagnostics=", notice);
-    let actions = find_from(&html, r#"class="form-actions"#, notice);
+    let actions = find_from(&html, r#"class="ds-form-actions"#, notice);
     let tables = find_from(&html, r#"id="lib-tables-panel""#, 0);
     let results = find_from(&html, r#"id="run-results""#, 0);
     assert!(sql < notice && diagnostics < actions);
@@ -11330,7 +11340,7 @@ async fn sql_workspace_pages_render_the_collapsible_rail_switcher_and_view_switc
     // carries the workspace hooks (`list_attrs`).
     assert!(html.contains(r#"class="ds-pg-list" hx-history="false" data-ws data-rail-few"#));
     assert!(html.contains(r#"<div class="ds-pg-col" data-ws-center>"#));
-    assert!(html.contains(r#"<aside class="filter-rail ds-rail" id="ws-rail""#));
+    assert!(html.contains(r#"<aside class="ds-filter-rail ds-rail" id="ws-rail""#));
     assert!(html.contains(r#"data-rail-toggle aria-controls="ws-rail""#));
     assert!(html.contains(r#"data-ws-switch-for="ws-rail""#));
     assert!(html.contains(r#"data-ws-view-for="vd-editor-grid""#));

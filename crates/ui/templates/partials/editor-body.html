@@ -30,7 +30,7 @@
 
 <div class="ds-editor__grid" data-msg-json-invalid="{{ i18n.t("vd-form-invalid-chip") }}">
   <!-- ============ LEFT: JSON ============ -->
-  <section class="ds-card editor-json">
+  <section class="ds-card ds-editor-json">
     <div class="ds-card__head">
       <h3><span class="icon">{% include "icons/code.svg" %}</span> {{ i18n.t("editor-view-json") }}</h3>
       <!-- Revealed by resource-json-editor.js once the code editor mounts. -->
@@ -41,7 +41,7 @@
       <div class="ds-card__tools ds-card__tools--wrap">
         <span class="ds-editor-format__status" role="status" data-editor-format-status
               data-msg-invalid="{{ i18n.t("editor-format-invalid") }}"></span>
-        <span class="editor-format__hint" aria-hidden="true">Shift+Alt+F</span>
+        <span class="ds-editor-format__hint" aria-hidden="true">Shift+Alt+F</span>
         <button type="button" class="ds-editor-json__act" data-editor-format hidden
                 title="{{ i18n.t("editor-format-title") }}" aria-keyshortcuts="Shift+Alt+F">{{ i18n.t("editor-format") }}</button>
       </div>

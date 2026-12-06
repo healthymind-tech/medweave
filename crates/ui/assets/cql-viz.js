@@ -476,7 +476,7 @@
       var d = defines[id];
       clear(treeEl);
       if (!d) {
-        treeEl.appendChild(h("p", { class: "muted", text: M("tree-empty") }));
+        treeEl.appendChild(h("p", { class: "ds-muted", text: M("tree-empty") }));
         return;
       }
       title.textContent = d.name;
@@ -552,7 +552,7 @@
       meta.textContent = M("graph-count", { defines: num(counts.define), retrieves: num(counts.retrieve), external: num(counts.external) }) +
         " · " + M(data.source === "engine" ? "source-engine" : "source-embedded") + (data.cached ? " (" + M("cached") + ")" : "");
       if (!a.graph.nodes.length) {
-        clear(graphEl).appendChild(h("p", { class: "muted", text: M("graph-empty") }));
+        clear(graphEl).appendChild(h("p", { class: "ds-muted", text: M("graph-empty") }));
       } else {
         graphApi = drawGraph(graphEl, a.graph, { onSelect: function (n) { go(n.id, true); } });
       }

@@ -53,7 +53,7 @@ test("the highlight scrolls its counterpart into view on a large document", asyn
   await page.locator('.ds-editor-row[data-path="identifier.39.value"]').waitFor();
 
   const scroller = ed.codeEditor.locator(".cm-scroller");
-  const tree = page.locator(".editor-tree");
+  const tree = page.locator(".ds-editor-tree");
   expect(await scroller.evaluate((n) => n.scrollHeight > n.clientHeight)).toBe(true);
   expect(await tree.evaluate((n) => n.scrollHeight > n.clientHeight)).toBe(true);
 
@@ -143,7 +143,7 @@ test("a save in the Resources modal refreshes the results table behind it", asyn
 }) => {
   const family = "Zz" + Date.now().toString(36);
   await resources.goto("Patient");
-  await page.fill(".query-builder__url", `GET /Patient?family=${family}`);
+  await page.fill(".ds-query-builder__url", `GET /Patient?family=${family}`);
   await page.click('[data-intent="run"]');
   await expect(page.locator("#query-results")).toBeVisible();
   await expect(page.locator("#query-results-body tr")).toHaveCount(0);

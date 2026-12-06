@@ -40,7 +40,7 @@
     {% if !used_by.is_empty() %}
     <div class="ds-detail__field ds-detail__field--wide"><dt>{{ i18n.t("cql-field-used-by") }}</dt><dd>
       <ul class="ds-cql-inline-list">
-        {% for u in used_by %}<li>{% if let Some(h) = u.href %}<a href="{{ h }}">{{ u.label }}</a>{% else %}{{ u.label }}{% endif %} <span class="muted">{{ u.canonical }}</span></li>{% endfor %}
+        {% for u in used_by %}<li>{% if let Some(h) = u.href %}<a href="{{ h }}">{{ u.label }}</a>{% else %}{{ u.label }}{% endif %} <span class="ds-muted">{{ u.canonical }}</span></li>{% endfor %}
       </ul>
     </dd></div>
     {% endif %}
@@ -87,7 +87,7 @@
     <ul id="cql-diagnostics-list"></ul>
   </details>
   <div class="ds-cql-graph ds-scroll-x" id="cql-define-graph" data-mode="defines" tabindex="0" role="region" aria-label="{{ i18n.t("cql-graph-title") }}">
-    <p class="muted">{{ i18n.t("cql-graph-needs-js") }}</p>
+    <p class="ds-muted">{{ i18n.t("cql-graph-needs-js") }}</p>
   </div>
   {% endcall %}
 {% endcall %}
@@ -102,7 +102,7 @@
   {% endcall %}
   {% call ds::card_body() %}
   <div class="ds-cql-details" id="cql-node-details" hidden></div>
-  <div class="ds-cql-tree" id="cql-tree"><p class="muted">{{ i18n.t("cql-js-tree-empty") }}</p></div>
+  <div class="ds-cql-tree" id="cql-tree"><p class="ds-muted">{{ i18n.t("cql-js-tree-empty") }}</p></div>
   {% endcall %}
 {% endcall %}
 </div>
@@ -132,8 +132,8 @@
   <ul class="ds-cql-decl">
     {% for i in includes %}
     <li><span class="ds-cql-decl__name">{% if let Some(h) = i.href %}<a href="{{ h }}">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</span>
-      {% if let Some(v) = i.version %}<span class="muted">{{ v }}</span>{% endif %}
-      {% if let Some(a) = i.alias %}<span class="muted">{{ i18n.t_arg("cql-decl-called", "alias", a.clone()) }}</span>{% endif %}
+      {% if let Some(v) = i.version %}<span class="ds-muted">{{ v }}</span>{% endif %}
+      {% if let Some(a) = i.alias %}<span class="ds-muted">{{ i18n.t_arg("cql-decl-called", "alias", a.clone()) }}</span>{% endif %}
       {% if i.href.is_none() %}{% call ds::badge("warn", i18n.t("cql-decl-not-found")) %}{% endcall %}{% endif %}</li>
     {% endfor %}
   </ul>

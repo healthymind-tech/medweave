@@ -28,8 +28,8 @@
   {% else if let Some(outcome) = view.identity_outcome() %}
     {% include "partials/hts-outcome.html" %}
   {% else if let Some(identity) = view.identity() %}
-  <div class="panel">
-    <div class="kv-grid">
+  <div class="ds-panel">
+    <div class="ds-kv-grid">
       <div class="ds-detail__field">
         <span>{{ chrome.i18n.t("hts-concept-field-system") }}</span>
         <code>{{ identity.system }}</code>

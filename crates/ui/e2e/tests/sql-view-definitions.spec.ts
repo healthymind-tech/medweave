@@ -184,7 +184,7 @@ test("the CodeMirror editor syncs typed keystrokes to the hidden textarea, saves
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
 
   const textarea = page.locator("textarea[name='json']");
-  const editor = page.locator(".vd-editor .cm-content[role='textbox']");
+  const editor = page.locator(".ds-vd-editor .cm-content[role='textbox']");
   await expect(editor).toBeVisible();
   await expect(textarea).toBeHidden();
 
@@ -221,7 +221,7 @@ test("the CodeMirror editor syncs typed keystrokes to the hidden textarea, saves
   await save.click();
   await page.waitForURL(/saved=1/);
   await expect(page.locator("textarea[name='json']")).toContainText(`zcm_${stamp}_after`);
-  await expect(page.locator(".vd-editor .cm-content")).toContainText(`zcm_${stamp}_after`);
+  await expect(page.locator(".ds-vd-editor .cm-content")).toContainText(`zcm_${stamp}_after`);
 });
 
 // #752: the live preview follows the editor's *current* text, in or out of
@@ -372,7 +372,7 @@ test("the search box filters the rail to exactly the matching names, case-insens
   // Typed lowercase against stored mixed/upper case — a case-insensitive
   // substring match either side, per the SQL-on-FHIR IG's `name:contains`.
   await page.goto(`/ui/sql/view-definitions?filter=${stamp}_patients`);
-  const rail = page.locator("#vd-rail-list .filter-rail__item");
+  const rail = page.locator("#vd-rail-list .ds-filter-rail__item");
   await expect(rail).toHaveCount(2);
   await expect(page.locator(`#vd-rail-list [data-type='${alphaId}']`)).toBeVisible();
   await expect(page.locator(`#vd-rail-list [data-type='${betaId}']`)).toBeVisible();
@@ -394,9 +394,9 @@ test("paginates the rail past 50 views, preserving the filter across pages", asy
   await Promise.all(ids.map((id) => waitSearchable(request, "ViewDefinition", id)));
 
   await page.goto(`/ui/sql/view-definitions?filter=zpage_${stamp}`);
-  const rail = page.locator("#vd-rail-list .filter-rail__item");
+  const rail = page.locator("#vd-rail-list .ds-filter-rail__item");
   await expect(rail).toHaveCount(50);
-  const pagination = page.locator("nav.pagination");
+  const pagination = page.locator("nav.ds-pagination__links");
   const next = pagination.locator("a", { hasText: "Next" });
   await expect(next).toBeVisible();
   await expect(pagination.locator("a", { hasText: "Previous" })).toHaveCount(0);
@@ -451,11 +451,11 @@ test("visiting six views in order keeps the five most recent, MRU-ordered, dedup
   await page.reload();
 
   const recentGroup = page.locator("#vd-rail-recent");
-  await expect(recentGroup.locator(".filter-rail__item")).toHaveCount(5);
+  await expect(recentGroup.locator(".ds-filter-rail__item")).toHaveCount(5);
   // The oldest visit (ids[0]) is the one capped out.
   await expect(recentGroup.locator(`[data-type='${ids[0]}']`)).toHaveCount(0);
   const order = await recentGroup
-    .locator(".filter-rail__item")
+    .locator(".ds-filter-rail__item")
     .evaluateAll((els) => els.map((el) => el.getAttribute("data-type")));
   expect(order[0]).toBe(ids[5]);
 
@@ -463,7 +463,7 @@ test("visiting six views in order keeps the five most recent, MRU-ordered, dedup
   await page.goto(`/ui/sql/view-definitions?vd=${ids[2]}`);
   await page.reload();
   const reordered = await recentGroup
-    .locator(".filter-rail__item")
+    .locator(".ds-filter-rail__item")
     .evaluateAll((els) => els.map((el) => el.getAttribute("data-type")));
   expect(reordered[0]).toBe(ids[2]);
   expect(reordered.filter((id) => id === ids[2])).toHaveLength(1);
@@ -577,9 +577,9 @@ test("typing in the rail filter narrows the list and the recent group without En
 
     // A term matching nothing empties the rail and hides the group.
     await filter.fill(`zzzznomatch_${stamp}`);
-    await expect(page.locator("#vd-rail-list .filter-rail__item")).toHaveCount(0);
+    await expect(page.locator("#vd-rail-list .ds-filter-rail__item")).toHaveCount(0);
     await expect(recent).toBeHidden();
-    await expect(recent.locator(".filter-rail__item")).toHaveCount(0);
+    await expect(recent.locator(".ds-filter-rail__item")).toHaveCount(0);
 
     // Clearing the box restores both.
     await filter.fill("");
@@ -912,7 +912,7 @@ test("the editor and guided-form cards share one height and each scrolls inside 
   // Each scrolls inside its own content area rather than growing past the
   // shared cap.
   const scroller = page.locator("#vd-editor .cm-scroller");
-  const tree = page.locator("#vd-editor-grid .editor-tree");
+  const tree = page.locator("#vd-editor-grid .ds-editor-tree");
   await expect
     .poll(async () => scroller.evaluate((el) => el.scrollHeight - el.clientHeight))
     .toBeGreaterThan(0);

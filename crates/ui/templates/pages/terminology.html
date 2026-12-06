@@ -16,18 +16,18 @@
     <a class="ds-btn ds-btn--primary" href="{{ url }}" target="_blank" rel="noopener noreferrer" hx-boost="false"
        aria-label="{{ i18n.t("nav-terminology-new-window") }}">{{ i18n.t("terminology-configured-open") }}</a>
   {% endcall %}
-  <pre class="code-block ds-mono"><code>{{ url }}</code></pre>
+  <pre class="ds-code-block ds-mono"><code>{{ url }}</code></pre>
 </div>
 {% else if status.terminology_invalid() %}
 <div id="terminology-invalid" role="alert" class="ds-stack ds-gap-md">
   {% call ds::empty_state(i18n.t("terminology-invalid-heading"), i18n.t("terminology-invalid-body"), "alert") %}{% endcall %}
-  <pre class="code-block ds-mono"><code>HFS_TERMINOLOGY_SERVER=http://localhost:8090</code></pre>
+  <pre class="ds-code-block ds-mono"><code>HFS_TERMINOLOGY_SERVER=http://localhost:8090</code></pre>
   <p class="ds-field__hint">{{ i18n.t("terminology-invalid-note") }}</p>
 </div>
 {% else %}
 <div id="terminology-setup" class="ds-stack ds-gap-md">
   {% call ds::empty_state(i18n.t("terminology-setup-heading"), i18n.t("terminology-setup-body"), "info") %}{% endcall %}
-  <pre class="code-block ds-mono"><code>HFS_TERMINOLOGY_SERVER=http://localhost:8090</code></pre>
+  <pre class="ds-code-block ds-mono"><code>HFS_TERMINOLOGY_SERVER=http://localhost:8090</code></pre>
   <p class="ds-field__hint">{{ i18n.t("terminology-setup-note") }}</p>
 </div>
 {% endif %}

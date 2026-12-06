@@ -51,14 +51,14 @@ export class ResourcesPage {
 
   /** Every resource type the rail offers, in DOM order. */
   async railTypes(): Promise<string[]> {
-    return this.page.$$eval("#type-rail-list > a.filter-rail__item[data-type]", (els) =>
+    return this.page.$$eval("#type-rail-list > a.ds-filter-rail__item[data-type]", (els) =>
       els.map((e) => (e as HTMLElement).dataset.type!).filter(Boolean),
     );
   }
 
   /** Rail items currently visible (not filtered out). */
   async visibleRailTypes(): Promise<string[]> {
-    return this.page.$$eval("#type-rail-list > a.filter-rail__item[data-type]", (els) =>
+    return this.page.$$eval("#type-rail-list > a.ds-filter-rail__item[data-type]", (els) =>
       els
         .filter((e) => (e as HTMLElement).offsetParent !== null)
         .map((e) => (e as HTMLElement).dataset.type!),
@@ -75,12 +75,12 @@ export class ResourcesPage {
   /** Separates Recently used from the general list (#603 follow-up): only
    * visible once the recent group actually has entries. */
   get recentDivider(): Locator {
-    return this.page.locator("#type-rail-recent + .filter-rail__divider");
+    return this.page.locator("#type-rail-recent + .ds-filter-rail__divider");
   }
   /** The general list's own section heading (#603 follow-up). */
   get generalHeading(): Locator {
     return this.page.locator(
-      "#type-rail-recent + .filter-rail__divider + .ds-filter-rail__heading--group",
+      "#type-rail-recent + .ds-filter-rail__divider + .ds-filter-rail__heading--group",
       { hasText: "All Types" },
     );
   }

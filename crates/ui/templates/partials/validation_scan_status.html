@@ -33,7 +33,7 @@
       {% if !dropped_note.is_empty() %}<div id="vscan-dropped">{% call ds::alert("warn", "", dropped_note) %}{% endcall %}</div>{% endif %}
       <details class="ds-vscan-run__settings ds-disclosure">
         <summary class="ds-disclosure__summary"><span class="icon ds-disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>{{ i18n.t("vscan-run-settings") }}</summary>
-        <dl class="summary-list ds-dl ds-dl--dense">
+        <dl class="ds-summary-list ds-dl ds-dl--dense">
           {% for r in settings %}
           <div class="ds-dl__row"><dt>{{ r.label }}</dt><dd{% if r.mono %} class="ds-mono ds-vscan-pre"{% else %} class="ds-vscan-pre"{% endif %}>{{ r.value }}</dd></div>
           {% endfor %}
@@ -86,8 +86,8 @@
       {% for t in types %}
       <tr data-type="{{ t.resource_type }}">
         <td class="ds-primary-cell" data-label="{{ i18n.t("vscan-col-type") }}">{% if t.invalid_n > 0 %}<a class="ds-row-link" href="{{ t.href }}">{{ t.resource_type }}</a>{% else %}<span class="ds-trunc">{{ t.resource_type }}</span>{% endif %}</td>
-        <td data-label="{{ i18n.t("vscan-col-invalid") }}" class="num ds-num" data-invalid="{{ t.invalid_n }}">{% if t.invalid_n > 0 %}{% call ds::badge("danger", t.invalid) %}{% endcall %}{% else %}<span class="muted">0</span>{% endif %}</td>
-        <td data-label="{{ i18n.t("vscan-col-warnings") }}" class="num ds-num">{% if t.warnings_n > 0 %}{% call ds::badge("warn", t.warnings) %}{% endcall %}{% else %}<span class="muted">0</span>{% endif %}</td>
+        <td data-label="{{ i18n.t("vscan-col-invalid") }}" class="num ds-num" data-invalid="{{ t.invalid_n }}">{% if t.invalid_n > 0 %}{% call ds::badge("danger", t.invalid) %}{% endcall %}{% else %}<span class="ds-muted">0</span>{% endif %}</td>
+        <td data-label="{{ i18n.t("vscan-col-warnings") }}" class="num ds-num">{% if t.warnings_n > 0 %}{% call ds::badge("warn", t.warnings) %}{% endcall %}{% else %}<span class="ds-muted">0</span>{% endif %}</td>
         <td data-label="{{ i18n.t("vscan-col-scanned") }}" class="num ds-num">{{ t.scanned }} / {{ t.planned }}</td>
         {% if show_skipped %}<td data-label="{{ i18n.t("vscan-col-skipped") }}" class="num ds-num" data-skipped="{{ t.skipped }}">{{ t.skipped }}</td>{% endif %}
       </tr>

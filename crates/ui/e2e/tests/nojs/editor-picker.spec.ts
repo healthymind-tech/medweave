@@ -54,5 +54,5 @@ test("issue1720 grouped arrays retain named headers and indexed native controls 
   await expect(page.locator("[data-set='name.0.given.1']")).toHaveAccessibleName("given[1] — name.0.given.1");
   await expect(page.locator("[data-add-status]")).toHaveAttribute("role", "status");
   await expect(page.locator("[data-add-undo-note]")).toBeHidden();
-  await expect(page.locator(".editor-add__added, script")).toHaveCount(0);
+  await expect(page.locator(".ds-editor-add__added, script")).toHaveCount(0);
 });

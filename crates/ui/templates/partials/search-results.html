@@ -16,7 +16,7 @@
     <h2 class="ds-query-group__type ds-card__title">{{ i18n.t("queries-results") }}</h2>
     <span class="ds-query-results__meta ds-card__sub" id="query-results-meta"></span>
     <span class="ds-badge ds-badge--muted" id="query-results-previous" hidden>{{ i18n.t("queries-results-previous") }}</span>
-    <div class="query-results__sort">
+    <div class="ds-query-results__sort">
       <span id="query-results-sort-label">{{ i18n.t("queries-sort-label") }}</span>
       <select id="query-results-sort" aria-labelledby="query-results-sort-label" data-combobox-select>
         <option value="">{{ i18n.t("queries-sort-default") }}</option>
@@ -36,7 +36,7 @@
     <span id="query-results-note"></span>
     <p class="ds-alert ds-alert--danger ds-alert--inline" id="query-results-error" role="alert"
        aria-live="assertive" aria-atomic="true" hidden></p>
-    <nav class="pagination ds-pagination__links">
+    <nav class="ds-pagination__links">
       <button class="ds-btn" type="button" id="query-results-prev" hidden>{{ i18n.t("queries-prev") }}</button>
       <button class="ds-btn" type="button" id="query-results-next" hidden>{{ i18n.t("queries-next") }}</button>
     </nav>

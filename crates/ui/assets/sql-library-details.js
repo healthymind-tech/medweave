@@ -1,7 +1,7 @@
 /*
  * Details JSON editor mount for SQL Queries / SQL Views (#840).
  *
- * Progressive enhancement over the plain `<textarea class="json-editor"
+ * Progressive enhancement over the plain `<textarea class="ds-json-editor"
  * name="json" form="lib-editor-form">` in the Details JSON card on
  * `/ui/sql/queries` and `/ui/sql/views` (both served by `sql-library.html`):
  * if the vendored CodeMirror 6 bundle (`/ui/assets/vendor/codemirror.bundle.js`,
@@ -71,7 +71,7 @@
     var view = null;
 
     if (CodeEditor && CM) {
-      // No `wrapperClass` — sizing comes from the shared `.editor__doc
+      // No `wrapperClass` — sizing comes from the shared `.ds-editor__doc
       // .cm-editor` rule; `id` alone gives tests a stable hook.
       view = CodeEditor.mount(textarea, {
         language: CM.json(),

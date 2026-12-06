@@ -6,7 +6,7 @@
   {% call ds::settings_section("mfa", i18n.t("idpc-mfa-title"), i18n.t("idpc-mfa-desc")) %}
     <fieldset class="ds-idp-fieldset ds-checks{% if !self.err("security.mfa").is_empty() %} mfield--error{% endif %}" id="f-security.mfa">
       <legend class="ds-field__label">{{ i18n.t("idpc-mfa-policy") }}</legend>
-      <div class="seg-radios" role="radiogroup" aria-describedby="f-security.mfa-hint">
+      <div class="ds-seg-radios" role="radiogroup" aria-describedby="f-security.mfa-hint">
         {% for (val, key) in [("off", "idpc-mfa-off"), ("optional", "idpc-mfa-optional"), ("required", "idpc-mfa-required")] %}<label><input type="radio" name="security.mfa" value="{{ val }}"{% if p1.sel("mfa", val) %} checked{% endif %}><span>{{ i18n.t(key) }}</span></label>{% endfor %}
       </div>
       <p class="ds-field__hint" id="f-security.mfa-hint">{{ i18n.t("idpc-mfa-policy-hint") }}</p>

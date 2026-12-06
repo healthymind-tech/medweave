@@ -32,14 +32,14 @@ fn form_controls_use_the_console_font() {
 #[test]
 fn name_cells_keep_tags_beside_a_truncating_url() {
     // The ICD-10-CM zh-Hant "supplement" tag was painted over its URL.
-    let url = rule(".ds-table .col-name .url");
+    let url = rule(".ds-table .col-name .ds-url");
     for decl in [
         "display: block",
         "overflow: hidden",
         "text-overflow: ellipsis",
         "white-space: nowrap",
     ] {
-        assert!(url.contains(decl), "{decl} on .col-name .url");
+        assert!(url.contains(decl), "{decl} on .col-name .ds-url");
     }
     // The terminology browsers' name/tag line moved to ds::table cells
     // (Phase B step 8a); `.col-name__line` is gone with its markup.
@@ -48,10 +48,10 @@ fn name_cells_keep_tags_beside_a_truncating_url() {
 #[test]
 fn disclosures_share_one_style() {
     // Inline disclosures: no native marker, a chevron, padding, focus ring.
-    let inline = rule(".diff__textual > summary");
+    let inline = rule(".ds-diff__textual > summary");
     for decl in [
         "list-style: none",
-        "padding: 6px 10px 6px 8px",
+        "padding: calc(var(--s1) + var(--ds-gap-2xs)) calc(var(--s2) + var(--ds-gap-2xs)) calc(var(--s1) + var(--ds-gap-2xs)) var(--s2)",
         "cursor: pointer",
     ] {
         assert!(inline.contains(decl), "{decl} on inline summaries");
@@ -110,7 +110,7 @@ fn workspace_rail_is_narrower_and_collapses() {
     assert!(ds.contains("flex: var(--ws-split, 50) 1 0;"));
     assert!(ds.contains("flex: calc(100 - var(--ws-split, 50)) 1 0;"));
     assert!(ds.contains(
-        r#"html[data-ws-view="json"] .ds-editor__grid--stretch[data-ws-pair] > .editor-form"#
+        r#"html[data-ws-view="json"] .ds-editor__grid--stretch[data-ws-pair] > .ds-editor-form"#
     ));
     assert!(ds.contains(
         ".ds-editor__grid--stretch[data-ws-pair=\"fill\"] {\n    height: var(--ws-fill, 70vh);"
@@ -165,14 +165,6 @@ fn first_paint_boot_stamps_the_layout_preferences() {
     }
 }
 
-/// The last block of app.css whose header comment names `marker`.
-fn block(marker: &str) -> &'static str {
-    let at = APP
-        .rfind(marker)
-        .unwrap_or_else(|| panic!("no {marker} block in app.css"));
-    &APP[at..]
-}
-
 #[test]
 fn master_detail_shows_no_detail_column_until_selected() {
     // hm/md-detail: with nothing selected the list spans the detail track
@@ -181,18 +173,22 @@ fn master_detail_shows_no_detail_column_until_selected() {
     // The page layout itself is the List template's (`.ds-pg-md`, ds.css);
     // the C2-era `.filter-layout[data-md]` track rules matched nothing after
     // search-parameters moved onto it and were dropped in C7.
-    let css = block("Master-detail: detail column only when selected (hm/md-detail)");
     assert!(
         rule("[data-md] > [data-md-list] > .ds-card").contains("container: md-list / inline-size")
     );
     for (width, col) in [
-        ("720px", ".md-col-expr"),
-        ("560px", ".md-col-base"),
-        ("400px", ".md-col-type"),
+        ("720px", ".ds-md-col-expr"),
+        ("560px", ".ds-md-col-base"),
+        ("400px", ".ds-md-col-type"),
     ] {
-        let q =
-            format!("@container md-list (max-width: {width}) {{\n  {col} {{\n    display: none;");
-        assert!(css.contains(&q), "{q}");
+        // Whitespace-insensitive; the column rules moved to ds.css (ds-top) in C7.
+        let flat = CSS.split_whitespace().collect::<Vec<_>>().join(" ");
+        // The stacked (phone) table cell is named too: its td[data-label] rule
+        // would otherwise out-specify the bare column class.
+        let q = format!(
+            "@container md-list (max-width: {width}) {{ {col}, .ds-table.ds-table--stack td{col} {{ display: none;"
+        );
+        assert!(flat.contains(&q), "{q}");
     }
 }
 

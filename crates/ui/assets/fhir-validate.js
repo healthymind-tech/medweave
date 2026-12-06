@@ -212,7 +212,7 @@
         tdLoc.appendChild(el("span", "ds-validate-entry", labelText(label, m)));
       }
       if (where) tdLoc.appendChild(el("code", "ds-validate-path", where));
-      else tdLoc.appendChild(el("span", "muted", "—"));
+      else tdLoc.appendChild(el("span", "ds-muted", "—"));
       var tdCode = el("td", "ds-validate-table__code");
       tdCode.setAttribute("data-label", m.colCode);
       tdCode.appendChild(el("code", null, issue.code || ""));

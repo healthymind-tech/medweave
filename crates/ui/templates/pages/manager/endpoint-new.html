@@ -21,7 +21,7 @@
 {% let form_id = "new-endpoint" %}{% let anyway_key = "verify-block-create-anyway" %}
 {% include "partials/manager/verify-block.html" %}
 {% if errors.len() > 0 %}
-<div class="error-summary" tabindex="-1" data-autofocus>
+<div class="ds-error-summary" tabindex="-1" data-autofocus>
 {% call ds::alert("danger", i18n.t_arg("mgr-form-errors", "count", errors.len())) %}
   <ul class="ds-alert__list">
     {%- for e in self.error_links() %}

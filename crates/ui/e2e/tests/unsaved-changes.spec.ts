@@ -427,7 +427,7 @@ test("the SQL library cue follows the SQL pane, the Details JSON and a server-si
   await expect(cue).toBeHidden();
 
   // The SQL pane.
-  const sqlEditor = page.locator(".sql-editor .cm-content[role='textbox']");
+  const sqlEditor = page.locator(".ds-sql-editor .cm-content[role='textbox']");
   const sqlTextarea = page.locator("textarea[name='sql']");
   const originalSql = await sqlTextarea.inputValue();
   await sqlEditor.click();

@@ -1293,7 +1293,7 @@ fn vs_detail_templates_never_fold_behind_a_bare_field_label_summary() {
 /// The detail page follows the console's detail-page pattern (CQL library,
 /// package detail): a `.ds-page-head--row` with a `.page-head__back` link and
 /// `.ds-ws-actions`, then `.detail-split` — the work area beside one
-/// `.ds-card.panel` of facts (`.kv-grid--facts`, every field visible) — and the
+/// `.ds-card.panel` of facts (`.ds-kv-grid--facts`, every field visible) — and the
 /// operation tabs on the console's in-page tab control (`.ds-batch-tabs`).
 #[test]
 fn vs_detail_page_uses_the_console_detail_shape() {
@@ -1366,7 +1366,7 @@ async fn vs_detail_renders_the_console_detail_head_from_a_live_summary() {
         "<code>1.0.0</code>",
         "http://example.org/vs/example",
         r#"id="page-summary""#,
-        r#"<dl class="summary-list ds-dl ds-dl--dense">"#,
+        r#"<dl class="ds-summary-list ds-dl ds-dl--dense">"#,
     ] {
         assert!(
             html.contains(hook),

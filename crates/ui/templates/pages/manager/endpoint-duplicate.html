@@ -38,7 +38,7 @@
 {% if !can_admin %}
 {% call ds::card_body() %}{% call ds::alert("info", "", i18n.t("mgr-locked-role")) %}{% endcall %}{% endcall %}
 {% else %}
-<form method="post" action="/ui/e/{{ head.name }}/duplicate" class="config-form ds-fieldset ds-fieldset--sections" id="dup-form" novalidate data-unsaved-form data-busy-submit>
+<form method="post" action="/ui/e/{{ head.name }}/duplicate" class="ds-config-form ds-fieldset ds-fieldset--sections" id="dup-form" novalidate data-unsaved-form data-busy-submit>
   {% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
   {% call ui::form_section("dup-target", i18n.t("mgr-dup-target"), i18n.t("mgr-dup-target-desc")) %}
     {% call ds::grid(2) %}

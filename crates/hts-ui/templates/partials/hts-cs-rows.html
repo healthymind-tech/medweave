@@ -9,7 +9,7 @@
   `versions::older_rows`).
 -#}
 {% import "ds/macros.html" as ds %}
-<div id="hts-cs-rows">
+<div id="hts-cs-rows" class="ds-hts-rows">
   {%- let kind = crate::versions::Kind::CodeSystem %}
   {% if let Some(reason) = view.degraded_reason() %}
   {% call ds::alert("warn", chrome.i18n.t("hts-degraded-title"), chrome.i18n.t(format!("hts-degraded-reason-{}", reason).as_str())) %}<p class="ds-alert__text">{{ chrome.i18n.t("hts-degraded-body") }}</p>{% endcall %}

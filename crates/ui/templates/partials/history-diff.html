@@ -52,13 +52,13 @@
   <!-- Textual layer: the pretty-printed JSON, side-tracked by line, with
        word-level highlighting of what changed within a line. The "show me
        exactly" view. -->
-  <details class="diff__textual" open>
+  <details class="ds-diff__textual" open>
     <summary>{{ i18n.t("history-textual") }}</summary>
     <div class="ds-diff-table">
       {% for line in diff.lines %}
-      <div class="ds-diff-line diff-line--{{ line.tag }}">
-        <span class="ds-diff-line__ln diff-line__ln--old">{{ line.old_ln }}</span>
-        <span class="ds-diff-line__ln diff-line__ln--new">{{ line.new_ln }}</span>
+      <div class="ds-diff-line ds-diff-line--{{ line.tag }}">
+        <span class="ds-diff-line__ln ds-diff-line__ln--old">{{ line.old_ln }}</span>
+        <span class="ds-diff-line__ln ds-diff-line__ln--new">{{ line.new_ln }}</span>
         <span class="ds-diff-line__gutter">{% if line.tag == "add" %}+{% else if line.tag == "del" %}-{% endif %}</span>
         <span class="ds-diff-line__text">{% for seg in line.segments %}{% if seg.emphasis %}<mark>{{ seg.text }}</mark>{% else %}{{ seg.text }}{% endif %}{% endfor %}</span>
       </div>

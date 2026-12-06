@@ -57,7 +57,7 @@ test.describe("workspace rail and split", () => {
     expect(Math.round(railBox!.x)).toBe(280);
     const handle = page.locator("#vd-editor-grid > .ds-ws-split");
     await expect(handle).toBeVisible();
-    const editor = "#vd-editor-grid > .ds-card:not(.editor-form)";
+    const editor = "#vd-editor-grid > .ds-card:not(.ds-editor-form)";
     const before = await width(page, editor);
     const box = (await handle.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + 40);

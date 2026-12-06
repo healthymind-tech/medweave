@@ -280,8 +280,8 @@
   <span class="ds-state ds-state--{{ head.status.tone }}"><span class="ds-dot ds-dot--{{ head.status.tone }}" aria-hidden="true"></span>{{ i18n.t(head.status.key) }}</span>
   <span class="ds-copy-inline" title="{{ head.base_url }}"><code class="ds-copy-inline__value">{{ head.base_url }}</code><button type="button" class="ds-copy-inline__btn" data-copy="{{ head.base_url }}" aria-label="{{ i18n.t("mgr-copy-base-url") }}" title="{{ i18n.t("mgr-copy-base-url") }}">{% call icon("copy") %}{% endcall %}</button></span>
   <span title="{{ i18n.t("mgr-field-fhir-version") }}">FHIR {{ head.fhir_version }}</span>
-  <span>{{ i18n.t(head.auth.key) }}{% if head.auth.inherited %}<span class="meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
-  <span>{{ i18n.t(head.validation.key) }}{% if head.validation.inherited %}<span class="meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
+  <span>{{ i18n.t(head.auth.key) }}{% if head.auth.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
+  <span>{{ i18n.t(head.validation.key) }}{% if head.validation.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
   {% if head.env_managed %}<span class="ds-state ds-state--warn">{% call icon("lock") %}{% endcall %}{{ i18n.t("mgr-env-managed") }}</span>{% endif %}
   <span class="ds-page-meta__muted">r{{ head.revision }}&nbsp;·&nbsp;{{ i18n.t_arg("mgr-updated-at", "at", head.updated.clone()) }}{% if !head.updated_by.is_empty() %}&nbsp;·&nbsp;{{ head.updated_by }}{% endif %}</span>
 </div>
@@ -333,8 +333,8 @@
   <span class="ds-state ds-state--{{ head.status.tone }}"><span class="ds-dot ds-dot--{{ head.status.tone }}" aria-hidden="true"></span>{{ i18n.t(head.status.key) }}</span>
   <span class="ds-copy-inline" title="{{ head.base_url }}"><code class="ds-copy-inline__value">{{ head.base_url }}</code><button type="button" class="ds-copy-inline__btn" data-copy="{{ head.base_url }}" aria-label="{{ i18n.t("mgr-copy-base-url") }}" title="{{ i18n.t("mgr-copy-base-url") }}">{% call icon("copy") %}{% endcall %}</button></span>
   <span title="{{ i18n.t("mgr-field-fhir-version") }}">FHIR {{ head.fhir_version }}</span>
-  <span>{{ i18n.t(head.auth.key) }}{% if head.auth.inherited %}<span class="meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
-  <span>{{ i18n.t(head.validation.key) }}{% if head.validation.inherited %}<span class="meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
+  <span>{{ i18n.t(head.auth.key) }}{% if head.auth.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
+  <span>{{ i18n.t(head.validation.key) }}{% if head.validation.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
   {% if head.env_managed %}<span class="ds-state ds-state--warn">{% call icon("lock") %}{% endcall %}{{ i18n.t("mgr-env-managed") }}</span>{% endif %}
   <span class="ds-page-meta__muted">r{{ head.revision }}&nbsp;·&nbsp;{{ i18n.t_arg("mgr-updated-at", "at", head.updated.clone()) }}{% if !head.updated_by.is_empty() %}&nbsp;·&nbsp;{{ head.updated_by }}{% endif %}</span>
 </div>

@@ -263,7 +263,7 @@
         // code editor's own content element (#1756): either way the user is
         // authoring there and keeps the focus.
         var authoring = active && (active.matches("[data-set], #editor-source") ||
-          (active.closest && active.closest(".code-editor")));
+          (active.closest && active.closest(".ds-code-editor")));
         if (!active || active === document.body || (container.contains(active) && !authoring)) {
           controls[i].focus({ preventScroll: true });
         }
@@ -405,7 +405,7 @@
       announce(container, leafName(createdPath) + " " + statusText(container, "msgAdded"));
     }
     // Place the action first, so the final scroll range includes its height.
-    revealInTree(container.querySelector(".editor-tree"), target, target === row ? row.querySelector(".ds-editor-row__head") : null);
+    revealInTree(container.querySelector(".ds-editor-tree"), target, target === row ? row.querySelector(".ds-editor-row__head") : null);
     return true;
   }
 
@@ -426,7 +426,7 @@
     }
     if (!target) target = row;
     target.focus({ preventScroll: true });
-    revealInTree(container.querySelector(".editor-tree"), target);
+    revealInTree(container.querySelector(".ds-editor-tree"), target);
     return true;
   }
 

@@ -79,7 +79,7 @@ for (const scenario of EDITOR_SCENARIOS) {
       await expect(ed.addStatus).toHaveClass(/visually-hidden/);
       await expect(ed.addStatus).toHaveAttribute("role", "status");
       await expect(ed.addStatus).not.toHaveAttribute("hidden");
-      await expect(ed.root.locator(".editor-add__added")).toHaveCount(0);
+      await expect(ed.root.locator(".ds-editor-add__added")).toHaveCount(0);
       await expect(ed.addUndo()).toHaveAttribute("data-remove", scenario.primitivePath);
       expect(await ed.addUndo().evaluate(button => button.closest("details") === null)).toBe(true);
       if (scenario.type === "Library") {
@@ -167,7 +167,7 @@ test("issue1721 an already visible primitive receives focus without moving the t
   const scroll = await page.evaluate(() => window.scrollY);
   await ed.addItem("birthDate").click();
   await expectStableReveal(ed, "birthDate", true);
-  expect(await ed.root.locator(".editor-tree").evaluate(node => node.scrollTop)).toBe(0);
+  expect(await ed.root.locator(".ds-editor-tree").evaluate(node => node.scrollTop)).toBe(0);
   expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
 });
 

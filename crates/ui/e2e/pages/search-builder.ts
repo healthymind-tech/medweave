@@ -11,7 +11,7 @@ export class SearchBuilder {
     return this.page.locator("#saved-query-form");
   }
   get url(): Locator {
-    return this.page.locator("input.query-builder__url[name=url]");
+    return this.page.locator("input.ds-query-builder__url[name=url]");
   }
   get copyButton(): Locator {
     return this.page.locator("#query-copy");
@@ -32,7 +32,7 @@ export class SearchBuilder {
     return this.page.locator("#search-error");
   }
   get recentToggle(): Locator {
-    return this.page.locator(".query-recent > summary");
+    return this.page.locator(".ds-query-recent > summary");
   }
   get recentPanel(): Locator {
     return this.page.locator("#recent-searches");
@@ -45,7 +45,7 @@ export class SearchBuilder {
     return this.page.locator(`[data-add='${kind}']`);
   }
   get conditionRows(): Locator {
-    return this.page.locator("#builder-conditions .builder-row");
+    return this.page.locator("#builder-conditions .ds-builder-row");
   }
   get paramOptions(): Locator {
     return this.page.locator("#param-options option");
@@ -67,10 +67,10 @@ export class SearchBuilder {
     return this.page.locator("#builder-sections input[role='combobox']");
   }
   get chainRows(): Locator {
-    return this.page.locator("#builder-conditions .builder-row--chain");
+    return this.page.locator("#builder-conditions .ds-builder-row--chain");
   }
   get hasRows(): Locator {
-    return this.page.locator("#builder-conditions .builder-row--has");
+    return this.page.locator("#builder-conditions .ds-builder-row--has");
   }
   /** The inline "not a search parameter" message of a flagged row. */
   rowError(row: Locator): Locator {

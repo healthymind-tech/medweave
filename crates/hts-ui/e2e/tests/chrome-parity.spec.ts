@@ -10,7 +10,7 @@ import { expect, test } from "@playwright/test";
 //
 // The back-link ring also pins *geometry*, not just navigation (#801):
 // the detail pages once built their back link from the table-row
-// `.row-link` primitive (page-wide click target, body colour). They now
+// `.ds-link-stack` primitive (page-wide click target, body colour). They now
 // use the console's detail head (`header.ds-page-head--row` with
 // `p.ds-page-head__back`), and the specs below assert the rendered box.
 //
@@ -154,8 +154,8 @@ test.describe("HTS backlink on detail pages (§14.5 Cat C)", () => {
       ).toBeGreaterThanOrEqual(linkBox!.y + linkBox!.height);
 
       await expect(
-        page.locator(".row-link"),
-        `${name}: no .row-link may survive on a detail page`,
+        page.locator(".ds-link-stack"),
+        `${name}: no .ds-link-stack may survive on a detail page`,
       ).toHaveCount(0);
       await expect(
         page.locator("header.ds-page-head--row"),

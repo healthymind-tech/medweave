@@ -33,7 +33,7 @@
  *     the same sync against the plain textarea instead, no CodeMirror
  *     concept involved.
  *   - `grid` (required) - the container that already holds the hidden
- *     `#editor-form` state, the guided-form `section.editor-form` card, and
+ *     `#editor-form` state, the guided-form `section.ds-editor-form` card, and
  *     this render's `<datalist>`s (`editor::build_form_pane`'s own markup -
  *     what `editor-form.js` calls `root`).
  *   - `fields` (optional) - extra `{name: value}` pairs added to every
@@ -79,7 +79,7 @@
  * `cm-line--hit` in `app.css`) and reveals them inside the editor's own
  * viewport; moving the cursor in the editor marks the row for the node it
  * now sits in (or its nearest ancestor with a row), 120ms after it settles,
- * and reveals it inside `.editor-tree`. Both directions resolve a node by
+ * and reveals it inside `.ds-editor-tree`. Both directions resolve a node by
  * walking the browser's own CodeMirror syntax tree - a row's dotted path
  * (`select.0.column.0.path`) down to its node, or a cursor position up
  * through its ancestors back to a dotted path - never by re-parsing the
@@ -416,12 +416,12 @@
         }
       };
 
-      /* Container-only reveal (`.editor-tree`'s own scroll, never the
+      /* Container-only reveal (`.ds-editor-tree`'s own scroll, never the
        * page's) - a small self-contained helper, kept local rather than
        * shared: importing one six-line helper across a page boundary is not
        * worth the coupling. */
       var revealRow = function (row) {
-        var tree = grid.querySelector(".editor-tree");
+        var tree = grid.querySelector(".ds-editor-tree");
         if (!tree || !row || tree.scrollHeight <= tree.clientHeight) return;
         var delta = row.getBoundingClientRect().top - tree.getBoundingClientRect().top;
         var top = tree.scrollTop + delta;

@@ -15,7 +15,7 @@
   ever fills `#editor-body` from `editor.js`'s own client-side fetch, so a
   card hidden here would have no page left to reveal it.
 -->
-<section class="ds-card editor-form{% if needs_js %} ds-needs-js{% endif %}">
+<section class="ds-card ds-editor-form{% if needs_js %} ds-needs-js{% endif %}">
   <div class="ds-card__head">
     <h3><span class="icon">{% include "icons/sliders.svg" %}</span> {{ i18n.t("editor-view-form") }}</h3>
     <!--
@@ -104,16 +104,16 @@
     (`render_lib_details_pane`, `crates/ui/src/lib.rs`) keeps this guided
     form from ever listing it.
   -->
-  <p class="editor-legend">
+  <p class="ds-editor-legend">
     {% match legend %}
     {% when Legend::ViewDefinition %}
-    <span class="editor-legend__live">{{ i18n.t("vd-form-legend-live") }}</span>
+    <span class="ds-editor-legend__live">{{ i18n.t("vd-form-legend-live") }}</span>
     {% when Legend::SqlLibrary %}
-    <span class="editor-legend__live">{{ i18n.t("lib-form-legend-live") }}</span>
+    <span class="ds-editor-legend__live">{{ i18n.t("lib-form-legend-live") }}</span>
     <span class="ds-editor-legend__save">{{ i18n.t("lib-form-legend-save") }}</span>
     <span class="ds-editor-legend__save">{{ i18n.t("lib-form-legend-content") }}</span>
     {% when Legend::Resource %}
-    <span class="editor-legend__live">{{ i18n.t("editor-legend-live") }}</span>
+    <span class="ds-editor-legend__live">{{ i18n.t("editor-legend-live") }}</span>
     <span class="ds-editor-legend__save">{{ i18n.t("editor-legend-save") }}</span>
     {% endmatch %}
   </p>
@@ -128,7 +128,7 @@
     <button type="button" class="ds-editor-add__undo" data-add-undo>{{ i18n.t("editor-add-undo") }}</button>
   </p>
 
-  <div class="editor-tree">
+  <div class="ds-editor-tree">
     {% for row in rows %}
     <div class="ds-editor-row{% if row.collection.is_some() %} ds-editor-row--collection{% endif %}{% if row.is_extension %} ds-editor-row--extension{% endif %}{% if row.must_support %} ds-editor-row--must-support{% endif %}{% if row.is_modifier %} ds-editor-row--modifier{% endif %}{% if row.is_unknown %} editor-row--unknown{% endif %}{% if !row.errors.is_empty() || row.check.is_some() %} ds-editor-row--error{% endif %}{% if row.ghost %} ds-editor-row--ghost{% endif %}{% if row.required %} ds-editor-row--required{% endif %}"
          style="padding-left: {{ row.indent }}px"
@@ -334,7 +334,7 @@
             <div class="ds-editor-add__list">
               {% for option in row.addable %}
               {% if option.kind == "choice" %}
-              <div class="editor-add__choice" data-add-name="{{ option.name }}">
+              <div class="ds-editor-add__choice" data-add-name="{{ option.name }}">
                 <span class="ds-editor-add__name">{{ option.name }}[x]{% if option.required %} <em>*</em>{% endif %}</span>
                 <select data-combobox-select data-choose="{{ row.path }}" data-declarer="{{ option.name }}"
                         aria-label="{{ option.name }}[x] — {{ i18n.t("editor-pick-type") }}">
@@ -345,7 +345,7 @@
                 </select>
               </div>
               {% else %}
-              <button type="button" class="ds-editor-add__item{% if option.must_support %} editor-add__item--ms{% endif %}" data-add-name="{{ option.name }}{% if !option.slice.is_empty() %} {{ option.slice }}{% endif %}"
+              <button type="button" class="ds-editor-add__item{% if option.must_support %} ds-editor-add__item--ms{% endif %}" data-add-name="{{ option.name }}{% if !option.slice.is_empty() %} {{ option.slice }}{% endif %}"
                       data-add="{{ row.path }}" data-name="{{ option.name }}"{% if !option.slice.is_empty() %} data-slice="{{ option.slice }}"{% endif %}{% if !option.short.is_empty() %} title="{{ option.short }}"{% endif %}>
                 <span class="ds-editor-add__name">{{ option.name }}{% if !option.slice.is_empty() %}&nbsp;<span class="ds-editor-add__slicename">·&nbsp;{{ option.slice }}</span>{% endif %}{% if option.required %} <em>*</em>{% endif %}{% if option.must_support %} <span class="ds-editor-add__ms">{{ i18n.t("editor-must-support-badge") }}</span>{% endif %}</span>
                 <span class="ds-editor-add__type">{{ option.type_label }}</span>

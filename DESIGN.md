@@ -15,11 +15,24 @@ them in the same change.
 |---|---|
 | Component macros | `crates/ui-chrome/templates/ds/macros.html` (symlinked as `templates/ds` into both consoles) |
 | Their view models | `helios_ui_chrome::ds` (`Tab`, `Crumb`, `Opt`, `Col`, `Sort`, `Row`, `Step`) |
-| Component CSS | `crates/ui/assets/ds.css` — `@layer ds`, tokens only |
+| Component CSS | `crates/ui/assets/ds.css` — `@layer ds`, tokens only (see *Cascade layers* below) |
+| Shell + base CSS | `crates/ui/assets/app.css` — tokens, element base, sidebar / topbar / pane / footer; no component or page rules |
 | Colour, type, spacing tokens | `crates/ui/assets/app.css` `@layer tokens` (light `:root`, dark `[data-theme="dark"]`), typed mirror + contrast proofs in `crates/ui-chrome/src/tokens.rs` |
 | Density / layout tokens | `ds.css` token block, mirrored as `tokens::DENSITY` |
 | Gallery | `crates/ui/src/design_gallery.rs`, `crates/ui/templates/pages/design-gallery.html` |
 | Enforcement | `scripts/ui-lint/` (lint + ratchets), `.github/workflows/hm-ui.yml` |
+
+**Cascade layers (transitional).** The component rules moved out of
+`app.css` in Phase C (C7) keep the precedence they had there, so nothing
+repaints. That precedence is expressed with sublayers of `ds` and two
+neighbours: `ds.legacy` (lowest: rules that sat in `app.css`'s own lower
+layers), `ds.f2-base` / `ds.f2` / `ds.f4` / `ds.workbench` / `ds.g1` /
+`ds.legacy` blocks inside `ds` (rules that used to lose or win against ds
+primitives), `ds-top` (after `ds`: rules that were unlayered in `app.css`
+and so beat every ds rule) and `ds-touch` (coarse pointers). They are a
+migration state, not a design: C7 round 4 folds each into the component it
+styles (one rule per component and variant) and deletes the sublayer. New
+CSS goes into the plain `@layer ds` component sections only.
 
 ## 1. Principles
 

@@ -5,7 +5,7 @@
   <ul class="ds-diff-preview__errors">{% for (field, msg) in errors %}<li><code>{{ field }}</code> {{ msg }}</li>{% endfor %}</ul>
   {% endif %}
   {% if rows.is_empty() %}
-  <p class="muted">{{ i18n.t("mgr-diff-none") }}</p>
+  <p class="ds-muted">{{ i18n.t("mgr-diff-none") }}</p>
   {% else %}
   <p class="ds-diff-preview__title">{{ i18n.t_arg("mgr-changed-fields", "count", rows.len()) }}</p>
   <ul class="ds-diff-preview__list">

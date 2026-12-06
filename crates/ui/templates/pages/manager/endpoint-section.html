@@ -37,7 +37,7 @@
 {% let form_id = "config-form" %}{% let anyway_key = "verify-block-save-anyway" %}
 {% include "partials/manager/verify-block.html" %}
 {% if errors.len() > 0 %}
-<div class="error-summary" tabindex="-1" data-autofocus>
+<div class="ds-error-summary" tabindex="-1" data-autofocus>
 {% call ds::alert("danger", i18n.t_arg("mgr-form-errors", "count", errors.len())) %}
   <ul class="ds-alert__list">
     {%- for e in self.error_links() %}
@@ -49,7 +49,7 @@
 {% endif %}
 {% include "partials/manager/notices.html" %}
 
-<form method="post" action="/ui/e/{{ head.name }}/{{ section }}" class="config-form ds-save-form ds-fieldset ds-fieldset--sections" id="config-form" novalidate data-unsaved-form>
+<form method="post" action="/ui/e/{{ head.name }}/{{ section }}" class="ds-config-form ds-save-form ds-fieldset ds-fieldset--sections" id="config-form" novalidate data-unsaved-form>
   {% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
   <input type="hidden" name="revision" value="{{ revision }}">
   <fieldset class="ds-fieldset ds-fieldset--sections"{% if !can_edit %} disabled{% endif %}>

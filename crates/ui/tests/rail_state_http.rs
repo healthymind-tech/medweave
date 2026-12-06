@@ -197,7 +197,7 @@ fn stored_rail<'a>(doc: &'a Value, page: &str) -> &'a Value {
 }
 
 /// The `id="type-rail-recent"` (or `id="sp-rail-recent"`) group's own HTML —
-/// its opening tag plus every entry, up to the `filter-rail__divider` that
+/// its opening tag plus every entry, up to the `ds-filter-rail__divider` that
 /// always follows it — so a test can assert what is (and is not) painted
 /// inside the group without also matching the scrollable list below it.
 fn recent_group_html<'a>(html: &'a str, group_id: &str) -> &'a str {
@@ -205,7 +205,7 @@ fn recent_group_html<'a>(html: &'a str, group_id: &str) -> &'a str {
         .find(&format!(r#"id="{group_id}""#))
         .unwrap_or_else(|| panic!("{group_id} present"));
     let end = html[start..]
-        .find("filter-rail__divider")
+        .find("ds-filter-rail__divider")
         .map(|i| i + start)
         .unwrap_or_else(|| panic!("{group_id} divider present"));
     &html[start..end]
@@ -322,7 +322,7 @@ async fn resources_recent_group_is_hidden_when_empty_and_ordered_when_not() {
         !group[..group.find('>').unwrap()].contains("hidden"),
         "a non-empty group is shown"
     );
-    assert_eq!(group.matches(r#"class="filter-rail__item""#).count(), 2);
+    assert_eq!(group.matches(r#"class="ds-filter-rail__item""#).count(), 2);
     assert!(
         group.find(r#"data-type="Observation""#).unwrap()
             < group.find(r#"data-type="Patient""#).unwrap(),
@@ -752,7 +752,7 @@ async fn view_definitions_recent_group_follows_the_filter_and_falls_back_to_the_
     .await;
     let group = recent_group_html(&html, "vd-rail-recent");
     assert!(group[..group.find('>').unwrap()].contains("hidden"));
-    assert!(!group.contains("filter-rail__item"));
+    assert!(!group.contains("ds-filter-rail__item"));
 }
 
 /// The SQL rails filter as the user types (#1275): the search input carries
@@ -1211,7 +1211,7 @@ async fn sql_rails_ship_the_recent_group_script_and_localized_all_heading() {
         );
         assert!(html.contains(all_heading), "{path}'s localized All heading");
         assert!(
-            html.contains("filter-rail__divider"),
+            html.contains("ds-filter-rail__divider"),
             "{path}'s divider between the group and the list"
         );
         let group = recent_group_html(&html, group_id);

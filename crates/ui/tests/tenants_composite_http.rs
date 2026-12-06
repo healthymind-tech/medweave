@@ -274,7 +274,7 @@ fn cell_state(html: &str, id: &str) -> Option<String> {
                 .any(|s| s.text() == id)
         })
         .map(|row| {
-            row.one("td.col-num")
+            row.one("td.ds-col-num")
                 .attr("data-count-state")
                 .unwrap_or("none")
                 .to_string()

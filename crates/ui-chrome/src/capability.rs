@@ -1150,11 +1150,11 @@ mod tests {
     fn the_summary_card_keeps_the_shared_metadata_grid_contract() {
         let view = sample_view();
         let html = CapabilityCards::new(&Labels, &view).summary().unwrap();
-        // The design-system suite asserts a card body holding one `.kv-grid`
+        // The design-system suite asserts a card body holding one `.ds-kv-grid`
         // of exactly seven `.ds-detail__field` children; the grid's responsive
         // column rules key off that shape.
         assert!(html.contains(r#"<div class="ds-card__body">"#));
-        assert!(html.contains(r#"<div class="kv-grid kv-grid--flush ds-facts">"#));
+        assert!(html.contains(r#"<div class="ds-kv-grid ds-kv-grid--flush ds-facts">"#));
         assert_eq!(html.matches(r#"class="ds-detail__field"#).count(), 7);
         assert_eq!(html.matches("ds-detail__field--wide").count(), 2);
         assert!(html.contains("Helios"));
@@ -1210,7 +1210,7 @@ mod tests {
         let html = CapabilityCards::new(&Labels, &view).operations().unwrap();
         assert!(html.contains(r#">$export</td>"#));
         assert!(html.contains(
-            r#"<a class="url ds-trunc ds-mono" href="http://x/OperationDefinition/export" target="_blank" rel="noopener""#
+            r#"<a class="ds-url ds-trunc ds-mono" href="http://x/OperationDefinition/export" target="_blank" rel="noopener""#
         ));
 
         let unsafe_definition = build_view(
@@ -1222,7 +1222,7 @@ mod tests {
             .operations()
             .unwrap();
         assert!(!html.contains("javascript:alert(1)</a>"));
-        assert!(html.contains(r#"<span class="url ds-trunc ds-mono" title="javascript:alert(1)">javascript:alert(1)</span>"#));
+        assert!(html.contains(r#"<span class="ds-url ds-trunc ds-mono" title="javascript:alert(1)">javascript:alert(1)</span>"#));
     }
 
     #[test]

@@ -74,7 +74,7 @@
         read: function () {
           return window.HfsUnsaved.withPending(window.HfsUnsaved.serialize(form), document.getElementById("lib-details-grid"));
         },
-        cue: form.querySelector(".form-actions"),
+        cue: form.querySelector(".ds-form-actions"),
       });
     }
 
@@ -163,7 +163,7 @@
       highlight: CM.syntaxHighlighting(sqlHighlightStyle),
       extensions: [errorLineField, CM.lintGutter()],
       fold: false,
-      wrapperClass: "sql-editor",
+      wrapperClass: "ds-sql-editor",
       id: "sql-editor",
     });
     if (!view) return;

@@ -26,7 +26,7 @@
 
 {#- Data that deleted endpoints left behind ("keep data"), with Purge. -#}
 {% if !leftovers.is_empty() %}
-<div class="leftover-note">
+<div class="ds-leftover-note">
 {% call ds::alert("warn", i18n.t("mgr-leftover-title"), i18n.t("mgr-leftover-lede")) %}
   <ul class="ds-alert__list" role="list">
     {% for l in leftovers %}

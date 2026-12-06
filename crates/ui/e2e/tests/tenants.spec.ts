@@ -31,8 +31,8 @@ test.describe("tenants", () => {
     await expect(tenants.addForm).toBeHidden();
     // …and the table reports the in-flight job, surviving a reload.
     const row = tenants.row(id);
-    const resourcesHeader = tenants.page.locator(".ds-table th.col-num");
-    const resourcesCell = row.locator("td.col-num");
+    const resourcesHeader = tenants.page.locator(".ds-table th.ds-col-num");
+    const resourcesCell = row.locator("td.ds-col-num");
     await expect(resourcesHeader).toHaveCSS("text-align", "left");
     await expect(row.locator(".ds-spinner")).toBeVisible();
     await expect(resourcesCell).toHaveCSS("text-align", "left");

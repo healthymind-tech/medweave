@@ -12,9 +12,9 @@
   <section class="ds-ep-delete__data" aria-labelledby="ep-delete-data">
     <h3 class="ds-ep-delete__heading" id="ep-delete-data">{{ i18n.t_arg("mgr-delete-holds-title", "tenant", d.tenant.clone()) }}</h3>
     {% if !d.counted %}
-    <p class="muted">{{ i18n.t("mgr-delete-holds-unknown") }}</p>
+    <p class="ds-muted">{{ i18n.t("mgr-delete-holds-unknown") }}</p>
     {% else if d.total == 0 %}
-    <p class="muted" data-tenant-total="0">{{ i18n.t_arg("mgr-delete-holds-none", "tenant", d.tenant.clone()) }}</p>
+    <p class="ds-muted" data-tenant-total="0">{{ i18n.t_arg("mgr-delete-holds-none", "tenant", d.tenant.clone()) }}</p>
     {% else %}
     <p class="ds-ep-delete__total" data-tenant-total="{{ d.total }}">{{ i18n.t_arg2("mgr-delete-holds-total", "count", i18n.num(d.total), "types", i18n.num(d.types.len() + d.more_types)) }}</p>
     <ul class="ds-ep-delete__types" role="list">
@@ -56,6 +56,6 @@
       <a class="ds-btn ds-btn--ghost" href="/ui/e/{{ head.name }}/config" hx-boost="false" data-dialog-close>{{ i18n.t("action-cancel") }}</a>
       <button type="submit" class="ds-btn ds-btn--danger" data-typed-confirm-submit data-busy-label="{{ i18n.t("mgr-delete-busy") }}">{% call ui::icon("trash") %}{% endcall %}{{ i18n.t("mgr-delete-submit") }}</button>
     </div>
-    <p class="ds-ep-delete__status muted" role="status" aria-live="polite" data-busy-status></p>
+    <p class="ds-ep-delete__status ds-muted" role="status" aria-live="polite" data-busy-status></p>
   </form>
 </div>

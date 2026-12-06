@@ -15,12 +15,12 @@
 <p class="ds-alert ds-alert--danger" id="search-error" role="alert" hidden></p>
 
 <form id="saved-query-form" class="ds-query-builder" autocomplete="off">
-  <div class="query-builder__row">
-    <span class="query-builder__tag" aria-hidden="true">
+  <div class="ds-query-builder__row">
+    <span class="ds-query-builder__tag" aria-hidden="true">
       <span class="icon">{% include "icons/code.svg" %}</span>
       {{ i18n.t("search-query-tag") }}
     </span>
-    <input class="query-builder__url" name="url" required spellcheck="false"
+    <input class="ds-query-builder__url" name="url" required spellcheck="false"
            placeholder="{{ i18n.t("queries-url-placeholder") }}"
            aria-label="{{ i18n.t("queries-url-label") }}"
            {% if let Some(v) = builder_url %}value="GET {{ v }}"{% endif %}>
@@ -28,7 +28,7 @@
             aria-label="{{ i18n.t("search-copy") }}" title="{{ i18n.t("search-copy") }}">
       <span class="icon">{% include "icons/copy.svg" %}</span>
     </button>
-    <details class="menu query-recent">
+    <details class="menu ds-query-recent">
       <summary class="ds-btn ds-query-recent__toggle">
         <span class="icon">{% include "icons/history.svg" %}</span>
         {{ i18n.t("queries-recent") }}
@@ -36,7 +36,7 @@
       <div class="menu__panel menu__panel--right">
         <div class="menu__heading ds-menu__heading--row">
           {{ i18n.t("queries-recent-heading") }}
-          <button type="button" class="addbox__x" data-addbox-close
+          <button type="button" class="ds-addbox__x" data-addbox-close
                   aria-label="{{ i18n.t("ui-close") }}" title="{{ i18n.t("ui-close") }}">×</button>
         </div>
         <div id="recent-searches"
@@ -62,7 +62,7 @@
   <div class="ds-alert ds-query-search-slow" id="query-search-slow" hidden
        data-msg-slow="{{ i18n.t("queries-search-slow") }}">
     <p id="query-search-slow-status" role="status" hidden><span data-busy-label></span></p>
-    <div class="toolbar">
+    <div class="ds-query-slow__actions">
       <button class="ds-btn" type="button" id="query-search-keep-waiting">{{ i18n.t("queries-search-keep-waiting") }}</button>
       <button class="ds-btn" type="button" id="query-search-slow-cancel">{{ i18n.t("queries-search-cancel") }}</button>
     </div>

@@ -99,7 +99,7 @@ function fixture({ primitive = true, path = "base.0", doc = '{"base":[""]}' } = 
     querySelectorAll(selector) { return selector === "[data-set]" ? [input] : [row]; },
     querySelector(selector) {
       return {
-        ".editor-tree": tree, "[data-add-status]": status,
+        ".ds-editor-tree": tree, "[data-add-status]": status,
         "[data-add-undo-note]": note, "[data-add-undo]": undo,
         "#editor-doc": { value: doc },
       }[selector] || null;

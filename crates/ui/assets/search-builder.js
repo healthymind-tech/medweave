@@ -574,7 +574,7 @@
     var wrap = document.createElement("span");
     wrap.className = "ds-builder-row__orvalue";
     var comparator = document.createElement("select");
-    comparator.className = "builder-row__comparator";
+    comparator.className = "ds-builder-row__comparator";
     comparator.setAttribute("aria-label", sections.dataset.msgMatchIs);
     option(comparator, "", sections.dataset.msgMatchIs, !parsed.comparator);
     PREFIXES.forEach(function (prefix) {
@@ -667,7 +667,7 @@
 
   function builderHasPendingType() {
     return !!(
-      sections && sections.querySelector(".builder-row[data-param-pending='true']")
+      sections && sections.querySelector(".ds-builder-row[data-param-pending='true']")
     );
   }
 
@@ -676,7 +676,7 @@
    * saved-query run, a deep link) may not read the builder before then. */
   function builderCompatibilityPending() {
     return !!(
-      sections && sections.querySelector(".builder-row[data-compat-state='pending']")
+      sections && sections.querySelector(".ds-builder-row[data-compat-state='pending']")
     );
   }
 
@@ -686,7 +686,7 @@
   function builderHasParamTransition() {
     return !!(
       sections &&
-      sections.querySelector(".builder-row[data-comparator-transition='true']")
+      sections.querySelector(".ds-builder-row[data-comparator-transition='true']")
     );
   }
 
@@ -701,7 +701,7 @@
   function builderHasPendingSerialization() {
     if (!sections) return false;
     return Array.prototype.some.call(
-      sections.querySelectorAll(".builder-row"),
+      sections.querySelectorAll(".ds-builder-row"),
       function (row) {
         return !!(
           row._modifierPending || row._comparatorClassificationPending
@@ -824,7 +824,7 @@
    * unknown and ambiguous parameters keep pasted operators verbatim.
    * Returns whether the selection changed, which the wire must follow. */
   function refreshModifierControls(row, paramType, reconcile) {
-    var modifier = row.querySelector(".builder-row__modifier");
+    var modifier = row.querySelector(".ds-builder-row__modifier");
     if (!modifier) return false;
     var original = modifier.value;
     var selected = original;
@@ -864,7 +864,7 @@
 
   function classifyHydratedComparators(row, sourceType, classifySelected) {
     if (!sourceType || PREFIX_TYPES.indexOf(sourceType) >= 0) return;
-    row.querySelectorAll(".builder-row__comparator").forEach(function (comparator) {
+    row.querySelectorAll(".ds-builder-row__comparator").forEach(function (comparator) {
       if (
         !classifySelected &&
         comparator.dataset.comparatorSource !== "hydrated"
@@ -878,7 +878,7 @@
 
   function rowHasSelectedComparator(row) {
     return Array.prototype.some.call(
-      row.querySelectorAll(".builder-row__comparator"),
+      row.querySelectorAll(".ds-builder-row__comparator"),
       function (comparator) {
         return !!comparator.value;
       },
@@ -910,7 +910,7 @@
   }
 
   function clearComparatorsForModifier(row) {
-    row.querySelectorAll(".builder-row__comparator").forEach(function (comparator) {
+    row.querySelectorAll(".ds-builder-row__comparator").forEach(function (comparator) {
       comparator.value = "";
       refreshSelect(comparator);
     });
@@ -920,7 +920,7 @@
     var unresolvedHydratedPrefix =
       row._hydrationPending &&
       Array.prototype.some.call(
-        row.querySelectorAll(".builder-row__comparator"),
+        row.querySelectorAll(".ds-builder-row__comparator"),
         function (comparator) {
           return (
             comparator.dataset.comparatorSource === "hydrated" &&
@@ -956,10 +956,10 @@
 
   function refreshComparatorControls(row, paramType, mode) {
     var prefixes = applicablePrefixes(paramType);
-    var modifier = row.querySelector(".builder-row__modifier");
+    var modifier = row.querySelector(".ds-builder-row__modifier");
     var hasModifier = !!(modifier && modifier.value);
     var wireChanged = false;
-    row.querySelectorAll(".builder-row__comparator").forEach(function (comparator) {
+    row.querySelectorAll(".ds-builder-row__comparator").forEach(function (comparator) {
       var selected = comparator.value;
       var alternative = comparator.closest(".ds-builder-row__orvalue");
       var input = alternative && alternative.querySelector(".ds-builder-row__value");
@@ -1017,18 +1017,18 @@
   function rowParamType(row) {
     var base = sections.dataset.type || "";
     var leafEl = row.querySelector(".ds-builder-row__cparam");
-    if (row.classList.contains("builder-row--has")) {
+    if (row.classList.contains("ds-builder-row--has")) {
       var t = row.querySelector(".ds-builder-row__htype").value.trim();
       var leaf = leafEl.value.trim();
       return (((PARAM_META[t] || {})[leaf] || {}).type) || "";
     }
-    if (row.classList.contains("builder-row--chain")) {
+    if (row.classList.contains("ds-builder-row--chain")) {
       /* refillLeaf resolves this against the chain's actual target types.
        * Do not guess from unrelated resource registries that happen to use
        * the same search-parameter code. */
       return row.dataset.modType || "";
     }
-    var key = row.querySelector(".builder-row__key");
+    var key = row.querySelector(".ds-builder-row__key");
     if (!key) return "";
     return (((PARAM_META[base] || {})[key.value.trim()] || {}).type) || "";
   }
@@ -1054,7 +1054,7 @@
   function resolveDirectParamType(row, userTransition) {
     var token = beginTypeResolution(row, userTransition);
     var base = sections.dataset.type || "";
-    var key = row.querySelector(".builder-row__key").value.trim();
+    var key = row.querySelector(".ds-builder-row__key").value.trim();
     fetchParams(base).then(
       function (meta) {
         finishTypeResolution(row, token, ((meta[key] || {}).type) || "");
@@ -1073,7 +1073,7 @@
     heading.className = "ds-builder-row__modheading";
     heading.textContent = sections.dataset.msgModifyHeading;
     panel.appendChild(heading);
-    var current = row.querySelector(".builder-row__modifier").value;
+    var current = row.querySelector(".ds-builder-row__modifier").value;
     mods.forEach(function (m) {
       var chip = document.createElement("button");
       chip.type = "button";
@@ -1121,7 +1121,7 @@
     var value = part.value;
     var selectedMod = part.modifier;
     var modifier = document.createElement("select");
-    modifier.className = "builder-row__modifier";
+    modifier.className = "ds-builder-row__modifier";
     modifier.setAttribute("aria-label", sections.dataset.msgModifyHeading);
     option(modifier, "", sections.dataset.msgMatchIs, !selectedMod);
     COLON_MODIFIERS.forEach(function (m) {
@@ -1164,13 +1164,13 @@
    * a hop when the leaf itself is a reference. */
   function chainRow(part) {
     var row = document.createElement("div");
-    row.className = "builder-row builder-row--chain";
+    row.className = "ds-builder-row ds-builder-row--chain";
     var hops = (part.hops || []).map(function (h) {
       return { ref: h.ref, type: h.type };
     });
 
     var hopsHost = document.createElement("span");
-    hopsHost.className = "builder-row__hops";
+    hopsHost.className = "ds-builder-row__hops";
     row.appendChild(hopsHost);
 
     var leaf = listedInput(row, sections.dataset.msgParam, part.key);
@@ -1216,7 +1216,7 @@
       var seg = hopsHost.children[k];
       if (!seg) return;
       var refInput = seg.querySelector(".ds-builder-row__chainref");
-      var typeSel = seg.querySelector(".builder-row__ctype");
+      var typeSel = seg.querySelector(".ds-builder-row__ctype");
       parentTypes(k, function (parents) {
         /* Ref-param suggestions: reference params across the parents. */
         var list = seg.querySelector("datalist");
@@ -1302,17 +1302,17 @@
 
     function addSegment(k) {
       var seg = document.createElement("span");
-      seg.className = "builder-row__hopseg";
+      seg.className = "ds-builder-row__hopseg";
 
       var ref = listedInput(seg, sections.dataset.msgParam, hops[k].ref);
-      ref.input.className = "builder-row__key ds-builder-row__chainref";
+      ref.input.className = "ds-builder-row__key ds-builder-row__chainref";
       if (k === 0) attachParamTypeahead(ref.input, row);
       seg.appendChild(ref.input);
 
       seg.appendChild(chainLabel("›"));
 
       var typeSel = document.createElement("select");
-      typeSel.className = "builder-row__ctype";
+      typeSel.className = "ds-builder-row__ctype";
       typeSel.setAttribute("aria-label", sections.dataset.msgHasType);
       seg.appendChild(typeSel);
 
@@ -1362,7 +1362,7 @@
    * Serializes to `_has:Type:ref:param=` (one level). */
   function hasRow(part) {
     var row = document.createElement("div");
-    row.className = "builder-row builder-row--has";
+    row.className = "ds-builder-row ds-builder-row--has";
 
     row.appendChild(pill(sections.dataset.msgHasPill));
 
@@ -1444,7 +1444,7 @@
     var reverse = part.key === "_revinclude";
     var bits = (part.value || "").split(":");
     var row = document.createElement("div");
-    row.className = "builder-row ds-builder-row--include";
+    row.className = "ds-builder-row ds-builder-row--include";
     row.dataset.includeKey = part.key;
 
     row.appendChild(pill(reverse ? "_revinclude" : "_includes"));
@@ -1465,7 +1465,7 @@
     if (!reverse) {
       row.appendChild(chainLabel(":"));
       target = document.createElement("select");
-      target.className = "builder-row__itarget";
+      target.className = "ds-builder-row__itarget";
       target.setAttribute("aria-label", sections.dataset.msgHasType);
       row.appendChild(target);
     }
@@ -1530,11 +1530,11 @@
     var loaded = Object.prototype.hasOwnProperty.call(PARAM_META, type);
     var meta = PARAM_META[type] || {};
     sections
-      .querySelectorAll("#builder-conditions .builder-row")
+      .querySelectorAll("#builder-conditions .ds-builder-row")
       .forEach(function (row) {
-        if (row.classList.contains("builder-row--chain")) return;
-        if (row.classList.contains("builder-row--has")) return;
-        var key = row.querySelector(".builder-row__key");
+        if (row.classList.contains("ds-builder-row--chain")) return;
+        if (row.classList.contains("ds-builder-row--has")) return;
+        var key = row.querySelector(".ds-builder-row__key");
         var drill = row.querySelector("[data-chain-from]");
         if (!key || !drill) return;
         /* Until the catalog answers there is no basis for the affordance;
@@ -1601,15 +1601,15 @@
     if (!sections) return;
     var type = sections.dataset.type || "";
     sections
-      .querySelectorAll("#builder-conditions .builder-row")
+      .querySelectorAll("#builder-conditions .ds-builder-row")
       .forEach(function (row) {
-        if (row.classList.contains("builder-row--has")) return;
+        if (row.classList.contains("ds-builder-row--has")) return;
         var input;
-        if (row.classList.contains("builder-row--chain")) {
-          var seg = row.querySelector(".builder-row__hopseg");
+        if (row.classList.contains("ds-builder-row--chain")) {
+          var seg = row.querySelector(".ds-builder-row__hopseg");
           input = seg && seg.querySelector(".ds-builder-row__chainref");
         } else {
-          input = row.querySelector(".builder-row__key");
+          input = row.querySelector(".ds-builder-row__key");
         }
         if (!input) return;
         if (paramKnown(type, input.value)) clearParamInvalid(row);
@@ -1634,7 +1634,7 @@
     summary.className = "ds-builder-row__infobtn";
     summary.title = sections.dataset.msgParamInfo || "";
     var tag = document.createElement("span");
-    tag.className = "builder-row__infotype";
+    tag.className = "ds-builder-row__infotype";
     summary.appendChild(tag);
     var label = document.createElement("span");
     label.className = "visually-hidden";
@@ -1646,7 +1646,7 @@
     info.appendChild(panel);
     /* Sits over the key field's right edge (app.css), so the type costs
      * the row no width. */
-    var keyEl = row.querySelector(".builder-row__key");
+    var keyEl = row.querySelector(".ds-builder-row__key");
     if (keyEl) keyEl.after(info);
     else row.appendChild(info);
 
@@ -1680,7 +1680,7 @@
     var info = row.querySelector(":scope > .ds-builder-row__info");
     var typed = row.querySelector(":scope > .ds-builder-row__typedbtn");
     if (!info || !typed) return;
-    var keyEl = row.querySelector(".builder-row__key");
+    var keyEl = row.querySelector(".ds-builder-row__key");
     var key = keyEl ? keyEl.value.trim() : "";
     var meta = (PARAM_META[sections.dataset.type || ""] || {})[key];
     var known = !!(paramType && meta);
@@ -1691,7 +1691,7 @@
       closeTypedPanel(row);
       return;
     }
-    info.querySelector(".builder-row__infotype").textContent = paramType;
+    info.querySelector(".ds-builder-row__infotype").textContent = paramType;
     var panel = info.querySelector(".ds-builder-row__infopanel");
     panel.textContent = "";
     var head = document.createElement("div");
@@ -1751,7 +1751,7 @@
   var typedSeq = 0;
   function openTypedPanel(row) {
     var btn = row.querySelector(":scope > .ds-builder-row__typedbtn");
-    var key = row.querySelector(".builder-row__key").value.trim();
+    var key = row.querySelector(".ds-builder-row__key").value.trim();
     if (!key || !btn || btn.hidden) return;
     closeTypedPanel(row);
     var panel = document.createElement("div");
@@ -1795,7 +1795,7 @@
     if (!sections || !urlInput) return;
     var type = sections.dataset.type || "";
     var all = [];
-    sections.querySelectorAll(".builder-row").forEach(function (r) {
+    sections.querySelectorAll(".ds-builder-row").forEach(function (r) {
       if (r === row) all.push.apply(all, parts);
       else all.push.apply(all, rowParts(r));
     });
@@ -1839,7 +1839,7 @@
    * next; typing, ArrowDown, a click on the field or a later focus open it. */
   function focusQuietly(el) {
     el.focus();
-    var row = el.closest && el.closest(".builder-row");
+    var row = el.closest && el.closest(".ds-builder-row");
     if (row)
       (row._typeaheads || []).forEach(function (handle) {
         handle.close();
@@ -1848,7 +1848,7 @@
 
   /* Re-reads the catalog in every live typeahead; a closed list stays closed. */
   function refreshParamTypeaheads() {
-    document.querySelectorAll(".builder-row").forEach(function (row) {
+    document.querySelectorAll(".ds-builder-row").forEach(function (row) {
       (row._typeaheads || []).forEach(function (handle) {
         handle.refresh();
       });
@@ -1856,8 +1856,8 @@
   }
 
   function releaseRowTypeaheads(root) {
-    var rows = root.classList && root.classList.contains("builder-row") ? [root] : [];
-    root.querySelectorAll(".builder-row").forEach(function (row) {
+    var rows = root.classList && root.classList.contains("ds-builder-row") ? [root] : [];
+    root.querySelectorAll(".ds-builder-row").forEach(function (row) {
       rows.push(row);
     });
     rows.forEach(function (row) {
@@ -1876,7 +1876,7 @@
     }
 
     var row = document.createElement("div");
-    row.className = "builder-row";
+    row.className = "ds-builder-row";
 
     var key;
     if (kind === "condition") {
@@ -1892,7 +1892,7 @@
         option(key, k, k, part.key === k);
       });
     }
-    key.className = "builder-row__key";
+    key.className = "ds-builder-row__key";
     row.appendChild(key);
 
     if (kind === "condition") {
@@ -1917,7 +1917,7 @@
 
     if (kind !== "control") {
       var modifier = document.createElement("select");
-      modifier.className = "builder-row__modifier";
+      modifier.className = "ds-builder-row__modifier";
       modifier.setAttribute("aria-label", sections.dataset.msgModifyHeading);
       option(modifier, "", sections.dataset.msgMatchIs, !selectedMod);
       if (kind === "include") {
@@ -1989,13 +1989,13 @@
    * later `popstate` with no `?type=` in the URL restores from here rather
    * than a hardcoded default (see `locationSearchValue`). */
   function markRailType(type) {
-    var railAside = document.querySelector(".filter-rail[data-selected-type]");
+    var railAside = document.querySelector(".ds-filter-rail[data-selected-type]");
     if (railAside) railAside.dataset.selectedType = type || "";
     ["type-rail-list", "type-rail-recent"].forEach(function (id) {
       var host = document.getElementById(id);
       if (!host) return;
-    var before = host.querySelector('a.filter-rail__item[aria-current="true"]');
-      host.querySelectorAll("a.filter-rail__item").forEach(function (item) {
+    var before = host.querySelector('a.ds-filter-rail__item[aria-current="true"]');
+      host.querySelectorAll("a.ds-filter-rail__item").forEach(function (item) {
         if (item.dataset.type === type) {
           item.setAttribute("aria-current", "true");
         } else {
@@ -2003,7 +2003,7 @@
         }
       });
       // Master-detail motion: the highlight glides to the new type.
-      var after = host.querySelector('a.filter-rail__item[aria-current="true"]');
+      var after = host.querySelector('a.ds-filter-rail__item[aria-current="true"]');
       if (before && after && window.HM && window.HM.motion) window.HM.motion.glide(before, after, "md-ink");
     });
   }
@@ -2100,7 +2100,7 @@
       sections.hidden = true;
       syncTypeContext("");
       sections
-        .querySelectorAll(".builder-row[data-compat-state='pending']")
+        .querySelectorAll(".ds-builder-row[data-compat-state='pending']")
         .forEach(function (row) {
           row.dataset.compatState = "unknown";
         });
@@ -2152,15 +2152,15 @@
   function rowParts(row) {
     var parts = [];
     var key;
-    if (row.classList.contains("builder-row--chain")) {
-      var segs = row.querySelectorAll(".builder-row__hopseg");
+    if (row.classList.contains("ds-builder-row--chain")) {
+      var segs = row.querySelectorAll(".ds-builder-row__hopseg");
       var leaf = row.querySelector(".ds-builder-row__cparam").value.trim();
       if (!segs.length || !leaf) return parts;
       var pieces = [];
       for (var si = 0; si < segs.length; si++) {
         var ref = segs[si].querySelector(".ds-builder-row__chainref").value.trim();
         if (!ref) return parts;
-        var ctype = segs[si].querySelector(".builder-row__ctype").value;
+        var ctype = segs[si].querySelector(".ds-builder-row__ctype").value;
         if (!ctype && row.chainHops && row.chainHops[si]) {
           /* Preserve a hydrated qualifier while its async select options
            * are still loading. User selections update chainHops too. */
@@ -2173,24 +2173,24 @@
       var itype = row.querySelector(".ds-builder-row__itype").value.trim();
       var iparam = row.querySelector(".ds-builder-row__iparam").value.trim();
       if (!itype || !iparam) return parts;
-      var itargetEl = row.querySelector(".builder-row__itarget");
+      var itargetEl = row.querySelector(".ds-builder-row__itarget");
       var itarget = itargetEl ? itargetEl.value : "";
       var iter = row.querySelector("[data-toggle-iterate]");
       key = row.dataset.includeKey;
       if (iter && iter.getAttribute("aria-pressed") === "true") key += ":iterate";
       parts.push(key + "=" + itype + ":" + iparam + (itarget ? ":" + itarget : ""));
       return parts;
-    } else if (row.classList.contains("builder-row--has")) {
+    } else if (row.classList.contains("ds-builder-row--has")) {
       var htype = row.querySelector(".ds-builder-row__htype").value.trim();
       var href = row.querySelector(".ds-builder-row__href").value.trim();
       var hleaf = row.querySelector(".ds-builder-row__cparam").value.trim();
       if (!htype || !href || !hleaf) return parts;
       key = "_has:" + htype + ":" + href + ":" + hleaf;
     } else {
-      key = row.querySelector(".builder-row__key").value.trim();
+      key = row.querySelector(".ds-builder-row__key").value.trim();
     }
     if (!key) return parts;
-    var modifierEl = row.querySelector(".builder-row__modifier");
+    var modifierEl = row.querySelector(".ds-builder-row__modifier");
     var mod = modifierEl ? modifierEl.value : "";
     var values = [];
     var alternatives = row.querySelectorAll(".ds-builder-row__orvalue");
@@ -2199,7 +2199,7 @@
         var input = alternative.querySelector(".ds-builder-row__value");
         var wire = serializedConditionAlternative(input);
         if (wire === null) return;
-        var comparator = alternative.querySelector(".builder-row__comparator");
+        var comparator = alternative.querySelector(".ds-builder-row__comparator");
         // URL-encode each comparator+value alternative; commas joining them are FHIR/structural OR.
         values.push(encodeURIComponent((comparator ? comparator.value : "") + wire));
       });
@@ -2234,7 +2234,7 @@
     clearError();
     var type = sections.dataset.type || "";
     var parts = [];
-    sections.querySelectorAll(".builder-row").forEach(function (row) {
+    sections.querySelectorAll(".ds-builder-row").forEach(function (row) {
       parts.push.apply(parts, rowParts(row));
     });
     urlInput.value =
@@ -2250,21 +2250,21 @@
     urlInput.addEventListener("change", renderBuilder);
     sections.addEventListener("input", function (event) {
       if (event.target.closest(".ds-builder-row__typed")) return;
-      var row = event.target.closest(".builder-row");
+      var row = event.target.closest(".ds-builder-row");
       if (row) {
         var deferUpdate = false;
         noteBuilderUserEdit();
         /* Typing never flags; a flagged row clears until the edit is
          * confirmed (change). */
         if (
-          event.target.classList.contains("builder-row__key") &&
+          event.target.classList.contains("ds-builder-row__key") &&
           row.classList.contains("ds-builder-row--invalid")
         )
           clearParamInvalid(row);
         var directKeyChanged =
-          event.target.classList.contains("builder-row__key") &&
-          !row.classList.contains("builder-row--chain") &&
-          !row.classList.contains("builder-row--has");
+          event.target.classList.contains("ds-builder-row__key") &&
+          !row.classList.contains("ds-builder-row--chain") &&
+          !row.classList.contains("ds-builder-row--has");
         if (directKeyChanged) {
           closeTypedPanel(row);
           resolveDirectParamType(row, true);
@@ -2275,13 +2275,13 @@
         }
         /* Key modifiers and value comparators occupied one select before
          * #630, so preserve their mutual exclusion when either is edited. */
-        if (event.target.classList.contains("builder-row__comparator") && event.target.value) {
+        if (event.target.classList.contains("ds-builder-row__comparator") && event.target.value) {
           cancelPendingModifier(
             row,
             !!(row._modifierPending && row._hydrationPending),
           );
           beginComparatorClassification(row);
-          var rowModifier = row.querySelector(".builder-row__modifier");
+          var rowModifier = row.querySelector(".ds-builder-row__modifier");
           if (rowModifier) {
             rowModifier.value = "";
             refreshSelect(rowModifier);
@@ -2290,19 +2290,19 @@
               fillModPanel(rowPanel, row, applicableMods(row.dataset.modType || ""));
             }
           }
-        } else if (event.target.classList.contains("builder-row__comparator")) {
+        } else if (event.target.classList.contains("ds-builder-row__comparator")) {
           cancelComparatorClassification(row);
-        } else if (event.target.classList.contains("builder-row__modifier") && event.target.value) {
+        } else if (event.target.classList.contains("ds-builder-row__modifier") && event.target.value) {
           deferUpdate = !enforceModifierComparatorExclusion(row);
           var modifierPanel = row.querySelector(".ds-builder-row__modpanel");
           if (modifierPanel) {
             fillModPanel(modifierPanel, row, applicableMods(row.dataset.modType || ""));
           }
-        } else if (event.target.classList.contains("builder-row__modifier")) {
+        } else if (event.target.classList.contains("ds-builder-row__modifier")) {
           cancelPendingModifier(row);
         }
         if (!deferUpdate) updateUrl();
-        if (event.target.classList.contains("builder-row__key")) {
+        if (event.target.classList.contains("ds-builder-row__key")) {
           refreshChainAffordances();
         }
       }
@@ -2312,8 +2312,8 @@
     function revalidateOnConfirm(event) {
       var t = event.target;
       if (t.closest(".ds-builder-row__typed")) return;
-      if (event.type === "change" && t.classList.contains("builder-row__key")) {
-        var keyRow = t.closest(".builder-row");
+      if (event.type === "change" && t.classList.contains("ds-builder-row__key")) {
+        var keyRow = t.closest(".ds-builder-row");
         var typedBtn = keyRow && keyRow.querySelector(":scope > .ds-builder-row__typedbtn");
         if (typedBtn && typedBtn.getAttribute("aria-expanded") !== "true") {
           if (keyRow.dataset.compatState === "pending") keyRow._openTypedOnResolve = true;
@@ -2321,9 +2321,9 @@
         }
       }
       if (
-        t.classList.contains("builder-row__key") ||
+        t.classList.contains("ds-builder-row__key") ||
         (t.classList.contains("ds-builder-row__chainref") &&
-          t.closest(".builder-row__hopseg"))
+          t.closest(".ds-builder-row__hopseg"))
       )
         refreshParamValidity();
     }
@@ -2343,7 +2343,7 @@
       }
       var typedToggle = event.target.closest("[data-typed-toggle]");
       if (typedToggle) {
-        var typedRow = typedToggle.closest(".builder-row");
+        var typedRow = typedToggle.closest(".ds-builder-row");
         if (typedToggle.getAttribute("aria-expanded") === "true") closeTypedPanel(typedRow);
         else openTypedPanel(typedRow);
         return;
@@ -2352,7 +2352,7 @@
       var modChip = event.target.closest("[data-mod-chip]");
       var addOr = event.target.closest("[data-add-or]");
       if (toggleMods) {
-        var modRow = toggleMods.closest(".builder-row");
+        var modRow = toggleMods.closest(".ds-builder-row");
         var modPanel = modRow.querySelector(".ds-builder-row__modpanel");
         if (modRow.dataset.compatState !== "pending") regateModifiers(modRow);
         if (modPanel.hidden) {
@@ -2364,8 +2364,8 @@
       }
       if (modChip) {
         noteBuilderUserEdit();
-        var chipRow = modChip.closest(".builder-row");
-        var sel = chipRow.querySelector(".builder-row__modifier");
+        var chipRow = modChip.closest(".ds-builder-row");
+        var sel = chipRow.querySelector(".ds-builder-row__modifier");
         sel.value = sel.value === modChip.dataset.modChip ? "" : modChip.dataset.modChip;
         refreshSelect(sel);
         var modifierDeferred = false;
@@ -2386,7 +2386,7 @@
       var add = event.target.closest("[data-add]");
       if (addOr) {
         noteBuilderUserEdit();
-        var orRow = addOr.closest(".builder-row");
+        var orRow = addOr.closest(".ds-builder-row");
         var orHost = orRow.querySelector(".ds-builder-row__values");
         var addedValue = orValueInput(orHost, "");
         refreshComparatorControls(orRow, orRow.dataset.modType || "");
@@ -2397,7 +2397,7 @@
         noteBuilderUserEdit();
         var orWrap = removeOr.closest(".ds-builder-row__orvalue");
         if (orWrap.parentElement.children.length > 1) {
-          var removeOrRow = orWrap.closest(".builder-row");
+          var removeOrRow = orWrap.closest(".ds-builder-row");
           releaseRowControls(orWrap);
           orWrap.remove();
           cancelComparatorClassification(removeOrRow);
@@ -2407,7 +2407,7 @@
       }
       if (remove) {
         noteBuilderUserEdit();
-        var removedRow = remove.closest(".builder-row");
+        var removedRow = remove.closest(".ds-builder-row");
         releaseRowControls(removedRow);
         removedRow.remove();
         refreshRunAvailability();
@@ -2419,15 +2419,15 @@
           showEscapeError();
           return;
         }
-        var from = drillFrom.closest(".builder-row");
-        var refParam = from.querySelector(".builder-row__key").value.trim();
-        var keptMod = from.querySelector(".builder-row__modifier").value;
+        var from = drillFrom.closest(".ds-builder-row");
+        var refParam = from.querySelector(".ds-builder-row__key").value.trim();
+        var keptMod = from.querySelector(".ds-builder-row__modifier").value;
         var keptValues = [];
         from.querySelectorAll(".ds-builder-row__orvalue").forEach(function (alternative) {
           var input = alternative.querySelector(".ds-builder-row__value");
           var wire = serializedConditionAlternative(input);
           if (wire === null) return;
-          var comparator = alternative.querySelector(".builder-row__comparator");
+          var comparator = alternative.querySelector(".ds-builder-row__comparator");
           keptValues.push((comparator ? comparator.value : "") + wire);
         });
         var chain = chainRow({
@@ -2482,7 +2482,7 @@
         enhanceRowSelects(row);
         noteBuilderUserEdit();
         if (kind === "condition") refreshChainAffordances();
-        focusQuietly(row.querySelector(kind === "condition" ? ".builder-row__key" : ".ds-builder-row__value"));
+        focusQuietly(row.querySelector(kind === "condition" ? ".ds-builder-row__key" : ".ds-builder-row__value"));
       }
     });
   }
@@ -2535,16 +2535,16 @@
   function paintRecentClick(type) {
     if (!railRecentGroup || !railList) return;
     var source = railList.querySelector(
-      'a.filter-rail__item[data-type="' + CSS.escape(type) + '"]',
+      'a.ds-filter-rail__item[data-type="' + CSS.escape(type) + '"]',
     );
     if (!source) return;
-    railRecentGroup.querySelectorAll("a.filter-rail__item").forEach(function (item) {
+    railRecentGroup.querySelectorAll("a.ds-filter-rail__item").forEach(function (item) {
       if (item.dataset.type === type) item.remove();
     });
     var heading = railRecentGroup.querySelector(".ds-filter-rail__heading--group");
     railRecentGroup.insertBefore(source.cloneNode(true), heading ? heading.nextSibling : null);
     railRecentGroup
-      .querySelectorAll("a.filter-rail__item")
+      .querySelectorAll("a.ds-filter-rail__item")
       .forEach(function (item, index) {
         if (index >= railMaxRecent) item.remove();
       });
@@ -2587,7 +2587,7 @@
    * `markRailType`), so only the group repaint and the write-back are this
    * handler's own job. */
   function handleRailClick(event) {
-    var item = event.target.closest("a.filter-rail__item");
+    var item = event.target.closest("a.ds-filter-rail__item");
     if (!item || !urlInput) return;
     event.preventDefault();
     var type = item.dataset.type;
@@ -2608,7 +2608,7 @@
   function resolvedSelectedType() {
     var type = new URLSearchParams(window.location.search).get("type");
     if (type) return type;
-    var railAside = document.querySelector(".filter-rail[data-selected-type]");
+    var railAside = document.querySelector(".ds-filter-rail[data-selected-type]");
     return (railAside && railAside.dataset.selectedType) || "";
   }
 
@@ -2662,7 +2662,7 @@
     var needle = railFilter.value.trim().toLowerCase();
     function filterItems(host) {
       var visible = 0;
-      host.querySelectorAll("a.filter-rail__item[data-type]").forEach(function (item) {
+      host.querySelectorAll("a.ds-filter-rail__item[data-type]").forEach(function (item) {
         item.hidden =
           !!needle && item.dataset.type.toLowerCase().indexOf(needle) < 0;
         if (!item.hidden) visible += 1;
@@ -2717,7 +2717,7 @@
         .join(".");
       var found = "";
       if (sections) {
-        sections.querySelectorAll(".builder-row--chain").forEach(function (row) {
+        sections.querySelectorAll(".ds-builder-row--chain").forEach(function (row) {
           if (found) return;
           var pieces = (row.chainHops || []).map(function (hop) {
             return hop.ref + (hop.type ? ":" + hop.type : "");
@@ -2875,9 +2875,9 @@
       sections
         .querySelectorAll("#builder-conditions .ds-builder-row--invalid")
         .forEach(function (row) {
-          var input = row.classList.contains("builder-row--chain")
-            ? row.querySelector(".builder-row__hopseg .ds-builder-row__chainref")
-            : row.querySelector(".builder-row__key");
+          var input = row.classList.contains("ds-builder-row--chain")
+            ? row.querySelector(".ds-builder-row__hopseg .ds-builder-row__chainref")
+            : row.querySelector(".ds-builder-row__key");
           var code = input && input.value.trim().split(":")[0];
           if (!code) return;
           var shown = tpl(unknownTemplate, { param: code, type: parsed.type });
@@ -3129,7 +3129,7 @@
   function cell(row, text, mono) {
     var td = document.createElement("td");
     var span = document.createElement("span");
-    span.className = mono ? "ds-result-cell url" : "ds-result-cell";
+    span.className = mono ? "ds-result-cell ds-url" : "ds-result-cell";
     span.textContent = text;
     td.appendChild(span);
     row.appendChild(td);
@@ -3235,7 +3235,7 @@
       var idCell = document.createElement("td");
       idCell.className = "ds-col-id";
       var link = document.createElement("a");
-      link.className = "ds-result-id row-link";
+      link.className = "ds-result-id ds-link-stack";
       link.href = safeResourceHref(entry, context, resource);
       link.dataset.resourceType = context.type;
       link.dataset.resourceId = resource.id || "";

@@ -140,7 +140,7 @@
           <span class="ds-hover-only">{{ i18n.t("packages-upload-browse") }}</span>
         </button>
         <input type="file" id="pkg-file" accept=".tgz,.tar.gz,application/gzip,application/x-gzip" hidden>
-        <p class="muted ds-pkg-upload__hint">{{ i18n.t("packages-upload-hint") }}</p>
+        <p class="ds-muted ds-pkg-upload__hint">{{ i18n.t("packages-upload-hint") }}</p>
         <p class="ds-busy-status" id="pkg-upload-status" role="status" hidden><span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span></p>
         <div class="ds-alert ds-alert--warn" id="pkg-upload-error" hidden></div>
       {% endcall %}
@@ -175,7 +175,7 @@
 
     <div class="ds-pkg-step" id="pkg-step-tree">
       <p class="ds-busy-status" id="pkg-plan-busy" role="status"><span class="ds-spinner" aria-hidden="true"></span><span>{{ i18n.t("packages-wizard-planning") }}</span></p>
-      <p class="muted">{{ i18n.t("packages-tree-lede") }}</p>
+      <p class="ds-muted">{{ i18n.t("packages-tree-lede") }}</p>
       <p class="ds-pkg-plan__totals" id="pkg-plan-totals" aria-live="polite"></p>
       <div class="ds-alert ds-alert--warn" id="pkg-plan-error" hidden></div>
       <ul class="ds-pkg-tree" id="pkg-tree"></ul>
@@ -220,9 +220,9 @@
     <div class="ds-pkg-step" id="pkg-step-progress" hidden>
       <p class="ds-pkg-progress__phase" id="pkg-phase" role="status" aria-live="polite"></p>
       <div class="ds-pkg-progress">
-        <span class="muted" id="pkg-progress-packages-label"></span>
+        <span class="ds-muted" id="pkg-progress-packages-label"></span>
         <div class="ds-progress-track" role="progressbar" aria-labelledby="pkg-progress-packages-label" id="pkg-progress-packages"><div class="ds-progress-fill" style="width:0%"></div></div>
-        <span class="muted" id="pkg-progress-resources-label"></span>
+        <span class="ds-muted" id="pkg-progress-resources-label"></span>
         <div class="ds-progress-track" role="progressbar" aria-labelledby="pkg-progress-resources-label" id="pkg-progress-resources"><div class="ds-progress-fill" style="width:0%"></div></div>
       </div>
       <div class="ds-table-wrap" tabindex="0">
@@ -237,7 +237,7 @@
           <tbody id="pkg-counts"></tbody>
         </table>
       </div>
-      <details class="pkg-log">
+      <details class="ds-pkg-log">
         <summary>{{ i18n.t("packages-log") }}</summary>
         <pre id="pkg-log"></pre>
       </details>

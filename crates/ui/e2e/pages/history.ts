@@ -47,7 +47,7 @@ export class HistoryPage {
     return this.page.locator("#history-diff .ds-diff__semantic");
   }
   get textualDetails(): Locator {
-    return this.page.locator("#history-diff details.diff__textual");
+    return this.page.locator("#history-diff details.ds-diff__textual");
   }
 
   tab(name: "instance" | "type" | "system"): Locator {

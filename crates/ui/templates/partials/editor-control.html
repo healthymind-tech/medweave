@@ -11,7 +11,7 @@
   `data-fhir-field` wrapper as the input, and the input is described by both.
 #}
 {% import "partials/fhir-date-input.html" as fhir_date %}
-<span class="ds-editor-control editor-control--{{ c.kind }}" data-fhir-field>
+<span class="ds-editor-control ds-editor-control--{{ c.kind }}" data-fhir-field>
 {% match c.kind %}
 {% when "switch" %}
   <label class="ds-editor-switch">

@@ -1262,7 +1262,7 @@ fn cm_detail_templates_only_use_classes_that_exist_in_app_css() {
 /// The detail page follows the console's detail-page pattern (CQL library,
 /// package detail): a `.ds-page-head--row` with a `.page-head__back` link and
 /// `.ds-ws-actions`, then `.detail-split` — the work area beside one
-/// `.ds-card.panel` of facts (`.kv-grid--facts`, every field visible) — and the
+/// `.ds-card.panel` of facts (`.ds-kv-grid--facts`, every field visible) — and the
 /// operation tabs on the console's in-page tab control (`.ds-batch-tabs`).
 #[test]
 fn cm_detail_page_uses_the_console_detail_shape() {

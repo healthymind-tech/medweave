@@ -32,7 +32,7 @@
          {% if !label.is_empty() %}aria-label="{{ label }}"{% endif %}
          {% if required %}aria-required="true"{% endif %}
          {% if !describedby.is_empty() %}aria-describedby="{{ describedby }}"{% endif %}>
-  <details class="fhir-date__picker">
+  <details class="ds-fhir-date__picker">
     <summary class="ds-fhir-date__toggle" aria-label="{{ i18n.t("editor-date-pick") }}{% if !label.is_empty() %} — {{ label }}{% endif %}" title="{{ i18n.t("editor-date-pick") }}">{% include "icons/calendar.svg" %}</summary>
     <div class="ds-fhir-date__panel" role="group" aria-label="{{ i18n.t("editor-date-pick") }}{% if !label.is_empty() %} — {{ label }}{% endif %}">
       {% if kind == "date" %}

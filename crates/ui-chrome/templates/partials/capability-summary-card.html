@@ -26,7 +26,7 @@
   {% call ds::card_body() %}<p class="ds-alert ds-alert--warn">{{ notice }}</p>{% endcall %}
   {%- else %}
   {% call ds::card_body() %}
-    <div class="kv-grid kv-grid--flush ds-facts">
+    <div class="ds-kv-grid ds-kv-grid--flush ds-facts">
       <div class="ds-detail__field ds-detail__field--wide"><span>{{ i18n.t("cap-summary-description") }}</span><div>{% if !summary.description.is_empty() %}{{ summary.description }}{% else %}&mdash;{% endif %}</div></div>
       <div class="ds-detail__field ds-detail__field--wide"><span>{{ i18n.t("cap-summary-url") }}</span><div class="ds-mono">{% if !summary.implementation_url.is_empty() %}{{ summary.implementation_url }}{% else %}&mdash;{% endif %}</div></div>
       <div class="ds-detail__field"><span>{{ i18n.t("cap-summary-fhir-version") }}</span><div>{% if !summary.fhir_version.is_empty() %}{{ summary.fhir_version }}{% else %}&mdash;{% endif %}</div></div>
