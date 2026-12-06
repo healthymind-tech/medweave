@@ -30,9 +30,28 @@ layers), `ds.f2-base` / `ds.f2` / `ds.f4` / `ds.workbench` / `ds.g1` /
 `ds.legacy` blocks inside `ds` (rules that used to lose or win against ds
 primitives), `ds-top` (after `ds`: rules that were unlayered in `app.css`
 and so beat every ds rule) and `ds-touch` (coarse pointers). They are a
-migration state, not a design: C7 round 4 folds each into the component it
-styles (one rule per component and variant) and deletes the sublayer. New
-CSS goes into the plain `@layer ds` component sections only.
+migration state, not a design. C7 round 4 removed only what a computed-style
+comparison of every route proves invisible (dead rules, duplicate selectors,
+declarations always overridden, unused tokens); folding a sublayer into
+plain `ds` changes which rule wins somewhere in each case, so the sublayers
+stay until their blocks are rebuilt. New CSS goes into the plain
+`@layer ds` component sections only, and the total CSS line count can only
+go down (`css-total-lines` ratchet, § 8).
+
+**Tracked follow-up: feature internals still to rebuild on primitives.**
+These `ds.css` blocks style feature pages with their own vocabulary instead
+of composing ds components; each is rebuilt on the primitives (and its
+sublayer deleted) as its pages are next reworked. Sizes after C7 round 4:
+
+| Block | Pages | Lines | Declarations |
+|---|---|---|---|
+| F1 workbench (`ds.workbench`) | resources, resource editor, history / diff, search builder, filter rail, typeahead | 3,213 | 1,716 |
+| F3 | IdP console (access, scope builder, verify, clients), terminology explorer / workbench, IG packages, capability cards | ~3,070 | ~2,550 |
+| F2 (`ds.f2-base`, `ds.f2`) | workspace split / rail, SQL on FHIR workbenches, CQL library / plan, charts | 2,265 | 1,055 |
+| G2 legacy (`ds.legacy`) + `ds-top` | shared-primitive restatements from the old `app.css` layers | ~1,950 | — |
+| F4 (`ds.f4`) | console and auth pages, data-tool residue (restates `ds-field`, `ds-check`, `ds-radio-card`) | 1,264 | 734 |
+| G1 (`ds.g1`) | batch, validate, validation scan, provisioning, endpoint delete, job cards | 1,214 | 734 |
+| H1 legacy | last moved app.css families | 399 | 205 |
 
 ## 1. Principles
 
@@ -218,6 +237,10 @@ Space on a console page is for content. At 1440 (and 1024) px:
   section title and description on top, a section-level control on the
   right, the fields in the responsive grid below — never a fixed label
   column beside a tall field area.
+- **No orphan rows.** In a form grid of two or more columns a row of fields
+  fills at least half its width: the settings grid has six tracks, a short
+  field spans two (three to a row), a textarea spans three (two textareas
+  pair as halves), and narrower sections go to two and then one column.
 
 Content is measured, not boxes: a stretched card or panel background is not
 content. Guarded by `tests/whitespace-guard.spec.ts` (manager leg, every
@@ -415,6 +438,42 @@ like any other — no full-height app shell. Asserted by
 add page CSS: a variant the slots cannot express is a change to the layout
 (and its guard), reviewed like any component.
 
+## 6b. Back goes to the origin; history
+
+**The origin travels with the link.** A link from a page's content to another
+console page (a row, a card, an editor link, a "New" button) carries that
+page's address — path, query (filters, sort, page, tab) and fragment — as
+`return_to` (shell.js adds it on click; boosted requests follow the link as
+it reads at click time). The server validates it
+(`navigation::origin_in_query`: a same-origin `/ui` path only — never an
+absolute URL, `//host`, a backslash, traversal out of `/ui`, or longer than
+2 KB) and the page head shows **a back link to exactly that origin, first on
+the context line** (`partials/page-back.html` via block `head_back` of
+`ds/pages/page.html`; the resource editor overrides it with its own, which
+also falls back to the resource's list). Without a valid origin there is no
+back link; the crumbs beside it are **structural** (the parent pages) and
+never take the origin. Links within a page (same path), the sidebar, route
+tabs, crumbs and the back link itself carry nothing; a link to the page the
+origin names lands on the origin itself. Opt a link out with
+`data-no-origin`.
+
+**Forms honour it.** A form posted from a page opened with an origin (Save,
+Delete) whose answer redirects to the origin's page lands on the origin
+itself, the redirect's own notice parameters (`done=`) added
+(`navigation::land_on_origin`, from the posting page's same-origin
+`Referer`); Cancel links point at the origin.
+
+**History.** A route tab, a view tab (`ds::segmented` links), a page link or
+an explicit submit **pushes** an entry. Typing in a live filter (the list
+toolbar's `hx_get`, `ds::search_live(push_url=true)`, rail filters)
+**replaces** the current entry with the filtered page address
+(`data-url-state`), so the address bar, a reload, Back and a detail page's
+back link all show the list as filtered — without an entry per keystroke.
+Back / Forward restore the in-place page from htmx's history cache (or
+reload it on a miss), with the URL-backed state.
+
+Guarded by `tests/navigation-matrix.spec.ts` (manager leg, 1440 and 390).
+
 ## 6a. Audit patterns → components
 
 The UI audit (2026-12, cross-cutting patterns X1–X14) maps onto exactly one
@@ -462,11 +521,13 @@ Playwright guards; existing violations are baselined, new ones fail.
 | Check | Local command | CI (`hm-ui.yml`) |
 |---|---|---|
 | CSS + template lint (ratchet) | `python3 scripts/ui-lint/ds_lint.py` (`--summary`, `--update` after fixing) | job "design lint" |
+| Total CSS never grows: `css-total-lines` (lines of every non-vendor stylesheet under `crates/*/assets`) is a NO_GROWTH metric in `baseline.json`; a change that adds CSS consolidates elsewhere first, and `--update` refuses to record growth | `python3 scripts/ui-lint/ds_lint.py` (`--update` records a smaller total) | job "design lint" |
 | Page templates: every page template extends a page-type layout; page-specific CSS can never grow | `python3 scripts/ui-lint/ds_lint.py` (`tpl-page-layout`, zero baseline; `css-page-selector` refuses `--update` growth) | job "design lint" |
 | Page-type geometry on every route + "no route without a page type" | manager leg `HFS_E2E_PORT=8090 HFS_E2E_MANAGER=1 node boot.mjs`, then `HFS_E2E_MANAGER_BASE_URL=http://127.0.0.1:8090 npx playwright test tests/page-templates.spec.ts --project=chromium` | job "browser checks" (must pass) |
 | Phones and touch (§ 4a): 360 px coarse pointer on every route — no horizontal scroll, 16 px inputs, 40 px targets, 12 px text | manager leg, then `HFS_E2E_MANAGER_BASE_URL=http://127.0.0.1:8090 npx playwright test tests/mobile-guard.spec.ts --project=chromium` | job "browser checks" (must pass) |
 | Geometry: no clipped text, centred segmented / tab / badge / button children, progress inside its box (1440 / 768 / 390) | same, `tests/geometry-guard.spec.ts` | job "browser checks" (must pass) |
 | Whitespace (§ 4b): no sparse columns, no empty region ≥ 240 × 240 px inside main (1440 / 1024) | same, `tests/whitespace-guard.spec.ts` | job "browser checks" (must pass) |
+| Back goes to the origin (§ 6b): back link + Back / Forward return to the exact origin with its state; tabs push, live filters replace; hostile `return_to` refused (1440 / 390) | same, `tests/navigation-matrix.spec.ts` | job "browser checks" (must pass) |
 | Macro rendering, density tokens | `cargo test -p helios-ui-chrome` | HealthyMind CI |
 | Gallery route + locales | `cargo test -p helios-ui design_gallery` | HealthyMind CI |
 | Gallery structure + visual regression | `npx playwright test tests/design-gallery.spec.ts --project=chromium` (in the Playwright container, see docs/ops/ci.md) | job "browser checks" |

@@ -10,6 +10,8 @@ import { measureWhitespace } from "../pages/whitespace";
 //     collapsible panel);
 //   - no empty rectangle ≥ 240 × 240 px inside main, from the page head to
 //     the last content (the footer and deliberate empty states excluded).
+//   - in a settings form grid of two or more columns, every row of fields
+//     fills at least half the row (no lone field leaving two thirds empty).
 // Content is measured, not boxes: a stretched card is not content.
 //
 // Runs against the manager leg (HFS_E2E_MANAGER_BASE_URL), like the

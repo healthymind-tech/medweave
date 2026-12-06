@@ -359,6 +359,9 @@ pub(crate) struct RequestTenant {
     pub(crate) csrf: Option<String>,
     /// What the sidebar of this request shows (roles, endpoint).
     pub(crate) nav: NavCtx,
+    /// The page this one was opened from (`return_to`, validated by
+    /// [`navigation::origin_in_query`]): the page head's back link (C8).
+    pub(crate) return_to: Option<String>,
 }
 
 /// The sidebar context of a request: the roles that filter its entries and
@@ -406,6 +409,7 @@ where
                 role: helios_endpoints::ConsoleRole::Viewer,
                 csrf: None,
                 nav: NavCtx::default(),
+                return_to: navigation::origin_in_query(parts.uri.query()),
             }))
     }
 }
@@ -489,6 +493,7 @@ async fn resolve_prefs(
         endpoint: nav_endpoint,
         key_extra: terminology_console::nav_key_extra(),
     };
+    let return_to = navigation::origin_in_query(request.uri().query());
     let mut tenant = RequestTenant {
         id: state.default_tenant.clone(),
         display: None,
@@ -499,6 +504,7 @@ async fn resolve_prefs(
         role,
         csrf: csrf.clone(),
         nav: nav.clone(),
+        return_to: return_to.clone(),
     };
     // The single settings read every rail page's state (`rail_state::RequestSettings`,
     // stamped below) is built from too — reading it again per page would break
@@ -531,6 +537,7 @@ async fn resolve_prefs(
                 role,
                 csrf: csrf.clone(),
                 nav: nav.clone(),
+                return_to: return_to.clone(),
             };
         }
     }
@@ -625,6 +632,9 @@ pub(crate) struct Status {
     manager: Option<manager::ManagerChrome>,
     /// The console session's CSRF token, when one is in force.
     csrf: Option<String>,
+    /// Where the page head's back link returns: the validated origin the
+    /// page was opened from (C8). `None`: no back link; the crumbs lead up.
+    back_href: Option<String>,
 }
 
 /// The browser-facing FHIR API path prefix for `public_base_url`
@@ -1110,6 +1120,12 @@ impl Status {
     /// Up-to-two-letter avatar initials from the tenant label.
     pub(crate) fn tenant_initials(&self) -> String {
         initials_of(self.tenant_label())
+    }
+
+    /// The page head's back link (C8): the validated origin this page was
+    /// opened from, or `None` (the crumbs are the way up).
+    pub(crate) fn back_href(&self) -> Option<&str> {
+        self.back_href.as_deref()
     }
 }
 
@@ -2705,6 +2721,9 @@ pub fn mount_with_conformance_source_and_runtime(
         // One negotiated locale per request, in request extensions; every
         // handler and template reads this same value.
         .layer(middleware::from_fn(i18n::negotiate_locale))
+        // A form posted from a page opened with an origin, redirected to
+        // the origin's page, lands on the origin itself (C8).
+        .layer(middleware::from_fn(navigation::land_on_origin))
         // The sidebar's endpoint outside endpoint pages (persistent shell).
         .layer(middleware::from_fn(remember_nav_endpoint))
         // CSP, `Vary: HX-Boosted`, stale-build refresh (persistent shell).
@@ -11113,6 +11132,7 @@ pub(crate) fn test_status(csrf: Option<&str>) -> Status {
         server_base: String::new(),
         manager: None,
         csrf: csrf.map(str::to_string),
+        back_href: None,
     }
 }
 
@@ -11150,6 +11170,7 @@ pub(crate) fn current_status(
             manager::ManagerChrome::new(rt, tenant.scope.as_deref(), tenant.role, &tenant.nav)
         }),
         csrf: tenant.csrf.clone(),
+        back_href: tenant.return_to.clone(),
     }
 }
 
@@ -11308,6 +11329,7 @@ mod tests {
                 server_base: String::new(),
                 manager: None,
                 csrf: None,
+                back_href: None,
             },
             metrics: dash.metrics,
             chart: dash.chart,
@@ -11509,6 +11531,7 @@ mod tests {
                 server_base: String::new(),
                 manager: None,
                 csrf: None,
+                back_href: None,
             },
             i18n: i18n("en"),
         }
@@ -11722,6 +11745,7 @@ mod tests {
                 server_base: String::new(),
                 manager: None,
                 csrf: None,
+                back_href: None,
             },
             i18n: i18n(lang),
             active_page: "search",
@@ -12907,6 +12931,7 @@ mod user_summary_tests {
             server_base: String::new(),
             manager: None,
             csrf: None,
+            back_href: None,
         }
     }
 

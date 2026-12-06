@@ -35,6 +35,9 @@ pub const SLOT_CONTENT: &str = "\u{1}HM-SLOT-CONTENT\u{1}";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostFrame {
     segments: [String; 6],
+    /// The origin the host request was opened from (its validated
+    /// `return_to`): the embedded page head's back link.
+    back_href: Option<String>,
 }
 
 impl HostFrame {
@@ -57,7 +60,19 @@ impl HostFrame {
         segments.push(rest.to_string());
         Some(Self {
             segments: segments.try_into().ok()?,
+            back_href: None,
         })
+    }
+
+    /// The same frame with the origin the host validated (`return_to`).
+    pub fn with_back_href(mut self, back_href: Option<String>) -> Self {
+        self.back_href = back_href;
+        self
+    }
+
+    /// Where the embedded page head's back link returns, if anywhere.
+    pub fn back_href(&self) -> Option<&str> {
+        self.back_href.as_deref()
     }
 
     /// Segment `i` (0–5), pre-escaped HTML.

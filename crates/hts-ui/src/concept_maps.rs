@@ -225,7 +225,7 @@ impl BrowserRowsView {
     }
 
     /// The page URL that reproduces this fragment's filters on a hard load:
-    /// what the rows handler hands htmx in `HX-Push-Url`, so filtering
+    /// what the rows handler hands htmx in `HX-Replace-Url` (filtering replaces the history entry, DESIGN.md § 6b), so filtering
     /// updates the location and a reload, a bookmark or the back button
     /// land on the same list instead of the unfiltered default. `None` for
     /// a Load-more page (`_offset > 0`): appending rows refines the view in
@@ -447,7 +447,7 @@ async fn browser_rows(
     let mut response = render(BrowserRowsTemplate { chrome, view }.render());
     // Filtering through htmx keeps the address honest (see `page_url`).
     if let Some(url) = push_url.and_then(|u| axum::http::HeaderValue::from_str(&u).ok()) {
-        response.headers_mut().insert("HX-Push-Url", url);
+        response.headers_mut().insert("HX-Replace-Url", url);
     }
     response
 }

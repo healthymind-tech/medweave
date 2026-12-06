@@ -6,6 +6,19 @@
 
 // Rules moved into ds.css (C7) are found there: both sheets, app.css first.
 const APP: &str = include_str!("../assets/app.css");
+
+fn strip_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(i) = rest.find("/*") {
+        out.push_str(&rest[..i]);
+        rest = rest[i + 2..]
+            .find("*/")
+            .map_or("", |j| &rest[i + 2 + j + 2..]);
+    }
+    out.push_str(rest);
+    out
+}
 const CSS: &str = concat!(
     include_str!("../assets/app.css"),
     include_str!("../assets/ds.css")
@@ -119,35 +132,37 @@ fn workspace_rail_is_narrower_and_collapses() {
 
 #[test]
 fn collapsed_sidebar_is_a_64px_rail_that_never_moves_on_hover() {
-    let at = APP
-        .find("Collapsible console sidebar (hm/vd-layout)")
-        .expect("sidebar collapse block");
-    let at = APP[..at].rfind("/*").expect("the block's header comment");
-    let block = &APP[at..];
-    assert!(block.contains(r#":root[data-sb="collapsed"] {"#));
-    assert!(block.contains("--sidebar-w: 64px;"));
-    // Hover only ever changes colours: no width/padding/transform under :hover.
-    for (i, _) in block.match_indices(":hover") {
-        // Skip mentions inside comments.
-        let before = &block[..i];
-        if before.rfind("/*") > before.rfind("*/") {
-            continue;
+    // The rail width token (one block per cascade layer, so the token rule
+    // sits with the layer's other rules, not under a section comment).
+    let tokens = &APP[APP
+        .find(r#":root[data-sb="collapsed"] {"#)
+        .expect("the collapsed-rail token rule")..];
+    assert!(tokens[..tokens.find('}').unwrap()].contains("--sidebar-w: 64px;"));
+    // Hover only ever changes colours: no rule keyed on the sidebar state
+    // (`data-sb`) and `:hover` sets geometry.
+    let css = strip_comments(APP);
+    let mut rest = css.as_str();
+    while let Some(open) = rest.find('{') {
+        let selector = rest[..open].rsplit(['}', ';']).next().unwrap_or("");
+        let Some(close) = rest[open..].find('}') else {
+            break;
+        };
+        let body = &rest[open + 1..open + close];
+        if selector.contains("data-sb") && selector.contains(":hover") && !body.contains('{') {
+            for prop in ["width", "padding", "margin", "transform", "gap", "display"] {
+                assert!(
+                    !body
+                        .lines()
+                        .any(|l| l.trim_start().starts_with(&format!("{prop}:"))),
+                    "a :hover rule on the collapsible sidebar sets {prop}: {selector} {{{body}}}"
+                );
+            }
         }
-        let open = i + block[i..].find('{').unwrap();
-        let close = open + block[open..].find('}').unwrap();
-        let body = &block[open + 1..close];
-        for prop in ["width", "padding", "margin", "transform", "gap", "display"] {
-            assert!(
-                !body
-                    .lines()
-                    .any(|l| l.trim_start().starts_with(&format!("{prop}:"))),
-                "a :hover rule in the sidebar block sets {prop}: {body}"
-            );
-        }
+        rest = &rest[open + 1..];
     }
     // The animation runs only while `.sb-anim` is set (a click or Ctrl+B),
     // never on load or resize.
-    assert!(block.contains(":root.sb-anim body {"));
+    assert!(APP.contains(":root.sb-anim body {"));
 }
 
 #[test]

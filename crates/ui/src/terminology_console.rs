@@ -415,7 +415,8 @@ async fn section(
         show_tabs: is_section_page(&path),
     };
     let frame = match frame.render() {
-        Ok(html) => helios_ui_chrome::shell::HostFrame::from_rendered(&html),
+        Ok(html) => helios_ui_chrome::shell::HostFrame::from_rendered(&html)
+            .map(|frame| frame.with_back_href(rt.return_to.clone())),
         Err(err) => {
             tracing::error!(?err, "terminology console: shell frame failed to render");
             None

@@ -91,13 +91,13 @@ async fn body_text(response: axum::response::Response) -> String {
 }
 
 /// Filtering through htmx rewrites the address: the rows fragment carries
-/// `HX-Push-Url` naming the page URL that reproduces its filters, so a
+/// `HX-Replace-Url` naming the page URL (a filter replaces the history entry, it does not add one) that reproduces its filters, so a
 /// reload, a bookmark or the back button land on the same list. A
 /// Load-more page (`_offset > 0`) carries none — appending rows must not
 /// rewrite the address to a middle page — and the default page size is
-/// left out of the pushed URL.
+/// left out of that URL.
 #[tokio::test]
-async fn rows_fragment_pushes_the_filtered_page_url() {
+async fn rows_fragment_replaces_the_address_with_the_filtered_page_url() {
     let response = app()
         .oneshot(
             axum::http::Request::get(
@@ -113,7 +113,7 @@ async fn rows_fragment_pushes_the_filtered_page_url() {
     assert_eq!(
         response
             .headers()
-            .get("HX-Push-Url")
+            .get("HX-Replace-Url")
             .and_then(|v| v.to_str().ok()),
         Some("/ui/hts/value-sets?name=obs&status=active")
     );
@@ -127,7 +127,7 @@ async fn rows_fragment_pushes_the_filtered_page_url() {
         )
         .await
         .unwrap();
-    assert!(response.headers().get("HX-Push-Url").is_none());
+    assert!(response.headers().get("HX-Replace-Url").is_none());
 
     let response = app()
         .oneshot(
@@ -140,7 +140,7 @@ async fn rows_fragment_pushes_the_filtered_page_url() {
     assert_eq!(
         response
             .headers()
-            .get("HX-Push-Url")
+            .get("HX-Replace-Url")
             .and_then(|v| v.to_str().ok()),
         Some("/ui/hts/value-sets?_count=50")
     );

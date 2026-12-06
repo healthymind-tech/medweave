@@ -1,0 +1,6 @@
+{#- The page head's back link (C8, DESIGN.md § 6): the origin the host
+    console validated for this request (`return_to`). Absent stand-alone or
+    without a valid origin; the crumbs beside it stay structural. -#}
+{%- if let Some(href) = chrome.back_href() -%}
+<a class="ds-back" href="{{ href }}" data-origin-back>{% include "ds/icons/chevron-left.svg" %}<span>{{ chrome.i18n.t("action-back") }}</span></a>
+{%- endif -%}

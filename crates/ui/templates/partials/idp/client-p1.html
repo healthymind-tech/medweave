@@ -7,9 +7,11 @@
       {% call ds::field_input(i18n.t("idpc-client-backchannel"), "backchannelLogoutUri", p1.backchannel_uri, kind="url", hint=i18n.t("idpc-client-backchannel-hint"), error=self.err("backchannelLogoutUri"), placeholder="https://app.example.org/backchannel-logout", mono=true) %}{% endcall %}
       {% call ds::field_input(i18n.t("idpc-client-frontchannel"), "frontchannelLogoutUri", p1.frontchannel_uri, kind="url", hint=i18n.t("idpc-client-frontchannel-hint"), error=self.err("frontchannelLogoutUri"), placeholder="https://app.example.org/frontchannel-logout", mono=true) %}{% endcall %}
     {% endcall %}
-    {% call ds::field_checkbox(i18n.t("idpc-client-backchannel-sid"), "backchannelLogoutSessionRequired", p1.backchannel_session, i18n.t("idpc-client-backchannel-sid-hint")) %}{% endcall %}
-    {% call ds::field_checkbox(i18n.t("idpc-client-require-mfa"), "requireMfa", p1.require_mfa, i18n.t("idpc-client-require-mfa-hint")) %}{% endcall %}
-    {% call ds::field_textarea(i18n.t("idpc-client-roles"), "client_roles", p1.roles, rows=3, hint=i18n.t("idpc-client-roles-hint"), error=self.err("client_roles"), placeholder="editor | Can edit | viewer", mono=true) %}{% endcall %}
+    <div class="ds-settings__checks">
+      {% call ds::field_checkbox(i18n.t("idpc-client-backchannel-sid"), "backchannelLogoutSessionRequired", p1.backchannel_session, i18n.t("idpc-client-backchannel-sid-hint")) %}{% endcall %}
+      {% call ds::field_checkbox(i18n.t("idpc-client-require-mfa"), "requireMfa", p1.require_mfa, i18n.t("idpc-client-require-mfa-hint")) %}{% endcall %}
+    </div>
+    {% call ds::field_textarea(i18n.t("idpc-client-roles"), "client_roles", p1.roles, rows=3, hint=i18n.t("idpc-client-roles-hint"), error=self.err("client_roles"), placeholder="editor | Can edit | viewer", mono=true, wide=true) %}{% endcall %}
     {% call ds::cluster("sm", "end") %}{% call ds::button(i18n.t("idpc-save"), "secondary", "submit", id="idp-client-p1-save") %}{% endcall %}{% endcall %}
   {% endcall %}
 </form>

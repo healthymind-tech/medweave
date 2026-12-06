@@ -25,7 +25,7 @@ export type WhitespaceLimits = {
 
 export const WHITESPACE: WhitespaceLimits = { minFill: 0.4, minColumnRow: 360, maxEmpty: 240, cell: 8 };
 
-export type WhitespaceFinding = { kind: "sparse-column" | "empty-region"; detail: string };
+export type WhitespaceFinding = { kind: "sparse-column" | "empty-region" | "orphan-row"; detail: string };
 
 export async function measureWhitespace(page: Page, limits: WhitespaceLimits = WHITESPACE): Promise<WhitespaceFinding[]> {
   return page.evaluate((L) => {
@@ -131,7 +131,7 @@ export async function measureWhitespace(page: Page, limits: WhitespaceLimits = W
         if (c) content.push(c);
       }
     }
-    const findings: { kind: "sparse-column" | "empty-region"; detail: string }[] = [];
+    const findings: { kind: "sparse-column" | "empty-region" | "orphan-row"; detail: string }[] = [];
     if (!content.length) return findings;
 
     // ---- the area to search: main's content box, from the head to the last content
@@ -188,6 +188,48 @@ export async function measureWhitespace(page: Page, limits: WhitespaceLimits = W
           });
         }
       });
+    }
+
+    // ---- orphan rows: in a form grid of two or more columns (a settings
+    // section body or its fieldset), a row of fields must fill at least half
+    // the grid's width; a lone field leaving most of its row empty does not.
+    for (const grid of Array.from(main.querySelectorAll(".ds-settings__body, .ds-settings__body > .ds-fieldset"))) {
+      if (inFooter(grid) || !visible(grid)) continue;
+      const gs = getComputedStyle(grid);
+      if (gs.display !== "grid") continue;
+      const gb = grid.getBoundingClientRect();
+      const width = gb.width - Number.parseFloat(gs.paddingLeft) - Number.parseFloat(gs.paddingRight);
+      // Grid items, looking through display: contents wrappers (a ds::grid
+      // of fields joins the section's grid).
+      const items: Element[] = [];
+      const collect = (el: Element) => {
+        for (const c of Array.from(el.children)) {
+          if (getComputedStyle(c).display === "contents") collect(c);
+          else if (visible(c)) items.push(c);
+        }
+      };
+      collect(grid);
+      const boxes = items.map((el) => ({ el, r: el.getBoundingClientRect() }));
+      // Two or more columns: some row holds two items side by side.
+      const multi = boxes.some((a) => boxes.some((b) => a !== b && Math.abs(a.r.top - b.r.top) < 4 && a.r.left < b.r.left));
+      if (!multi) continue;
+      const rows = new Map<number, typeof boxes>();
+      for (const b of boxes) {
+        const key = Array.from(rows.keys()).find((k) => Math.abs(k - b.r.top) < 4) ?? b.r.top;
+        rows.set(key, [...(rows.get(key) || []), b]);
+      }
+      for (const row of rows.values()) {
+        // Only rows of fields: a row that is just a hint line is text.
+        if (!row.some((b) => b.el.matches(".ds-field, .ds-check, fieldset, .ds-settings__pair"))) continue;
+        const used = row.reduce((sum, b) => sum + b.r.width, 0);
+        // Half a two-column row less its gap (~49 %) is not an orphan.
+        if (used / width < 0.45) {
+          findings.push({
+            kind: "orphan-row",
+            detail: `${row.map((b) => describe(b.el)).join(" + ")} fills ${Math.round((used / width) * 100)}% of its row in ${describe(grid)}`,
+          });
+        }
+      }
     }
 
     // ---- largest empty rectangle (histogram method on a coarse grid)

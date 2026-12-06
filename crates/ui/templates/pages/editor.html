@@ -6,8 +6,8 @@
 {#- Detail page template (DESIGN.md § 6). One context line (G6-28): the
     back link to wherever the editor was opened from, then the resource's
     parents (Resources › Patient). -#}
+{% block head_back %}<a class="ds-back" href="{{ return_to }}" hx-boost="false" id="editor-back" data-origin-back>{% call ds::icon("chevron-left") %}{% endcall %}<span>{{ i18n.t("action-back") }}</span></a>{% endblock %}
 {% block head_context %}
-<a class="ds-back" href="{{ return_to }}" hx-boost="false" id="editor-back">{% call ds::icon("chevron-left") %}{% endcall %}<span>{{ i18n.t("action-back") }}</span></a>
 {% call ds::crumbs(i18n.t("breadcrumb-label")) %}{% for c in self.parent_crumbs() %}<li class="ds-crumbs__item">{% if let Some(href) = c.href %}<a href="{{ href }}">{{ c.label }}</a>{% else %}<span>{{ c.label }}</span>{% endif %}</li>{% endfor %}{% endcall %}
 {% endblock %}
 {% block head_title %}{{ self.heading() }}{% endblock %}
@@ -68,7 +68,7 @@
     </div>
     <div class="ds-editor__actions ds-cluster ds-gap-sm">
       <button type="button" class="ds-btn ds-btn--danger ds-btn--busy-slot" id="editor-delete" hidden>{{ i18n.t("editor-delete") }}</button>
-      <a class="ds-btn" id="editor-cancel" href="{{ return_to }}" hx-boost="false">{{ i18n.t("action-cancel") }}</a>
+      <a class="ds-btn" id="editor-cancel" href="{{ return_to }}" hx-boost="false" data-origin-back>{{ i18n.t("action-cancel") }}</a>
       <button type="button" class="ds-btn ds-btn--primary ds-btn--busy-slot" id="editor-save">{{ i18n.t("editor-save") }}</button>
     </div>
   </div>

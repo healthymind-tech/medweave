@@ -40,8 +40,10 @@
       {% call ds::field_input(i18n.t("idpc-user-family"), "user_family", self.v("user_family"), error=self.err("user_family")) %}{% endcall %}
       {% call ds::field_select(i18n.t("idpc-user-kind"), "user_kind", crate::idp::user_kind_opts(i18n, self.v("user_kind"))) %}{% endcall %}
     {% endcall %}
-    {% call ds::field_checkbox(i18n.t("idpc-user-email-verified"), "user_email_verified", self.v("user_email_verified") == "on", i18n.t("idpc-user-email-verified-hint")) %}{% endcall %}
-    {% call ds::field_checkbox(i18n.t("idpc-user-disabled"), "disabled", user.disabled, i18n.t("idpc-user-disabled-hint")) %}{% endcall %}
+    <div class="ds-settings__checks">
+      {% call ds::field_checkbox(i18n.t("idpc-user-email-verified"), "user_email_verified", self.v("user_email_verified") == "on", i18n.t("idpc-user-email-verified-hint")) %}{% endcall %}
+      {% call ds::field_checkbox(i18n.t("idpc-user-disabled"), "disabled", user.disabled, i18n.t("idpc-user-disabled-hint")) %}{% endcall %}
+    </div>
     {% call ds::cluster("sm", "end") %}
       {% call ds::link_button(i18n.t("idpc-cancel"), head.href("/users")) %}{% endcall %}
       {% call ds::button(i18n.t("idpc-save"), "primary", "submit") %}{% endcall %}

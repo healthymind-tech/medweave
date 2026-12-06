@@ -532,6 +532,13 @@ impl Chrome<'_> {
         helios_ui_chrome::shell::host_frame()
     }
 
+    /// The page head's back link (C8): the origin the host validated for
+    /// this request, embedded only (stand-alone pages have no origin).
+    pub(crate) fn back_href(&self) -> Option<String> {
+        self.host()
+            .and_then(|host| host.back_href().map(str::to_string))
+    }
+
     /// The page title of a section's top-level page: embedded, the host
     /// renders the section's route tabs under the head, so the title names
     /// the sidebar entry (`group_key`) and the current tab names the page;

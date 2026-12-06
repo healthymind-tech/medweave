@@ -1,0 +1,7 @@
+{#- The page head's back link (C8, DESIGN.md § 6): the origin this page was
+    opened from (`return_to`, validated by navigation::origin_in_query), with
+    its filters, sort, page and fragment. Absent without a valid origin; the
+    crumbs beside it stay structural. -#}
+{%- if let Some(href) = status.back_href() -%}
+<a class="ds-back" href="{{ href }}" data-origin-back>{% include "ds/icons/chevron-left.svg" %}<span>{{ i18n.t("action-back") }}</span></a>
+{%- endif -%}

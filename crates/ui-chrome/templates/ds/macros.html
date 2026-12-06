@@ -209,7 +209,10 @@
       `hx_get` + `hx_target` make it a live filter: every input / change
       (debounced 300 ms) GETs `hx_get` with the form's fields, picks
       `hx_target` out of the response (a fragment or the whole page) and
-      swaps it (outerHTML); `action` stays the no-JS fallback.
+      swaps it (outerHTML); `action` stays the no-JS fallback. The filtered
+      address (action + fields) replaces the current history entry
+      (`data-url-state`, shell.js): Back and a detail page's back link return
+      to the list as filtered, without an entry per keystroke.
     search(name, label, value="", placeholder="", id="")  the search input (label is visually hidden)
     filter_select(name, label, options, id="")            compact select; label visually hidden
     chip(label, href, active=false, count="")      toggle filter as a link
@@ -218,7 +221,7 @@
 {% macro toolbar(label, action="", method="get", id="", hx_get="", hx_target="") %}
 <form class="ds-toolbar" role="search" aria-label="{{ label }}" method="{{ method }}"{% if !action.is_empty() %} action="{{ action }}"{% endif %}
   {%- if !id.is_empty() %} id="{{ id }}"{% endif %}
-  {%- if !hx_get.is_empty() %} hx-get="{{ hx_get }}" hx-target="{{ hx_target }}" hx-select="{{ hx_target }}" hx-swap="outerHTML" hx-trigger="input changed delay:300ms, change, submit" hx-sync="this:replace"{% endif %}>
+  {%- if !hx_get.is_empty() %} hx-get="{{ hx_get }}" hx-target="{{ hx_target }}" hx-select="{{ hx_target }}" hx-swap="outerHTML" hx-trigger="input changed delay:300ms, change, submit" hx-sync="this:replace" data-url-state{% endif %}>
   {{ caller() }}
 </form>
 {% endmacro %}
@@ -488,9 +491,9 @@
 </div>
 {% endmacro %}
 
-{% macro field_textarea(label, name, value="", rows=4, hint="", error="", required=false, placeholder="", disabled=false, mono=false, id="") %}
+{% macro field_textarea(label, name, value="", rows=4, hint="", error="", required=false, placeholder="", disabled=false, mono=false, id="", wide=false) %}
 {%- let fid = helios_ui_chrome::ds::field_id(id, name) -%}
-<div class="ds-field{% if !error.is_empty() %} ds-field--error{% endif %}">
+<div class="ds-field{% if wide %} ds-field--wide{% endif %}{% if !error.is_empty() %} ds-field--error{% endif %}">
   <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="ds-field__req" aria-hidden="true">*</span>{% endif %}</label>
   <textarea class="ds-field__area ds-field__control{% if mono %} ds-mono{% endif %}" id="{{ fid }}" name="{{ name }}" rows="{{ rows }}"
     {%- if required %} required aria-required="true"{% endif %}
@@ -723,6 +726,8 @@
                 select="", sync="", push_url=false)
                            ds::search that also filters as you type (htmx):
                            GETs `get` with the enclosing form, swaps `target`.
+                           push_url=true: the filtered page address replaces
+                           the current history entry (`data-url-state`).
     wizard_steps(items, label)
                            ds::steps whose steps are buttons
                            (data-wizard-go=index) for a JS stepper; hidden
@@ -807,7 +812,7 @@
     hx-get="{{ get }}" hx-trigger="input changed delay:250ms, search" hx-target="{{ target }}" hx-swap="{{ swap }}"
     {%- if !select.is_empty() %} hx-select="{{ select }}"{% endif %}
     {%- if !sync.is_empty() %} hx-sync="{{ sync }}"{% endif %}
-    {%- if push_url %} hx-push-url="true" hx-include="closest form"{% endif %}>
+    {%- if push_url %} data-url-state hx-include="closest form"{% endif %}>
 </label>
 {% endmacro %}
 

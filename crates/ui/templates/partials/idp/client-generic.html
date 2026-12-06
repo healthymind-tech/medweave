@@ -1,10 +1,9 @@
 {#- Generic OpenID Connect / API settings of a client (gap analysis P0). Needs ClientPage;
     the includer wraps it in a ds::settings_section. -#}
 <input type="hidden" name="generic_form" value="1">
-{% call ds::grid(2) %}
-  {% call ds::field_input(i18n.t("idpc-generic-defaults"), "defaultScopes", self.v("defaultScopes"), hint=i18n.t("idpc-generic-defaults-hint"), error=self.err("defaultScopes"), placeholder="openid profile email", mono=true) %}{% endcall %}
-  {% call ds::field_textarea(i18n.t("idpc-generic-post-logout"), "postLogoutRedirectUris", self.v("postLogoutRedirectUris"), rows=2, hint=i18n.t("idpc-generic-post-logout-hint"), error=self.err("postLogoutRedirectUris"), placeholder="https://app.example.org/signed-out", mono=true) %}{% endcall %}
-{% endcall %}
+{#- Default scopes and the callable APIs (one line while none are registered)
+    share the first row; the post-logout URIs textarea takes the next, whole. -#}
+{% call ds::field_input(i18n.t("idpc-generic-defaults"), "defaultScopes", self.v("defaultScopes"), hint=i18n.t("idpc-generic-defaults-hint"), error=self.err("defaultScopes"), placeholder="openid profile email", mono=true) %}{% endcall %}
   <fieldset class="ds-idp-fieldset ds-checks" id="f-resources">
     <legend class="ds-field__label">{{ i18n.t("idpc-generic-resources") }}</legend>
     {% if resources.is_empty() %}
@@ -21,6 +20,7 @@
     {% endif %}
     {% if !self.err("resources").is_empty() %}<p class="ds-field__error">{% call ui::icon("alert") %}{% endcall %}<span>{{ self.err("resources") }}</span></p>{% endif %}
   </fieldset>
+{% call ds::field_textarea(i18n.t("idpc-generic-post-logout"), "postLogoutRedirectUris", self.v("postLogoutRedirectUris"), rows=2, hint=i18n.t("idpc-generic-post-logout-hint"), error=self.err("postLogoutRedirectUris"), placeholder="https://app.example.org/signed-out", mono=true, wide=true) %}{% endcall %}
 
   <details class="ds-disclosure" id="client-compat"{% if self.compat_open() %} open{% endif %}>
     <summary class="ds-disclosure__summary"><span>{{ i18n.t("idpc-generic-compat") }}</span></summary>

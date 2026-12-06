@@ -963,6 +963,116 @@
     }
   });
 
+  /* ---- back navigation to the origin (C8, DESIGN.md § 6b) --------------
+     A link from this page's content to another console page carries this
+     page's address as `return_to`, so the page it opens has a back link to
+     exactly here: filters, sort, page and fragment as on screen (the server
+     validates it, navigation::origin_in_query). Links within the page (same
+     path: filters, sort, pages, view tabs) and structural links (sidebar,
+     route tabs, crumbs, the back link itself) carry nothing, and a bare
+     link from here to the page this one was opened from lands on that
+     origin.
+     The link's own address is kept in data-href-base, so a page the user
+     comes back to recomputes the origin from what is on screen now. */
+  var MAX_ORIGIN = 2048;
+  var NO_ORIGIN = /^\/ui\/(assets|login|logout|callback|admin\/login|admin\/logout|console\/)/;
+
+  function originOf(href) {
+    try {
+      var o = new URL(href, location.href).searchParams.get("return_to");
+      return o && o.charAt(0) === "/" && o.charAt(1) !== "/" && o.charAt(1) !== "\\" ? o : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function carryOrigin(a) {
+    if (!a || a.tagName !== "A" || a.hasAttribute("download") || a.hasAttribute("data-origin-back")) return;
+    var target = a.getAttribute("target");
+    if (target && target !== "_self") return;
+    var main = document.getElementById("main");
+    if (!main || !main.contains(a)) return;
+    if (a.closest("[data-no-origin], .ds-route-tabs, .route-tabs, .ds-crumbs, .ds-pg-head__context, .site-footer")) return;
+    if (!a.hasAttribute("data-href-base")) a.setAttribute("data-href-base", a.getAttribute("href") || "");
+    var raw = a.getAttribute("data-href-base");
+    if (!raw || raw.charAt(0) === "#") return;
+    var url;
+    try {
+      url = new URL(raw, location.href);
+    } catch (e) {
+      return;
+    }
+    if (url.origin !== location.origin || (url.pathname !== "/ui" && url.pathname.indexOf("/ui/") !== 0)) return;
+    if (NO_ORIGIN.test(url.pathname) || url.pathname === location.pathname) return;
+    // A bare link to the page this one was opened from (a "Back to list",
+    // a Cancel) lands on that origin itself; a link that says more (its own
+    // query, e.g. refresh=1) is left as it is.
+    var origin = originOf(location.href);
+    if (origin && new URL(origin, location.href).pathname === url.pathname) {
+      if (!url.search && !url.hash) a.setAttribute("href", origin);
+      return;
+    }
+    if (url.searchParams.has("return_to")) {
+      a.setAttribute("href", raw);
+      return;
+    }
+    var here = location.pathname + location.search + location.hash;
+    if (here.length > MAX_ORIGIN) return;
+    url.searchParams.set("return_to", here);
+    a.setAttribute("href", url.pathname + url.search + url.hash);
+  }
+
+  ["click", "auxclick"].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      carryOrigin(e.target && e.target.closest ? e.target.closest("a[href]") : null);
+    }, true);
+  });
+
+  /* A live filter (`data-url-state`: the list toolbar, live search) keeps
+     the page's state in the address bar as it filters: it REPLACES the
+     current history entry (no entry per keystroke), so Back, a reload and
+     the origin a detail page returns to all show the same filtered list.
+     The address is the page's (the form's action), not the fragment
+     endpoint the filter fetches. Explicit submits and tab switches push. */
+  function urlStateFor(elt) {
+    var holder = elt && elt.closest ? elt.closest("[data-url-state]") : null;
+    if (!holder) return null;
+    var form = elt.tagName === "FORM" ? elt : elt.closest("form");
+    var base = holder.getAttribute("data-url-state") || (form && form.getAttribute("action")) || location.pathname;
+    var url;
+    try {
+      url = new URL(base, location.href);
+    } catch (e) {
+      return null;
+    }
+    var fd = form ? new FormData(form) : new FormData();
+    if (elt.name && !(form && form.contains(elt))) fd.set(elt.name, elt.value);
+    var q = new URLSearchParams();
+    fd.forEach(function (v, k) {
+      if (typeof v === "string" && v !== "") q.append(k, v);
+    });
+    var origin = originOf(location.href);
+    if (origin && !q.has("return_to")) q.set("return_to", origin);
+    url.search = q.toString();
+    return url.pathname + url.search;
+  }
+
+  document.addEventListener("htmx:configRequest", function (event) {
+    var detail = event.detail || {};
+    var elt = detail.elt;
+    // htmx reads a boosted link's address once, when it processes the link;
+    // the request follows what the link says now (the origin added above, a
+    // page script's own return_to with the browser fragment).
+    if (elt && elt.tagName === "A" && detail.boosted && !explicitHx(elt)) {
+      var now = elt.getAttribute("href");
+      if (now) detail.path = now;
+    }
+    if (elt && String(detail.verb || "get").toLowerCase() === "get") {
+      var state = urlStateFor(elt);
+      if (state) elt.setAttribute("hx-replace-url", state);
+    }
+  });
+
   document.addEventListener("htmx:configRequest", function (event) {
     var headers = event.detail && event.detail.headers;
     if (!headers) return;
