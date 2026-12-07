@@ -46,31 +46,31 @@
   panel's own button carries `name="op" value="add-parameter"` instead,
   alongside the panel's own `param_name`/`param_type` fields.
 #}
-<section class="card ds-card" id="lib-params"{% if oob %} hx-swap-oob="outerHTML"{% endif %}{% if let Some(document) = data_document %} data-document="{{ document }}"{% endif %} hx-post="{{ run_href }}" data-busy-region=".run-busy" hx-trigger="input delay:500ms" hx-include="#lib-editor-form" hx-target="#run-notice" hx-swap="outerHTML">
-  <div class="card-head ds-card__head">
+<section class="ds-card" id="lib-params"{% if oob %} hx-swap-oob="outerHTML"{% endif %}{% if let Some(document) = data_document %} data-document="{{ document }}"{% endif %} hx-post="{{ run_href }}" data-busy-region=".ds-run-busy" hx-trigger="input delay:500ms" hx-include="#lib-editor-form" hx-target="#run-notice" hx-swap="outerHTML">
+  <div class="ds-card__head">
     <h3 class="ds-card__title">
       <span class="icon">{% include "icons/sliders.svg" %}</span>
       {{ i18n.t("lib-params-heading") }}
-      <span class="toolbar__count">{{ i18n.num(fields.len()) }}</span>
+      <span class="ds-toolbar__count">{{ i18n.num(fields.len()) }}</span>
     </h3>
-    <div class="card-head__tools ds-card__actions">
-      <span class="card-head__meta">{{ i18n.t("lib-params-meta") }}</span>
+    <div class="ds-card__tools ds-card__actions">
+      <span class="ds-card-head__meta">{{ i18n.t("lib-params-meta") }}</span>
     </div>
   </div>
-  <div class="card__body ds-card__body">
+  <div class="ds-card__body">
     <input type="hidden" name="params_sig" form="lib-editor-form" value="{{ signature }}">
 
     {% if fields.is_empty() && hints.is_empty() %}
-    <p class="page-head__lede">{{ i18n.t("lib-params-empty") }}</p>
+    <p class="ds-page-head__lede">{{ i18n.t("lib-params-empty") }}</p>
     {% else %}
     {% if !fields.is_empty() %}
     {% call param_fields::fields("param", &fields, "lib-editor-form") %}{% endcall %}
     {% endif %}
 
     {% for hint in hints %}
-    <div class="lib-params-hint">
+    <div class="ds-lib-params-hint">
       <span>{{ i18n.t_arg("lib-params-hint", "name", hint.clone()) }}</span>
-      <button type="submit" class="btn" form="lib-editor-form" formaction="{{ document_href }}"
+      <button type="submit" class="ds-btn" form="lib-editor-form" formaction="{{ document_href }}"
               hx-post="{{ document_href }}" hx-include="#lib-editor-form"
               hx-target="#lib-params" hx-swap="outerHTML"
               name="declare_param" value="{{ hint }}">
@@ -80,34 +80,34 @@
     {% endfor %}
     {% endif %}
 
-    <details class="editor-add"{% if add_open %} open{% endif %}>
-      <summary class="editor-add__toggle">+ {{ i18n.t("lib-params-add-toggle") }}</summary>
-      <div class="editor-add__panel">
-        <div class="lib-params-add__fields">
-          <label class="field">
-            <span class="field__label">{{ i18n.t("lib-params-add-name-label") }}</span>
-            <input class="field__input" type="text" name="param_name" form="lib-editor-form"
+    <details class="ds-editor-add"{% if add_open %} open{% endif %}>
+      <summary class="ds-editor-add__toggle">+ {{ i18n.t("lib-params-add-toggle") }}</summary>
+      <div class="ds-editor-add__panel">
+        <div class="ds-lib-params-add__fields">
+          <label class="ds-field">
+            <span class="ds-field__label">{{ i18n.t("lib-params-add-name-label") }}</span>
+            <input class="ds-field__input" type="text" name="param_name" form="lib-editor-form"
                    value="{{ add_name }}" placeholder="ward" pattern="[A-Za-z][A-Za-z0-9_]*"
                    {% if add_error.is_some() %} aria-invalid="true" aria-describedby="lib-params-add-error"{% endif %}>
           </label>
-          <label class="field">
-            <span class="field__label">{{ i18n.t("lib-params-add-type-label") }}</span>
-            <select class="field__input" name="param_type" form="lib-editor-form">
+          <label class="ds-field">
+            <span class="ds-field__label">{{ i18n.t("lib-params-add-type-label") }}</span>
+            <select class="ds-field__input" name="param_type" form="lib-editor-form">
               {% for t in type_options %}
               <option value="{{ t }}"{% if (!add_type.is_empty() && add_type == *t) || (add_type.is_empty() && *t == "string") %} selected{% endif %}>{{ t }}</option>
               {% endfor %}
             </select>
           </label>
         </div>
-        <div class="form-actions">
-          <button type="submit" class="btn btn--primary" form="lib-editor-form" formaction="{{ document_href }}"
+        <div class="ds-form-actions">
+          <button type="submit" class="ds-btn ds-btn--primary" form="lib-editor-form" formaction="{{ document_href }}"
                   hx-post="{{ document_href }}" hx-include="#lib-editor-form"
                   hx-target="#lib-params" hx-swap="outerHTML"
                   name="op" value="add-parameter">
             {{ i18n.t("lib-params-add-submit") }}
           </button>
         </div>
-        <span id="lib-params-add-error" class="field__hint field__hint--error" role="alert"{% if add_error.is_none() %} hidden{% endif %}>{% if let Some(message) = add_error %}{{ message }}{% endif %}</span>
+        <span id="lib-params-add-error" class="ds-field__hint ds-field__hint--error" role="alert"{% if add_error.is_none() %} hidden{% endif %}>{% if let Some(message) = add_error %}{{ message }}{% endif %}</span>
       </div>
     </details>
   </div>

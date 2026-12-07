@@ -9,7 +9,10 @@ const vm = require("node:vm");
 function documentDouble() {
   const listeners = new Map();
   return {
-    querySelector() { return { content: "tenant-lifecycle" }; },
+    // Only the tenant meta is stamped; no FHIR base prefix (served at the root).
+    querySelector(selector) {
+      return /^meta\[name="hfs-fhir-base"\]$/.test(selector) ? null : { content: "tenant-lifecycle" };
+    },
     addEventListener(type, listener) {
       const handlers = listeners.get(type) || [];
       handlers.push(listener);
@@ -126,7 +129,10 @@ function jsonView() {
   };
   const view = { querySelectorAll() { return [root, child]; } };
   const arrow = { dataset: { fold: "root" }, attributes: {},
-    closest() { return view; }, setAttribute(name, value) { this.attributes[name] = value; } };
+    // Only the real view class finds the view (a renamed class left every
+    // fold arrow dead once, C9).
+    closest(selector) { return selector === ".ds-json-view" ? view : null; },
+    setAttribute(name, value) { this.attributes[name] = value; } };
   const root = { dataset: { foldId: "root", parents: "" }, classList: classes(),
     querySelector() { return arrow; } };
   const childArrow = { setAttribute() {} };
@@ -145,7 +151,7 @@ test("JSON folds toggle once after repeated loading and stay delegated to new fr
   load(context, "json-view.js");
   const first = jsonView();
   click(first.target);
-  assert.equal(first.root.classList.contains("json-line--collapsed"), true);
+  assert.equal(first.root.classList.contains("ds-json-line--collapsed"), true);
   assert.equal(first.child.hidden, true);
   assert.equal(first.arrow.attributes["aria-expanded"], "false");
   click(first.target);
@@ -158,8 +164,8 @@ test("JSON folds toggle once after repeated loading and stay delegated to new fr
   click(replacement.target);
   assert.equal(replacement.child.hidden, false);
   click(replacement.control(true));
-  assert.equal(replacement.root.classList.contains("json-line--collapsed"), false);
-  assert.equal(replacement.child.classList.contains("json-line--collapsed"), true);
+  assert.equal(replacement.root.classList.contains("ds-json-line--collapsed"), false);
+  assert.equal(replacement.child.classList.contains("ds-json-line--collapsed"), true);
   click(replacement.control(false));
-  assert.equal(replacement.child.classList.contains("json-line--collapsed"), false);
+  assert.equal(replacement.child.classList.contains("ds-json-line--collapsed"), false);
 });

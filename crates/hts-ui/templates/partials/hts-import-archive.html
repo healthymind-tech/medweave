@@ -33,8 +33,9 @@
   {#- ── Upload ─────────────────────────────────────────────────────── -#}
   <div role="group" class="ds-field ds-stack ds-gap-sm" data-source-panel="upload" id="hts-src-upload" aria-label="{{ chrome.i18n.t("hts-import-src-upload") }}">
     <noscript><p class="ds-field__hint">{{ chrome.i18n.t("hts-up-needs-js") }}</p></noscript>
-    <button type="button" class="batch-drop" id="hts-up-drop">
-      <strong>{{ chrome.i18n.t("hts-up-drop") }}</strong>
+    <button type="button" class="ds-batch-drop" id="hts-up-drop">
+      <strong class="ds-touch-only">{{ chrome.i18n.t("ui-drop-tap") }}</strong>
+      <strong class="ds-hover-only">{{ chrome.i18n.t("hts-up-drop") }}</strong>
       <span>{{ chrome.i18n.t_arg("hts-up-drop-hint", "max", a.max_upload.to_string()) }}</span>
     </button>
     <input id="hts-up-file" type="file" hidden accept=".zip,.tgz,.gz,.json,.xml,.txt,.csv,.rrf">
@@ -43,10 +44,10 @@
       <p class="ds-field__hint" id="hts-up-status" role="status" aria-live="polite"></p>
       {% call ds::cluster("sm") %}
         {% call ds::button(chrome.i18n.t("hts-up-pause"), "secondary", "button", "", false, false, "", "", "hts-up-pause") %}{% endcall %}
-        <button type="button" class="btn ds-btn" id="hts-up-resume" hidden><span>{{ chrome.i18n.t("hts-up-resume") }}</span></button>
+        <button type="button" class="ds-btn" id="hts-up-resume" hidden><span>{{ chrome.i18n.t("hts-up-resume") }}</span></button>
       {% endcall %}
     </div>
-    <p class="notice notice--danger ds-alert ds-alert--danger" id="hts-up-error" role="alert" hidden></p>
+    <p class="ds-alert ds-alert--danger" id="hts-up-error" role="alert" hidden></p>
     <div id="hts-up-detection" hidden>
       {% call ds::dl(true) %}
         {% call ds::dl_row(chrome.i18n.t("hts-up-format")) %}<span id="hts-up-det-format"></span>{% endcall %}
@@ -102,7 +103,7 @@
   <div role="group" class="ds-field ds-stack ds-gap-sm" data-source-panel="registry" id="hts-src-registry" aria-label="{{ chrome.i18n.t("hts-import-src-registry") }}">
     <p class="ds-field__hint"><code class="ds-mono">{{ reg }}</code></p>
     {% call ds::grid(3) %}
-      <div class="mfield ds-field">
+      <div class="ds-field">
         <label class="ds-field__label" for="hts-reg-q">{{ chrome.i18n.t("hts-reg-search") }}</label>
         <input class="ds-field__control" id="hts-reg-q" type="search" name="registry_q" placeholder="hl7.terminology"
                hx-get="{{ crate::paths::ui() }}/import/registry" hx-trigger="input changed delay:400ms, search" hx-target="#hts-registry-results" hx-swap="outerHTML"

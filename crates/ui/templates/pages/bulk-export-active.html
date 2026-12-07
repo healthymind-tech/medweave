@@ -2,8 +2,8 @@
 {% import "ds/macros.html" as ds %}
 
 {#- Bulk Data exports (Data tools › Export), List page template: the jobs
-    as rows of the one list card (each job keeps its own polling fragment,
-    partials/bulk_export_card.html); the running/total line in head_sub
+    as rows of the list card's table (each job row keeps its own polling
+    fragment, partials/bulk_export_card.html); the running/total line in head_sub
     is swapped out-of-band by the cards (partials/bulk_export_summary.html). -#}
 {% block title %}{{ i18n.t("bulk-export-active-title") }} — {{ i18n.t("app-title") }}{% endblock %}
 
@@ -31,10 +31,15 @@
 {% endif %}
 {# Share one request slot on this stable list. Dropped ticks retry on the
    existing timer; no queued callback can retain a replaced terminal card. #}
-<div id="bulk-export-jobs" class="export-jobs ds-stack ds-pg-rows" hx-sync="#bulk-export-jobs:drop">
+{% if !cards.is_empty() %}
+{% let cols = [helios_ui_chrome::ds::Col::new(i18n.t("bulk-export-col-name")), helios_ui_chrome::ds::Col::new(i18n.t("bulk-export-col-status")), helios_ui_chrome::ds::Col::new(i18n.t("bulk-export-col-progress")), helios_ui_chrome::ds::Col::num(i18n.t("bulk-export-col-files")), helios_ui_chrome::ds::Col::actions(i18n.t("bulk-export-col-actions"))] %}
+<div id="bulk-export-jobs" class="export-jobs" hx-sync="#bulk-export-jobs:drop">
+{% call ds::table(cols, i18n.t("bulk-export-active-title"), false, true) %}
 {% for card in cards %}
 {% include "partials/bulk_export_card.html" %}
 {% endfor %}
+{% endcall %}
 </div>
+{% endif %}
 {% endif %}
 {% endblock %}

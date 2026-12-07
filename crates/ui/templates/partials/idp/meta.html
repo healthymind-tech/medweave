@@ -6,5 +6,5 @@
   {%- if head.draft_step.is_some() %}{% call ds::badge("accent", i18n.t("idpc-status-draft-short")) %}{% endcall %}
   {%- else if head.enabled %}{% call ds::badge("ok", i18n.t("idpc-status-enabled")) %}{% endcall %}
   {%- else %}{% call ds::badge("muted", i18n.t("idpc-status-disabled")) %}{% endcall %}{% endif %}
-  <span class="copy" title="{{ head.issuer }}"><span class="ds-page-meta__muted">{{ i18n.t("idpc-issuer") }}&nbsp;</span><code class="copy__value">{{ head.issuer }}</code><button type="button" class="copy__btn" data-copy="{{ head.issuer }}" aria-label="{{ i18n.t("idpc-copy-issuer") }}" title="{{ i18n.t("idpc-copy-issuer") }}">{% call ui::icon("copy") %}{% endcall %}</button></span>
+  <span class="ds-copy-inline" title="{{ head.issuer }}"><span class="ds-page-meta__muted">{{ i18n.t("idpc-issuer") }}&nbsp;</span><code class="ds-copy-inline__value">{{ head.issuer }}</code><button type="button" class="ds-copy-inline__btn" data-copy="{{ head.issuer }}" aria-label="{{ i18n.t("idpc-copy-issuer") }}" title="{{ i18n.t("idpc-copy-issuer") }}">{% call ui::icon("copy") %}{% endcall %}</button></span>
 {% endcall %}

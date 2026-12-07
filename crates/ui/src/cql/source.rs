@@ -324,13 +324,13 @@ pub(crate) struct SourceLine {
 
 fn class_of(kind: Tok) -> &'static str {
     match kind {
-        Tok::Comment => "cql-c",
-        Tok::Str => "cql-s",
-        Tok::QuotedIdent => "cql-q",
-        Tok::Number => "cql-n",
-        Tok::Keyword => "cql-k",
-        Tok::Type => "cql-t",
-        Tok::Operator => "cql-o",
+        Tok::Comment => "ds-cql-c",
+        Tok::Str => "ds-cql-s",
+        Tok::QuotedIdent => "ds-cql-q",
+        Tok::Number => "ds-cql-n",
+        Tok::Keyword => "ds-cql-k",
+        Tok::Type => "ds-cql-t",
+        Tok::Operator => "ds-cql-o",
         Tok::Ident | Tok::Punct | Tok::Space => "",
     }
 }
@@ -859,11 +859,11 @@ mod tests {
         assert_eq!(lines.len(), EXM124.lines().count());
         let joined: String = lines[8].spans.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(joined, "library EXM124 version '9.0.000'");
-        assert_eq!(lines[8].spans[0].class, "cql-k");
-        assert!(lines[8].spans.iter().any(|s| s.class == "cql-s"));
+        assert_eq!(lines[8].spans[0].class, "ds-cql-k");
+        assert!(lines[8].spans.iter().any(|s| s.class == "ds-cql-s"));
         // A block comment spanning lines is a comment on each of them.
-        assert_eq!(lines[0].spans[0].class, "cql-c");
-        assert_eq!(lines[2].spans[0].class, "cql-c");
+        assert_eq!(lines[0].spans[0].class, "ds-cql-c");
+        assert_eq!(lines[2].spans[0].class, "ds-cql-c");
     }
 
     #[test]

@@ -25,7 +25,7 @@
   }
   function run(form) {
     var mode = form.getAttribute("data-webauthn");
-    var msg = form.querySelector(".auth-msg");
+    var msg = form.querySelector(".ds-auth-msg");
     if (!window.PublicKeyCredential || !navigator.credentials) {
       if (msg) msg.textContent = form.getAttribute("data-msg-unsupported") || "";
       return;

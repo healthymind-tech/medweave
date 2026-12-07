@@ -1,17 +1,17 @@
 {% extends "idp/layout.html" %}
 {% block title %}{{ title }}{% endblock %}
 {% block card %}
-          <header class="auth-head">
-            <h1 class="auth-title" id="auth-title">{{ title }}</h1>
+          <header class="ds-auth-head">
+            <h1 class="ds-auth-title" id="auth-title">{{ title }}</h1>
           </header>
-          <p class="auth-lede" id="idp-message">{{ text }}</p>
+          <p class="ds-auth-lede" id="idp-message">{{ text }}</p>
           <div class="idp-fc-frames" aria-hidden="true">
             {%- for f in frames %}
             <iframe src="{{ f }}" title="" tabindex="-1" class="idp-fc-frame"></iframe>
             {%- endfor %}
           </div>
           {%- if let Some(n) = next %}
-          <p class="auth-aside"><a href="{{ n }}" id="idp-continue">{{ shell.i18n.t("idp-continue") }}</a></p>
+          <p class="ds-auth-aside"><a href="{{ n }}" id="idp-continue">{{ shell.i18n.t("idp-continue") }}</a></p>
           <script nonce="{{ shell.nonce }}">window.addEventListener("load",function(){var a=document.getElementById("idp-continue");setTimeout(function(){window.location.assign(a.href)},300)});</script>
           {%- endif %}
 {% endblock %}

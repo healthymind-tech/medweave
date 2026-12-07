@@ -5,9 +5,7 @@
   row, the code system's facts as the summary panel and an
   empty, skeleton-filled stage; `term-explorer.js` builds the explorer from
   the JSON config below and reads `explore/data` + `explore/concept`.
-  The explorer's own styles live in `crates/ui/assets/term-explorer.css`
-  (`.tx-ex*`). The `<script src>` in the content makes the persistent shell
-  load this page as a full document (shell.js), so the script starts fresh.
+  The explorer's styles are ds components (`.ds-tx-*`, ds.css § C7 F3).
 -#}
 {% extends "ds/pages/detail.html" %}
 {% import "ds/macros.html" as ds %}
@@ -23,7 +21,6 @@
 {% endcall %}{% endblock %}
 
 {% block notices %}
-<link rel="stylesheet" href="{{ crate::paths::assets() }}/term-explorer.css">
   {% if let Some(reason) = degraded %}
   {% call ds::alert("warn", chrome.i18n.t("hts-degraded-title"), chrome.i18n.t(format!("hts-degraded-reason-{}", reason).as_str())) %}<p class="ds-alert__text">{{ chrome.i18n.t("hts-degraded-body") }}</p>{% endcall %}
   {% endif %}
@@ -34,7 +31,7 @@
 
 {% block summary %}
   <dl class="ds-facts" aria-label="{{ chrome.i18n.t("tx-explore-eyebrow") }}">
-    <div class="detail__field--wide"><dt>{{ chrome.i18n.t("hts-detail-canonical-url") }}</dt><dd class="ds-mono">{{ system }}</dd></div>
+    <div class="ds-detail__field--wide"><dt>{{ chrome.i18n.t("hts-detail-canonical-url") }}</dt><dd class="ds-mono">{{ system }}</dd></div>
     {% if !version.is_empty() %}<div><dt>{{ chrome.i18n.t("hts-detail-version-label") }}</dt><dd class="ds-mono">{{ version }}</dd></div>{% endif %}
     {% if let Some(n) = concepts %}<div><dt>{{ chrome.i18n.t("tx-explore-concepts") }}</dt><dd>{{ chrome.i18n.num(*n) }}</dd></div>{% endif %}
     {% if !hierarchy_meaning.is_empty() %}<div><dt>hierarchyMeaning</dt><dd class="ds-mono">{{ hierarchy_meaning }}</dd></div>{% endif %}
@@ -45,16 +42,16 @@
 {% block main %}
 <section id="tx-explore">
   {% if !config_json.is_empty() %}
-  <div class="tx-ex" id="tx-explorer" data-kind="{{ kind }}" aria-busy="true">
-    <div class="tx-ex__boot" aria-hidden="true">
-      <span class="tx-ex-skel tx-ex-skel--62"></span>
-      <span class="tx-ex-skel tx-ex-skel--48"></span>
-      <span class="tx-ex-skel tx-ex-skel--36"></span>
+  <div class="ds-tx-ex" id="tx-explorer" data-kind="{{ kind }}" aria-busy="true">
+    <div class="ds-tx-ex__boot" aria-hidden="true">
+      <span class="ds-tx-ex-skel ds-tx-ex-skel--62"></span>
+      <span class="ds-tx-ex-skel ds-tx-ex-skel--48"></span>
+      <span class="ds-tx-ex-skel ds-tx-ex-skel--36"></span>
     </div>
     <noscript>{% call ds::alert("info", "", chrome.i18n.t("tx-explore-noscript")) %}{% endcall %}</noscript>
   </div>
   <script type="application/json" id="tx-explorer-config">{{ config_json|safe }}</script>
-  <script src="{{ crate::paths::assets() }}/term-explorer.js" defer></script>
+  <script src="{{ crate::paths::assets() }}/term-explorer.js" defer data-swap-safe></script>
   {% endif %}
 </section>
 {% endblock %}

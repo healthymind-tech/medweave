@@ -278,7 +278,7 @@ async fn home_cards_fragment_renders_the_chart_for_a_selected_window_and_series(
     // The chart frame renders even with nothing to plot: the upstream here
     // is a closed port, so this also pins the degraded arm.
     assert!(
-        html.contains("class=\"chart\""),
+        html.contains("class=\"ds-chart\""),
         "the chart <svg> must render even when there is nothing to plot",
     );
     assert!(
@@ -478,14 +478,14 @@ async fn a_populated_ring_renders_one_polyline_per_observed_run() {
     // and the fact that it is now stale is not hidden.
     assert!(
         html.contains("unreachable"),
-        "an unreachable /metrics must be stated in the card's .stat__sub",
+        "an unreachable /metrics must be stated in the card's .ds-stat__sub",
     );
     assert!(
         !html.contains("No samples collected yet"),
         "\"no samples\" must not render next to a plotted line",
     );
     // The All series keeps its palette slot.
-    assert!(html.contains("class=\"series series--1\""));
+    assert!(html.contains("class=\"ds-series series--1\""));
 }
 
 #[tokio::test]

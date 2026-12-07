@@ -18,11 +18,11 @@
   vanishes), but with the invalid-JSON notice in place of rows — there is
   nothing left to anchor a row to until the text parses again.
 -->
-<section class="card editor-form{% if needs_js %} needs-js{% endif %}">
-  <div class="card-head">
+<section class="ds-card ds-editor-form{% if needs_js %} ds-needs-js{% endif %}">
+  <div class="ds-card__head">
     <h3><span class="icon">{% include "icons/sliders.svg" %}</span> {{ i18n.t("editor-view-form") }}</h3>
   </div>
-  <div class="alert" role="alert">
+  <div class="ds-alert ds-alert--danger" role="alert">
     <strong>{{ i18n.t("editor-invalid-json") }}</strong>
     <code>{{ message }}</code>
   </div>

@@ -2,8 +2,8 @@
     The form posts only `scopes_text` (one scope per line) and `accept_v1`;
     without JavaScript the text box is the editor. idp-scopes.js renders the
     presets, toggles, the grouped type list and keeps both views in sync. -#}
-<script src="/ui/assets/idp-scopes.js" defer></script>
-<div class="scopeb" id="f-scopes_text-group" data-scopeb
+<script src="/ui/assets/idp-scopes.js" defer data-swap-safe></script>
+<div class="ds-scopeb" id="f-scopes_text-group" data-scopeb
      data-check-url="{{ sb.check_url }}" data-kind="{{ sb.kind }}"
      data-msg-applied="{{ i18n.t("idps-js-applied") }}"
      data-msg-undo="{{ i18n.t("idpa-undo") }}"
@@ -36,133 +36,133 @@
      data-msg-all-good="{{ i18n.t("idps-js-all-good") }}"
      data-msg-backend-kind="{{ i18n.t("idps-js-backend-kind") }}"
      {% if !sb.error.is_empty() %}data-error="1"{% endif %}>
-  <div class="scopeb__head">
-    <div class="scopeb__heading">
-      <h3 class="scopeb__title">{{ i18n.t("idpc-client-scopes") }} <span class="scopeb__count" data-scopeb-count></span></h3>
-      <p class="scopeb__lede">{{ i18n.t("idps-lede") }} <a href="#smart-how" class="scopeb__how" data-smart-how>{{ i18n.t("idps-how-link") }}</a></p>
+  <div class="ds-scopeb__head">
+    <div class="ds-scopeb__heading">
+      <h3 class="ds-scopeb__title">{{ i18n.t("idpc-client-scopes") }} <span class="ds-scopeb__count" data-scopeb-count></span></h3>
+      <p class="ds-scopeb__lede">{{ i18n.t("idps-lede") }} <a href="#smart-how" class="ds-scopeb__how" data-smart-how>{{ i18n.t("idps-how-link") }}</a></p>
     </div>
-    <div class="scopeb__actions" data-scopeb-actions hidden>
+    <div class="ds-scopeb__actions" data-scopeb-actions hidden>
       <details class="menu menu--end scopeb__copy">
-        <summary class="btn" aria-haspopup="menu">{% call ui::icon("copy") %}{% endcall %}<span>{{ i18n.t("idpa-copy-all") }}</span></summary>
-        <div class="menu__panel menu__panel--right menu__panel--compact scopeb__menu" role="menu">
-          <button type="button" class="menu__option" role="menuitem" data-scopeb-copy="lines"><span class="menu__option-text">{{ i18n.t("idps-copy-lines") }}</span><span class="scopeb__menu-eg">openid⏎patient/*.rs</span></button>
-          <button type="button" class="menu__option" role="menuitem" data-scopeb-copy="space"><span class="menu__option-text">{{ i18n.t("idps-copy-space") }}</span><span class="scopeb__menu-eg">openid patient/*.rs</span></button>
+        <summary class="ds-btn" aria-haspopup="menu">{% call ui::icon("copy") %}{% endcall %}<span>{{ i18n.t("idpa-copy-all") }}</span></summary>
+        <div class="menu__panel menu__panel--right menu__panel--compact ds-scopeb__menu" role="menu">
+          <button type="button" class="menu__option" role="menuitem" data-scopeb-copy="lines"><span class="menu__option-text">{{ i18n.t("idps-copy-lines") }}</span><span class="ds-scopeb__menu-eg">openid⏎patient/*.rs</span></button>
+          <button type="button" class="menu__option" role="menuitem" data-scopeb-copy="space"><span class="menu__option-text">{{ i18n.t("idps-copy-space") }}</span><span class="ds-scopeb__menu-eg">openid patient/*.rs</span></button>
         </div>
       </details>
-      <button type="button" class="btn" data-scopeb-paste-open>{% call ui::icon("import") %}{% endcall %}<span>{{ i18n.t("idpa-paste") }}</span></button>
+      <button type="button" class="ds-btn" data-scopeb-paste-open>{% call ui::icon("import") %}{% endcall %}<span>{{ i18n.t("idpa-paste") }}</span></button>
     </div>
   </div>
   <script type="application/json" data-scopeb-catalog>{{ sb.catalog_json|safe }}</script>
 
-  <div class="scopeb__ui" data-scopeb-ui hidden>
-    <section class="scopeb__sec" aria-labelledby="scopeb-presets-h">
-      <h4 class="scopeb__h" id="scopeb-presets-h">{{ i18n.t("idps-presets") }}</h4>
-      <div class="scopeb__presets">
+  <div class="ds-scopeb__ui" data-scopeb-ui hidden>
+    <section class="ds-scopeb__sec" aria-labelledby="scopeb-presets-h">
+      <h4 class="ds-scopeb__h" id="scopeb-presets-h">{{ i18n.t("idps-presets") }}</h4>
+      <div class="ds-scopeb__presets">
         {% for p in sb.presets %}
-        <button type="button" class="scopeb-preset" data-scopeb-preset="{{ p.scopes }}" data-preset-id="{{ p.id }}"{% if p.backend %} data-backend="1"{% endif %} aria-describedby="scopeb-preset-{{ p.id }}">
-          <span class="scopeb-preset__name">{{ p.label }}</span>
-          <span class="scopeb-preset__desc" id="scopeb-preset-{{ p.id }}">{{ p.desc }}</span>
-          <code class="scopeb-preset__scopes">{{ p.scopes }}</code>
+        <button type="button" class="ds-scopeb-preset" data-scopeb-preset="{{ p.scopes }}" data-preset-id="{{ p.id }}"{% if p.backend %} data-backend="1"{% endif %} aria-describedby="scopeb-preset-{{ p.id }}">
+          <span class="ds-scopeb-preset__name">{{ p.label }}</span>
+          <span class="ds-scopeb-preset__desc" id="scopeb-preset-{{ p.id }}">{{ p.desc }}</span>
+          <code class="ds-scopeb-preset__scopes">{{ p.scopes }}</code>
         </button>
         {% endfor %}
       </div>
     </section>
 
-    <section class="scopeb__sec" aria-labelledby="scopeb-signin-h">
-      <h4 class="scopeb__h" id="scopeb-signin-h">{{ i18n.t("idps-signin") }}</h4>
-      <div class="scopeb__toggles">
+    <section class="ds-scopeb__sec" aria-labelledby="scopeb-signin-h">
+      <h4 class="ds-scopeb__h" id="scopeb-signin-h">{{ i18n.t("idps-signin") }}</h4>
+      <div class="ds-scopeb__toggles">
         {% for t in sb.toggles %}
-        <label class="scopeb-toggle{% if t.off %} is-off{% endif %}">
-          <input type="checkbox" class="scopeb-toggle__input" data-scopeb-nr="{{ t.scope }}"{% if t.checked %} checked{% endif %}>
-          <span class="scopeb-toggle__box" aria-hidden="true">{% call ui::icon("check") %}{% endcall %}</span>
-          <span class="scopeb-toggle__text">
-            <span class="scopeb-toggle__name">{{ t.label }} <code>{{ t.scope }}</code></span>
-            <span class="scopeb-toggle__hint">{{ t.hint }}{% if t.off %} <span class="scopeb-off">{{ i18n.t("idps-not-offered") }}</span>{% endif %}</span>
+        <label class="ds-scopeb-toggle{% if t.off %} is-off{% endif %}">
+          <input type="checkbox" class="ds-scopeb-toggle__input" data-scopeb-nr="{{ t.scope }}"{% if t.checked %} checked{% endif %}>
+          <span class="ds-scopeb-toggle__box" aria-hidden="true">{% call ui::icon("check") %}{% endcall %}</span>
+          <span class="ds-scopeb-toggle__text">
+            <span class="ds-scopeb-toggle__name">{{ t.label }} <code>{{ t.scope }}</code></span>
+            <span class="ds-scopeb-toggle__hint">{{ t.hint }}{% if t.off %} <span class="ds-scopeb-off">{{ i18n.t("idps-not-offered") }}</span>{% endif %}</span>
           </span>
         </label>
         {% endfor %}
       </div>
     </section>
 
-    <section class="scopeb__sec" aria-labelledby="scopeb-data-h">
-      <h4 class="scopeb__h" id="scopeb-data-h">{{ i18n.t("idps-data") }}</h4>
-      <div class="scopeb__ctx">
-        <span class="scopeb__label" id="scopeb-ctx-label">{{ i18n.t("idps-ctx-label") }}</span>
-        <div class="seg segmented scopeb-seg" role="group" aria-labelledby="scopeb-ctx-label" data-scopeb-ctxs>
-          <button type="button" class="seg__btn segmented__item" aria-pressed="false" data-scopeb-ctx="patient"><code>patient/</code><span class="scopeb-seg__name">{{ i18n.t("idps-ctx-patient") }}</span><span class="segmented__count scopeb-seg__n" data-scopeb-ctx-n="patient"></span></button>
-          <button type="button" class="seg__btn segmented__item" aria-pressed="false" data-scopeb-ctx="user"><code>user/</code><span class="scopeb-seg__name">{{ i18n.t("idps-ctx-user") }}</span><span class="segmented__count scopeb-seg__n" data-scopeb-ctx-n="user"></span></button>
-          <button type="button" class="seg__btn segmented__item" aria-pressed="false" data-scopeb-ctx="system"><code>system/</code><span class="scopeb-seg__name">{{ i18n.t("idps-ctx-system") }}</span><span class="segmented__count scopeb-seg__n" data-scopeb-ctx-n="system"></span></button>
+    <section class="ds-scopeb__sec" aria-labelledby="scopeb-data-h">
+      <h4 class="ds-scopeb__h" id="scopeb-data-h">{{ i18n.t("idps-data") }}</h4>
+      <div class="ds-scopeb__ctx">
+        <span class="ds-scopeb__label" id="scopeb-ctx-label">{{ i18n.t("idps-ctx-label") }}</span>
+        <div class="ds-seg ds-segmented ds-scopeb-seg" role="group" aria-labelledby="scopeb-ctx-label" data-scopeb-ctxs>
+          <button type="button" class="ds-seg__btn ds-segmented__item" aria-pressed="false" data-scopeb-ctx="patient"><code>patient/</code><span class="ds-scopeb-seg__name">{{ i18n.t("idps-ctx-patient") }}</span><span class="ds-segmented__count ds-scopeb-seg__n" data-scopeb-ctx-n="patient"></span></button>
+          <button type="button" class="ds-seg__btn ds-segmented__item" aria-pressed="false" data-scopeb-ctx="user"><code>user/</code><span class="ds-scopeb-seg__name">{{ i18n.t("idps-ctx-user") }}</span><span class="ds-segmented__count ds-scopeb-seg__n" data-scopeb-ctx-n="user"></span></button>
+          <button type="button" class="ds-seg__btn ds-segmented__item" aria-pressed="false" data-scopeb-ctx="system"><code>system/</code><span class="ds-scopeb-seg__name">{{ i18n.t("idps-ctx-system") }}</span><span class="ds-segmented__count ds-scopeb-seg__n" data-scopeb-ctx-n="system"></span></button>
         </div>
-        <ul class="scopeb__ctx-help">
+        <ul class="ds-scopeb__ctx-help">
           <li data-scopeb-ctx-help="patient"><code>patient/</code> {{ i18n.t("idps-ctx-patient-hint") }}</li>
           <li data-scopeb-ctx-help="user"><code>user/</code> {{ i18n.t("idps-ctx-user-hint") }}</li>
           <li data-scopeb-ctx-help="system"><code>system/</code> {{ i18n.t("idps-ctx-system-hint") }}</li>
         </ul>
       </div>
-      <div class="scopeb__tools">
-        <div class="filter-bar__search scopeb__search">
+      <div class="ds-scopeb__tools">
+        <div class="ds-filter-bar__search ds-scopeb__search">
           <label class="visually-hidden" for="scopeb-q">{{ i18n.t("idps-search") }}</label>
-          <span class="filter-bar__icon" aria-hidden="true">{% call ui::icon("search") %}{% endcall %}</span>
+          <span class="ds-filter-bar__icon" aria-hidden="true">{% call ui::icon("search") %}{% endcall %}</span>
           <input id="scopeb-q" class="ds-field__control" type="search" placeholder="{{ i18n.t("idps-search") }}" autocomplete="off" spellcheck="false" data-scopeb-q>
         </div>
-        <div class="seg segmented scopeb-seg" role="group" aria-label="{{ i18n.t("idps-show") }}">
-          <button type="button" class="seg__btn segmented__item" aria-pressed="true" data-scopeb-show="all">{{ i18n.t("idps-show-all") }}</button>
-          <button type="button" class="seg__btn segmented__item" aria-pressed="false" data-scopeb-show="selected">{{ i18n.t("idps-show-selected") }}</button>
+        <div class="ds-seg ds-segmented ds-scopeb-seg" role="group" aria-label="{{ i18n.t("idps-show") }}">
+          <button type="button" class="ds-seg__btn ds-segmented__item" aria-pressed="true" data-scopeb-show="all">{{ i18n.t("idps-show-all") }}</button>
+          <button type="button" class="ds-seg__btn ds-segmented__item" aria-pressed="false" data-scopeb-show="selected">{{ i18n.t("idps-show-selected") }}</button>
         </div>
-        <span class="scopeb__source">{{ sb.source_note }}</span>
+        <span class="ds-scopeb__source">{{ sb.source_note }}</span>
       </div>
-      <p class="scopeb__legend" aria-hidden="true">{{ i18n.t("idps-perm-legend") }}</p>
-      <div class="scopeb-table" data-scopeb-table></div>
+      <p class="ds-scopeb__legend" aria-hidden="true">{{ i18n.t("idps-perm-legend") }}</p>
+      <div class="ds-scopeb-table" data-scopeb-table></div>
     </section>
 
-    <section class="scopeb__sec scopeb__result" aria-labelledby="scopeb-result-h">
-      <h4 class="scopeb__h" id="scopeb-result-h">{{ i18n.t("idps-result") }}</h4>
-      <div class="scopeb__chips" data-scopeb-chips aria-live="polite"></div>
+    <section class="ds-scopeb__sec scopeb__result" aria-labelledby="scopeb-result-h">
+      <h4 class="ds-scopeb__h" id="scopeb-result-h">{{ i18n.t("idps-result") }}</h4>
+      <div class="ds-scopeb__chips" data-scopeb-chips aria-live="polite"></div>
     </section>
   </div>
 
-  <ul class="scopeb__findings" data-scopeb-findings aria-live="polite">
-    {% for f in sb.findings %}<li class="scopeb-finding scopeb-finding--{% if f.warn %}warn{% else %}info{% endif %}">{% if f.warn %}{% call ui::icon("alert") %}{% endcall %}{% else %}{% call ui::icon("info") %}{% endcall %}{% endif %}<span>{{ f.message }}</span></li>{% endfor %}
+  <ul class="ds-scopeb__findings" data-scopeb-findings aria-live="polite">
+    {% for f in sb.findings %}<li class="ds-scopeb-finding ds-scopeb-finding--{% if f.warn %}warn{% else %}info{% endif %}">{% if f.warn %}{% call ui::icon("alert") %}{% endcall %}{% else %}{% call ui::icon("info") %}{% endcall %}{% endif %}<span>{{ f.message }}</span></li>{% endfor %}
   </ul>
 
-  <div class="mcheck scopeb__v1">
+  <div class="ds-check ds-scopeb__v1">
     <input type="checkbox" class="ds-check__input" id="f-accept_v1" name="accept_v1"{% if sb.accept_v1 %} checked{% endif %} data-scopeb-v1>
     <label class="ds-check__label" for="f-accept_v1">{{ i18n.t("idps-accept-v1") }}</label>
-    <p class="mcheck__hint">{{ i18n.t("idps-accept-v1-hint") }}</p>
+    <p class="ds-check__hint">{{ i18n.t("idps-accept-v1-hint") }}</p>
   </div>
 
-  <details class="disclosure scopeb__raw" data-scopeb-raw open>
-    <summary class="disclosure__summary">{% call ui::icon("code") %}{% endcall %}<span>{{ i18n.t("idps-raw") }}</span><span class="scopeb__raw-n" data-scopeb-raw-n></span></summary>
-    <div class="disclosure__body">
+  <details class="ds-disclosure ds-scopeb__raw" data-scopeb-raw open>
+    <summary class="ds-disclosure__summary">{% call ui::icon("code") %}{% endcall %}<span>{{ i18n.t("idps-raw") }}</span><span class="ds-scopeb__raw-n" data-scopeb-raw-n></span></summary>
+    <div class="ds-disclosure__body">
       <label class="ds-field__label" for="f-scopes_text">{{ i18n.t("idps-raw-label") }}</label>
-      <textarea id="f-scopes_text" name="scopes_text" class="ds-field__control mono scopeb__text{% if !sb.error.is_empty() %} mfield__input--error{% endif %}" rows="8" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="openid&#10;fhirUser&#10;launch/patient&#10;patient/*.rs"{% if !sb.error.is_empty() %} aria-invalid="true" aria-describedby="f-scopes_text-error"{% endif %} data-scopeb-text>{{ sb.text }}</textarea>
+      <textarea id="f-scopes_text" name="scopes_text" class="ds-field__control mono ds-scopeb__text{% if !sb.error.is_empty() %} mfield__input--error{% endif %}" rows="8" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="openid&#10;fhirUser&#10;launch/patient&#10;patient/*.rs"{% if !sb.error.is_empty() %} aria-invalid="true" aria-describedby="f-scopes_text-error"{% endif %} data-scopeb-text>{{ sb.text }}</textarea>
       <p class="ds-field__hint">{{ i18n.t("idps-raw-hint") }}</p>
-      {% if !sb.error.is_empty() %}<p class="mfield__error" id="f-scopes_text-error">{{ sb.error }}</p>{% endif %}
+      {% if !sb.error.is_empty() %}<p class="ds-field__error" id="f-scopes_text-error">{{ sb.error }}</p>{% endif %}
     </div>
   </details>
 
   {% let how_link = sb.users_href.clone() %}{% let how_link_key = "idps-how-to-users" %}
   {% include "partials/idp/smart-explainer.html" %}
 
-  <dialog class="access-dialog" data-scopeb-paste aria-labelledby="scopeb-paste-title">
-    <div class="access-dialog__form">
-      <header class="access-dialog__head">
-        <h2 class="access-dialog__title" id="scopeb-paste-title">{{ i18n.t("idps-paste-title") }}</h2>
-        <button type="button" class="addbox__x" data-scopeb-close aria-label="{{ i18n.t("ui-close") }}">×</button>
+  <dialog class="ds-access-dialog" data-scopeb-paste aria-labelledby="scopeb-paste-title">
+    <div class="ds-access-dialog__form">
+      <header class="ds-access-dialog__head">
+        <h2 class="ds-access-dialog__title" id="scopeb-paste-title">{{ i18n.t("idps-paste-title") }}</h2>
+        <button type="button" class="ds-addbox__x" data-scopeb-close aria-label="{{ i18n.t("ui-close") }}">×</button>
       </header>
-      <div class="access-dialog__body">
+      <div class="ds-access-dialog__body">
         <label class="visually-hidden" for="scopeb-paste-text">{{ i18n.t("idps-paste-title") }}</label>
         <textarea id="scopeb-paste-text" class="ds-field__control mono" rows="8" spellcheck="false" autocomplete="off" placeholder="openid fhirUser launch/patient patient/*.rs" data-scopeb-paste-text></textarea>
         <p class="ds-field__hint">{{ i18n.t("idps-paste-hint") }}</p>
-        <div class="seg segmented scopeb-seg" role="group" aria-label="{{ i18n.t("idpa-mode") }}">
-          <button type="button" class="seg__btn segmented__item" aria-pressed="true" data-scopeb-paste-mode="add">{{ i18n.t("idpa-mode-add") }}</button>
-          <button type="button" class="seg__btn segmented__item" aria-pressed="false" data-scopeb-paste-mode="replace">{{ i18n.t("idpa-mode-replace") }}</button>
+        <div class="ds-seg ds-segmented ds-scopeb-seg" role="group" aria-label="{{ i18n.t("idpa-mode") }}">
+          <button type="button" class="ds-seg__btn ds-segmented__item" aria-pressed="true" data-scopeb-paste-mode="add">{{ i18n.t("idpa-mode-add") }}</button>
+          <button type="button" class="ds-seg__btn ds-segmented__item" aria-pressed="false" data-scopeb-paste-mode="replace">{{ i18n.t("idpa-mode-replace") }}</button>
         </div>
       </div>
-      <footer class="access-dialog__foot">
-        <span class="access-dialog__status" data-scopeb-paste-status aria-live="polite"></span>
-        <button type="button" class="btn" data-scopeb-close>{{ i18n.t("idpc-cancel") }}</button>
-        <button type="button" class="btn btn--primary" data-scopeb-paste-apply disabled>{{ i18n.t("idpa-apply") }}</button>
+      <footer class="ds-access-dialog__foot">
+        <span class="ds-access-dialog__status" data-scopeb-paste-status aria-live="polite"></span>
+        <button type="button" class="ds-btn" data-scopeb-close>{{ i18n.t("idpc-cancel") }}</button>
+        <button type="button" class="ds-btn ds-btn--primary" data-scopeb-paste-apply disabled>{{ i18n.t("idpa-apply") }}</button>
       </footer>
     </div>
   </dialog>

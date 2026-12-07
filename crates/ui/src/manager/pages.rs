@@ -35,7 +35,9 @@ pub(crate) fn routes() -> Router<WebState> {
         .route("/ui/endpoints/check", get(check_name))
         .route("/ui/endpoints/preview", post(preview_new))
         .route("/ui/e/{ep}", get(home))
-        .route("/ui/e/{ep}/status", post(set_status))
+        // GET: a typed or bookmarked address lands on the endpoint home (the
+        // status switch is a form there), not a bare 405.
+        .route("/ui/e/{ep}/status", get(to_data).post(set_status))
         .route("/ui/e/{ep}/duplicate", get(duplicate_page).post(duplicate))
         .route("/ui/e/{ep}/sync", get(sync_page))
         .route("/ui/e/{ep}/audit", get(audit_page))
@@ -2039,6 +2041,8 @@ pub(crate) async fn to_data(uri: axum::http::Uri) -> Response {
         format!("{base}/data/bulk-export")
     } else if let Some(base) = path.strip_suffix("/subscriptions") {
         format!("{base}/data/subscriptions")
+    } else if let Some(base) = path.strip_suffix("/status") {
+        base.to_string()
     } else {
         "/ui".to_string()
     };
@@ -2199,7 +2203,7 @@ impl NewPage {
     }
 
     fn data_source_options(&self) -> Vec<helios_ui_chrome::ds::Opt> {
-        view::options(
+        let mut opts = view::options(
             &self.i18n,
             &[
                 ("empty", "mgr-data-empty", "mgr-data-empty-desc"),
@@ -2207,7 +2211,19 @@ impl NewPage {
                 ("duplicate", "mgr-data-duplicate", "mgr-data-duplicate-desc"),
             ],
             &self.nv.data_source,
-        )
+        );
+        // With every tenant bound to an endpoint there is nothing to adopt:
+        // the choice is shown disabled with the reason, instead of leading
+        // to a "choose the tenant to adopt" error for a field that is not
+        // there (C9).
+        if self.tenants.is_empty() {
+            if let Some(adopt) = opts.iter_mut().find(|o| o.value == "adopt") {
+                adopt.disabled = true;
+                adopt.selected = false;
+                adopt.desc = self.i18n.t("mgr-data-adopt-none");
+            }
+        }
+        opts
     }
 
     fn duplicate_data_options(&self) -> Vec<helios_ui_chrome::ds::Opt> {

@@ -61,7 +61,7 @@
       return;
     }
 
-    var link = row.querySelector("a.row-link[href]");
+    var link = row.querySelector("a.ds-link-stack[href]");
     if (link) link.click();
   });
 })();

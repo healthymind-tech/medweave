@@ -383,12 +383,12 @@ async fn capability_page_mirrors_hfs_and_declares_terminology_capabilities() {
         "resource types should link into the release's own specification",
     );
     assert!(
-        html.contains(r#"<abbr class="tag tag--member ds-badge ds-glyph" title="read">R</abbr>"#),
+        html.contains(r#"<abbr class="ds-badge ds-badge--member ds-glyph" title="read">R</abbr>"#),
         "per-resource interaction verbs should carry HFS's semantic classes",
     );
     assert!(
         html.contains(
-            r#"<a class="url ds-trunc ds-mono" href="http://hl7.org/fhir/OperationDefinition/CodeSystem-lookup""#
+            r#"<a class="ds-url ds-trunc ds-mono" href="http://hl7.org/fhir/OperationDefinition/CodeSystem-lookup""#
         ),
         "operation definitions should link when the canonical is safe",
     );
@@ -450,7 +450,7 @@ async fn capability_page_mirrors_hfs_and_declares_terminology_capabilities() {
     assert!(html.contains(r#"data-capability-json-page data-path="""#));
     assert!(html.contains(r#"data-capability-json-actions hidden"#));
     assert!(
-        !html.contains(r#"<pre class="detail__code">"#),
+        !html.contains(r#"<pre class="ds-detail__code">"#),
         "the default view must not inline the statement any more",
     );
 
@@ -536,16 +536,16 @@ async fn interactions_appear_when_declared_and_one_failure_degrades_only_its_car
     // #808: the chips arrive from the shared card, so they carry HFS's
     // semantic colour classes and HFS's link into the release's HTTP
     // specification. Before the unification this page emitted a bare
-    // `<span class="tag">`.
+    // `<span class="ds-badge">`.
     assert!(
         html.contains(
-            r#"<a class="tag tag--config ds-badge ds-badge--link" href="https://hl7.org/fhir/R4/http.html#batch""#
+            r#"<a class="ds-badge ds-badge--config ds-badge--link" href="https://hl7.org/fhir/R4/http.html#batch""#
         ),
         "declared interactions should be colour-coded chips linked into the spec",
     );
     assert!(
         html.contains(
-            r#"<a class="tag tag--config ds-badge ds-badge--link" href="https://hl7.org/fhir/R4/http.html#transaction""#
+            r#"<a class="ds-badge ds-badge--config ds-badge--link" href="https://hl7.org/fhir/R4/http.html#transaction""#
         ),
         "every declared verb should be linked, not just the first",
     );
@@ -557,7 +557,7 @@ async fn interactions_appear_when_declared_and_one_failure_degrades_only_its_car
         .await;
     let html = get_page(&app).await;
     assert!(
-        html.contains("notice notice--warn"),
+        html.contains("ds-alert ds-alert--warn") || html.contains("notice ds-alert--warn"),
         "the failed card should carry a warning notice",
     );
     assert!(
@@ -600,7 +600,7 @@ async fn interactions_appear_when_declared_and_one_failure_degrades_only_its_car
     // it stays small however large the statement grows.
     let html = get_page(&app).await;
     assert!(
-        !html.contains(r#"<pre class="detail__code">"#),
+        !html.contains(r#"<pre class="ds-detail__code">"#),
         "the page must never inline the raw statement",
     );
     assert!(
@@ -773,7 +773,7 @@ fn capability_markup_only_uses_classes_that_exist_in_app_css() {
             .unwrap_or(source);
         for chunk in body.split(r#"class=""#).skip(1) {
             let value = chunk.split('"').next().unwrap_or_default();
-            // A `class` attribute may interpolate: `class="tag {{ i.tag_class }}"`.
+            // A `class` attribute may interpolate: `class="ds-badge {{ i.tag_class }}"`.
             // Strip the expression and check the literal classes around it —
             // the interpolated values are `&'static str`s chosen in Rust, and
             // the shared crate's unit tests pin them.

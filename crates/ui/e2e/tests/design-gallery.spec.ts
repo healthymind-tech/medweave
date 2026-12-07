@@ -27,6 +27,7 @@ const SECTIONS = [
   "data-kit",
   "admin",
   "locales",
+  "mobile",
 ] as const;
 
 const THEMES = ["light", "dark"] as const;

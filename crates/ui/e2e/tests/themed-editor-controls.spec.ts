@@ -8,7 +8,7 @@ import { expect, test } from "../pages/fixtures";
 const choices = {
   Patient: { name: "deceased", arm: "deceasedBoolean", primitive: true },
   ViewDefinition: { name: "versionAlgorithm", arm: "versionAlgorithmString", primitive: true },
-  Library: { name: "subject", arm: "subjectCodeableConcept", primitive: false },
+  Library: { name: "subject", arm: "subjectCodeableConcept", primitive: false }, // a typed CodeableConcept input
 } as const;
 
 for (const scenario of EDITOR_SCENARIOS) {
@@ -33,7 +33,7 @@ for (const scenario of EDITOR_SCENARIOS) {
       await page.keyboard.press("ArrowDown");
       await expect(fixedControl(native).getByRole("listbox")).toBeVisible();
       // Moving the actual editor pane dismisses a popup whose anchor moved.
-      const tree = ed.root.locator(".editor-tree");
+      const tree = ed.root.locator(".ds-editor-tree");
       await tree.evaluate(node => { node.scrollTop = node.scrollHeight; });
       await expect(trigger).toHaveAttribute("aria-expanded", "false");
       await trigger.focus();
@@ -48,7 +48,10 @@ for (const scenario of EDITOR_SCENARIOS) {
       await page.keyboard.press("Enter");
       await expect.poll(async () => Object.keys(await ed.currentDoc())).toContain(choice.arm);
       expect(selected).toEqual([choice.arm]);
-      const created = choice.primitive ? ed.rowAt(choice.arm).locator("[data-set]") : ed.rowAt(choice.arm);
+      // The created node's own value control takes focus: a primitive's
+      // input, or a complex type's typed FHIR input (CodeableConcept renders
+      // one, keyed by its path); the row only when the node has no control.
+      const created = ed.control(choice.arm);
       await expect(created).toBeFocused();
       await expect(ed.addPanel).not.toHaveAttribute("open");
       const json = ed.root.locator("#editor-source, textarea[name=json]");
@@ -66,8 +69,8 @@ for (const scenario of EDITOR_SCENARIOS) {
       await ed.chooseType(choice.name, choice.arm);
       await expect.poll(async () => Object.keys(await ed.currentDoc())).toContain(choice.arm);
       expect(selected).toEqual([choice.arm, choice.arm]);
-      const selects = await ed.root.locator("section.editor-form select[data-combobox-select]").count();
-      await expect(ed.root.locator("section.editor-form [data-combobox-generated]")).toHaveCount(selects);
+      const selects = await ed.root.locator("section.ds-editor-form select[data-combobox-select]").count();
+      await expect(ed.root.locator("section.ds-editor-form [data-combobox-generated]")).toHaveCount(selects);
     } finally { await cleanup(); }
   });
 }
@@ -80,7 +83,7 @@ test("issue2080 RiskAssessment: Escape closes popup, Add, then modal; a pending 
   try {
     await waitSearchable(request, "RiskAssessment", risk);
     await page.goto(`/ui/resources?url=${encodeURIComponent(`/RiskAssessment?_id=${risk}`)}`, { waitUntil: "networkidle" });
-    const link = page.locator(`a.result-id[data-resource-id='${risk}']`);
+    const link = page.locator(`a.ds-result-id[data-resource-id='${risk}']`);
     await link.click();
     const ed = new Editor(page, page.locator("#resource-editor-body"));
     await ed.openAddPanel();
@@ -131,7 +134,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.goto(host === "Resources"
           ? `/ui/resources?url=${encodeURIComponent(`/RiskAssessment?_id=${id}`)}`
           : `/ui/sql/view-definitions?vd=${id}`, { waitUntil: "networkidle" });
-        if (host === "Resources") await page.locator(`a.result-id[data-resource-id='${id}']`).click();
+        if (host === "Resources") await page.locator(`a.ds-result-id[data-resource-id='${id}']`).click();
         const ed = new Editor(page, page.locator(host === "Resources" ? "#resource-editor-body" : "#vd-editor-grid"));
         await ed.openAddPanel();
         const name = host === "Resources" ? "occurrence" : "versionAlgorithm";

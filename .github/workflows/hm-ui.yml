@@ -13,6 +13,10 @@
 #               crates/ui/e2e/tests/design-gallery.spec.ts-snapshots) — must pass;
 #             - design-system.spec.ts + a11y.spec.ts, ratcheted against
 #               crates/ui/e2e/ratchet-baseline.json by scripts/ui-lint/pw_ratchet.py;
+#             - page-templates.spec.ts against a second, manager-mode server
+#               (console sign-in, IdP, embedded terminology): every route's page
+#               type and its geometry (DESIGN.md § 6) — must pass; plus the
+#               in-place-nav, mobile/geometry and workspace rail/split guards;
 #             - the full Playwright suite on demand (input `full_suite`),
 #               informational only.
 #
@@ -157,6 +161,22 @@ jobs:
             sleep 1
           done
           cat /tmp/hfs.log; exit 1
+      # The manager leg (FHIR server manager console, console sign-in, built-in
+      # IdP, embedded terminology): every console page type exists there.
+      - name: Start hfs manager leg (port 8090)
+        working-directory: crates/ui/e2e
+        env:
+          HFS_E2E_PORT: "8090"
+          HFS_E2E_MANAGER: "1"
+        run: |
+          nohup node boot.mjs > /tmp/hfs-manager.log 2>&1 &
+          for _ in $(seq 1 180); do
+            if node -e 'fetch("http://127.0.0.1:8090/ui/login").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'; then
+              echo "manager leg is up"; exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/hfs-manager.log; exit 1
       - name: Design gallery (structure + visual regression)
         working-directory: crates/ui/e2e
         run: |
@@ -188,6 +208,59 @@ jobs:
         run: |
           npx playwright test tests/design-system.spec.ts tests/a11y.spec.ts \
             --project=chromium --retries=1 --reporter=json,list || true
+      # Phase C: every route declares its page type and keeps the type's
+      # geometry (DESIGN.md § 6) — must pass, no ratchet.
+      - name: Page-template guard (manager leg)
+        if: ${{ !cancelled() }}
+        working-directory: crates/ui/e2e
+        env:
+          HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
+        run: npx playwright test tests/page-templates.spec.ts --project=chromium --retries=1 --reporter=list
+      # Phase C: console pages swap in place (no full document load) and a
+      # click on the page already shown makes no request — must pass.
+      - name: In-place navigation guard (manager leg)
+        if: ${{ !cancelled() }}
+        working-directory: crates/ui/e2e
+        env:
+          HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
+        run: npx playwright test tests/inplace-nav.spec.ts --project=chromium --retries=1 --reporter=list
+      # Phase C (C5): a 360 px coarse-pointer sweep of every console route (no
+      # horizontal scroll, 16 px inputs, 40 px targets, 12 px text) and the
+      # geometry sweep at 1440 / 768 / 390 (no clipped text, centred composite
+      # children, progress meters inside their box) — must pass.
+      - name: Mobile + geometry guards (manager leg)
+        if: ${{ !cancelled() }}
+        working-directory: crates/ui/e2e
+        env:
+          HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
+        run: npx playwright test tests/mobile-guard.spec.ts tests/geometry-guard.spec.ts --project=chromium --retries=1 --reporter=list
+      # Phase C (C7): the list-and-editor workspace — the template rail
+      # collapses / expands and the SQL on FHIR editor / form split drags,
+      # both remembered across a reload — must pass.
+      - name: Workspace rail + split guard (manager leg)
+        if: ${{ !cancelled() }}
+        working-directory: crates/ui/e2e
+        env:
+          HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
+        run: npx playwright test tests/workspace-split.spec.ts --project=chromium --retries=1 --reporter=list
+      # No sparse columns and no empty region ≥ 240 × 240 px inside main on
+      # any route at 1440 and 1024 (DESIGN.md § 4b) — must pass.
+      - name: Whitespace guard (manager leg)
+        if: ${{ !cancelled() }}
+        working-directory: crates/ui/e2e
+        env:
+          HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
+        run: npx playwright test tests/whitespace-guard.spec.ts --project=chromium --retries=1 --reporter=list
+      # Back goes to the origin (DESIGN.md § 6a): back link and browser
+      # Back / Forward return to the exact origin with its state, tabs push
+      # and live filters replace history, hostile return_to is refused —
+      # at 1440 and 390. Must pass.
+      - name: Navigation matrix (manager leg)
+        if: ${{ !cancelled() }}
+        working-directory: crates/ui/e2e
+        env:
+          HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
+        run: npx playwright test tests/navigation-matrix.spec.ts --project=chromium --retries=1 --reporter=list
       - name: Ratchet against crates/ui/e2e/ratchet-baseline.json
         if: ${{ !cancelled() && steps.guards.outcome != 'skipped' }}
         run: python3 scripts/ui-lint/pw_ratchet.py ratchet-report.json

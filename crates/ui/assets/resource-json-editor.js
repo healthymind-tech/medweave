@@ -13,7 +13,7 @@
  * `window.HfsResourceJsonEditor`:
  *
  *   mount(body)          -> `{ view, pair, textarea }`, or `null` when `body`
- *                           holds no `#editor-source` / `.editor__grid` (an
+ *                           holds no `#editor-source` / `.ds-editor__grid` (an
  *                           invalid-JSON notice rendered instead of the
  *                           editor). `body` is the container the server's
  *                           `partials/editor-body.html` was rendered into
@@ -72,7 +72,7 @@
  * Line markers (#1756): the editor carries a lint source and the lint gutter.
  * A JSON syntax error is marked red on its line and is all that shows; for
  * valid JSON the server's issues, read from the `data-issues` of the guided
- * panel's `.editor-validity` (no request of its own), are marked amber on
+ * panel's `.ds-editor-validity` (no request of its own), are marked amber on
  * their elements' lines with the message in the hover card and the lint panel.
  * They show only while the panel's `#editor-doc` is the same document as this text; a
  * MutationObserver re-lints when the panel is replaced and stops once the
@@ -138,7 +138,7 @@
   }
 
   function readIssues(body) {
-    var chip = body.querySelector(".editor-validity");
+    var chip = body.querySelector(".ds-editor-validity");
     if (!chip) return [];
     try {
       var issues = JSON.parse(chip.getAttribute("data-issues") || "[]");
@@ -170,8 +170,8 @@
 
   function touchesIssues(node) {
     if (!node || node.nodeType !== 1) return false;
-    return node.matches(".editor-validity, #editor-doc") ||
-      !!node.querySelector(".editor-validity, #editor-doc");
+    return node.matches(".ds-editor-validity, #editor-doc") ||
+      !!node.querySelector(".ds-editor-validity, #editor-doc");
   }
 
   /* Re-runs the linter whenever the panel's issues are replaced or changed. */
@@ -222,7 +222,7 @@
   function mount(body) {
     if (!body) return null;
     var textarea = body.querySelector("#editor-source");
-    var grid = body.querySelector(".editor__grid");
+    var grid = body.querySelector(".ds-editor__grid");
     if (!textarea || !grid) return null;
 
     var view = null;
@@ -235,7 +235,7 @@
         highlight: CM.syntaxHighlighting(CodeEditor.jsonHighlight()),
         fold: true,
         format: "json",
-        wrapperClass: "code-editor--resource",
+        wrapperClass: "ds-code-editor--resource",
         extensions: [
           CM.linter(makeLinter(CM, body), {
             delay: 300,
@@ -250,7 +250,7 @@
       }) || null;
     }
     if (view) {
-      wireFoldButtons(textarea.closest(".card"), view);
+      wireFoldButtons(textarea.closest(".ds-card"), view);
       try { watchIssues(CM, view, body, refresh); } catch (unavailable) { /* markers refresh on the next edit */ }
     }
 

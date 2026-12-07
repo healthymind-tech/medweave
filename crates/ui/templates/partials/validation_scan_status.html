@@ -5,7 +5,7 @@
     — on the issue and type tabs — that tab's table. While the scan is
     queued or running it re-fetches itself every 2 s (the poll URL carries
     the tab); a finished scan carries no trigger, so polling stops. -#}
-<div id="vscan-status" class="vscan-status ds-sections" data-scan="{{ id }}" data-tab="{{ tab }}"
+<div id="vscan-status" class="ds-vscan-status ds-sections" data-scan="{{ id }}" data-tab="{{ tab }}"
      {% if let Some(url) = poll %}hx-get="{{ url }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   {% call ds::card() %}
     {% call ds::card_head(self.run_title(), id="vscan-run-title") %}
@@ -28,14 +28,14 @@
         {% endfor %}
       {% endcall %}
       </div>
-      {% if !skipped.is_empty() %}<ul class="vscan-skipped" id="vscan-skipped">{% for line in skipped %}<li>{% call ui::icon("info") %}{% endcall %}<span>{{ line }}</span></li>{% endfor %}</ul>{% endif %}
+      {% if !skipped.is_empty() %}<div class="ds-cluster ds-gap-md" id="vscan-skipped">{% for line in skipped %}{% call ds::status_item("muted", line) %}{% endcall %}{% endfor %}</div>{% endif %}
       {% if !error.is_empty() %}<div id="vscan-run-error">{% call ds::alert("danger", "", error) %}{% endcall %}</div>{% endif %}
       {% if !dropped_note.is_empty() %}<div id="vscan-dropped">{% call ds::alert("warn", "", dropped_note) %}{% endcall %}</div>{% endif %}
-      <details class="vscan-run__settings disclosure">
-        <summary class="disclosure__summary"><span class="icon disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>{{ i18n.t("vscan-run-settings") }}</summary>
-        <dl class="summary-list ds-dl ds-dl--dense">
+      <details class="ds-vscan-run__settings ds-disclosure">
+        <summary class="ds-disclosure__summary"><span class="icon ds-disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>{{ i18n.t("vscan-run-settings") }}</summary>
+        <dl class="ds-summary-list ds-dl ds-dl--dense">
           {% for r in settings %}
-          <div class="ds-dl__row"><dt>{{ r.label }}</dt><dd{% if r.mono %} class="ds-mono vscan-pre"{% else %} class="vscan-pre"{% endif %}>{{ r.value }}</dd></div>
+          <div class="ds-dl__row"><dt>{{ r.label }}</dt><dd{% if r.mono %} class="ds-mono ds-vscan-pre"{% else %} class="ds-vscan-pre"{% endif %}>{{ r.value }}</dd></div>
           {% endfor %}
           <div class="ds-dl__row"><dt>{{ i18n.t("vscan-limits-label") }}</dt><dd>{{ limits }}</dd></div>
           {% if !created_by.is_empty() %}<div class="ds-dl__row"><dt>{{ i18n.t("vscan-started-by") }}</dt><dd>{{ created_by }}</dd></div>{% endif %}
@@ -70,12 +70,12 @@
     {% endcall %}
     {% endif %}
     </div>
-    {% if !issues_more.is_empty() %}{% call ds::card_foot() %}<p class="ds-field__hint vscan-note">{{ issues_more }}</p>{% endcall %}{% endif %}
+    {% if !issues_more.is_empty() %}{% call ds::card_foot() %}<p class="ds-field__hint ds-vscan-note">{{ issues_more }}</p>{% endcall %}{% endif %}
   {% endcall %}
   {% else if tab == "types" %}
   {% call ds::card(id="vscan-panel-types", flush=true) %}
     {% call ds::card_head(i18n.t("vscan-by-type"), id="vscan-types-title") %}
-      <a class="btn ds-btn" href="{{ types_toggle }}" id="vscan-types-toggle"{% if all_types %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>{{ types_toggle_label }}</a>
+      <a class="ds-btn" href="{{ types_toggle }}" id="vscan-types-toggle"{% if all_types %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>{{ types_toggle_label }}</a>
     {% endcall %}
     {% let type_cols = self.type_cols() %}
     <div id="vscan-by-type">
@@ -86,8 +86,8 @@
       {% for t in types %}
       <tr data-type="{{ t.resource_type }}">
         <td class="ds-primary-cell" data-label="{{ i18n.t("vscan-col-type") }}">{% if t.invalid_n > 0 %}<a class="ds-row-link" href="{{ t.href }}">{{ t.resource_type }}</a>{% else %}<span class="ds-trunc">{{ t.resource_type }}</span>{% endif %}</td>
-        <td data-label="{{ i18n.t("vscan-col-invalid") }}" class="num ds-num" data-invalid="{{ t.invalid_n }}">{% if t.invalid_n > 0 %}{% call ds::badge("danger", t.invalid) %}{% endcall %}{% else %}<span class="muted">0</span>{% endif %}</td>
-        <td data-label="{{ i18n.t("vscan-col-warnings") }}" class="num ds-num">{% if t.warnings_n > 0 %}{% call ds::badge("warn", t.warnings) %}{% endcall %}{% else %}<span class="muted">0</span>{% endif %}</td>
+        <td data-label="{{ i18n.t("vscan-col-invalid") }}" class="num ds-num" data-invalid="{{ t.invalid_n }}">{% if t.invalid_n > 0 %}{% call ds::badge("danger", t.invalid) %}{% endcall %}{% else %}<span class="ds-muted">0</span>{% endif %}</td>
+        <td data-label="{{ i18n.t("vscan-col-warnings") }}" class="num ds-num">{% if t.warnings_n > 0 %}{% call ds::badge("warn", t.warnings) %}{% endcall %}{% else %}<span class="ds-muted">0</span>{% endif %}</td>
         <td data-label="{{ i18n.t("vscan-col-scanned") }}" class="num ds-num">{{ t.scanned }} / {{ t.planned }}</td>
         {% if show_skipped %}<td data-label="{{ i18n.t("vscan-col-skipped") }}" class="num ds-num" data-skipped="{{ t.skipped }}">{{ t.skipped }}</td>{% endif %}
       </tr>
@@ -95,7 +95,7 @@
     {% endcall %}
     {% endif %}
     </div>
-    {% if !types_hidden.is_empty() %}{% call ds::card_foot() %}<p class="ds-field__hint vscan-note">{{ types_hidden }}</p>{% endcall %}{% endif %}
+    {% if !types_hidden.is_empty() %}{% call ds::card_foot() %}<p class="ds-field__hint ds-vscan-note">{{ types_hidden }}</p>{% endcall %}{% endif %}
   {% endcall %}
   {% endif %}
 </div>

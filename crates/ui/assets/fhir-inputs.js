@@ -30,7 +30,7 @@
    data-fhir-input="unit"       <input> — UCUM unit combobox (common units
                         embedded below; free text allowed).
    data-fhir-input="date"       wrapper <span> holding the text input
-       (`[data-fhir-date-text]`) and a `<details class="fhir-date__picker">`
+       (`[data-fhir-date-text]`) and a `<details class="ds-fhir-date__picker">`
        with native pickers; data-kind = date | datetime | instant | time.
        Partial dates (YYYY, YYYY-MM) stay typeable in the text box.
    data-fhir-check="KIND"       any <input>/<textarea> — live validation.
@@ -67,7 +67,7 @@
    Messages come from `#hfs-fhir-input-msgs` (`partials/fhir-input-
    messages.html`, `data-msg-*`), so every locale is served; the English
    fallbacks below only cover a page that forgot the partial. Popups use the
-   shared `.combobox__listbox` / `.combobox__option` look, positioned fixed
+   shared `.ds-combobox__listbox` / `.ds-combobox__option` look, positioned fixed
    inside the viewport (flipped above when there is no room below) so no
    scrolling or overflow-hidden ancestor clips them. */
 (function () {
@@ -433,13 +433,41 @@
 
   /* One listbox per field: owned by the field's container (so a modal
      dialog keeps focus and clicks inside), positioned fixed. */
+  /* Commit on blur. Focus moving to another control (an Add button, the next
+   * field) commits at once, inside the blur: that control's click handler
+   * then sees the committed value, where a commit deferred to the next task
+   * arrived after the editor's next mutation and was dropped (C9: a code
+   * typed into a code field and an immediate Add lost the code). Without a
+   * focus target (a click on the page, a popup option keeps focus) the
+   * commit still waits a task, so choosing an option is not pre-empted. */
+  function commitOnBlur(input, popup, commit) {
+    // The editor's Add / Remove flush (editor-add.js) commits a typed value
+    // synchronously before its own mutation; the blur that follows then has
+    // nothing left to commit.
+    input.addEventListener("fhir-input:flush", function () {
+      popup.close();
+      commit();
+      input.dataset.flushed = "1";
+    });
+    input.addEventListener("blur", function (event) {
+      if (input.dataset.flushed) { delete input.dataset.flushed; return; }
+      var to = event.relatedTarget;
+      if (to && to !== input && !(popup.list && popup.list.contains(to))) {
+        popup.close();
+        commit();
+        return;
+      }
+      setTimeout(function () { if (document.activeElement !== input) { popup.close(); commit(); } }, 0);
+    });
+  }
+
   function Popup(input, opts) {
     this.input = input;
     this.opts = opts;
     this.items = [];
     this.active = -1;
     var list = document.createElement("div");
-    list.className = "combobox__listbox fhir-input__listbox";
+    list.className = "ds-combobox__listbox ds-fhir-input__listbox";
     list.id = (input.id || "fhir-input") + "-list-" + ++popupSeq;
     list.setAttribute("role", "listbox");
     if (opts.multi) list.setAttribute("aria-multiselectable", "true");
@@ -506,7 +534,7 @@
     var self = this;
     items.forEach(function (item, index) {
       var option = document.createElement("div");
-      option.className = "combobox__option fhir-input__option";
+      option.className = "ds-combobox__option ds-fhir-input__option";
       option.id = self.list.id + "-o" + index;
       option.setAttribute("role", "option");
       option.dataset.index = String(index);
@@ -514,18 +542,18 @@
       if (item.disabled) option.setAttribute("aria-disabled", "true");
       if (self.opts.multi) {
         var box = document.createElement("span");
-        box.className = "fhir-input__check";
+        box.className = "ds-fhir-input__check";
         box.setAttribute("aria-hidden", "true");
         option.appendChild(box);
       }
       var label = document.createElement("span");
-      label.className = "fhir-input__label";
+      label.className = "ds-fhir-input__label";
       label.textContent = item.label;
       option.appendChild(label);
       if (item.title) option.title = item.title;
       if (item.detail) {
         var detail = document.createElement("span");
-        detail.className = "fhir-input__detail";
+        detail.className = "ds-fhir-input__detail";
         detail.textContent = item.detail;
         option.appendChild(detail);
       }
@@ -533,7 +561,7 @@
     });
     if (note) {
       var footer = document.createElement("div");
-      footer.className = "fhir-input__note";
+      footer.className = "ds-fhir-input__note";
       footer.setAttribute("role", "presentation");
       footer.textContent = note;
       this.list.appendChild(footer);
@@ -544,10 +572,10 @@
 
   Popup.prototype.setActive = function (index) {
     var options = this.list.querySelectorAll("[role=option]");
-    options.forEach(function (o) { o.classList.remove("combobox__option--active"); });
+    options.forEach(function (o) { o.classList.remove("ds-combobox__option--active"); });
     this.active = index;
     if (index < 0 || !options[index]) { this.input.removeAttribute("aria-activedescendant"); return; }
-    options[index].classList.add("combobox__option--active");
+    options[index].classList.add("ds-combobox__option--active");
     this.input.setAttribute("aria-activedescendant", options[index].id);
     var o = options[index];
     if (o.offsetTop < this.list.scrollTop) this.list.scrollTop = o.offsetTop;
@@ -675,6 +703,10 @@
       emit(input, "fhir-input:select", { system: option.system, code: option.code, display: option.display });
     }
 
+    // The editor reports a commit that did not land (a failed set): the
+    // shown value is no longer the committed one, so the next commit (a
+    // retry) sends it again.
+    input.addEventListener("fhir-input:uncommitted", function () { shown = ""; });
     function commitFree() {
       var text = input.value.trim();
       if (text === shown.trim()) return;
@@ -733,9 +765,7 @@
       if (event.key === "Enter") { event.preventDefault(); commitFree(); }
     });
     input.addEventListener("click", function () { if (!popup.isOpen()) refresh(""); });
-    input.addEventListener("blur", function () {
-      setTimeout(function () { if (document.activeElement !== input) { popup.close(); commitFree(); } }, 0);
-    });
+    commitOnBlur(input, popup, commitFree);
     return popup;
   }
 
@@ -779,9 +809,7 @@
       if (event.key === "Enter") { event.preventDefault(); commit(); }
     });
     input.addEventListener("click", function () { if (!popup.isOpen()) refresh(""); });
-    input.addEventListener("blur", function () {
-      setTimeout(function () { if (document.activeElement !== input) { popup.close(); commit(); } }, 0);
-    });
+    commitOnBlur(input, popup, commit);
     return popup;
   }
 
@@ -856,9 +884,7 @@
       if (event.key === "Enter") { event.preventDefault(); popup.close(); commit(false); }
     });
     input.addEventListener("click", function () { if (!popup.isOpen()) refresh(""); });
-    input.addEventListener("blur", function () {
-      setTimeout(function () { if (document.activeElement !== input) { popup.close(); commit(false); } }, 0);
-    });
+    commitOnBlur(input, popup, function () { commit(false); });
     return popup;
   }
 
@@ -903,19 +929,19 @@
       chipsHost.textContent = "";
       selection.forEach(function (item, position) {
         var chip = document.createElement("span");
-        chip.className = "chip fhir-chip";
+        chip.className = "ds-chip ds-fhir-chip";
         chip.setAttribute("data-fhir-chip", "");
         if (item.index !== undefined) chip.dataset.index = String(item.index);
         chip.dataset.system = item.system || "";
         chip.dataset.code = item.code || "";
         chip.dataset.label = item.label;
         var text = document.createElement("span");
-        text.className = "fhir-chip__label";
+        text.className = "ds-fhir-chip__label";
         text.textContent = item.label;
         chip.title = item.code ? item.code + (item.system ? " · " + item.system : "") : item.label;
         var remove = document.createElement("button");
         remove.type = "button";
-        remove.className = "fhir-chip__remove";
+        remove.className = "ds-fhir-chip__remove";
         remove.setAttribute("data-fhir-chip-remove", "");
         remove.dataset.position = String(position);
         remove.setAttribute("aria-label", msg("removeChip", { label: item.label }));
@@ -1036,7 +1062,7 @@
 
   function enhanceDate(wrap) {
     var text = wrap.querySelector("[data-fhir-date-text]");
-    var picker = wrap.querySelector("details.fhir-date__picker");
+    var picker = wrap.querySelector("details.ds-fhir-date__picker");
     if (!text || !picker) return null;
     var kind = wrap.dataset.kind || "date";
     var native = picker.querySelector("[data-fhir-date-native]");

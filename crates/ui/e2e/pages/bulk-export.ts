@@ -10,7 +10,7 @@ export class BulkExportPage {
   }
 
   get form(): Locator {
-    return this.page.locator("form.bulk-export-form");
+    return this.page.locator("form.ds-bulk-export-form");
   }
 
   get nameHeading(): Locator {
@@ -38,13 +38,13 @@ export class BulkExportPage {
   }
 
   typeItem(resourceType: string): Locator {
-    return this.form.locator("label.typegrid__item", {
+    return this.form.locator("label.ds-typegrid__item", {
       has: this.page.locator(`input[name="types"][value="${resourceType}"]`),
     });
   }
 
   typeLabel(resourceType: string): Locator {
-    return this.typeItem(resourceType).locator(".typegrid__label");
+    return this.typeItem(resourceType).locator(".ds-typegrid__label");
   }
 
   get typeTooltip(): Locator {

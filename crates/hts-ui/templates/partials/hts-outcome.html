@@ -32,10 +32,10 @@
     the box; this partial stacks `<p>` rows instead, so it needs the
     paragraph reset and the gap to preceding content that the primitive
     deliberately does not carry. -#}
-<aside class="hts-outcome notice notice--warn" data-severity="{{ outcome.severity }}"
+<aside class="ds-hts-outcome ds-alert ds-alert--warn" data-severity="{{ outcome.severity }}"
        role="{% if outcome.severity == "fatal" || outcome.severity == "error" %}alert{% else %}status{% endif %}"
        aria-live="polite">
-  <p class="field__label">
+  <p class="ds-field__label">
     <span class="visually-hidden">{{ chrome.i18n.t_arg("hts-outcome-severity", "severity", outcome.severity.to_string()) }}</span>
     {#- `t_or`, not `t`: the catalog carries only the four codes the UI
         reasons about, and `t` would print the composed *key* for any other
@@ -47,13 +47,13 @@
   <p>{{ outcome.diagnostics }}</p>
   {% endif %}
   {% if !outcome.location.is_empty() %}
-  <ul class="hts-outcome__locations">
+  <ul class="ds-hts-outcome__locations">
     {% for loc in outcome.location %}
     <li><code>{{ loc }}</code></li>
     {% endfor %}
   </ul>
   {% endif %}
   {% if let Some(rid) = outcome.request_id %}
-  <p class="field__hint"><small>{{ chrome.i18n.t_arg("hts-outcome-request-id", "id", rid.to_string()) }}</small></p>
+  <p class="ds-field__hint"><small>{{ chrome.i18n.t_arg("hts-outcome-request-id", "id", rid.to_string()) }}</small></p>
   {% endif %}
 </aside>

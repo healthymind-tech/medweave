@@ -13,6 +13,6 @@
 
 {% block message %}<div id="denied-panel">
 {% call ds::empty_state(i18n.t_arg("console-forbidden-text", "role", need.to_string()), "", "alert") %}
-  <a class="btn btn--primary ds-btn" href="/ui/terminology">{{ i18n.t("hts-nav-home") }}</a>
+  <a class="ds-btn ds-btn--primary" href="/ui/terminology">{{ i18n.t("hts-nav-home") }}</a>
 {% endcall %}
 </div>{% endblock %}

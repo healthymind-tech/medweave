@@ -1359,12 +1359,12 @@ pub(crate) async fn smart_preview(Path(realm): Path<String>, body: Bytes) -> Res
         String::new()
     } else {
         format!(
-            "<p class=\"mfield__error\" role=\"alert\">{}</p>",
+            "<p class=\"ds-field__error\" role=\"alert\">{}</p>",
             esc(&problem)
         )
     };
     Html(format!(
-        "{warn}<pre class=\"json-preview\"><code>{}</code></pre>",
+        "{warn}<pre class=\"ds-json-preview\"><code>{}</code></pre>",
         esc(&json)
     ))
     .into_response()

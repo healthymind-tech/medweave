@@ -123,7 +123,7 @@ export function searchLifecycleTests(path: string) {
       expect(await results.stableState()).toEqual(prior);
       await builder.chooseSort("-_lastUpdated");
       await expect(builder.url).toHaveValue("GET /Patient?_id=issue1577-edited&_sort=-_lastUpdated");
-      await expect(page.locator("#builder-controls .builder-row__value")).toHaveValue("-_lastUpdated");
+      await expect(page.locator("#builder-controls .ds-builder-row__value")).toHaveValue("-_lastUpdated");
       await expect(builder.sort).toHaveValue("-_lastUpdated");
       await pending.reply("issue1577-edited");
       await results.waitDone();

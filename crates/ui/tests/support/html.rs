@@ -80,8 +80,16 @@ impl Dom {
 
     /// Parses an htmx fragment response (in a `<body>` context).
     pub fn fragment(source: &str) -> Self {
+        // A table-row fragment (a job row's poll response) parses in table
+        // context, as htmx's template-based parsing does; anything after the
+        // row (an out-of-band summary) stays in the tree.
+        let html = if source.trim_start().starts_with("<tr") {
+            Html::parse_fragment(&format!("<table><tbody>{source}</tbody></table>"))
+        } else {
+            Html::parse_fragment(source)
+        };
         Self {
-            html: Html::parse_fragment(source),
+            html,
             source_len: source.len(),
         }
     }

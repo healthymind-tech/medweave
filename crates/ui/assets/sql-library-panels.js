@@ -80,6 +80,8 @@
   // visitor's own was lost) while a value the visitor typed by hand is
   // always left alone.
   var lastAutofill = null;
+  // A new page (in-place navigation) starts without a remembered autofill.
+  document.addEventListener("hm:navigated", function () { lastAutofill = null; });
 
   document.addEventListener("hfs:combobox-select", function (event) {
     var root = event.target;

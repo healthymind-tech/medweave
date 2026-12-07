@@ -35,9 +35,9 @@
 {% call ds::card(flush=true) %}
   {% call ds::card_head(i18n.t("subs-table-heading"), i18n.num(rows.len())) %}
     <!-- Sort is a plain-links menu, so it works without JavaScript. -->
-    <details class="menu subs-sort">
-      <summary class="btn btn--ghost ds-btn">
-        <span class="subs-sort__label">{{ i18n.t("subs-sort") }}</span>
+    <details class="menu ds-subs-sort">
+      <summary class="ds-btn ds-btn--ghost">
+        <span class="ds-subs-sort__label">{{ i18n.t("subs-sort") }}</span>
         <span>{% if sort == "sent" %}{{ i18n.t("subs-sort-sent") }}{% else if sort == "fails" %}{{ i18n.t("subs-sort-fails") }}{% else %}{{ i18n.t("subs-sort-status") }}{% endif %}</span>
         {% call ds::icon("chevron-down") %}{% endcall %}
       </summary>
@@ -69,9 +69,9 @@
       </td>
       <td class="num ds-num" data-label="{{ i18n.t("subs-col-last24") }}">
         {% if !row.spark_points.is_empty() %}
-        <svg class="spark spark--{{ row.state }}" viewBox="0 0 120 24" role="img" aria-label="{{ row.last24 }}">
+        <svg class="ds-spark ds-spark--{{ row.state }}" viewBox="0 0 120 24" role="img" aria-label="{{ row.last24 }}">
           <title>{{ row.last24 }}</title>
-          <polyline class="spark__line" points="{{ row.spark_points }}"></polyline>
+          <polyline class="ds-spark__line" points="{{ row.spark_points }}"></polyline>
         </svg>
         {% else %}
         {{ row.last24 }}

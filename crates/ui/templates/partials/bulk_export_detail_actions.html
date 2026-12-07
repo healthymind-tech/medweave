@@ -10,39 +10,39 @@
       {% endif %}
       {% if detail.status == "failed" %}
       <form method="post" action="/ui/bulk-export/active/{{ detail.id }}/retry">
-        <button type="submit" class="btn btn--primary ds-btn">
+        <button type="submit" class="ds-btn ds-btn--primary">
           <span class="icon">{% include "icons/sync.svg" %}</span>{{ i18n.t("bulk-export-retry") }}
         </button>
       </form>
       {% endif %}
       {% if detail.status == "complete" && detail.output_count > 0 %}
-      <a class="btn btn--primary ds-btn" href="/ui/bulk-export/active/{{ detail.id }}/download" download
+      <a class="ds-btn ds-btn--primary" href="/ui/bulk-export/active/{{ detail.id }}/download" download
          aria-label="{{ i18n.t_arg("bulk-export-download-all-aria", "name", detail.name.clone()) }}">
         <span class="icon">{% include "icons/import.svg" %}</span>{{ i18n.t("bulk-export-download-all") }}
       </a>
       {% endif %}
       {% if detail.status == "complete" || detail.status == "cancelled" %}
       <form method="post" action="/ui/bulk-export/active/{{ detail.id }}/rerun">
-        <button type="submit" class="btn ds-btn">
+        <button type="submit" class="ds-btn">
           <span class="icon">{% include "icons/sync.svg" %}</span>{{ i18n.t("bulk-export-run-again") }}
         </button>
       </form>
       {% endif %}
       {% if detail.can_delete %}
       <details class="menu">
-        <summary class="btn btn--icon btn--ghost" aria-label="{{ i18n.t("bulk-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
+        <summary class="ds-btn ds-btn--icon ds-btn--ghost" aria-label="{{ i18n.t("bulk-export-more-actions") }}">{% include "icons/dots-vertical.svg" %}</summary>
         <div class="menu__panel menu__panel--right menu__panel--compact">
-          <details class="job-card__delete"
+          <details class="ds-job-card__delete"
                    data-confirm="{{ i18n.t_arg("bulk-export-delete-warning", "name", detail.name.clone()) }}"
                    data-confirm-label="{{ i18n.t("bulk-export-delete-confirm") }}"
                    data-confirm-danger>
             <summary class="menu__option menu__option--danger"
                      aria-label="{{ i18n.t_arg("bulk-export-delete-aria", "name", detail.name.clone()) }}">{{ i18n.t("bulk-export-delete") }}</summary>
-            <div class="job-card__delete-confirm">
+            <div class="ds-job-card__delete-confirm">
               <p>{{ i18n.t_arg("bulk-export-delete-warning", "name", detail.name.clone()) }}</p>
               <form method="post" action="/ui/bulk-export/active/{{ detail.id }}/delete">
-                <button type="submit" class="btn btn--danger">{{ i18n.t("bulk-export-delete-confirm") }}</button>
-                <a class="btn" href="/ui/bulk-export/active/{{ detail.id }}">{{ i18n.t("bulk-export-delete-cancel") }}</a>
+                <button type="submit" class="ds-btn ds-btn--danger">{{ i18n.t("bulk-export-delete-confirm") }}</button>
+                <a class="ds-btn" href="/ui/bulk-export/active/{{ detail.id }}">{{ i18n.t("bulk-export-delete-cancel") }}</a>
               </form>
             </div>
           </details>

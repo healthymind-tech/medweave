@@ -288,7 +288,8 @@
 {# -------------------------------------------------------- Page templates #}
 <div class="ds-gallery__section" id="page-templates" data-ds-section="page-templates">
 {% call ds::stack("md") %}
-  {% call ds::settings_section("settings-demo", "Settings section", "Settings pages stack one of these per topic: what it controls on the left, the fields on the right, the save action at the end.") %}
+  {% call ds::settings_section("settings-demo", "Settings section", "Settings pages stack one of these per topic: a header row (what it controls, a section-level control on the right), the fields across the full width below, the save action at the end.") %}
+    <label class="ds-switch ds-settings__control" for="g-inherit"><input type="checkbox" class="ds-switch__input" role="switch" id="g-inherit" name="g_inherit" checked><span class="ds-switch__label">Inherit from server</span></label>
     {% call ds::field_input("Session lifetime (minutes)", "g_session", "480", "number", "Signed-in console sessions end after this long.") %}{% endcall %}
     {% call ds::field_checkbox("Require two-factor sign-in", "g_2fa", false, "Applies to administrators.") %}{% endcall %}
     {% call ds::cluster() %}{% call ds::button("Save", "primary", "submit") %}{% endcall %}{% endcall %}
@@ -354,9 +355,9 @@
       {% endcall %}
       <p class="ds-gallery__label">ds-facts — key facts in a 4 / 2 / 1 column grid</p>
       <dl class="ds-facts">
-        <div class="detail__field detail__field--wide"><dt>Canonical</dt><dd class="ds-mono">http://hl7.org/fhir/uv/bulkdata</dd></div>
-        <div class="detail__field"><dt>Status</dt><dd>{% call ds::badge("ok", "active") %}{% endcall %}</dd></div>
-        <div class="detail__field"><dt>FHIR</dt><dd>4.0.1</dd></div>
+        <div class="ds-detail__field ds-detail__field--wide"><dt>Canonical</dt><dd class="ds-mono">http://hl7.org/fhir/uv/bulkdata</dd></div>
+        <div class="ds-detail__field"><dt>Status</dt><dd>{% call ds::badge("ok", "active") %}{% endcall %}</dd></div>
+        <div class="ds-detail__field"><dt>FHIR</dt><dd>4.0.1</dd></div>
       </dl>
     {% endcall %}
   {% endcall %}
@@ -372,7 +373,7 @@
       <tr><td class="ds-nowrap">not-found</td>{% call ds::td_trunc("Encounter.subject", "", true) %}{% endcall %}{% call ds::td_num("3") %}{% endcall %}<td>{% call ds::badge("muted", "stored") %}{% endcall %}</td></tr>
     {% endcall %}
     {% call ds::card_foot() %}
-      <span class="ds-cluster ds-gap-xs"><abbr class="tag tag--member ds-badge ds-glyph" title="read">R</abbr><abbr class="tag tag--member ds-badge ds-glyph" title="search-type">S</abbr></span>
+      <span class="ds-cluster ds-gap-xs"><abbr class="ds-badge ds-badge--member ds-glyph" title="read">R</abbr><abbr class="ds-badge ds-badge--member ds-glyph" title="search-type">S</abbr></span>
       <span class="ds-field__hint">ds-glyph · ds-group-row · ds-nowrap · card_head_link</span>
     {% endcall %}
   {% endcall %}
@@ -476,6 +477,58 @@
   {% endcall %}
   </div>
   {% endfor %}
+{% endcall %}
+</div>
+
+{# --------------------------------------------------------- Mobile & touch #}
+<div class="ds-gallery__section" id="mobile" data-ds-section="mobile">
+{% call ds::card() %}
+  {% call ds::card_head("Mobile & touch", "DESIGN.md § 4a. Breakpoints 480 / 640 / 900 / 1100; a touch layer for coarse pointers; the 360 px guard (e2e/tests/mobile-guard.spec.ts) holds every route to it.", "mobile-title") %}{% endcall %}
+  {% call ds::card_body() %}
+    <p class="ds-gallery__label">ds::route_tabs — one row that scrolls; the current tab is scrolled into view and only an edge that continues fades (ds.js)</p>
+    {% call ds::route_tabs(mobile_tabs, "Realm sections") %}{% endcall %}
+    <p class="ds-gallery__label">ds::segmented — overflowing tracks scroll the same way and never break a label</p>
+    {% call ds::segmented(mobile_tabs, "Realm views") %}{% endcall %}
+    <p class="ds-gallery__label">ds::page_meta — a long canonical URL breaks anywhere instead of widening the page</p>
+    {% call ds::page_meta() %}{% call ds::badge("ok", "active") %}{% endcall %}<span>Version 20180726</span><code class="ds-mono">urn:oid:1.3.6.1.4.1.6997.4.1.2.271.13.38398.1.14.1.999.731</code>{% endcall %}
+    <p class="ds-gallery__label">ds::dialog + ds::dialog_trigger — a native modal &lt;dialog&gt; (::backdrop scrim, Esc, focus moved in and trapped, returned to the trigger); the trigger stays a normal button in place; a full-screen sheet below 480 px with the head and actions fixed</p>
+    {% call ds::dialog_trigger("Add tenant", "gallery-dialog") %}{% endcall %}
+    {% call ds::dialog("gallery-dialog", "Add tenant", "Close") %}
+      <form method="dialog" class="ds-stack ds-gap-md">
+        {% call ds::field_input("Display name", "gallery_dialog_name", "", "text", "Shown in the tenant list.") %}{% endcall %}
+        {% call ds::field_input("Tenant id", "gallery_dialog_id", "acme-health", "text", "", "", true, "", false, true) %}{% endcall %}
+        <div class="ds-addbox__actions">
+          <button type="button" class="ds-btn ds-btn--ghost" data-ds-dialog-close>Cancel</button>
+          <button type="submit" class="ds-btn ds-btn--primary">Add tenant</button>
+        </div>
+      </form>
+    {% endcall %}
+    <p class="ds-gallery__label">Touch layer — on a coarse pointer every control is at least 40 px tall (icon buttons 40 × 40, checkbox rows 40 px) and form text is 16 px, so iOS never zooms; desktop density is unchanged</p>
+    {% call ds::cluster("sm") %}
+      {% call ds::button("Save", "primary") %}{% endcall %}
+      {% call ds::button("Cancel") %}{% endcall %}
+      {% call ds::button("Copy id", "ghost", "button", "copy", true) %}{% endcall %}
+      {% call ds::chip("Laboratory", "?chip=lab#mobile", true, "12") %}{% endcall %}
+    {% endcall %}
+    {% call ds::field_checkbox("Include designations", "mobile_designations", true) %}{% endcall %}
+  {% endcall %}
+  {% call ds::table(mobile_cols, "Audit events", false, true) %}
+    <tr>
+      <td data-label="Event">Read</td>
+      {% call ds::td_trunc("GET https://hfs.example.org/fhir/default/Observation/01a134c0-db39-7eb3-ae64-ca862f4754bc/_history/3", "Resource", true) %}{% endcall %}
+      <td data-label="Outcome">{% call ds::badge("ok", "Success") %}{% endcall %}</td>
+      {% call ds::td_actions("Actions") %}{% endcall %}
+    </tr>
+    <tr>
+      <td data-label="Event">Search</td>
+      <td data-label="Resource"></td>
+      <td data-label="Outcome">{% call ds::badge("danger", "Denied") %}{% endcall %}</td>
+      {% call ds::td_actions("Actions") %}{% call ds::button("Details", "ghost", "button", "arrow-right", true) %}{% endcall %}{% endcall %}
+    </tr>
+  {% endcall %}
+  {% call ds::card_foot() %}
+    <span>Stacked below 640 px: the long URL wraps (no tooltip on touch), the empty Resource and Actions cells print no label.</span>
+  {% endcall %}
 {% endcall %}
 </div>
 

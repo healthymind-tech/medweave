@@ -342,7 +342,17 @@ fn seed_of(html: &str) -> Vec<u8> {
 }
 
 fn totp(seed: &[u8], offset: i64) -> String {
-    let step = mfa::time_step(chrono::Utc::now().timestamp(), 30) + offset;
+    totp_at(seed, now_step() + offset)
+}
+
+/// The current 30 s TOTP step.
+fn now_step() -> i64 {
+    mfa::time_step(chrono::Utc::now().timestamp(), 30)
+}
+
+/// The code of one absolute TOTP step: a replay test must re-send exactly
+/// the step it used, not "the current step", which may have moved on.
+fn totp_at(seed: &[u8], step: i64) -> String {
     mfa::hotp(seed, step as u64, 6, OtpAlgorithm::Sha1)
 }
 
@@ -364,22 +374,27 @@ async fn account_login(e: &Env, b: &mut Browser, user: &str, pw: &str) -> TestRe
     .await
 }
 
-/// Enrols TOTP through the account console; returns (seed, recovery codes).
-async fn enrol_in_account(e: &Env, b: &mut Browser) -> (Vec<u8>, Vec<String>) {
+/// Enrols TOTP through the account console; returns (seed, recovery codes,
+/// the TOTP step the enrolment code belonged to).
+async fn enrol_in_account(e: &Env, b: &mut Browser) -> (Vec<u8>, Vec<String>, i64) {
     let page = b.get(&e.server, "/idp/clinic/account/totp").await;
     assert_eq!(page.status_code(), StatusCode::OK, "{}", page.text());
     let html = page.text();
     assert!(html.contains("<svg"), "QR code rendered");
     let seed = seed_of(&html);
+    let step = now_step();
     let r = b
         .post(
             &e.server,
             "/idp/clinic/account/totp",
-            &[("csrf", &field(&html, "csrf")), ("code", &totp(&seed, 0))],
+            &[
+                ("csrf", &field(&html, "csrf")),
+                ("code", &totp_at(&seed, step)),
+            ],
         )
         .await;
     assert_eq!(r.status_code(), StatusCode::OK, "{}", r.text());
-    (seed, recovery_codes(&r.text()))
+    (seed, recovery_codes(&r.text()), step)
 }
 
 fn recovery_codes(html: &str) -> Vec<String> {
@@ -450,7 +465,7 @@ async fn totp_enrolment_challenge_replay_recovery_and_lockout() {
     assert_eq!(location(&r), "/idp/clinic/account", "{}", r.text());
     let acc = b.get(&e.server, "/idp/clinic/account").await.text();
     assert!(acc.contains("id=\"idp-acc-mfa-setup\""), "{acc}");
-    let (seed, codes) = enrol_in_account(&e, &mut b).await;
+    let (seed, codes, step) = enrol_in_account(&e, &mut b).await;
     assert_eq!(codes.len(), 10);
     let acc = b.get(&e.server, "/idp/clinic/account").await.text();
     assert!(acc.contains("10 unused recovery codes"), "{acc}");
@@ -464,12 +479,13 @@ async fn totp_enrolment_challenge_replay_recovery_and_lockout() {
         mfa_path.starts_with("/idp/clinic/mfa?ix=hmix_"),
         "{mfa_path}"
     );
-    // The code used at enrolment is spent (replay inside the window).
-    let r = mfa_submit(&e, &mut b2, &mfa_path, &totp(&seed, 0)).await;
+    // The code used at enrolment is spent (replay inside the window): the
+    // same step's code, even if the clock has moved to the next step since.
+    let r = mfa_submit(&e, &mut b2, &mfa_path, &totp_at(&seed, step)).await;
     assert_eq!(r.status_code(), StatusCode::UNAUTHORIZED);
     assert!(r.text().contains("That code is not valid"));
     // The next time step (skew 1) is fresh.
-    let r = mfa_submit(&e, &mut b2, &mfa_path, &totp(&seed, 1)).await;
+    let r = mfa_submit(&e, &mut b2, &mfa_path, &totp_at(&seed, step + 1)).await;
     let t = token(&e, "rp", &code_of(&r)).await;
     let id = claims(t["id_token"].as_str().unwrap());
     assert_eq!(id["acr"], "2");
@@ -618,7 +634,7 @@ async fn acr_values_and_client_policy_step_up_an_existing_session() {
     // Enrol first in the account console (session acr 1 from that sign-in).
     account_login(&e, &mut b, "alice", "alice-password-1").await;
     // Session from before enrolment: acr 1.
-    let (seed, _) = enrol_in_account(&e, &mut b).await;
+    let (seed, _, step) = enrol_in_account(&e, &mut b).await;
     // prompt=none + a client that requires MFA: interaction_required.
     let r = b
         .get(
@@ -639,7 +655,8 @@ async fn acr_values_and_client_policy_step_up_an_existing_session() {
         "{mfa_path}: {}",
         r.text()
     );
-    let r = mfa_submit(&e, &mut b, &mfa_path, &totp(&seed, 1)).await;
+    // The step after the enrolment's: fresh, and inside the server's skew.
+    let r = mfa_submit(&e, &mut b, &mfa_path, &totp_at(&seed, step + 1)).await;
     let t = token(&e, "rp", &code_of(&r)).await;
     assert_eq!(claims(t["id_token"].as_str().unwrap())["acr"], "2");
     // The session is now strong: the strict client signs in silently.

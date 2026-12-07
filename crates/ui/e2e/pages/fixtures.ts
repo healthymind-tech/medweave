@@ -18,7 +18,7 @@ import { SqlExportPage } from "./sql-export";
 // Dialog policy (#1240, #1667). Two kinds of "are you sure?" exist:
 //
 // 1. The UI's own in-page confirmation (`assets/confirm.js`): one shared
-//    `<dialog class="confirm-dialog">` for every delete, discard and
+//    `<dialog class="ds-confirm-dialog">` for every delete, discard and
 //    "save anyway" question. It is ordinary DOM, so specs answer it with
 //    `acceptConfirm` / `dismissConfirm` below (or read `confirmDialog`),
 //    never with `page.on("dialog")`.
@@ -80,7 +80,7 @@ export function dialogsSeen(page: Page): DialogRecord[] {
 
 /** The shared in-page confirmation dialog (`assets/confirm.js`, #1667). */
 export function confirmDialog(page: Page): Locator {
-  return page.locator("dialog.confirm-dialog");
+  return page.locator("dialog.ds-confirm-dialog");
 }
 
 async function answerConfirm(
@@ -91,7 +91,7 @@ async function answerConfirm(
   const dialog = confirmDialog(page);
   await expect(dialog).toBeVisible();
   if (expectedMessage !== undefined) {
-    await expect(dialog.locator(".confirm-dialog__message")).toHaveText(expectedMessage);
+    await expect(dialog.locator(".ds-confirm-dialog__message")).toHaveText(expectedMessage);
   }
   await dialog.locator(button).click();
   // confirm.js removes the element on close.

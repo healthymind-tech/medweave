@@ -17,5 +17,5 @@
       {% if !detail.groups.is_empty() %}
       {% call ds::dl_row(i18n.t("sql-export-field-groups")) %}<span class="ds-cluster ds-gap-xs">{% for reference in detail.groups %}{% call ds::badge("muted", reference) %}{% endcall %}{% endfor %}</span>{% endcall %}
       {% endif %}
-      {% call ds::dl_row(i18n.t("sql-export-detail-field-subjects")) %}<span class="ds-stack ds-gap-xs job-detail__subjects">{% for tag in detail.subjects %}<span class="ds-cluster ds-gap-xs">{% call ds::badge("muted", tag.kind_label) %}{% endcall %}<span>{{ tag.name }}</span>{% for pair in tag.parameters %}{% call ds::badge("accent", self.param_chip(pair.0.as_str(), pair.1.as_str())) %}{% endcall %}{% endfor %}</span>{% endfor %}</span>{% endcall %}
+      {% call ds::dl_row(i18n.t("sql-export-detail-field-subjects")) %}<span class="ds-stack ds-gap-xs ds-job-detail__subjects">{% for tag in detail.subjects %}<span class="ds-cluster ds-gap-xs">{% call ds::badge("muted", tag.kind_label) %}{% endcall %}<span>{{ tag.name }}</span>{% for pair in tag.parameters %}{% call ds::badge("accent", self.param_chip(pair.0.as_str(), pair.1.as_str())) %}{% endcall %}{% endfor %}</span>{% endfor %}</span>{% endcall %}
     {% endcall %}

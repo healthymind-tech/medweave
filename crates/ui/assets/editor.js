@@ -27,6 +27,23 @@
 (function () {
   "use strict";
 
+  /* Lifecycle (persistent shell, shell.js): this script loads once per
+     document (`data-swap-safe`) and its page work runs in boot() for every
+     arrival of its page — on a full load and after each in-place swap —
+     with the listeners it puts on document / window and its timers removed
+     when the page leaves (the cleanup boot returns). */
+  function boot() {
+  var offs = [];
+  function on(target, type, fn, opts) {
+    target.addEventListener(type, fn, opts);
+    offs.push(function () { target.removeEventListener(type, fn, opts); });
+  }
+  function every(fn, ms) {
+    var id = setInterval(fn, ms);
+    offs.push(function () { clearInterval(id); });
+    return id;
+  }
+
   /* The effective tenant, stamped by the server (#344); FHIR calls carry it. */
   var TENANT = (document.querySelector('meta[name="hfs-tenant"]') || {}).content || "";
   /* The FHIR API's path prefix, stamped by the server from HFS_BASE_URL
@@ -73,7 +90,7 @@
       root: root,
       checkOnExit: true,
       read: readWithPending,
-      cue: root.querySelector(".editor__actions"),
+      cue: root.querySelector(".ds-editor__actions"),
     });
   }
 
@@ -108,7 +125,7 @@
     var doc;
     try { doc = JSON.parse(currentDocument()); } catch (invalidJson) { doc = null; }
     var text = window.HfsSaveTarget.notice(resourceType, doc, messages.msgSaveTarget || "{target}");
-    subject.classList.toggle("subject--target", !!text);
+    subject.classList.toggle("ds-subject--target", !!text);
     subject.textContent = "";
     if (!text) return;
     var label = resourceType + "/" + doc.id;
@@ -124,7 +141,7 @@
         !/^[A-Za-z0-9.-]{1,64}$/.test(resource.id || "")) return;
     confirmed = { type: resourceType, id: resource.id, url: resource.url, code: resource.code };
     resourceId = resource.id;
-    subject.classList.remove("subject--target");
+    subject.classList.remove("ds-subject--target");
     subject.textContent = resourceType + "/" + resourceId +
       (resource.meta && resource.meta.lastUpdated
         ? "\u00a0·\u00a0" + new Date(resource.meta.lastUpdated).toLocaleString() : "");
@@ -159,21 +176,23 @@
 
   /* Once an explicitly authored replacement is the current projection, later
    * formatting edits must not resurrect a superseded failed mutation (#1751). */
-  new MutationObserver(function () {
+  var supersedeObserver = new MutationObserver(function () {
     if (!rawReplacement || rawReplacement.version !== window.HfsEditorAdd.documentVersion(body)) return;
     var projected = body.querySelector("#editor-doc");
     if (projected && window.HfsEditorAdd.canonicalDocument(projected.value) ===
         window.HfsEditorAdd.canonicalDocument(rawReplacement.doc)) {
       window.HfsEditorAdd.supersedeCompletedMutations(body);
     }
-  }).observe(root, { childList: true, subtree: true });
+  });
+  supersedeObserver.observe(root, { childList: true, subtree: true });
+  offs.push(function () { supersedeObserver.disconnect(); });
   updateActions();
 
   function say(text, kind) {
     status.textContent = text || "";
     // An error is a design-system danger alert (G6-29), not plain text.
-    status.className = "editor__status" + (kind ? " editor__status--" + kind : "") +
-      (kind === "error" && text ? " notice notice--danger ds-alert ds-alert--danger" : "");
+    status.className = "ds-editor__status" + (kind ? " editor__status--" + kind : "") +
+      (kind === "error" && text ? " ds-alert ds-alert--danger" : "");
   }
 
   /* A successful save is confirmed by the "Unsaved changes" pill going away,
@@ -270,7 +289,7 @@
     }).catch(function (error) {
       if (!root.isConnected) return;
       /* Nothing loaded, so there is nothing to save or delete: `ready` stays
-         false (the action bar is inert) and the Versions rail is hidden
+         false (the action bar is inert) and the version switcher stays hidden
          instead of showing live buttons over an empty editor. A 404 is told
          apart from every other failure, because "no such id" and "the server
          is down" call for different next steps (fork hm/p25-backlog). */
@@ -288,9 +307,16 @@
     });
   }
 
-  /* ---- version history panel ------------------------------------------- */
+  /* ---- version switcher (head bar) ------------------------------------- */
 
+  /* The resource's versions are a compact switcher in the editor bar, not a
+     column (DESIGN.md § 4b): a `.menu` <details> whose summary names the
+     version shown ("v3 · current"). Each row opens that version in the
+     editor; "diff" opens the history page comparing it with the one before.
+     addbox.js closes the menu on Esc / outside click and returns focus. */
+  var versionsMenu = document.getElementById("editor-versions");
   var versionsHost = document.getElementById("editor-versions-list");
+  var versionsLabel = document.getElementById("editor-versions-label");
 
   function loadVersions() {
     if (!versionsHost || !resourceId) return;
@@ -304,11 +330,26 @@
       .catch(function () {});
   }
 
+  // The history page of the resource as it is now: a new resource has its
+  // id only after the first save.
+  function historyHref(version) {
+    var base = versionsHost.dataset.history || "/ui/history";
+    return base + "?type=" + encodeURIComponent(resourceType) + "&id=" + encodeURIComponent(resourceId) +
+      (version ? "&vid=" + encodeURIComponent(version) : "");
+  }
+
+  function versionLabel(version, current) {
+    return "v" + version + (current ? "\u00a0·\u00a0" + versionsHost.dataset.msgCurrent : "");
+  }
+
   function renderVersions(entries) {
     versionsHost.textContent = "";
+    if (versionsMenu) versionsMenu.hidden = false;
+    var all = document.getElementById("editor-versions-all");
+    if (all) all.href = historyHref("");
     if (!entries.length) {
       var none = document.createElement("p");
-      none.className = "editor-versions__none";
+      none.className = "ds-editor-versions__none";
       none.textContent = versionsHost.dataset.msgNone;
       versionsHost.appendChild(none);
       return;
@@ -324,20 +365,23 @@
       var kind =
         method === "POST" ? "create" : method === "PATCH" ? "patch" :
         method === "DELETE" ? "delete" : "update";
+      var current = index === 0;
+
+      var item = document.createElement("div");
+      item.className = "ds-editor-version" + (current ? " ds-editor-version--current" : "");
 
       var row = document.createElement("button");
       row.type = "button";
-      row.className = "editor-version" + (index === 0 ? " editor-version--current" : "");
-
+      row.className = "menu__option ds-editor-version__open";
+      if (current) row.setAttribute("aria-current", "true");
       var id = document.createElement("span");
-      id.className = "editor-version__id";
+      id.className = "ds-editor-version__id";
       id.textContent = "v" + version;
       var meta = document.createElement("span");
-      meta.className = "editor-version__meta";
+      meta.className = "ds-editor-version__meta";
       meta.textContent =
-        (index === 0 ? versionsHost.dataset.msgCurrent : kind) +
+        (current ? versionsHost.dataset.msgCurrent : kind) +
         (when ? "\u00a0·\u00a0" + new Date(when).toLocaleString() : "");
-
       row.appendChild(id);
       row.appendChild(meta);
       // Load this version into the editor.
@@ -345,8 +389,21 @@
         if (saving) return;
         showDocument(JSON.stringify(resource, null, 2));
         subject.textContent = resourceType + "/" + resourceId + "\u00a0·\u00a0v" + version;
+        if (versionsLabel) versionsLabel.textContent = versionLabel(version, current);
+        if (versionsMenu) versionsMenu.open = false;
       });
-      versionsHost.appendChild(row);
+      item.appendChild(row);
+
+      // Compare this version with the one before it on the history page.
+      if (index < entries.length - 1) {
+        var diff = document.createElement("a");
+        diff.className = "ds-editor-version__diff";
+        diff.href = historyHref(version);
+        diff.textContent = versionsHost.dataset.msgDiff;
+        item.appendChild(diff);
+      }
+      versionsHost.appendChild(item);
+      if (current && versionsLabel) versionsLabel.textContent = versionLabel(version, true);
     });
   }
 
@@ -388,15 +445,15 @@
   function anchor(row, text) {
     if (!row) return;
     var message = document.createElement("p");
-    message.className = "editor-row__error";
+    message.className = "ds-editor-row__error";
     message.textContent = text;
-    var existing = row.querySelectorAll(":scope > .editor-row__error");
+    var existing = row.querySelectorAll(":scope > .ds-editor-row__error");
     var after = existing.length
       ? existing[existing.length - 1]
-      : row.querySelector(":scope > .editor-row__head");
+      : row.querySelector(":scope > .ds-editor-row__head");
     if (after) after.insertAdjacentElement("afterend", message);
     else row.appendChild(message);
-    row.classList.add("editor-row--error");
+    row.classList.add("ds-editor-row--error");
   }
 
   async function save() {
@@ -563,4 +620,15 @@
   }
 
   load();
+
+  return function () {
+    offs.forEach(function (off) { off(); });
+  };
+  }
+
+  if (window.HM && window.HM.page) {
+    window.HM.page("editor", { selector: "#editor", init: boot });
+  } else {
+    boot();
+  }
 })();

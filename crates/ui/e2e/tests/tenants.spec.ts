@@ -1,12 +1,13 @@
-import { test, expect, acceptConfirm } from "../pages/fixtures";
+import { test, expect } from "../pages/fixtures";
+
 import {
   CANONICAL_BUTTON_GEOMETRY,
   readButtonGeometries,
 } from "../pages/button-geometry";
 
 // Tenant maintenance (/ui/tenants): the htmx add-tenant slide-over, the live
-// search filter, and per-row delete (data-confirm, answered through the shared
-// in-page confirmation dialog, #1667). Skips itself if this backend hasn't
+// search filter, and per-row deregister (a typed-id ds::dialog, #1667 /
+// UI/UX review § 3.8). Skips itself if this backend hasn't
 // wired a tenant store.
 
 test.describe("tenants", () => {
@@ -31,25 +32,27 @@ test.describe("tenants", () => {
     await expect(tenants.addForm).toBeHidden();
     // …and the table reports the in-flight job, surviving a reload.
     const row = tenants.row(id);
-    const resourcesHeader = tenants.page.locator(".data-table th.col-num");
-    const resourcesCell = row.locator("td.col-num");
-    await expect(resourcesHeader).toHaveCSS("text-align", "left");
-    await expect(row.locator(".spinner")).toBeVisible();
-    await expect(resourcesCell).toHaveCSS("text-align", "left");
+    const resourcesHeader = tenants.page.locator(".ds-table thead th.ds-num");
+    const resourcesCell = row.locator("td.ds-col-num");
+    // Numbers right-align, header and cells alike (ds::table's numeric
+    // column, the one alignment contract of every data table).
+    await expect(resourcesHeader).toHaveCSS("text-align", "right");
+    await expect(row.locator(".ds-spinner")).toBeVisible();
+    await expect(resourcesCell).toHaveCSS("text-align", "right");
     await expect(resourcesCell).toHaveCSS("font-variant-numeric", "tabular-nums");
     await tenants.page.reload();
-    await expect(tenants.row(id).locator(".spinner")).toBeVisible();
+    await expect(tenants.row(id).locator(".ds-spinner")).toBeVisible();
     // Eventually the job settles into a normal row.
     await expect(tenants.deleteButton(id)).toBeVisible({ timeout: 240_000 });
-    await expect(tenants.row(id).locator(".spinner")).toHaveCount(0);
-    await expect(resourcesCell).toHaveCSS("text-align", "left");
+    await expect(tenants.row(id).locator(".ds-spinner")).toHaveCount(0);
+    await expect(resourcesCell).toHaveCSS("text-align", "right");
     await expect(resourcesCell).toHaveCSS("font-variant-numeric", "tabular-nums");
     // Loading counts is its own state (#1851): a status line, never the
     // provisioning spinner. Once settled the cell carries a count state.
     await tenants.waitCountsSettled();
     await expect(tenants.countsState).toBeVisible();
     await expect(tenants.page.locator("#tenant-counts-status")).toHaveAttribute("role", "status");
-    await expect(tenants.page.locator("#tenant-counts-status .busy-status")).toHaveCount(0);
+    await expect(tenants.page.locator("#tenant-counts-status .ds-busy-status")).toHaveCount(0);
     await expect(resourcesCell).toHaveAttribute("data-count-state", /.+/);
   });
 
@@ -69,7 +72,10 @@ test.describe("tenants", () => {
     await tenants.addForm.locator("input[name=id]").fill(id);
     await tenants.addForm.locator("button[type=submit]").click();
     await expect(tenants.addForm.locator("#tenant-add-error")).toContainText("already exists");
-    await tenants.addForm.locator("[data-addbox-close]").first().click();
+    await tenants.addForm.locator("[data-ds-dialog-close]").first().click();
+    // The dialog fades out (~140 ms) before it closes; while it is still
+    // modal the page behind it is inert and ignores typing.
+    await expect(page.locator("#tenants-add-dialog")).not.toHaveAttribute("open", "");
     await expect(tenants.search).toHaveValue(id);
     await expect(tenants.row(id)).toBeVisible();
     await expect(page.locator("#tenant-rows tbody tr")).toHaveCount(1);
@@ -110,7 +116,7 @@ test.describe("tenants", () => {
   test("typing a display name mirrors a slug into the tenant id", async ({ tenants }) => {
     await tenants.addToggle.click();
     const actionMetrics = await readButtonGeometries(
-      tenants.addForm.locator(".addbox__actions .btn"),
+      tenants.addForm.locator(".ds-addbox__actions .ds-btn"),
     );
     expect(actionMetrics).toHaveLength(2);
     for (const geometry of actionMetrics) expect(geometry).toEqual(CANONICAL_BUTTON_GEOMETRY);
@@ -144,16 +150,16 @@ test.describe("tenants", () => {
     await expect(row).toBeVisible();
 
     await tenants.deleteButton(id).click();
-    await acceptConfirm(page); // asked in-page through confirm.js
+    await tenants.confirmDelete(id); // the typed-id deregister dialog
     // The trash button deregisters without purging, so the tenant's data
     // still exists and every backend must keep the row visible, flagged
     // unregistered, with its purge affordance intact (#252). Data-only
     // tenants come from the background inventory (#1851): the delete
     // response shows the row from the last counts, and the counts poller
     // brings it in if they had not seen it yet — no reload needed.
-    await expect(row.locator(".tag--muted")).toBeVisible({ timeout: 60_000 });
+    await expect(row.locator(".ds-badge--muted")).toBeVisible({ timeout: 60_000 });
     await tenants.waitCountsSettled();
-    await expect(row.locator(".tag--muted")).toBeVisible();
+    await expect(row.locator(".ds-badge--muted")).toBeVisible();
   });
 
   // Every request that swaps #tenant-rows queues on the table card (#1851).
@@ -181,7 +187,7 @@ test.describe("tenants", () => {
     await search;
 
     await tenants.deleteButton(id).click();
-    await acceptConfirm(page);
+    await tenants.confirmDelete(id);
     await expect.poll(() => tenants.queuedRequests()).toBe(1);
 
     const sent = page.waitForRequest(
@@ -192,7 +198,7 @@ test.describe("tenants", () => {
     const deleted = await sent;
     expect(new URL(deleted.url()).searchParams.get("q")).toBe(id);
     // Deregistered, its seeded data kept: the row stays, flagged unregistered.
-    await expect(tenants.row(id).locator(".tag--muted")).toBeVisible({ timeout: 60_000 });
+    await expect(tenants.row(id).locator(".ds-badge--muted")).toBeVisible({ timeout: 60_000 });
     await expect(tenants.deleteButton(id)).toHaveCount(1);
     await page.unroute(/\/ui\/tenants\/rows/);
   });

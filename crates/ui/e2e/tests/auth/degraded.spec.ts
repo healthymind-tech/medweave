@@ -10,24 +10,24 @@ import { tmpdir } from "node:os";
 
 test("search parameters degrade to the warning state", async ({ page, searchParameters }) => {
   await searchParameters.goto();
-  await expect(page.locator(".notice--warn")).toBeVisible();
+  await expect(page.locator(".ds-alert--warn")).toBeVisible();
   await expect(searchParameters.rows).toHaveCount(0);
 });
 
 test("compartments degrade to a warning page, not a 404", async ({ page }) => {
   const response = await page.goto("/ui/compartments", { waitUntil: "networkidle" });
   expect(response?.status()).toBe(200);
-  await expect(page.locator(".notice--warn")).toBeVisible();
-  await expect(page.locator("h1.page-head__title")).toBeVisible();
+  await expect(page.locator(".ds-alert--warn")).toBeVisible();
+  await expect(page.locator("h1.ds-page-head__title")).toBeVisible();
 });
 
 test("the degraded fetch is retried, not cached", async ({ page, searchParameters }) => {
   // Two consecutive loads both warn — and both actually hit the API again:
   // the failed snapshot is served degraded for its request only.
   await searchParameters.goto();
-  await expect(page.locator(".notice--warn")).toBeVisible();
+  await expect(page.locator(".ds-alert--warn")).toBeVisible();
   await searchParameters.goto();
-  await expect(page.locator(".notice--warn")).toBeVisible();
+  await expect(page.locator(".ds-alert--warn")).toBeVisible();
 });
 
 // #1560: auth on and no interactive login — the shell says so once on every

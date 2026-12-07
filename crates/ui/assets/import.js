@@ -16,155 +16,172 @@
 // The drop zone enforces this client-side to give a clear message before 413.
 (function () {
   "use strict";
-
-  var MAX_FILE_SIZE = 7.5 * 1024 * 1024; // ~7.5 MiB
-
-  var textarea = document.getElementById("hts-import-bundle");
-  var fileInput = document.getElementById("hts-import-file");
-  var radios = document.querySelectorAll('input[name="source"]');
-  if (!textarea || !fileInput || radios.length === 0) return;
-
-  var textareaField = textarea.closest(".ds-field, .field");
-  var fileField = document.getElementById("hts-import-file-field") || fileInput.closest(".ds-field, .field");
-  var drop = document.getElementById("hts-import-drop");
-  var fileError = document.getElementById("hts-import-file-error");
-  var fileSuccess = document.getElementById("hts-import-file-success");
-
-  // i18n messages from data attributes on the file field
-  var messages = fileField ? fileField.dataset : {};
-
-  function currentMode() {
-    for (var i = 0; i < radios.length; i++) {
-      if (radios[i].checked) return radios[i].value;
-    }
-    return "paste";
-  }
-
-  function applyMode() {
-    var mode = currentMode();
-    var isFile = mode === "file";
-    if (textareaField) textareaField.hidden = isFile;
-    if (fileField) fileField.hidden = !isFile;
-    // Do NOT set `textarea.disabled` here: HTML5 skips disabled inputs on
-    // form submission, so the FileReader-populated value would never reach
-    // the server and the pre-flight would 400 with "Paste a JSON Bundle
-    // before submitting". The parent `.field` `hidden` toggle above is
-    // enough to keep the textarea out of the user's way visually while
-    // still letting its value ride along in the urlencoded body.
-    textarea.readOnly = isFile;
-  }
-
-  radios.forEach(function (radio) {
-    radio.addEventListener("change", applyMode);
-  });
-
-  // --- Feedback display ---
-
-  function showError(message) {
-    clearSuccess();
-    if (fileError) {
-      fileError.textContent = message;
-      fileError.hidden = false;
-    }
-  }
-
-  function clearError() {
-    if (fileError) {
-      fileError.hidden = true;
-      fileError.textContent = "";
-    }
-  }
-
-  function showSuccess(fileName) {
-    clearError();
-    if (fileSuccess) {
-      var msg = messages.msgLoaded || "File loaded: {name}";
-      fileSuccess.textContent = msg.replace("{name}", fileName);
-      fileSuccess.hidden = false;
-    }
-  }
-
-  function clearSuccess() {
-    if (fileSuccess) {
-      fileSuccess.hidden = true;
-      fileSuccess.textContent = "";
-    }
-  }
-
-  // --- File reading with validation ---
-
-  function readFile(file) {
-    clearError();
-    clearSuccess();
-
-    // Size check: urlencoding overhead ~33% means ~7.5 MiB effective cap
-    if (file.size > MAX_FILE_SIZE) {
-      showError(messages.msgTooLarge || "File exceeds the size limit.");
+  /* Lifecycle (shell.js): this file loads once per document; the per-page
+     work runs for every matching element on load and after each in-place
+     swap (HM.page), or once on load without the persistent shell. */
+  function onPage(name, selector, init) {
+    if (window.HM && window.HM.page) {
+      window.HM.page(name, { selector: selector, init: init });
       return;
     }
+    var go = function () {
+      document.querySelectorAll(selector).forEach(function (el) { init(el); });
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go);
+    else go();
+  }
 
-    // Show reading indicator on the drop zone
-    if (drop) {
-      drop.setAttribute("aria-busy", "true");
-      drop.classList.add("batch-drop--reading");
+  onPage("hts-import", "#hts-import-bundle", function () {
+
+    var MAX_FILE_SIZE = 7.5 * 1024 * 1024; // ~7.5 MiB
+
+    var textarea = document.getElementById("hts-import-bundle");
+    var fileInput = document.getElementById("hts-import-file");
+    var radios = document.querySelectorAll('input[name="source"]');
+    if (!textarea || !fileInput || radios.length === 0) return;
+
+    var textareaField = textarea.closest(".ds-field, .ds-field");
+    var fileField = document.getElementById("hts-import-file-field") || fileInput.closest(".ds-field, .ds-field");
+    var drop = document.getElementById("hts-import-drop");
+    var fileError = document.getElementById("hts-import-file-error");
+    var fileSuccess = document.getElementById("hts-import-file-success");
+
+    // i18n messages from data attributes on the file field
+    var messages = fileField ? fileField.dataset : {};
+
+    function currentMode() {
+      for (var i = 0; i < radios.length; i++) {
+        if (radios[i].checked) return radios[i].value;
+      }
+      return "paste";
     }
 
-    var reader = new FileReader();
-    var fileName = file.name;
+    function applyMode() {
+      var mode = currentMode();
+      var isFile = mode === "file";
+      if (textareaField) textareaField.hidden = isFile;
+      if (fileField) fileField.hidden = !isFile;
+      // Do NOT set `textarea.disabled` here: HTML5 skips disabled inputs on
+      // form submission, so the FileReader-populated value would never reach
+      // the server and the pre-flight would 400 with "Paste a JSON Bundle
+      // before submitting". The parent `.ds-field` `hidden` toggle above is
+      // enough to keep the textarea out of the user's way visually while
+      // still letting its value ride along in the urlencoded body.
+      textarea.readOnly = isFile;
+    }
 
-    reader.onload = function () {
+    radios.forEach(function (radio) {
+      radio.addEventListener("change", applyMode);
+    });
+
+    // --- Feedback display ---
+
+    function showError(message) {
+      clearSuccess();
+      if (fileError) {
+        fileError.textContent = message;
+        fileError.hidden = false;
+      }
+    }
+
+    function clearError() {
+      if (fileError) {
+        fileError.hidden = true;
+        fileError.textContent = "";
+      }
+    }
+
+    function showSuccess(fileName) {
+      clearError();
+      if (fileSuccess) {
+        var msg = messages.msgLoaded || "File loaded: {name}";
+        fileSuccess.textContent = msg.replace("{name}", fileName);
+        fileSuccess.hidden = false;
+      }
+    }
+
+    function clearSuccess() {
+      if (fileSuccess) {
+        fileSuccess.hidden = true;
+        fileSuccess.textContent = "";
+      }
+    }
+
+    // --- File reading with validation ---
+
+    function readFile(file) {
+      clearError();
+      clearSuccess();
+
+      // Size check: urlencoding overhead ~33% means ~7.5 MiB effective cap
+      if (file.size > MAX_FILE_SIZE) {
+        showError(messages.msgTooLarge || "File exceeds the size limit.");
+        return;
+      }
+
+      // Show reading indicator on the drop zone
       if (drop) {
-        drop.removeAttribute("aria-busy");
-        drop.classList.remove("batch-drop--reading");
+        drop.setAttribute("aria-busy", "true");
+        drop.classList.add("ds-batch-drop--reading");
       }
-      textarea.value = typeof reader.result === "string" ? reader.result : "";
-      showSuccess(fileName);
-    };
 
-    reader.onerror = reader.onabort = function () {
-      if (drop) {
-        drop.removeAttribute("aria-busy");
-        drop.classList.remove("batch-drop--reading");
-      }
-      textarea.value = "";
-      showError(messages.msgReadFailed || "The file could not be read.");
-    };
+      var reader = new FileReader();
+      var fileName = file.name;
 
-    reader.readAsText(file);
-  }
+      reader.onload = function () {
+        if (drop) {
+          drop.removeAttribute("aria-busy");
+          drop.classList.remove("ds-batch-drop--reading");
+        }
+        textarea.value = typeof reader.result === "string" ? reader.result : "";
+        showSuccess(fileName);
+      };
 
-  // --- Drop zone handlers (mirrors batch.js) ---
+      reader.onerror = reader.onabort = function () {
+        if (drop) {
+          drop.removeAttribute("aria-busy");
+          drop.classList.remove("ds-batch-drop--reading");
+        }
+        textarea.value = "";
+        showError(messages.msgReadFailed || "The file could not be read.");
+      };
 
-  if (drop) {
-    drop.addEventListener("click", function () {
-      fileInput.click();
+      reader.readAsText(file);
+    }
+
+    // --- Drop zone handlers (mirrors batch.js) ---
+
+    if (drop) {
+      drop.addEventListener("click", function () {
+        fileInput.click();
+      });
+
+      drop.addEventListener("dragover", function (e) {
+        e.preventDefault();
+        drop.classList.add("ds-batch-drop--over");
+      });
+
+      drop.addEventListener("dragleave", function () {
+        drop.classList.remove("ds-batch-drop--over");
+      });
+
+      drop.addEventListener("drop", function (e) {
+        e.preventDefault();
+        drop.classList.remove("ds-batch-drop--over");
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+          readFile(e.dataTransfer.files[0]);
+        }
+      });
+    }
+
+    // --- File input change handler (also used by drop zone click path) ---
+
+    fileInput.addEventListener("change", function () {
+      var file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      readFile(file);
     });
 
-    drop.addEventListener("dragover", function (e) {
-      e.preventDefault();
-      drop.classList.add("batch-drop--over");
-    });
-
-    drop.addEventListener("dragleave", function () {
-      drop.classList.remove("batch-drop--over");
-    });
-
-    drop.addEventListener("drop", function (e) {
-      e.preventDefault();
-      drop.classList.remove("batch-drop--over");
-      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-        readFile(e.dataTransfer.files[0]);
-      }
-    });
-  }
-
-  // --- File input change handler (also used by drop zone click path) ---
-
-  fileInput.addEventListener("change", function () {
-    var file = fileInput.files && fileInput.files[0];
-    if (!file) return;
-    readFile(file);
+    applyMode();
   });
-
-  applyMode();
 })();

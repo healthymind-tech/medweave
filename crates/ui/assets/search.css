@@ -356,7 +356,7 @@
   }
 
   /* ---- tablets and phones: an icon that expands over the topbar ---- */
-  @media (max-width: 1024px) {
+  @media (max-width: 640px) {
     .gsearch {
       flex: none;
       margin: 0 0 0 auto;

@@ -8,7 +8,7 @@ for terminology writes. The administrator password
 ([admin-sign-in.md](admin-sign-in.md)) keeps working alongside tokens.
 
 This page covers configuration, what is enforced, a Keycloak setup, the
-reverse proxy, and the rollout plan for `hfs.gugulu.tw`.
+reverse proxy, and the rollout plan for `medweave.gugulu.tw`.
 
 ## 1. Modes
 
@@ -101,11 +101,11 @@ ordinary way (`X-Tenant-ID` or the URL prefix), as with authentication off; an
 IdP token without a tenant claim is still refused (`403`) when it asks for a
 non-default tenant.
 
-**hfs.gugulu.tw:** from 2026-11-16, `write-protect` against a TEST Keycloak in the
-same compose stack (`https://hfs.gugulu.tw/auth/`, realm `hfs-test`; details in
+**medweave.gugulu.tw:** from 2026-11-16, `write-protect` against a TEST Keycloak in the
+same compose stack (`https://medweave.gugulu.tw/auth/`, realm `hfs-test`; details in
 `hfs-eval/eval/results-p3-auth/PROD-ROLLOUT.md`). Since **2026-12-01** `/fhir`
 (endpoint `default`) is bound to the built-in authorization server's realm `main`
-(`https://hfs.gugulu.tw/idp/main`), and HTS trusts the same realm. The
+(`https://medweave.gugulu.tw/idp/main`), and HTS trusts the same realm. The
 `HFS_AUTH_*` / `HFS_SMART_*` Keycloak variables stay as the fallback for endpoints
 without their own `auth`. The steps and the rollback are in
 [idp.md §5c](idp.md#5c-moving-an-endpoint-from-keycloak-to-a-realm).
@@ -250,7 +250,7 @@ What the realm contains, and what to replicate on a production Keycloak:
 6. **Clinician app**: standard flow + PKCE, default scopes `user/*.rs` (or
    finer), no patient mapper.
 7. **Web console login** (optional): public client `hfs-web`, redirect
-   `https://hfs.gugulu.tw/ui/callback`, scopes `basic profile email
+   `https://medweave.gugulu.tw/ui/callback`, scopes `basic profile email
    user/*.cruds`; `HFS_UI_LOGIN_CLIENT_ID=hfs-web` (see crates/auth/README.md).
 8. **Tokens**: access token lifespan 5–15 min; refresh tokens via
    `offline_access` only for apps that need them. Keycloak rotates realm keys
@@ -311,14 +311,14 @@ server { listen 80; return 301 https://$host$request_uri; }
 
 * Set `HFS_BASE_URL=https://…/fhir` so discovery and links carry the public
   URL; set `HFS_RATE_LIMIT_TRUSTED_PROXIES` and `HFS_ADMIN_TRUSTED_PROXIES` to
-  the proxies' addresses (on hfs.gugulu.tw also `162.38.2.210/32`).
+  the proxies' addresses (on medweave.gugulu.tw also `162.38.2.210/32`).
 * CORS for browser SMART apps: CORS is on by default with `HFS_CORS_ORIGINS=*`;
   in production list the app origins explicitly (`HFS_CORS_ORIGINS`);
   `Authorization` is in the default `HFS_CORS_HEADERS`.
 * The IdP itself must also be served over HTTPS; its issuer URL must be the
   public one (`KC_HOSTNAME`), since `iss` is compared byte for byte.
 
-## 7. Rollout plan for hfs.gugulu.tw
+## 7. Rollout plan for medweave.gugulu.tw
 
 Today: `HFS_AUTH_*` unset (FHIR REST fully open), admin password on the
 console and admin API, HTS writes need the admin password.
@@ -326,7 +326,7 @@ console and admin API, HTS writes need the admin password.
 1. **Stage 0 — deploy with auth off** (this release, no behaviour change):
    new image, `HFS_AUTH_MODE` unset. Run the regression scripts.
 2. **Stage 1 — stand up the IdP**: Keycloak (own PostgreSQL DB, HTTPS at
-   e.g. `https://hfs.gugulu.tw/auth/` or a separate host), import
+   e.g. `https://medweave.gugulu.tw/auth/` or a separate host), import
    `docker/keycloak/realm.json`, **change every client secret and remove the
    demo users and direct-access grants**, create real clients per
    integration. Verify discovery from the HFS host.

@@ -16,16 +16,16 @@
   view or a plain `<pre>`.
 -#}
 {% if !view.raw.is_empty() %}
-<details class="card json-fold" id="workbench-json-fold" open>
-  <summary class="card-head">
+<details class="ds-card ds-json-fold" id="workbench-json-fold" open>
+  <summary class="ds-card__head">
     <h3>{{ chrome.i18n.t("hts-workbench-raw-response") }}</h3>
     <span class="icon">{% include "icons/chevron-down.svg" %}</span>
   </summary>
-  <div class="card__body json-fold-body">
+  <div class="ds-card__body json-fold-body">
     {#- 1. The request URL -#}
     {% if !view.raw.request_url.is_empty() %}
-    <div class="kv-grid" style="margin-bottom:14px">
-      <div class="detail__field detail__field--wide">
+    <div class="ds-kv-grid" style="margin-bottom:14px">
+      <div class="ds-detail__field ds-detail__field--wide">
         <span>{{ chrome.i18n.t("hts-workbench-copy-url") }}</span>
         <code>{{ view.raw.request_path() }}</code>
       </div>
@@ -37,9 +37,9 @@
     {% let pane_label = chrome.i18n.t("hts-workbench-request-body") %}
     {% include "partials/hts-json-pane.html" %}
     {% else if !view.raw.request_body.is_empty() %}
-    <div class="detail__field detail__field--wide" style="margin-bottom:14px">
+    <div class="ds-detail__field ds-detail__field--wide" style="margin-bottom:14px">
       <span>{{ chrome.i18n.t("hts-workbench-request-body") }}</span>
-      {% if !view.raw.request_json.is_empty() %}{{ view.raw.request_json|safe }}{% else %}<pre class="detail__code" tabindex="0">{{ view.raw.request_body }}</pre>{% endif %}
+      {% if !view.raw.request_json.is_empty() %}{{ view.raw.request_json|safe }}{% else %}<pre class="ds-detail__code" tabindex="0">{{ view.raw.request_body }}</pre>{% endif %}
     </div>
     {% endif %}
     {#- 3. The response body -#}
@@ -48,9 +48,9 @@
     {% let pane_label = chrome.i18n.t("hts-workbench-response-body") %}
     {% include "partials/hts-json-pane.html" %}
     {% else if !view.raw.response_body.is_empty() %}
-    <div class="detail__field detail__field--wide">
+    <div class="ds-detail__field ds-detail__field--wide">
       <span>{{ chrome.i18n.t("hts-workbench-response-body") }}</span>
-      {% if !view.raw.response_json.is_empty() %}{{ view.raw.response_json|safe }}{% else %}<pre class="detail__code" tabindex="0">{{ view.raw.response_body }}</pre>{% endif %}
+      {% if !view.raw.response_json.is_empty() %}{{ view.raw.response_json|safe }}{% else %}<pre class="ds-detail__code" tabindex="0">{{ view.raw.response_body }}</pre>{% endif %}
     </div>
     {% endif %}
   </div>

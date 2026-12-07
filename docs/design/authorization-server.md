@@ -1,7 +1,7 @@
 # Built-in Authorization Server — SMART on FHIR / OAuth 2.x / OpenID Connect
 
 Status: **design, recommended for implementation** (line IdP0, 2026-11-23).
-Branch `hm/design-idp` (from `hm/main` 09eb7ee02 = production `hfs.gugulu.tw`).
+Branch `hm/design-idp` (from `hm/main` 09eb7ee02 = production, then served as `hfs.gugulu.tw`, now `medweave.gugulu.tw`).
 Package 0 (core types, key management, migration SQL) is implemented on this
 branch as `crates/idp` (`helios-idp`), 40 unit tests green.
 
@@ -145,7 +145,7 @@ phase for conformance and security hardening. The estimates above include it.
 ### 5.1 Realms and URLs (D-2)
 
 `issuer = {HFS_IDP_PUBLIC_BASE}/idp/{realm}`. `HFS_IDP_PUBLIC_BASE` defaults to
-the origin of `HFS_BASE_URL` (`https://hfs.gugulu.tw`). It can be set
+the origin of `HFS_BASE_URL` (`https://medweave.gugulu.tw`). It can be set
 separately when the public origin differs (e.g. a dedicated `login.` host).
 
 | Route (under the issuer) | Purpose | Spec |

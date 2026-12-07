@@ -7,12 +7,12 @@
 {% import "ds/macros.html" as ds %}
 <table><tbody>
 {% if failed %}
-<tr data-older class="data-table__empty"><td colspan="5">{{ chrome.i18n.t("hts-browser-older-failed") }}</td></tr>
+<tr data-older class="ds-table__empty"><td colspan="5">{{ chrome.i18n.t("hts-browser-older-failed") }}</td></tr>
 {% endif %}
 {% for v in rows %}
 <tr data-older data-version="{{ v.version }}"{% if matched[loop.index0] %} data-match{% endif %}>
   {% call ds::td_link(kind.detail_href(v.id.as_str(), v.version.as_str()), chrome.i18n.t("hts-term-older-version"), v.title, chrome.i18n.t("hts-cs-browser-column-name")) %}{% endcall %}
-  <td class="col-older-url" aria-hidden="true"></td>
+  <td class="ds-col-older-url" aria-hidden="true"></td>
   {% call ds::td_meta(v.version_or_dash(), v.date, chrome.i18n.t("hts-cs-browser-column-version")) %}{% endcall %}
   <td data-label="{{ chrome.i18n.t("hts-cs-browser-column-status") }}">{% if v.status.is_empty() %}&mdash;{% else %}{% call ds::badge(crate::ds_view::status_tone(v.status.as_str()), chrome.i18n.t(format!("hts-cs-status-{}", v.status).as_str())) %}{% endcall %}{% endif %}</td>
   {% call ds::td_actions(chrome.i18n.t("hts-term-col-actions")) %}

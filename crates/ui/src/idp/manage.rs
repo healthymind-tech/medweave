@@ -1514,7 +1514,7 @@ async fn render_user(
         },
         false,
     );
-    let access = super::access::card(&reader, locale, rt, c, rec, user_id, q).await;
+    let access = super::access::card(&reader, locale, rt, c, rec, user_id, u.kind, q).await;
     let failed = !errors.is_empty();
     let mut r = render(UserPage {
         status: current_status(st, rv.0, rt),

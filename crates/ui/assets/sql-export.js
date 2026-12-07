@@ -51,16 +51,25 @@
       });
   });
 
-  // A poll-refreshed card (in-progress, swapped every 5s) or a card whose
-  // status just turned terminal arrives without this script re-running, so
-  // its Copy button needs the same reveal pass htmx already gives every
-  // other progressively-enhanced fragment in this crate.
-  document.addEventListener("htmx:afterSwap", function (event) {
-    // outerHTML swaps leave detail.target pointing at the detached old
-    // card; htmx dispatches this event from the connected replacement.
-    var target = event.target;
-    if (target && typeof target.querySelectorAll === "function") reveal(target);
-  });
+  /* Lifecycle (shell.js): this file loads once per document; the per-page
+     work runs for every matching element on load and after each in-place
+     swap (HM.page), or once on load without the persistent shell. */
+  function onPage(name, selector, init) {
+    if (window.HM && window.HM.page) {
+      window.HM.page(name, { selector: selector, init: init });
+      return;
+    }
+    var go = function () {
+      document.querySelectorAll(selector).forEach(function (el) { init(el); });
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go);
+    else go();
+  }
 
-  reveal(document);
+  // Every job row — on load, after an in-place navigation, and each row a
+  // poll swaps in (outerHTML) — gets its Copy button revealed.
+  onPage("sql-export-job", ".ds-job-card, [data-copy-job-id]", function (el) {
+    if (el.matches("[data-copy-job-id]")) reveal(el.parentNode || el);
+    else reveal(el);
+  });
 })();

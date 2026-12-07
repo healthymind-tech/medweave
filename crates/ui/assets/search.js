@@ -59,14 +59,14 @@
     openAround(el);
     var box = el;
     if (isControl(el)) {
-      box = el.closest(".mfield, .mcheck, .radio-card, .inherit") || el;
+      box = el.closest(".ds-field, .ds-check, .ds-radio-card, .ds-inherit") || el;
     } else if (/^H[1-4]$/.test(el.tagName)) {
       // A card's own title marks the card; a sub-heading inside a long
       // form marks just itself.
-      var card = el.closest("section, details, .card");
+      var card = el.closest("section, details, .ds-card");
       box = card && card.querySelector("h1, h2, h3, h4") === el ? card : el;
-    } else if (el.matches(".radio-cards__grid, .radio-cards, .checks, fieldset") && !el.classList.contains("mfield--group")) {
-      box = el.closest(".mfield, fieldset.mfield") || el;
+    } else if (el.matches(".ds-radio-cards__grid, .ds-radio-cards, .ds-checks, fieldset") && !el.classList.contains("ds-field--group")) {
+      box = el.closest(".ds-field, fieldset.ds-field") || el;
     }
     // Hidden by a show-when rule: point at the nearest visible ancestor.
     var shown = box;
@@ -85,7 +85,7 @@
       box.removeAttribute("data-gs-hit");
     }, PULSE_MS);
     var control = isControl(el) ? el : null;
-    if (!control && el.matches(".radio-cards__grid, .radio-cards, .checks, fieldset")) {
+    if (!control && el.matches(".ds-radio-cards__grid, .ds-radio-cards, .ds-checks, fieldset")) {
       control = el.querySelector("input:checked, input, select, textarea");
     }
     if (control && !control.matches(":disabled") && visible(control)) {

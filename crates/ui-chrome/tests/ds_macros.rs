@@ -31,12 +31,12 @@ fn page_head_has_the_canonical_title_and_actions() {
     .render()
     .unwrap();
     assert!(html.contains(r#"<h1 class="page-head__title ds-page-head__title">Endpoints</h1>"#));
-    assert!(html.contains(r#"<a class="back-link ds-back" href="/ui">"#));
-    assert!(html.contains(r#"class="btn btn--primary ds-btn""#));
+    assert!(html.contains(r#"<a class="ds-back" href="/ui">"#));
+    assert!(html.contains(r#"class="ds-btn ds-btn--primary""#));
     assert!(html.contains(r#"<span aria-current="page">Endpoints</span>"#));
     assert!(html.contains(r#"<a class="route-tab" href="/a" aria-current="page">All"#));
-    assert!(html.contains(r#"<span class="segmented__count">3</span>"#));
-    assert!(html.contains(r#"<a class="segmented__item" href="/a" aria-current="true">"#));
+    assert!(html.contains(r#"<span class="ds-segmented__count">3</span>"#));
+    assert!(html.contains(r#"<a class="ds-segmented__item" href="/a" aria-current="true">"#));
 }
 
 #[derive(Template)]
@@ -65,7 +65,7 @@ fn table_renders_headers_numeric_cells_and_the_empty_row() {
     .render()
     .unwrap();
     assert!(html.contains(r#"role="region" aria-label="Packages""#));
-    assert!(html.contains(r#"class="data-table ds-table ds-table--dense data-table--stack""#));
+    assert!(html.contains(r#"class="ds-table ds-table--dense ds-table--stack""#));
     assert!(html.contains(r#"aria-sort="ascending""#));
     assert!(html.contains(r#"<th scope="col" class="num ds-num">Count</th>"#));
     assert!(html.contains(r#"<span class="ds-visually-hidden">Actions</span>"#));
@@ -73,7 +73,7 @@ fn table_renders_headers_numeric_cells_and_the_empty_row() {
     assert!(html.contains(r#"title="http://example.org/a/very/long/url""#));
     assert!(html.contains(r#"<span class="ds-clamp" title="A long issue example">"#));
     assert!(
-        html.contains(r#"<tr class="data-table__empty"><td colspan="5">Nothing here.</td></tr>"#)
+        html.contains(r#"<tr class="ds-table__empty"><td colspan="5">Nothing here.</td></tr>"#)
     );
     assert!(html.contains(r#"aria-disabled="true""#));
     assert!(html.contains(r#"href="?page=2" rel="next""#));
@@ -108,7 +108,7 @@ fn fields_wire_labels_hints_and_errors() {
     assert!(html.contains(r#"for="f-name""#));
     assert!(html.contains(r#"aria-invalid="true""#));
     assert!(html.contains(r#"aria-describedby="f-name-hint f-name-err""#));
-    assert!(html.contains(r#"<p class="mfield__error ds-field__error" id="f-name-err">"#));
+    assert!(html.contains(r#"<p class="ds-field__error" id="f-name-err">"#));
     assert!(html.contains(r#"required aria-required="true""#));
     // No hint, no error: no dangling aria-describedby.
     let plain = html.split(r#"id="f-plain""#).nth(1).unwrap();
@@ -124,11 +124,9 @@ fn fields_wire_labels_hints_and_errors() {
     assert!(html.contains(r#"<option value="a" selected>A</option>"#));
     assert!(html.contains(r#"<option value="b" disabled>B</option>"#));
     assert!(html.contains(r#"id="custom-id" name="on" value="on" checked"#));
-    assert!(html.contains(
-        r#"<fieldset class="radio-cards ds-radio-cards" aria-describedby="rc-mode-hint">"#
-    ));
+    assert!(html.contains(r#"<fieldset class="ds-radio-cards" aria-describedby="rc-mode-hint">"#));
     assert!(html.contains(r#"<input type="radio" name="mode" value="a" checked>"#));
-    assert!(html.contains(r#"<span class="radio-card__desc">First</span>"#));
+    assert!(html.contains(r#"<span class="ds-radio-card__desc">First</span>"#));
 }
 
 #[derive(Template)]
@@ -174,27 +172,25 @@ fn every_other_macro_renders() {
     for t in TONES {
         assert!(is_tone(t));
         assert!(
-            html.contains(&format!("tag tag--{t} ds-badge ds-badge--{t}")),
+            html.contains(&format!("ds-badge ds-badge--{t}")),
             "badge {t}"
         );
     }
     // Danger is announced, everything else is a status; never colour alone.
-    assert!(
-        html.contains(r#"class="notice notice--danger ds-alert ds-alert--danger" role="alert""#)
-    );
-    assert!(html.contains(r#"class="notice notice--ok ds-alert ds-alert--ok" role="status""#));
-    assert!(html.contains(r#"<a class="card kpi ds-kpi ds-kpi--link" href="/ui">"#));
-    assert!(html.contains(r#"<div class="card kpi ds-kpi ds-kpi--danger">"#));
+    assert!(html.contains(r#"class="ds-alert ds-alert--danger" role="alert""#));
+    assert!(html.contains(r#"class="ds-alert ds-alert--ok" role="status""#));
+    assert!(html.contains(r#"<a class="ds-card ds-kpi ds-kpi--link" href="/ui">"#));
+    assert!(html.contains(r#"<div class="ds-card ds-kpi ds-kpi--danger">"#));
     assert!(html.contains(r#"<p class="ds-empty__title">Nothing</p>"#));
     assert!(html.contains(
-        r#"class="btn btn--danger btn--icon ds-btn" aria-label="Remove" title="Remove""#
+        r#"class="ds-btn ds-btn--danger ds-btn--icon" aria-label="Remove" title="Remove""#
     ));
     assert!(html.contains(r#"target="_blank" rel="noopener noreferrer""#));
     assert!(html.contains(r#"<dd class="ds-mono">abc</dd>"#));
     assert!(html.contains(r#"aria-current="step""#));
     assert!(html.matches("<svg").count() >= ICONS.len());
     assert!(html.contains(
-        r#"<section class="card ds-card ds-card--dense" id="c1" aria-labelledby="c1-title">"#
+        r#"<section class="ds-card ds-card--dense" id="c1" aria-labelledby="c1-title">"#
     ));
     assert!(html.contains(r#"<h3 class="ds-card__title" id="h1id">H</h3>"#));
     assert!(
@@ -204,9 +200,11 @@ fn every_other_macro_renders() {
     );
     assert!(html.contains(r#"<a class="ds-chip" href="?c=1" aria-current="true">"#));
     // ok / warn / danger badges never rely on colour alone.
-    assert!(html.contains(r#"<span class="tag tag--danger ds-badge ds-badge--danger"><svg"#));
+    assert!(html.contains(r#"<span class="ds-badge ds-badge--danger"><svg"#));
     assert!(
-        html.contains(r#"<section class="card ds-settings" id="sec" aria-labelledby="sec-title">"#)
+        html.contains(
+            r#"<section class="ds-card ds-settings" id="sec" aria-labelledby="sec-title">"#
+        )
     );
     assert!(html.contains(r#"class="ds-split ds-split--left""#));
     // Every class the macros emit has a rule: ds-* in ds.css, the rest in app.css.

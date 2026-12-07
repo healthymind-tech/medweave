@@ -9,32 +9,32 @@
 {% block title %}{{ title }}{% endblock %}
 
 {% block card %}
-          <div class="auth-status auth-status--{{ tone }}" aria-hidden="true">{% if tone == "lock" %}{% include "icons/lock.svg" %}{% else if tone == "signout" %}{% include "icons/logout.svg" %}{% else if tone == "danger" %}{% include "icons/alert.svg" %}{% else %}{% include "icons/shield.svg" %}{% endif %}</div>
-          <header class="auth-head auth-head--center">
-            <h1 class="auth-title" id="auth-title">{{ title }}</h1>
-            <p class="auth-lede" role="{% if tone == "signout" %}status{% else %}alert{% endif %}" id="console-message">{{ text }}</p>
+          <div class="ds-auth-status ds-auth-status--{{ tone }}" aria-hidden="true">{% if tone == "lock" %}{% include "icons/lock.svg" %}{% else if tone == "signout" %}{% include "icons/logout.svg" %}{% else if tone == "danger" %}{% include "icons/alert.svg" %}{% else %}{% include "icons/shield.svg" %}{% endif %}</div>
+          <header class="ds-auth-head auth-head--center">
+            <h1 class="ds-auth-title" id="auth-title">{{ title }}</h1>
+            <p class="ds-auth-lede" role="{% if tone == "signout" %}status{% else %}alert{% endif %}" id="console-message">{{ text }}</p>
             {%- if let Some(h) = hint %}
-            <p class="auth-hint" id="console-message-hint">{{ h }}</p>
+            <p class="ds-auth-hint" id="console-message-hint">{{ h }}</p>
             {%- endif %}
           </header>
           {%- if let Some(d) = detail %}
-          <details class="auth-detail">
+          <details class="ds-auth-detail">
             <summary>{{ i18n.t("auth-technical-details") }}</summary>
             <code>{{ d }}</code>
           </details>
           {%- endif %}
-          <div class="auth-actions">
+          <div class="ds-auth-actions">
             {%- if show_sign_out && sign_out_primary %}
-            <form method="post" action="/ui/logout" class="auth-actions__form">{{ csrf_html|safe }}<button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="console-sign-out" data-busy-label="{{ i18n.t("auth-signing-out") }}">{% include "icons/logout.svg" %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>
+            <form method="post" action="/ui/logout" class="ds-auth-actions__form">{{ csrf_html|safe }}<button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="console-sign-out" data-busy-label="{{ i18n.t("auth-signing-out") }}">{% include "icons/logout.svg" %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>
             {%- endif %}
             {%- if let Some(href) = end_session_href %}
-            <a class="btn btn--primary ds-btn ds-btn--block" href="{{ href }}" id="console-end-session">{{ i18n.t("console-sign-out-idp") }}</a>
+            <a class="ds-btn ds-btn--primary ds-btn--block" href="{{ href }}" id="console-end-session">{{ i18n.t("console-sign-out-idp") }}</a>
             {%- endif %}
             {%- if let Some(href) = back_href %}
-            <a class="btn ds-btn ds-btn--block{% if !sign_out_primary && end_session_href.is_none() %} btn--primary{% endif %}" href="{{ href }}" id="console-back">{{ back_label }}</a>
+            <a class="ds-btn ds-btn--block{% if !sign_out_primary && end_session_href.is_none() %} ds-btn--primary{% endif %}" href="{{ href }}" id="console-back">{{ back_label }}</a>
             {%- endif %}
             {%- if show_sign_out && !sign_out_primary %}
-            <form method="post" action="/ui/logout" class="auth-actions__form">{{ csrf_html|safe }}<button class="btn ds-btn ds-btn--block" type="submit" id="console-sign-out">{% include "icons/logout.svg" %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>
+            <form method="post" action="/ui/logout" class="ds-auth-actions__form">{{ csrf_html|safe }}<button class="ds-btn ds-btn--block" type="submit" id="console-sign-out">{% include "icons/logout.svg" %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>
             {%- endif %}
           </div>
 {% endblock %}

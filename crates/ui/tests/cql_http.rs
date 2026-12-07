@@ -132,7 +132,7 @@ async fn content_map_lists_and_filters_artifacts() {
 async fn library_page_shows_highlighted_source_and_declarations() {
     let (status, html) = get("/ui/cql/library/EXM124-FHIR?define=Numerator").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("<span class=\"cql-k\">library</span>"));
+    assert!(html.contains("<span class=\"ds-cql-k\">library</span>"));
     assert!(html.contains("id=\"L44\""));
     assert!(html.contains("Pap Test"));
     assert!(html.contains("MATGlobalCommonFunctions"));
@@ -193,7 +193,7 @@ async fn measure_and_plan_views_link_to_defines() {
 
     let (status, html) = get("/ui/cql/plan/IMMZD18SBCG").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("cql-action--d0"));
+    assert!(html.contains("ds-cql-action--d0"));
     assert!(html.contains("/ui/cql/library/IMMZD18SBCGLogic?define=Bacille"));
     assert!(html.contains("payload.contentString"));
 }

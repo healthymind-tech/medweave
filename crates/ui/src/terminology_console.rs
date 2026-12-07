@@ -307,6 +307,19 @@ struct DeniedPage {
     have: &'static str,
 }
 
+/// The canonical address of the inventory alias
+/// `/ui/terminology/terminology[/…]`: `/ui/terminology/manage[/…]`, query kept.
+fn inventory_alias(path: &str, query: Option<&str>) -> Option<String> {
+    let tail = path.strip_prefix("/ui/terminology/terminology")?;
+    if !(tail.is_empty() || tail.starts_with('/')) {
+        return None;
+    }
+    Some(match query {
+        Some(q) => format!("/ui/terminology/manage{tail}?{q}"),
+        None => format!("/ui/terminology/manage{tail}"),
+    })
+}
+
 /// The sidebar entry a terminology path belongs to.
 pub(crate) fn active_page(path: &str) -> &'static str {
     let rest = path
@@ -352,6 +365,14 @@ async fn section(
         return StatusCode::NOT_FOUND.into_response();
     };
     let path = request.uri().path().to_string();
+    // `/ui/terminology/terminology[/…]` (the router's own name for the
+    // inventory) is reachable but not canonical: it named no sidebar entry.
+    // Send it to `/ui/terminology/manage[/…]` for good, query kept.
+    if request.method() == Method::GET
+        && let Some(target) = inventory_alias(&path, request.uri().query())
+    {
+        return (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, target)]).into_response();
+    }
     let i18n = I18n::new(locale);
     let active = active_page(&path);
     let have = rt.nav.roles.terminology;
@@ -394,7 +415,8 @@ async fn section(
         show_tabs: is_section_page(&path),
     };
     let frame = match frame.render() {
-        Ok(html) => helios_ui_chrome::shell::HostFrame::from_rendered(&html),
+        Ok(html) => helios_ui_chrome::shell::HostFrame::from_rendered(&html)
+            .map(|frame| frame.with_back_href(rt.return_to.clone())),
         Err(err) => {
             tracing::error!(?err, "terminology console: shell frame failed to render");
             None
@@ -541,6 +563,20 @@ mod tests {
             .unwrap_or_default()
             .to_string();
         (response.status(), location)
+    }
+
+    #[test]
+    fn the_inventory_alias_redirects_to_manage() {
+        assert_eq!(
+            inventory_alias("/ui/terminology/terminology", Some("q=a")).as_deref(),
+            Some("/ui/terminology/manage?q=a")
+        );
+        assert_eq!(
+            inventory_alias("/ui/terminology/terminology/delete", None).as_deref(),
+            Some("/ui/terminology/manage/delete")
+        );
+        assert_eq!(inventory_alias("/ui/terminology/terminologyx", None), None);
+        assert_eq!(inventory_alias("/ui/terminology/manage", None), None);
     }
 
     #[tokio::test]

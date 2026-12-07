@@ -258,7 +258,7 @@ async fn wait_counts_settled(router: &Router) -> String {
 
 fn row_ids(html: &str) -> Vec<String> {
     Dom::page(html)
-        .all(".tenant-id__slug")
+        .all(".ds-tenant-id__slug")
         .iter()
         .map(|slug| slug.text())
         .collect()
@@ -268,9 +268,13 @@ fn cell_state(html: &str, id: &str) -> Option<String> {
     Dom::page(html)
         .all("tbody tr")
         .into_iter()
-        .find(|row| row.all(".tenant-id__slug").iter().any(|s| s.text() == id))
+        .find(|row| {
+            row.all(".ds-tenant-id__slug")
+                .iter()
+                .any(|s| s.text() == id)
+        })
         .map(|row| {
-            row.one("td.col-num")
+            row.one("td.ds-col-num")
                 .attr("data-count-state")
                 .unwrap_or("none")
                 .to_string()

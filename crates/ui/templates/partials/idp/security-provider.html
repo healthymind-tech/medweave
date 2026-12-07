@@ -7,22 +7,22 @@
 {%- if crate::idp::security::available() %}
 {%- let current = crate::idp::security::endpoint_realm(head.name.as_str(), v.auth_issuer.as_str()) %}
 {%- let choices = crate::idp::security::realm_choices() %}
-<script src="/ui/assets/idp.js" defer></script>
-<fieldset class="idp-provider" data-idp-provider>
+<script src="/ui/assets/idp.js" defer data-swap-safe></script>
+<fieldset class="ds-idp-provider" data-idp-provider>
   <legend class="ds-field__label">{{ i18n.t("idpc-sec-provider") }}</legend>
-  <div class="radio-cards__grid">
-    <label class="radio-card">
+  <div class="ds-radio-cards__grid">
+    <label class="ds-radio-card">
       <input type="radio" name="auth_provider" value="external"{% if current.is_empty() %} checked{% endif %}>
-      <span class="radio-card__title">{{ i18n.t("idpc-sec-provider-external") }}</span>
-      <span class="radio-card__desc">{{ i18n.t("idpc-sec-provider-external-desc") }}</span>
+      <span class="ds-radio-card__title">{{ i18n.t("idpc-sec-provider-external") }}</span>
+      <span class="ds-radio-card__desc">{{ i18n.t("idpc-sec-provider-external-desc") }}</span>
     </label>
-    <label class="radio-card">
+    <label class="ds-radio-card">
       <input type="radio" name="auth_provider" value="internal"{% if !current.is_empty() %} checked{% endif %}{% if choices.is_empty() %} disabled{% endif %}>
-      <span class="radio-card__title">{{ i18n.t("idpc-sec-provider-internal") }}</span>
-      <span class="radio-card__desc">{% if choices.is_empty() %}{{ i18n.t("idpc-sec-provider-internal-none") }}{% else %}{{ i18n.t("idpc-sec-provider-internal-desc") }}{% endif %}</span>
+      <span class="ds-radio-card__title">{{ i18n.t("idpc-sec-provider-internal") }}</span>
+      <span class="ds-radio-card__desc">{% if choices.is_empty() %}{{ i18n.t("idpc-sec-provider-internal-none") }}{% else %}{{ i18n.t("idpc-sec-provider-internal-desc") }}{% endif %}</span>
     </label>
   </div>
-  <div class="mfield idp-provider__realm" data-idp-internal{% if current.is_empty() %} hidden{% endif %}>
+  <div class="ds-field idp-provider__realm" data-idp-internal{% if current.is_empty() %} hidden{% endif %}>
     <label class="ds-field__label" for="f-auth_realm">{{ i18n.t("idpc-sec-realm") }}</label>
     <select class="ds-field__control" id="f-auth_realm" name="auth_realm">
       {% for r in choices.iter() %}<option value="{{ r.name }}"{% if r.name == current %} selected{% endif %}>{{ r.display }} — {{ r.issuer }}</option>{% endfor %}

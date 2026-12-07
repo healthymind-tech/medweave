@@ -213,10 +213,14 @@ fn build_snapshot(
     let mut seen: HashSet<String> = HashSet::new();
     let mut resource_ids = std::collections::HashMap::new();
     for res in &resources {
-        if let Ok(def) = loader.parse_resource(res)
+        if let Ok(mut def) = loader.parse_resource(res)
             && seen.insert(def.url.clone())
         {
-            if let Some(id) = res.get("id").and_then(Value::as_str) {
+            if res.get(crate::conformance::BUILTIN_MARK).is_some() {
+                // A spec definition the endpoint does not store (the listing
+                // adds them): read-only, so no resource id for Edit / Delete.
+                def.source = SearchParameterSource::Embedded;
+            } else if let Some(id) = res.get("id").and_then(Value::as_str) {
                 resource_ids.insert(def.url.clone(), id.to_string());
             }
             params.push(Arc::new(def));
@@ -382,7 +386,6 @@ pub(crate) struct Facet {
     /// vocabulary shown as-is (parameter types).
     pub key: String,
     pub count: usize,
-    pub href: String,
     pub pressed: bool,
 }
 
@@ -522,6 +525,55 @@ pub(crate) struct SpView {
     pub rail_page: &'static str,
     /// `rail_state::MAX_RECENT`, carried the same way.
     pub max_recent: usize,
+}
+
+impl SpView {
+    /// The parameter-type facet as one toolbar select (List page template):
+    /// "All types", then each type with its count.
+    pub(crate) fn type_options(&self, i18n: &crate::i18n::I18n) -> Vec<helios_ui_chrome::ds::Opt> {
+        facet_options(
+            i18n.t("sp-facet-type-all"),
+            &self.facets_type,
+            |f| f.label.clone(),
+            |f| f.label.clone(),
+        )
+    }
+
+    /// The source facet as one toolbar select: "All sources", then each.
+    pub(crate) fn source_options(
+        &self,
+        i18n: &crate::i18n::I18n,
+    ) -> Vec<helios_ui_chrome::ds::Opt> {
+        facet_options(
+            i18n.t("sp-facet-source-all"),
+            &self.facets_source,
+            |f| f.label.clone(),
+            |f| {
+                if f.key.is_empty() {
+                    f.label.clone()
+                } else {
+                    i18n.t(f.key.as_str())
+                }
+            },
+        )
+    }
+}
+
+fn facet_options(
+    all: String,
+    facets: &[Facet],
+    value: impl Fn(&Facet) -> String,
+    label: impl Fn(&Facet) -> String,
+) -> Vec<helios_ui_chrome::ds::Opt> {
+    let mut out = vec![helios_ui_chrome::ds::Opt {
+        selected: !facets.iter().any(|f| f.pressed),
+        ..helios_ui_chrome::ds::Opt::new("", all)
+    }];
+    out.extend(facets.iter().map(|f| helios_ui_chrome::ds::Opt {
+        selected: f.pressed,
+        ..helios_ui_chrome::ds::Opt::new(value(f), format!("{} ({})", label(f), f.count))
+    }));
+    out
 }
 
 /// How `other` relates to `param` on a shared `(base, code)` slot.
@@ -720,13 +772,6 @@ pub(crate) fn build_view(
         .map(|(label, count)| {
             let pressed = query.ptype.as_deref() == Some(label.as_str());
             Facet {
-                href: query.href_with(
-                    query.base.as_deref(),
-                    if pressed { None } else { Some(label.as_str()) },
-                    query.source.as_deref(),
-                    1,
-                    None,
-                ),
                 pressed,
                 key: String::new(),
                 label,
@@ -740,13 +785,6 @@ pub(crate) fn build_view(
         .map(|(label, count)| {
             let pressed = query.source.as_deref() == Some(label);
             Facet {
-                href: query.href_with(
-                    query.base.as_deref(),
-                    query.ptype.as_deref(),
-                    if pressed { None } else { Some(label) },
-                    1,
-                    None,
-                ),
                 pressed,
                 key: source_fluent_key(label).to_string(),
                 label: label.to_string(),
@@ -1124,6 +1162,28 @@ mod tests {
             view.detail.expect("selected").resource_id.as_deref(),
             Some("sp-1")
         );
+    }
+
+    #[test]
+    fn listed_builtin_definitions_are_read_only() {
+        // C9: an endpoint lists the spec definitions it does not store; they
+        // must not get Edit / Delete (deleting a stored override left the
+        // built-in with the same id offering Delete).
+        let resources = vec![serde_json::json!({
+            "resourceType": "SearchParameter",
+            "id": "Patient-gender",
+            "url": "http://hl7.org/fhir/SearchParameter/Patient-gender",
+            "name": "gender",
+            "code": "gender",
+            "status": "active",
+            "type": "token",
+            "base": ["Patient"],
+            "expression": "Patient.gender",
+            "_hfsBuiltin": true
+        })];
+        let snapshot = build_snapshot(FhirVersion::default(), resources, true);
+        assert!(snapshot.resource_ids.is_empty());
+        assert_eq!(snapshot.params[0].source, SearchParameterSource::Embedded);
     }
 
     #[test]

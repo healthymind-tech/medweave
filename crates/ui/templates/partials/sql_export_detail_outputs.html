@@ -12,7 +12,7 @@
         <td data-label="{{ i18n.t("sql-export-detail-col-output") }}" class="ds-mono">{{ row.name }}</td>
         <td data-label="{{ i18n.t("sql-export-detail-col-subject") }}">{% if let Some(tag) = row.subject %}<span class="ds-cluster ds-gap-xs">{% call ds::badge("muted", tag.kind_label) %}{% endcall %}<span>{{ tag.name }}</span></span>{% else %}—{% endif %}</td>
         <td data-label="{{ i18n.t("sql-export-detail-col-files") }}">
-          <div class="job-card__files">
+          <div class="ds-job-card__files">
             {% for file in row.files %}
             <a href="{{ file.href }}" download="{{ file.label }}">
               <span class="icon">{% include "icons/import.svg" %}</span>{{ file.label }}

@@ -81,7 +81,8 @@
   /* ---------------------------------------------------------- graph */
 
   var NODE_W = 230;
-  var NODE_H = 34;
+  // 40 px tall on touch screens: each node is a tap target (DESIGN.md § 4a).
+  var NODE_H = window.matchMedia && window.matchMedia("(pointer: coarse)").matches ? 40 : 34;
   var GAP_X = 64;
   var GAP_Y = 12;
   var PAD = 12;
@@ -111,14 +112,46 @@
     var width = PAD * 2 + layers * NODE_W + (layers - 1) * GAP_X;
     var height = PAD * 2 + rows * NODE_H + Math.max(0, rows - 1) * GAP_Y;
     var pos = {};
-    graph.nodes.forEach(function (n) {
-      pos[n.id] = {
-        x: PAD + (layers - 1 - n.layer) * (NODE_W + GAP_X),
-        y: PAD + n.order * (NODE_H + GAP_Y),
-      };
-    });
+    var nodeW = NODE_W;
+    // A phone shows a few hundred pixels of a graph laid out left to right
+    // (RWD-14): there the layers run top to bottom instead, each layer's
+    // nodes filling the width row by row, and the box grows with the page
+    // rather than scrolling inside it.
+    var room = container.clientWidth;
+    var vertical = room > 0 && room < 640 && room < width;
+    container.classList.toggle("ds-scroll-x--fit", vertical);
+    if (vertical) {
+      var perRow = Math.max(1, Math.floor((room - PAD * 2 + GAP_Y) / (NODE_W + GAP_Y)));
+      // One node per row: it takes the whole width (more of its label shows).
+      nodeW = perRow === 1 ? room - PAD * 2 : NODE_W;
+      var byLayer = {};
+      graph.nodes.forEach(function (n) {
+        (byLayer[n.layer] = byLayer[n.layer] || []).push(n);
+      });
+      var y = PAD;
+      for (var layer = layers - 1; layer >= 0; layer--) {
+        var list = (byLayer[layer] || []).slice().sort(function (p, q) { return p.order - q.order; });
+        if (!list.length) continue;
+        list.forEach(function (n, i) {
+          pos[n.id] = {
+            x: PAD + (i % perRow) * (nodeW + GAP_Y),
+            y: y + Math.floor(i / perRow) * (NODE_H + GAP_Y),
+          };
+        });
+        y += Math.ceil(list.length / perRow) * (NODE_H + GAP_Y) - GAP_Y + GAP_X / 2;
+      }
+      width = room;
+      height = y - GAP_X / 2 + PAD;
+    } else {
+      graph.nodes.forEach(function (n) {
+        pos[n.id] = {
+          x: PAD + (layers - 1 - n.layer) * (NODE_W + GAP_X),
+          y: PAD + n.order * (NODE_H + GAP_Y),
+        };
+      });
+    }
     var svg = s("svg", {
-      class: "cql-svg",
+      class: "ds-cql-svg",
       width: String(width),
       height: String(height),
       viewBox: "0 0 " + width + " " + height,
@@ -138,19 +171,34 @@
       if (!a || !b) return;
       (deps[e.from] = deps[e.from] || []).push(e.to);
       (users[e.to] = users[e.to] || []).push(e.from);
-      var x1 = a.x + NODE_W;
-      var y1 = a.y + NODE_H / 2;
-      var x2 = b.x;
-      var y2 = b.y + NODE_H / 2;
-      if (x2 <= x1) {
-        // Same or reversed layer (a cycle): route around the right side.
-        x2 = b.x + NODE_W;
+      var d;
+      if (vertical) {
+        var vx1 = a.x + nodeW / 2;
+        var vy1 = a.y + NODE_H;
+        var vx2 = b.x + nodeW / 2;
+        var vy2 = b.y;
+        if (vy2 <= vy1) {
+          // Same or reversed layer (a cycle): leave and enter from the side.
+          vx1 = a.x + nodeW;
+          vy1 = a.y + NODE_H / 2;
+          vx2 = b.x + nodeW;
+          vy2 = b.y + NODE_H / 2;
+        }
+        var vmid = (vy1 + vy2) / 2;
+        d = "M" + vx1 + "," + vy1 + " C" + vx1 + "," + vmid + " " + vx2 + "," + vmid + " " + vx2 + "," + vy2;
+      } else {
+        var x1 = a.x + NODE_W;
+        var y1 = a.y + NODE_H / 2;
+        var x2 = b.x;
+        var y2 = b.y + NODE_H / 2;
+        if (x2 <= x1) {
+          // Same or reversed layer (a cycle): route around the right side.
+          x2 = b.x + NODE_W;
+        }
+        var mid = (x1 + x2) / 2;
+        d = "M" + x1 + "," + y1 + " C" + mid + "," + y1 + " " + mid + "," + y2 + " " + x2 + "," + y2;
       }
-      var mid = (x1 + x2) / 2;
-      var path = s("path", {
-        class: "cql-edge",
-        d: "M" + x1 + "," + y1 + " C" + mid + "," + y1 + " " + mid + "," + y2 + " " + x2 + "," + y2,
-      });
+      var path = s("path", { class: "ds-cql-edge", d: d });
       path.dataset.from = e.from;
       path.dataset.to = e.to;
       edgeLayer.appendChild(path);
@@ -161,7 +209,7 @@
     graph.nodes.forEach(function (n) {
       var p = pos[n.id];
       var g = s("g", {
-        class: "cql-node cql-node--" + kindClass(n.kind),
+        class: "ds-cql-node ds-cql-node--" + kindClass(n.kind),
         transform: "translate(" + p.x + "," + p.y + ")",
         tabindex: "0",
         role: "button",
@@ -170,9 +218,9 @@
       var title = s("title");
       title.textContent = n.label;
       g.appendChild(title);
-      g.appendChild(s("rect", { width: String(NODE_W), height: String(NODE_H), rx: "6", ry: "6" }));
+      g.appendChild(s("rect", { width: String(nodeW), height: String(NODE_H), rx: "6", ry: "6" }));
       var text = s("text", { x: "10", y: String(NODE_H / 2 + 4) });
-      text.textContent = ellipsis(n.label, 34);
+      text.textContent = ellipsis(n.label, Math.max(12, Math.floor((34 * nodeW) / NODE_W)));
       g.appendChild(text);
       function activate() {
         var href = safeHref(n.href);
@@ -221,17 +269,17 @@
       Object.keys(nodeEls).forEach(function (k) {
         var el = nodeEls[k];
         el.classList.toggle("is-selected", k === id);
-        el.classList.toggle("is-related", !!id && related[k] === true && k !== id);
-        el.classList.toggle("is-dim", !!id && !related[k]);
+        el.classList.toggle("ds-is-related", !!id && related[k] === true && k !== id);
+        el.classList.toggle("ds-is-dim", !!id && !related[k]);
       });
       edgeEls.forEach(function (el) {
         var on = !!id && related[el.dataset.from] && related[el.dataset.to];
-        el.classList.toggle("is-related", !!on);
-        el.classList.toggle("is-dim", !!id && !on);
+        el.classList.toggle("ds-is-related", !!on);
+        el.classList.toggle("ds-is-dim", !!id && !on);
       });
       if (id && scroll && nodeEls[id]) {
         var p = pos[id];
-        var left = Math.max(0, p.x - container.clientWidth / 2 + NODE_W / 2);
+        var left = Math.max(0, p.x - container.clientWidth / 2 + nodeW / 2);
         var top = Math.max(0, p.y - container.clientHeight / 2 + NODE_H / 2);
         container.scrollTo({ left: left, top: top, behavior: "smooth" });
       }
@@ -286,15 +334,15 @@
 
     function highlight(lines, scroll) {
       if (!source) return;
-      source.querySelectorAll(".cql-line.is-hl").forEach(function (l) {
-        l.classList.remove("is-hl");
+      source.querySelectorAll(".ds-cql-line.ds-is-hl").forEach(function (l) {
+        l.classList.remove("ds-is-hl");
       });
       if (!lines) return;
       var first = null;
       for (var n = lines[0]; n <= lines[1] && n - lines[0] < 2000; n++) {
         var line = document.getElementById("L" + n);
         if (line) {
-          line.classList.add("is-hl");
+          line.classList.add("ds-is-hl");
           if (!first) first = line;
         }
       }
@@ -306,7 +354,7 @@
     function linesButton(lines) {
       return h("button", {
         type: "button",
-        class: "cql-lines",
+        class: "ds-cql-lines",
         text: M("lines", { start: lines[0], end: lines[1] }),
         onclick: function (ev) {
           ev.stopPropagation();
@@ -322,11 +370,11 @@
         details.hidden = true;
         return;
       }
-      details.appendChild(h("p", { class: "cql-details__kind", text: M("kind-" + node.kind) }));
-      var dl = h("dl", { class: "cql-details__list" });
+      details.appendChild(h("p", { class: "ds-cql-details__kind", text: M("kind-" + node.kind) }));
+      var dl = h("dl", { class: "ds-cql-details__list" });
       items.forEach(function (m) {
         var value = safeHref(m.href) ? h("a", { href: m.href, text: m.value }) : h("span", { text: m.value });
-        dl.appendChild(h("div", { class: "cql-details__row" }, [
+        dl.appendChild(h("div", { class: "ds-cql-details__row" }, [
           h("dt", { text: M("meta-" + String(m.key).toLowerCase()) }),
           h("dd", null, [value]),
         ]));
@@ -346,7 +394,7 @@
     function chip(r) {
       return h("button", {
         type: "button",
-        class: "cql-chip",
+        class: "ds-cql-chip",
         text: r.label,
         onclick: function (ev) {
           ev.stopPropagation();
@@ -356,18 +404,18 @@
     }
 
     function roleTag(node) {
-      return node.role ? h("span", { class: "cql-role", text: M("role-" + node.role) }) : null;
+      return node.role ? h("span", { class: "ds-cql-role", text: M("role-" + node.role) }) : null;
     }
 
     function renderNode(node) {
       var isGroup = node.children && node.children.length > 0;
       if (!isGroup) {
-        var leaf = h("div", { class: "cql-leaf cql-leaf--" + node.kind }, [roleTag(node)]);
-        var label = h("code", { class: "cql-leaf__text", text: node.label });
+        var leaf = h("div", { class: "ds-cql-leaf ds-cql-leaf--" + node.kind }, [roleTag(node)]);
+        var label = h("code", { class: "ds-cql-leaf__text", text: node.label });
         if (node.target) {
           leaf.appendChild(h("button", {
             type: "button",
-            class: "cql-leaf__link",
+            class: "ds-cql-leaf__link",
             onclick: function () { go(node.target, true); },
           }, [label]));
         } else {
@@ -375,41 +423,41 @@
         }
         if (node.lines) leaf.appendChild(linesButton(node.lines));
         if (node.refs && node.refs.length) {
-          leaf.appendChild(h("span", { class: "cql-chips" }, node.refs.map(chip)));
+          leaf.appendChild(h("span", { class: "ds-cql-chips" }, node.refs.map(chip)));
         }
         return leaf;
       }
-      var box = h("div", { class: "cql-group cql-group--" + node.kind });
-      var list = h("ol", { class: "cql-group__kids" });
+      var box = h("div", { class: "ds-cql-group ds-cql-group--" + node.kind });
+      var list = h("ol", { class: "ds-cql-group__kids" });
       var toggle = h("button", {
         type: "button",
-        class: "cql-toggle",
+        class: "ds-cql-toggle",
         "aria-expanded": "true",
         onclick: function () {
           setOpen(box, toggle.getAttribute("aria-expanded") !== "true");
         },
-      }, [h("span", { class: "cql-op", text: M(GROUP_LABEL[node.kind] || "op") })]);
-      var head = h("div", { class: "cql-group__head" }, [roleTag(node), toggle]);
+      }, [h("span", { class: "ds-cql-op", text: M(GROUP_LABEL[node.kind] || "op") })]);
+      var head = h("div", { class: "ds-cql-group__head" }, [roleTag(node), toggle]);
       if (node.label) {
         if (node.target) {
           head.appendChild(h("button", {
             type: "button",
-            class: "cql-leaf__link",
+            class: "ds-cql-leaf__link",
             onclick: function () { go(node.target, true); },
           }, [h("code", { text: node.label })]));
         } else {
-          head.appendChild(h("code", { class: "cql-group__label", text: node.label }));
+          head.appendChild(h("code", { class: "ds-cql-group__label", text: node.label }));
         }
       }
       if ((node.kind === "and" || node.kind === "or" || node.kind === "union") && node.children.length > 1) {
-        head.appendChild(h("span", { class: "cql-count", text: num(node.children.length) }));
+        head.appendChild(h("span", { class: "ds-cql-count", text: num(node.children.length) }));
       }
       if (node.lines) head.appendChild(linesButton(node.lines));
       box.appendChild(head);
       var joiner = node.kind === "and" ? M("join-and") : node.kind === "or" ? M("join-or") : null;
       node.children.forEach(function (c, i) {
-        var li = h("li", { class: "cql-group__kid" });
-        if (joiner && i > 0) li.appendChild(h("span", { class: "cql-join", text: joiner }));
+        var li = h("li", { class: "ds-cql-group__kid" });
+        if (joiner && i > 0) li.appendChild(h("span", { class: "ds-cql-join", text: joiner }));
         li.appendChild(renderNode(c));
         list.appendChild(li);
       });
@@ -418,8 +466,8 @@
     }
 
     function setOpen(group, open) {
-      var t = group.querySelector(":scope > .cql-group__head > .cql-toggle");
-      var kids = group.querySelector(":scope > .cql-group__kids");
+      var t = group.querySelector(":scope > .ds-cql-group__head > .ds-cql-toggle");
+      var kids = group.querySelector(":scope > .ds-cql-group__kids");
       if (t) t.setAttribute("aria-expanded", open ? "true" : "false");
       if (kids) kids.hidden = !open;
     }
@@ -428,7 +476,7 @@
       var d = defines[id];
       clear(treeEl);
       if (!d) {
-        treeEl.appendChild(h("p", { class: "muted", text: M("tree-empty") }));
+        treeEl.appendChild(h("p", { class: "ds-muted", text: M("tree-empty") }));
         return;
       }
       title.textContent = d.name;
@@ -469,10 +517,10 @@
       back.hidden = history.length === 0;
     });
     document.getElementById("cql-tree-expand").addEventListener("click", function () {
-      treeEl.querySelectorAll(".cql-group").forEach(function (g) { setOpen(g, true); });
+      treeEl.querySelectorAll(".ds-cql-group").forEach(function (g) { setOpen(g, true); });
     });
     document.getElementById("cql-tree-collapse").addEventListener("click", function () {
-      treeEl.querySelectorAll(".cql-group").forEach(function (g, i) { setOpen(g, i === 0); });
+      treeEl.querySelectorAll(".ds-cql-group").forEach(function (g, i) { setOpen(g, i === 0); });
     });
 
     function render(data) {
@@ -504,7 +552,7 @@
       meta.textContent = M("graph-count", { defines: num(counts.define), retrieves: num(counts.retrieve), external: num(counts.external) }) +
         " · " + M(data.source === "engine" ? "source-engine" : "source-embedded") + (data.cached ? " (" + M("cached") + ")" : "");
       if (!a.graph.nodes.length) {
-        clear(graphEl).appendChild(h("p", { class: "muted", text: M("graph-empty") }));
+        clear(graphEl).appendChild(h("p", { class: "ds-muted", text: M("graph-empty") }));
       } else {
         graphApi = drawGraph(graphEl, a.graph, { onSelect: function (n) { go(n.id, true); } });
       }
@@ -538,11 +586,22 @@
       });
   }
 
-  function init() {
-    initMap();
-    initLibrary();
+  /* Lifecycle (shell.js): this file loads once per document; the per-page
+     work runs for every matching element on load and after each in-place
+     swap (HM.page), or once on load without the persistent shell. */
+  function onPage(name, selector, init) {
+    if (window.HM && window.HM.page) {
+      window.HM.page(name, { selector: selector, init: init });
+      return;
+    }
+    var go = function () {
+      document.querySelectorAll(selector).forEach(function (el) { init(el); });
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go);
+    else go();
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
-  else init();
+  // The content-map graph (CQL logic) and the library page's logic view.
+  onPage("cql-map", "#cql-map-graph", function () { initMap(); });
+  onPage("cql-library", "#cql-lib", function () { initLibrary(); });
 })();

@@ -20,7 +20,7 @@ Decisions are marked **D-n**; the summary table is in §0.
 
 | # | Decision | Why |
 |---|---|---|
-| D-1 | An endpoint is served at **`{HFS_BASE_URL}/{path}`** — publicly `https://host/fhir/{path}/…`, inside HFS `/{path}/…` (nginx already strips `/fhir/`). The existing root endpoint becomes the **default endpoint** (empty path) and is unchanged. | Same shape as HFS's existing URL-tenant routing and its public-URL builder; no nginx change; `hfs.gugulu.tw/fhir/Patient` keeps working byte for byte. `/{name}/fhir` would need nginx rules per endpoint and breaks the "FHIR base = one prefix" property. |
+| D-1 | An endpoint is served at **`{HFS_BASE_URL}/{path}`** — publicly `https://host/fhir/{path}/…`, inside HFS `/{path}/…` (nginx already strips `/fhir/`). The existing root endpoint becomes the **default endpoint** (empty path) and is unchanged. | Same shape as HFS's existing URL-tenant routing and its public-URL builder; no nginx change; `medweave.gugulu.tw/fhir/Patient` keeps working byte for byte. `/{name}/fhir` would need nginx rules per endpoint and breaks the "FHIR base = one prefix" property. |
 | D-2 | Path segments are `^[a-z][a-z0-9-]{0,62}$`, not ending in `-`, minus a reserved list (`ui`, `admin`, `metrics`, `fhir`, `tx`, `auth`, …). | Lower case can never collide with a resource type, `_param`, `$op` or `.well-known`; every such segment is also a valid tenant id. |
 | D-3 | **Storage isolation = the existing tenant mechanism, one tenant per endpoint (v1).** The default endpoint keeps tenant `default`. Dedicated databases are reserved in the model (`StorageBinding` enum) but not built. | Every backend already enforces `tenant_id` at the query level; packages, the validation profile registry, SearchParameter epochs, bulk jobs, subscriptions, audit and purge are already per tenant. Honest limits in §4.4. |
 | D-4 | Endpoint config lives in PostgreSQL (`hfs_endpoints`, JSONB spec + denormalized unique columns), with every policy section `null` = **inherit the environment**. Upgrade inserts the default endpoint with everything inherited → zero behaviour change. | Lets prod upgrade with no config change, and lets an admin override section by section. |
@@ -95,7 +95,7 @@ Decisions are marked **D-n**; the summary table is in §0.
 | Validation | Mode/terminology global env; profile registry per tenant; packages installed per tenant (request tenant). | `crates/rest/src/validation.rs`, `packages/` |
 | Cluster | Shared PG; `resource_change_feed`, `search_parameter_epochs`, `cluster_jobs` (lease+fencing), subscription outbox + NOTIFY, shared admin sessions. | docs/ops/cluster.md |
 | Migrations | Upstream ladder v55 + fork track `hm-0001`…`hm-0007` in `hm_schema_migrations`. | `crates/persistence/src/backends/postgres/schema.rs` |
-| Prod | `HFS_BASE_URL=https://hfs.gugulu.tw/fhir`, nginx `/fhir/ → hfs:8080/`, `/ui → hfs:8080/ui`, `HFS_AUTH_MODE=write-protect` (test Keycloak realm `hfs-test`), `HFS_VALIDATION_MODE=log`, tenant `eval-t1` used by eval scripts via `X-Tenant-ID`. | `hfs-eval/docker-compose.yml`, `nginx/nginx.conf` |
+| Prod | `HFS_BASE_URL=https://medweave.gugulu.tw/fhir`, nginx `/fhir/ → hfs:8080/`, `/ui → hfs:8080/ui`, `HFS_AUTH_MODE=write-protect` (test Keycloak realm `hfs-test`), `HFS_VALIDATION_MODE=log`, tenant `eval-t1` used by eval scripts via `X-Tenant-ID`. | `hfs-eval/docker-compose.yml`, `nginx/nginx.conf` |
 
 ---
 
@@ -526,7 +526,7 @@ Example create:
 POST /admin/endpoints
 { "name": "twcore", "path": "twcore", "displayName": "TW Core sandbox",
   "fhirVersion": "R4", "storage": {"kind": "tenant", "tenantId": "twcore"},
-  "auth": {"mode": "write-protect", "issuer": "https://hfs.gugulu.tw/auth/realms/hfs-test",
+  "auth": {"mode": "write-protect", "issuer": "https://medweave.gugulu.tw/auth/realms/hfs-test",
            "jwksUrl": "http://keycloak:8080/auth/realms/hfs-test/protocol/openid-connect/certs",
            "audience": "twcore-api"},
   "validation": {"mode": "enforce", "terminology": "remote"},
@@ -838,7 +838,7 @@ Server-rendered htmx stays (no SPA framework, no CDN).
    dispatcher resolves every request to the default endpoint with all
    sections inherited: regression gates (prod_verify 42/42, validator 94/94,
    test_hts 112/112, test_hfs_server 184/184) must be identical.
-3. **R2 prod**: same as R1 on hfs.gugulu.tw (flag on, no named endpoints).
+3. **R2 prod**: same as R1 on medweave.gugulu.tw (flag on, no named endpoints).
    Set `HFS_SECRET_KEYS` (file) first. Gates as above.
 4. **R3**: create first named endpoint(s) (e.g. `twcore` with enforce
    validation; `eval` adopting tenant `eval-t1` so eval scripts move from

@@ -33,13 +33,14 @@
        data-msg-too-large="{{ chrome.i18n.t("hts-import-file-too-large") }}"
        data-msg-loaded="{{ chrome.i18n.t("hts-import-file-loaded") }}">
     <span class="ds-field__label">{{ chrome.i18n.t("hts-import-bundle-file-label") }}</span>
-    <button type="button" class="batch-drop" id="hts-import-drop">
-      <strong>{{ chrome.i18n.t("hts-import-drop-hint") }}</strong>
-      <span>{{ chrome.i18n.t("hts-import-drop-browse") }}</span>
+    <button type="button" class="ds-batch-drop" id="hts-import-drop">
+      <strong class="ds-touch-only">{{ chrome.i18n.t("ui-drop-tap") }}</strong>
+      <strong class="ds-hover-only">{{ chrome.i18n.t("hts-import-drop-hint") }}</strong>
+      <span class="ds-hover-only">{{ chrome.i18n.t("hts-import-drop-browse") }}</span>
     </button>
     <input id="hts-import-file" type="file" name="bundle_file" accept=".json,application/json,application/fhir+json" hidden>
-    <p class="notice notice--ok ds-alert ds-alert--ok" id="hts-import-file-success" role="status" hidden></p>
-    <p class="notice notice--danger ds-alert ds-alert--danger" id="hts-import-file-error" role="alert" hidden></p>
+    <p class="ds-alert ds-alert--ok" id="hts-import-file-success" role="status" hidden></p>
+    <p class="ds-alert ds-alert--danger" id="hts-import-file-error" role="alert" hidden></p>
     <p class="ds-field__hint">{{ chrome.i18n.t("hts-import-file-hint") }}</p>
   </div>
   {% call ds::field_textarea(chrome.i18n.t("hts-import-bundle-textarea-label"), "bundle", "", 14, chrome.i18n.t("hts-import-bundle-hint"), "", false, "", false, true, "hts-import-bundle") %}{% endcall %}

@@ -37,7 +37,7 @@
 {% let form_id = "config-form" %}{% let anyway_key = "verify-block-save-anyway" %}
 {% include "partials/manager/verify-block.html" %}
 {% if errors.len() > 0 %}
-<div class="error-summary" tabindex="-1" data-autofocus>
+<div class="ds-error-summary" tabindex="-1" data-autofocus>
 {% call ds::alert("danger", i18n.t_arg("mgr-form-errors", "count", errors.len())) %}
   <ul class="ds-alert__list">
     {%- for e in self.error_links() %}
@@ -49,7 +49,7 @@
 {% endif %}
 {% include "partials/manager/notices.html" %}
 
-<form method="post" action="/ui/e/{{ head.name }}/{{ section }}" class="config-form ds-save-form ds-fieldset ds-fieldset--sections" id="config-form" novalidate data-unsaved-form>
+<form method="post" action="/ui/e/{{ head.name }}/{{ section }}" class="ds-config-form ds-save-form ds-fieldset ds-fieldset--sections" id="config-form" novalidate data-unsaved-form>
   {% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
   <input type="hidden" name="revision" value="{{ revision }}">
   <fieldset class="ds-fieldset ds-fieldset--sections"{% if !can_edit %} disabled{% endif %}>
@@ -82,10 +82,10 @@
   {% endif %}
   {% if can_edit %}
   {% call ds::save_bar(i18n.t("mgr-save-bar")) %}
-    <div class="save-bar__preview" id="diff-preview" aria-live="polite"></div>
-    <div class="save-bar__actions">
-      <span class="save-bar__rev">r{{ revision }}</span>
-      <button type="button" class="btn ds-btn" hx-post="/ui/e/{{ head.name }}/{{ section }}/preview" hx-include="#config-form" hx-target="#diff-preview" hx-swap="innerHTML">{% call ui::icon("eye") %}{% endcall %}<span>{{ i18n.t("mgr-review-changes") }}</span></button>
+    <div class="ds-save-bar__preview" id="diff-preview" aria-live="polite"></div>
+    <div class="ds-save-bar__actions">
+      <span class="ds-save-bar__rev">r{{ revision }}</span>
+      <button type="button" class="ds-btn" hx-post="/ui/e/{{ head.name }}/{{ section }}/preview" hx-include="#config-form" hx-target="#diff-preview" hx-swap="innerHTML">{% call ui::icon("eye") %}{% endcall %}<span>{{ i18n.t("mgr-review-changes") }}</span></button>
       {% if let Some(current) = conflict %}
       {% call ds::button(i18n.t("mgr-conflict-overwrite"), "danger", "submit", name="revision", value=current.to_string()) %}{% endcall %}
       {% else %}

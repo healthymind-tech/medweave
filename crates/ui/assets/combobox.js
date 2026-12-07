@@ -131,19 +131,19 @@
     var doc = native.ownerDocument;
     var root = doc.createElement("span");
     root.id = native.id ? native.id + "-combobox" : "fixed-combobox-" + ++fixedCounter;
-    root.className = "combobox combobox--fixed combobox--inline";
+    root.className = "ds-combobox ds-combobox--fixed ds-combobox--inline";
     root.setAttribute("data-combobox", "");
     root.setAttribute("data-combobox-mode", "fixed");
     root.setAttribute("data-combobox-generated", "");
     var enhancement = doc.createElement("span");
-    enhancement.className = "combobox__enhancement";
+    enhancement.className = "ds-combobox__enhancement";
     enhancement.setAttribute("data-combobox-enhancement", "");
     enhancement.hidden = true;
     var control = doc.createElement("span");
-    control.className = "combobox__control";
+    control.className = "ds-combobox__control";
     var trigger = doc.createElement("button");
     trigger.type = "button";
-    trigger.className = "field__input combobox__trigger";
+    trigger.className = "ds-field__input ds-combobox__trigger";
     trigger.disabled = true;
     trigger.setAttribute("role", "combobox");
     trigger.setAttribute("aria-expanded", "false");
@@ -153,7 +153,7 @@
     label.id = root.id + "-value";
     label.setAttribute("data-combobox-value", "");
     var chevron = doc.createElement("span");
-    chevron.className = "combobox__chevron";
+    chevron.className = "ds-combobox__chevron";
     chevron.setAttribute("aria-hidden", "true");
     var svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 12 12");
@@ -168,7 +168,7 @@
     trigger.appendChild(chevron);
     var listbox = doc.createElement("span");
     listbox.id = root.id + "-listbox";
-    listbox.className = "combobox__listbox";
+    listbox.className = "ds-combobox__listbox";
     listbox.setAttribute("data-combobox-listbox", "");
     listbox.setAttribute("role", "listbox");
     listbox.hidden = true;
@@ -256,7 +256,7 @@
     function setActive(index) {
       activeIndex = index;
       items.forEach(function (item, i) {
-        item.classList.toggle("combobox__option--active", i === index);
+        item.classList.toggle("ds-combobox__option--active", i === index);
       });
       if (index < 0 || !items[index]) trigger.removeAttribute("aria-activedescendant");
       else {
@@ -321,7 +321,7 @@
         items = [];
         Array.prototype.forEach.call(native.options, function (option, index) {
           var item = doc.createElement("span");
-          item.className = "combobox__option";
+          item.className = "ds-combobox__option";
           item.id = root.id + "-option-" + index;
           item.setAttribute("role", "option");
           item.setAttribute("data-value", option.value);
@@ -599,7 +599,7 @@
       var footer = loadingFooter;
       loadingFooter = null;
       if (!footer || !footer.isConnected) return;
-      footer.classList.remove("combobox__footer--loading");
+      footer.classList.remove("ds-combobox__footer--loading");
       footer.textContent = footerText;
     }
 
@@ -616,9 +616,9 @@
       loadingStarted = Date.now();
       var doc = root.ownerDocument;
       var spinner = doc.createElement("span");
-      spinner.className = "spinner";
+      spinner.className = "ds-spinner";
       spinner.setAttribute("aria-hidden", "true");
-      footer.classList.add("combobox__footer--loading");
+      footer.classList.add("ds-combobox__footer--loading");
       footer.replaceChildren(spinner);
       if (loadingLabel) {
         var label = doc.createElement("span");
@@ -703,7 +703,7 @@
       responseMessage.replaceChildren();
       if (text) {
         var error = root.ownerDocument.createElement("span");
-        error.className = "field__hint field__hint--error";
+        error.className = "ds-field__hint ds-field__hint--error";
         error.setAttribute("data-combobox-message-content", "");
         error.textContent = text;
         responseMessage.appendChild(error);
@@ -735,7 +735,7 @@
     function setActive(index) {
       var items = options();
       items.forEach(function (option, itemIndex) {
-        option.classList.toggle("combobox__option--active", itemIndex === index);
+        option.classList.toggle("ds-combobox__option--active", itemIndex === index);
       });
       activeIndex = index >= 0 && index < items.length ? index : -1;
       if (activeIndex < 0) input.removeAttribute("aria-activedescendant");
@@ -781,16 +781,16 @@
         root.appendChild(hidden);
 
         var chip = ownerDocument.createElement("span");
-        chip.className = "chip combobox__chip";
+        chip.className = "ds-chip ds-combobox__chip";
         chip.setAttribute("role", "listitem");
         var text = ownerDocument.createElement("span");
-        text.className = "combobox__chip-label";
+        text.className = "ds-combobox__chip-label";
         text.textContent = item.label;
         chip.appendChild(text);
 
         var remove = ownerDocument.createElement("button");
         remove.type = "button";
-        remove.className = "combobox__remove";
+        remove.className = "ds-combobox__remove";
         remove.setAttribute("data-combobox-remove", item.value);
         remove.setAttribute("aria-label", (root.getAttribute("data-combobox-remove-label") || "Remove") + " " + item.label);
         remove.textContent = "×";
@@ -900,10 +900,12 @@
       // The search that produced this selection is consumed, not another
       // pending reference to append when an export form is submitted.
       if (max === 0) input.value = "";
-      // Export selections consume the query even when already selected.
-      // Keep the single-value table picker's existing search/result behavior.
+      // Export selections consume the query even when already selected; the
+      // single-value table picker keeps its search text. Either way the list
+      // closes on a choice: left open it covered the field's own submit
+      // button (Add table), so the next click picked the option again.
       setActive(-1);
-      setOpen(max !== 0);
+      setOpen(false);
     }
 
     input.addEventListener("keydown", function (event) {

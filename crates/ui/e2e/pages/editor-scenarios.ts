@@ -39,7 +39,7 @@ export async function openEditorScenario(page: Page, request: APIRequestContext,
           : `/ui/sql/${scenario.name === "SQL Views" ? "views" : "queries"}?lib=${id}`;
     await page.goto(route, { waitUntil: "networkidle" });
     if (scenario.name === "Resources") {
-      await page.locator(`#query-results-body a.result-id[data-resource-id='${id}']`).click();
+      await page.locator(`#query-results-body a.ds-result-id[data-resource-id='${id}']`).click();
     }
     const ed = new Editor(page, page.locator(scenario.root));
     await expect(ed.rowAt("identifier.39.value")).toBeAttached();
@@ -53,11 +53,11 @@ export async function openEditorScenario(page: Page, request: APIRequestContext,
 export async function addFromRoot(ed: Editor, field: string) {
   await ed.openAddPanel();
   await ed.addFilter().fill(field);
-  const tree = ed.root.locator(".editor-tree");
+  const tree = ed.root.locator(".ds-editor-tree");
   expect(await tree.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
   await tree.evaluate(node => node.scrollTop = 0);
   const tailOffscreen = await ed.rowAt("identifier.39.value").evaluate(row => {
-    const pane = row.closest(".editor-tree")!.getBoundingClientRect();
+    const pane = row.closest(".ds-editor-tree")!.getBoundingClientRect();
     return row.getBoundingClientRect().top > Math.min(pane.bottom, window.innerHeight);
   });
   expect(tailOffscreen, "the padding before the new field is outside the visible tree").toBe(true);
@@ -68,7 +68,7 @@ export async function addFromRoot(ed: Editor, field: string) {
  * Sampling for 250ms catches the paired editor's former 120ms caret reveal. */
 export async function expectStableReveal(ed: Editor, path: string, primitive: boolean) {
   await expect(ed.form).toHaveAttribute("data-focus", path);
-  const target = primitive ? ed.rowAt(path).locator("[data-set]") : ed.rowAt(path);
+  const target = primitive ? ed.control(path) : ed.rowAt(path);
   await expect(target).toBeFocused();
   if (primitive) {
     const selection = await target.evaluate(node => {
@@ -78,7 +78,7 @@ export async function expectStableReveal(ed: Editor, path: string, primitive: bo
     expect(selection).toEqual({ start: 0, end: selection.length, length: selection.length });
   }
   const observation = await target.evaluate(node => new Promise<{ ok: boolean; detail?: string }>(resolve => {
-    const tree = node.closest(".editor-tree") as HTMLElement;
+    const tree = node.closest(".ds-editor-tree") as HTMLElement;
     const started = performance.now();
     function check() {
       const rect = node.getBoundingClientRect();

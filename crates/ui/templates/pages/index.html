@@ -92,18 +92,18 @@
 {% endcall %}
 
 {% block chart_card -%}
-<section class="card chart-card" id="dash-chart">
-  <header class="chart-card__head">
+<section class="ds-card ds-chart-card" id="dash-chart">
+  <header class="ds-chart-card__head">
     <div>
-      <span class="stat__label">{{ i18n.t("chart-title") }}</span>
+      <span class="ds-stat__label">{{ i18n.t("chart-title") }}</span>
       {% if let Some(value) = metrics.chart_total %}
-      <span class="stat__value">{{ value }}</span>
+      <span class="ds-stat__value">{{ value }}</span>
       {% else %}
-      <span class="stat__value stat__value--unavailable" aria-label="{{ i18n.t(figures_unknown_key) }}">&mdash;</span>
+      <span class="ds-stat__value ds-stat__value--unavailable" aria-label="{{ i18n.t(figures_unknown_key) }}">&mdash;</span>
       {% endif %}
-      <span class="stat__sub">{{ chart.types_label }}</span>
+      <span class="ds-stat__sub">{{ chart.types_label }}</span>
     </div>
-    <div class="chart-card__tools">
+    <div class="ds-chart-card__tools">
       <!--
         Time-window selector. Each option is a plain link that re-renders the page
         with the chart sampled over that window (keeping the charted set), so it
@@ -111,10 +111,10 @@
         navigation). Window spans and bucket widths are paired in
         helios_observability::dashboard::DashboardWindow.
       -->
-      <nav class="window-picker" aria-label="{{ i18n.t("chart-window") }}">
+      <nav class="ds-window-picker" aria-label="{{ i18n.t("chart-window") }}">
         {% for w in windows %}
         <a
-          class="window-picker__option{% if w.active %} window-picker__option--active{% endif %}"
+          class="ds-window-picker__option{% if w.active %} ds-window-picker__option--active{% endif %}"
           href="{{ w.href }}"
           {% if w.active %}aria-current="true"{% endif %}
         >{{ w.label }}</a>
@@ -128,10 +128,10 @@
         chart card (hx-get = href, target #dash-chart), which comes back with
         the picker open and the pushed URL of the new selection.
       -->
-      <details class="menu chart-pick" id="chart-pick"{% if pick_open %} open{% endif %}{% if pick_preserve %} hx-preserve{% endif %}>
+      <details class="menu ds-chart-pick" id="chart-pick"{% if pick_open %} open{% endif %}{% if pick_preserve %} hx-preserve{% endif %}>
         <!-- The aria-label keeps the summary named even when pick_label is
              empty (a backend with no count read path offers zero types). -->
-        <summary class="pill" aria-label="{{ i18n.t("chart-pick-heading") }}">
+        <summary class="ds-pill" aria-label="{{ i18n.t("chart-pick-heading") }}">
           <span class="icon">{% include "icons/layers-platforms.svg" %}</span>
           {{ chart.pick_label }}
           <span class="icon">{% include "icons/chevron-down.svg" %}</span>
@@ -145,15 +145,15 @@
             options below, rendered as a link with `aria-pressed` rather than
             a real `<input type="checkbox">` since it has no enclosing form.
           -->
-          <a class="menu__option chart-pick__option chart-pick__option--all{% if all_types %} chart-pick__option--on{% endif %}"
+          <a class="menu__option ds-chart-pick__option ds-chart-pick__option--all{% if all_types %} ds-chart-pick__option--on{% endif %}"
              href="{{ all_types_href }}"
              hx-get="{{ all_types_href }}" hx-target="#dash-chart" hx-select="#dash-chart"
              hx-swap="outerHTML" hx-sync="#dash-live:replace"
              aria-pressed="{% if all_types %}true{% else %}false{% endif %}">
-            <span class="chart-pick__box" aria-hidden="true">{% if all_types %}✓{% endif %}</span>
-            <span class="chart-pick__name">{{ i18n.t("chart-pick-all") }}</span>
+            <span class="ds-chart-pick__box" aria-hidden="true">{% if all_types %}✓{% endif %}</span>
+            <span class="ds-chart-pick__name">{{ i18n.t("chart-pick-all") }}</span>
           </a>
-          <div class="menu__search">
+          <div class="ds-menu__search">
             {# hx-preserve keeps typed text and focus across both swaps. Never
                nested in a preserved picker: htmx (with moveBefore) would pull
                the input out of the very picker it keeps, and the picker
@@ -161,25 +161,25 @@
             <input type="search" id="chart-pick-filter"{% if !pick_preserve %} hx-preserve{% endif %} placeholder="{{ i18n.t("chart-pick-filter") }}"
                    aria-label="{{ i18n.t("chart-pick-filter") }}" data-pick-filter>
           </div>
-          <div class="chart-pick__list">
+          <div class="ds-chart-pick__list">
             {% if picker.is_empty() && chart_unsupported %}
-            <p class="chart-pick__none">{{ i18n.t("chart-counts-unsupported") }}</p>
+            <p class="ds-chart-pick__none">{{ i18n.t("chart-counts-unsupported") }}</p>
             {% else if picker.is_empty() && chart_waiting %}
             {# Waiting is not emptiness: "nothing to chart yet" would read as an
                empty tenant while its figures are still on their way (#1078). #}
-            <p class="chart-pick__none">{{ i18n.t("chart-pending-empty") }}</p>
+            <p class="ds-chart-pick__none">{{ i18n.t("chart-pending-empty") }}</p>
             {% else if picker.is_empty() %}
-            <p class="chart-pick__none">{{ i18n.t("chart-empty") }}</p>
+            <p class="ds-chart-pick__none">{{ i18n.t("chart-empty") }}</p>
             {% endif %}
             {% for option in picker %}
-            <a class="menu__option chart-pick__option{% if option.selected %} chart-pick__option--on{% endif %}"
+            <a class="menu__option ds-chart-pick__option{% if option.selected %} ds-chart-pick__option--on{% endif %}"
                href="{{ option.href }}"
                hx-get="{{ option.href }}" hx-target="#dash-chart" hx-select="#dash-chart"
                hx-swap="outerHTML" hx-sync="#dash-live:replace"
                data-pick-name="{{ option.resource_type }}">
-              <span class="chart-pick__box" aria-hidden="true">{% if option.selected %}✓{% endif %}</span>
-              <span class="chart-pick__name">{{ option.resource_type }}</span>
-              <span class="chart-pick__count">{{ option.total }}</span>
+              <span class="ds-chart-pick__box" aria-hidden="true">{% if option.selected %}✓{% endif %}</span>
+              <span class="ds-chart-pick__name">{{ option.resource_type }}</span>
+              <span class="ds-chart-pick__count">{{ option.total }}</span>
             </a>
             {% endfor %}
           </div>
@@ -195,7 +195,7 @@
     `DashboardNotice` documents; a line for measured figures says when they
     were read. `aria-live` so the swap announces itself.
   #}
-  <p class="notice{% if notice.kind.is_warning() %} notice--warn{% endif %}" aria-live="{{ self.notice_aria_live(notice.kind) }}" data-dash-notice="{{ notice.kind.slug() }}">
+  <p class="ds-alert{% if notice.kind.is_warning() %} ds-alert--warn{% endif %}" aria-live="{{ self.notice_aria_live(notice.kind) }}" data-dash-notice="{{ notice.kind.slug() }}">
     {% if let Some(key) = notice.kind.key() %}{{ i18n.t(key) }}{% endif %}
     {% if let Some(as_of) = notice.as_of %}
     <time datetime="{{ as_of.datetime }}">{{ i18n.t_arg("chart-as-of", "time", as_of.label.clone()) }}</time>
@@ -215,17 +215,17 @@
     when the job stops running.
   #}
   {% if let Some(activity) = rebuild %}
-  <p class="notice notice--warn" aria-live="{{ self.rebuild_aria_live(activity) }}" data-dash-notice="{{ self.rebuild_notice(activity) }}" data-rebuild-notice data-rebuild-state="{{ self.rebuild_state(activity) }}">{{ self.rebuild_text(activity) }}</p>
+  <p class="ds-alert ds-alert--warn" aria-live="{{ self.rebuild_aria_live(activity) }}" data-dash-notice="{{ self.rebuild_notice(activity) }}" data-rebuild-notice data-rebuild-state="{{ self.rebuild_state(activity) }}">{{ self.rebuild_text(activity) }}</p>
   {% endif %}
 
   {% if chart_unsupported %}
   {# #1078: this backend cannot count, so there is nothing to wait for and
      no empty chart to show — only the fact. #}
-  <div class="chart-empty">{{ i18n.t("chart-counts-unsupported") }}</div>
+  <div class="ds-chart-empty">{{ i18n.t("chart-counts-unsupported") }}</div>
   {% else if chart_waiting %}
-  <div class="chart-empty">{{ i18n.t("chart-pending-empty") }}</div>
+  <div class="ds-chart-empty">{{ i18n.t("chart-pending-empty") }}</div>
   {% else if !chart.has_data %}
-  <div class="chart-empty">{{ i18n.t("chart-empty") }}</div>
+  <div class="ds-chart-empty">{{ i18n.t("chart-empty") }}</div>
   {% else %}
   <!--
     Server-rendered from the live per-type cumulative counts (active tenant),
@@ -234,11 +234,11 @@
     tooltip (assets/dashboard.js) — a hover readout layered on top; the chart
     is complete without it.
   -->
-  <div class="chart-wrap" id="chart-wrap">
+  <div class="ds-chart-wrap" id="chart-wrap">
     <!-- role=group, not img: the plotted lines are focus links (#602), and
          an image must not contain interactive controls (axe
          nested-interactive). The name stays on the group. -->
-    <svg class="chart" viewBox="0 0 1060 {{ chart.height }}" role="group"
+    <svg class="ds-chart" viewBox="0 0 1060 {{ chart.height }}" role="group"
          aria-label="{{ i18n.t("chart-title") }} — {{ chart.types_label }}">
       <defs>
         <!-- Under a legend focus the y axis fits the focused series; receded
@@ -248,8 +248,8 @@
         </clipPath>
       </defs>
       {% for tick in chart.y_ticks %}
-      <line class="grid-line" x1="40" y1="{{ tick.pos }}" x2="1060" y2="{{ tick.pos }}" />
-      <text class="axis-label" x="0" y="{{ tick.label_y }}">{{ tick.label }}</text>
+      <line class="ds-grid-line" x1="40" y1="{{ tick.pos }}" x2="1060" y2="{{ tick.pos }}" />
+      <text class="ds-axis-label" x="0" y="{{ tick.label_y }}">{{ tick.label }}</text>
       {% endfor %}
       {% for s in chart.series %}
       {% if let Some(href) = s.href %}
@@ -257,32 +257,32 @@
            anchor, no script. The transparent twin widens the hit area. -->
       <a href="{{ href }}"
          aria-label="{{ s.resource_type }} — {% if s.focused %}{{ i18n.t("chart-unfocus-series") }}{% else %}{{ i18n.t("chart-focus-series") }}{% endif %}">
-        <polyline class="series series--{{ s.color }}{{ s.emphasis }}{% if s.partial %} series--partial{% endif %}"
+        <polyline class="ds-series series--{{ s.color }}{{ s.emphasis }}{% if s.partial %} ds-series--partial{% endif %}"
                   data-series="{{ s.resource_type }}"
                   clip-path="url(#chart-plot)" points="{{ s.polyline }}" />
-        {% if s.partial %}<circle class="series-end series--{{ s.color }}{{ s.emphasis }}" data-series-end="{{ s.resource_type }}" cx="{{ s.end_x }}" cy="{{ s.end_y }}" r="3" />{% endif %}
-        <polyline class="series-hit" clip-path="url(#chart-plot)" points="{{ s.polyline }}" />
+        {% if s.partial %}<circle class="ds-series-end series--{{ s.color }}{{ s.emphasis }}" data-series-end="{{ s.resource_type }}" cx="{{ s.end_x }}" cy="{{ s.end_y }}" r="3" />{% endif %}
+        <polyline class="ds-series-hit" clip-path="url(#chart-plot)" points="{{ s.polyline }}" />
       </a>
       {% else %}
-      <polyline class="series series--{{ s.color }}{{ s.emphasis }}{% if s.partial %} series--partial{% endif %}"
+      <polyline class="ds-series series--{{ s.color }}{{ s.emphasis }}{% if s.partial %} ds-series--partial{% endif %}"
                 data-series="{{ s.resource_type }}"
                 clip-path="url(#chart-plot)" points="{{ s.polyline }}" />
-      {% if s.partial %}<circle class="series-end series--{{ s.color }}{{ s.emphasis }}" data-series-end="{{ s.resource_type }}" cx="{{ s.end_x }}" cy="{{ s.end_y }}" r="3" />{% endif %}
+      {% if s.partial %}<circle class="ds-series-end series--{{ s.color }}{{ s.emphasis }}" data-series-end="{{ s.resource_type }}" cx="{{ s.end_x }}" cy="{{ s.end_y }}" r="3" />{% endif %}
       {% endif %}
       {% endfor %}
       {% for tick in chart.x_ticks %}
-      <text class="axis-label" x="{{ tick.pos }}" y="{{ tick.label_y }}">{{ tick.label }}</text>
+      <text class="ds-axis-label" x="{{ tick.pos }}" y="{{ tick.label_y }}">{{ tick.label }}</text>
       {% endfor %}
     </svg>
-    <div class="chart-tip" id="chart-tip" hidden></div>
+    <div class="ds-chart-tip" id="chart-tip" hidden></div>
   </div>
   <script type="application/json" id="chart-data">{{ chart.tip_json|safe }}</script>
 
   <!-- The same numbers as text: the sampled buckets, one column per series. -->
-  <details class="chart-table" id="chart-table"{% if table_open %} open{% endif %}>
+  <details class="ds-chart-table" id="chart-table"{% if table_open %} open{% endif %}>
     <summary>{{ i18n.t("chart-table-toggle") }}</summary>
-    <div class="table-wrap" tabindex="0">
-      <table class="data-table">
+    <div class="ds-table-wrap" tabindex="0">
+      <table class="ds-table">
         <thead>
           <tr>
             <th>{{ i18n.t("chart-table-when") }}</th>
@@ -293,7 +293,7 @@
           {% for row in chart.table %}
           <tr>
             <td>{{ row.label }}</td>
-            {% for v in row.values %}<td class="col-num">{{ v }}</td>{% endfor %}
+            {% for v in row.values %}<td class="ds-col-num">{{ v }}</td>{% endfor %}
           </tr>
           {% endfor %}
         </tbody>
@@ -309,25 +309,25 @@
     the focused entry restores the shared view. Types are added and removed
     through the picker above, never here.
   -->
-  <ul class="chart-legend">
+  <ul class="ds-chart-legend">
     {% for item in legend %}
     <li>
       {% if let Some(href) = item.href %}
-      <a class="chart-legend__item{% if item.focused %} chart-legend__item--focused{% endif %}"
+      <a class="ds-chart-legend__item{% if item.focused %} ds-chart-legend__item--focused{% endif %}"
          href="{{ href }}"
          {% if item.focused %}aria-current="true"{% endif %}
          title="{% if item.focused %}{{ i18n.t("chart-unfocus-series") }}{% else %}{{ i18n.t("chart-focus-series") }}{% endif %}">
-        <span class="chart-legend__dot chart-legend__dot--{{ item.color }}" aria-hidden="true"></span>
+        <span class="ds-chart-legend__dot ds-chart-legend__dot--{{ item.color }}" aria-hidden="true"></span>
         <span>{{ item.resource_type }}</span>
-        <span class="chart-legend__total">{{ item.total }}</span>
-        {% if item.partial %}<span class="chart-legend__loading" data-history-loading>{{ i18n.t("chart-legend-history-loading") }}</span>{% endif %}
+        <span class="ds-chart-legend__total">{{ item.total }}</span>
+        {% if item.partial %}<span class="ds-chart-legend__loading" data-history-loading>{{ i18n.t("chart-legend-history-loading") }}</span>{% endif %}
       </a>
       {% else %}
-      <span class="chart-legend__item chart-legend__item--active">
-        <span class="chart-legend__dot chart-legend__dot--{{ item.color }}" aria-hidden="true"></span>
+      <span class="ds-chart-legend__item ds-chart-legend__item--active">
+        <span class="ds-chart-legend__dot ds-chart-legend__dot--{{ item.color }}" aria-hidden="true"></span>
         <span>{{ item.resource_type }}</span>
-        <span class="chart-legend__total">{{ item.total }}</span>
-        {% if item.partial %}<span class="chart-legend__loading" data-history-loading>{{ i18n.t("chart-legend-history-loading") }}</span>{% endif %}
+        <span class="ds-chart-legend__total">{{ item.total }}</span>
+        {% if item.partial %}<span class="ds-chart-legend__loading" data-history-loading>{{ i18n.t("chart-legend-history-loading") }}</span>{% endif %}
       </span>
       {% endif %}
     </li>

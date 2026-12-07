@@ -23,7 +23,7 @@
     {% endcall %}
     {% else %}
     {% call ui::empty_state("sync", i18n.t("mgr-sync-unavailable-title"), i18n.t("mgr-sync-unavailable")) %}
-      <a class="btn ds-btn" href="/ui/e/{{ head.name }}/duplicate">{% call ui::icon("duplicate") %}{% endcall %}<span>{{ i18n.t("mgr-action-duplicate") }}</span></a>
+      <a class="ds-btn" href="/ui/e/{{ head.name }}/duplicate">{% call ui::icon("duplicate") %}{% endcall %}<span>{{ i18n.t("mgr-action-duplicate") }}</span></a>
     {% endcall %}
     {% endif %}
   {% else %}

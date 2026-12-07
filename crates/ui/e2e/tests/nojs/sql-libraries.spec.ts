@@ -50,9 +50,9 @@ test("with JavaScript disabled, editing the Details JSON's SQL attachment wins o
   await expect(sqlField).toBeVisible();
   await expect(page.locator("a[href*='run=1']")).toHaveCount(0);
   // Scoped to `#run-results` (#842): the Tables card's own *Reads from*
-  // table shares the repo-wide `.data-table` style too, and this Library
+  // table shares the repo-wide `.ds-table` style too, and this Library
   // already declares one dependency.
-  await expect(page.locator("#run-results .data-table")).toHaveCount(0);
+  await expect(page.locator("#run-results .ds-table")).toHaveCount(0);
 
   const details = JSON.parse(await jsonField.inputValue());
   details.name = "e2e_lib_nojs_renamed";
@@ -68,9 +68,9 @@ test("with JavaScript disabled, editing the Details JSON's SQL attachment wins o
 
   await page.locator("#lib-editor-form button[name='action'][value='save']").click();
   await expect(page).toHaveURL(new RegExp(`lib=${libId}&saved=1`));
-  await expect(page.locator(".notice", { hasText: "Saved." })).toBeVisible();
-  await expect(page.locator("#run-results .data-table th")).toHaveText(["pid"]);
-  await expect(page.locator("#run-results .data-table td", { hasText: patientId }).first()).toBeVisible();
+  await expect(page.locator(".ds-alert", { hasText: "Saved." })).toBeVisible();
+  await expect(page.locator("#run-results .ds-table th")).toHaveText(["pid"]);
+  await expect(page.locator("#run-results .ds-table td", { hasText: patientId }).first()).toBeVisible();
 
   const saved = await readResource(request, "Library", libId);
   expect(saved.name).toBe("e2e_lib_nojs_renamed");
@@ -120,8 +120,8 @@ test("without JavaScript the SQL card fills a Library whose JSON carries no SQL 
 
   await page.locator("#lib-editor-form button[name='action'][value='save']").click();
   await expect(page).toHaveURL(new RegExp(`lib=${libId}&saved=1`));
-  await expect(page.locator(".notice", { hasText: "Saved." })).toBeVisible();
-  await expect(page.locator("#run-results .data-table th")).toHaveText(["pid2"]);
+  await expect(page.locator(".ds-alert", { hasText: "Saved." })).toBeVisible();
+  await expect(page.locator("#run-results .ds-table th")).toHaveText(["pid2"]);
 
   const saved = await readResource(request, "Library", libId);
   const content = saved.content as Array<{ contentType: string; data: string }>;
@@ -162,7 +162,7 @@ test("with JavaScript disabled, Add parameter updates the page, and the saved pa
   await expect(page.locator("#lib-params")).toContainText(":ward is used in the SQL but not declared");
 
   // The `<details>` disclosure opens natively — no JavaScript required.
-  await page.locator("#lib-params details.editor-add > summary").click();
+  await page.locator("#lib-params details.ds-editor-add > summary").click();
   await page.locator("input[name='param_name']").fill("ward");
   await page.locator("button[name='op'][value='add-parameter']").click();
 
@@ -237,7 +237,7 @@ test("with JavaScript disabled, Add table with a typed ViewDefinition reference 
   // The whole page re-rendered with the updated (still unsaved) document.
   const jsonField = page.locator("textarea[name='json']");
   await expect(jsonField).toHaveValue(new RegExp(`"resource": "${canonical.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
-  await expect(page.locator("#lib-tables .lib-tables__row", { hasText: "patients" })).toBeVisible();
+  await expect(page.locator("#lib-tables .ds-lib-tables__row", { hasText: "patients" })).toBeVisible();
   expect((await readResource(request, "Library", libId)).relatedArtifact).toBeUndefined();
 
   await page.locator("#lib-editor-form button[name='action'][value='save']").click();
@@ -293,12 +293,12 @@ test("with JavaScript disabled, saving a SQL that reads an unknown table shows t
   await page.locator("#lib-editor-form button[name='action'][value='save']").click();
   await expect(page).toHaveURL(new RegExp(`lib=${libId}&saved=1`));
 
-  await expect(page.locator(".notice--warn")).toContainText("Unknown table vv");
+  await expect(page.locator(".ds-alert--warn")).toContainText("Unknown table vv");
   const tablesCard = page.locator("#lib-tables");
-  const row = tablesCard.locator(".lib-tables__row", { hasText: "vv" });
-  await expect(row.locator(".tag--failed")).toHaveText("Unknown table");
+  const row = tablesCard.locator(".ds-lib-tables__row", { hasText: "vv" });
+  await expect(row.locator(".ds-badge--failed")).toHaveText("Unknown table");
   await expect(page.locator("input[name='table_alias']")).toHaveValue("vv");
-  await expect(page.locator("#lib-tables .lib-tables__add")).toBeVisible();
+  await expect(page.locator("#lib-tables .ds-lib-tables__add")).toBeVisible();
 
   // Still never saved — the lint is a live/render-time notice only.
   const untouched = await readResource(request, "Library", libId);
@@ -327,8 +327,8 @@ for (const [code, route, railKey] of [
       await page.reload();
       await expect(page.locator(`#lib-rail-recent [data-type='${gone}']`)).toHaveCount(0);
       await expect(page.locator(`#lib-rail-recent [data-type='${keep}']`)).toBeVisible();
-      await expect(page.locator(".filter-center")).toContainText("Select a query or view");
-      await expect(page.locator(".filter-center")).not.toContainText(/No SQL (queries|views) yet/);
+      await expect(page.locator(".ds-pg-main")).toContainText("Select a query or view");
+      await expect(page.locator(".ds-pg-main")).not.toContainText(/No SQL (queries|views) yet/);
       const settings = await (await request.get("/_user/settings")).json();
       expect(settings.rails[railKey].recent.map((entry: { id: string }) => entry.id)).toEqual([keep]);
     } finally {

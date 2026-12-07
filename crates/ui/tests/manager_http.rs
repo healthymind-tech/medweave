@@ -204,7 +204,7 @@ async fn overview_lists_endpoints_with_badges_and_filters() {
         "env=test",
         r#"href="/ui/endpoints/new""#,
         "health-strip",
-        "dot--muted",
+        "ds-dot--muted",
     ] {
         assert!(html.contains(needle), "overview lacks {needle}");
     }
@@ -276,7 +276,7 @@ async fn saving_a_section_validates_then_persists() {
     assert!(stored.spec.cors.is_none());
 
     let (_, html) = get(&f.app, "/ui/e/twcore/security?saved=1").await;
-    assert!(html.contains("notice--ok"));
+    assert!(html.contains("ds-alert--ok"));
     // The page now reflects the override and the new revision.
     assert!(html.contains(r#"value="https://idp.example/r""#));
     let (_, history) = get(&f.app, "/ui/e/twcore/history").await;
@@ -300,7 +300,7 @@ async fn a_stale_revision_shows_the_conflict_banner() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(html.contains("notice--warn"));
+    assert!(html.contains("ds-alert--warn"));
     assert!(
         html.contains(r#"name="revision" value="2""#),
         "overwrite button"
@@ -367,7 +367,7 @@ async fn creating_an_endpoint_end_to_end() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("notice--danger"));
+    assert!(html.contains("ds-alert--danger"));
 }
 
 #[tokio::test]
@@ -387,8 +387,32 @@ async fn availability_check_and_new_preview() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(preview.contains("json-preview"));
-    assert!(preview.contains("notice--warn"), "no-audience warning");
+    assert!(preview.contains("ds-json-preview"));
+    assert!(preview.contains("ds-alert--warn"), "no-audience warning");
+}
+
+#[tokio::test]
+async fn adopt_is_disabled_with_the_reason_when_no_tenant_is_free() {
+    // C9: with every tenant bound to an endpoint the wizard offered "Adopt an
+    // existing tenant" and then refused it ("choose the tenant to adopt")
+    // for a field it never showed, reopening on the wrong step.
+    let f = fixture().await;
+    let (status, html) = get(&f.app, "/ui/endpoints/new").await;
+    assert_eq!(status, StatusCode::OK);
+    let adopt = html
+        .split("<label")
+        .find(|l| l.contains(r#"name="data_source" value="adopt""#))
+        .expect("the adopt card");
+    assert!(
+        adopt.contains(" disabled"),
+        "adopt is not selectable: {adopt}"
+    );
+    assert!(adopt.contains("ds-radio-card--disabled"));
+    assert!(
+        adopt.contains("Every tenant is already bound to an endpoint."),
+        "{adopt}"
+    );
+    assert!(!html.contains(r#"name="adopt_tenant""#));
 }
 
 #[tokio::test]
@@ -426,6 +450,22 @@ async fn disabling_and_deleting_with_typed_confirmation() {
     // The default endpoint can never be disabled from the console.
     let (status, _, _) = post(&f.app, "/ui/e/default/status", "action=disable").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_typed_status_address_lands_on_the_endpoint_home() {
+    // The status switch is a form post; opening its address directly (a
+    // bookmark, a pasted link) redirects instead of answering a bare 405.
+    let f = fixture().await;
+    let (status, headers, _) = send(
+        &f.app,
+        Request::get("/ui/e/default/status")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/ui/e/default");
 }
 
 #[tokio::test]
@@ -608,14 +648,13 @@ async fn layout_loads_the_request_busy_indicator() {
     let f = fixture().await;
     let (_, html) = get(&f.app, "/ui").await;
     assert!(html.contains(r#"/request-busy.js" defer></script>"#));
-    let css = include_str!("../assets/app.css");
+    let css = include_str!("../assets/ds.css");
     for needle in [
-        ".is-loading {",
-        ".is-loading > * {",
-        ".is-loading::after {",
-        "form.is-requesting .toolbar__search:has(> svg)::before {",
+        ".ds-is-loading {",
+        ".ds-is-loading > * {",
+        ".ds-is-loading::after {",
     ] {
-        assert!(css.contains(needle), "{needle} in app.css");
+        assert!(css.contains(needle), "{needle} in ds.css");
     }
     let js = include_str!("../assets/request-busy.js");
     for needle in [

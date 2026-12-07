@@ -17,6 +17,6 @@
      hx-get="/ui/bulk-import/rebuild?digest={{ rebuild.digest }}&amp;seen={{ rebuild.state }}"
      hx-trigger="every {{ rebuild.secs }}s" hx-swap="outerHTML" hx-sync="this:drop">
   {% if let Some(line) = rebuild.line %}
-  <p class="notice notice--warn ds-alert ds-alert--warn" aria-live="{{ line.aria_live }}" data-rebuild-notice data-rebuild-state="{{ rebuild.state }}">{{ line.text }}</p>
+  <p class="ds-alert ds-alert--warn" aria-live="{{ line.aria_live }}" data-rebuild-notice data-rebuild-state="{{ rebuild.state }}">{{ line.text }}</p>
   {% endif %}
 </div>

@@ -12,18 +12,18 @@ test("search parameters render real registry data under auth", async ({
 }) => {
   await searchParameters.goto();
   // No degraded-fetch warning...
-  await expect(page.locator(".notice--warn")).toHaveCount(0);
+  await expect(page.locator(".ds-alert--warn")).toHaveCount(0);
   // ...and the full spec registry came through the authenticated self-call.
   await expect(searchParameters.rows.first()).toBeVisible();
-  const total = await page.locator("#sp-rail-list .filter-rail__item .count").first().innerText();
+  const total = await page.locator("#sp-rail-list .ds-filter-rail__item .count").first().innerText();
   expect(Number(total.replace(/\D/g, ""))).toBeGreaterThan(500);
 });
 
 test("compartments render the five spec definitions under auth", async ({ page }) => {
   await page.goto("/ui/compartments", { waitUntil: "networkidle" });
-  await expect(page.locator(".notice--warn")).toHaveCount(0);
+  await expect(page.locator(".ds-alert--warn")).toHaveCount(0);
   for (const code of ["Patient", "Encounter", "Practitioner", "RelatedPerson", "Device"]) {
-    await expect(page.locator(".filter-rail__item", { hasText: code })).toBeVisible();
+    await expect(page.locator(".ds-filter-rail__item", { hasText: code })).toBeVisible();
   }
 });
 

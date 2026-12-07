@@ -45,7 +45,7 @@ async fn switcher_links_back_to_a_same_origin_fhir_console() {
     for uri in ["/ui/hts", "/ui/hts/value-sets", "/ui/hts/no-such-page"] {
         let html = get(uri, Some("hfs_lang=en; helios_hfs_console=1")).await;
         assert!(
-            html.contains(r#"<nav class="product-switch""#),
+            html.contains(r#"<nav class="ds-product-switch""#),
             "{uri}: {html}"
         );
         assert!(html.contains(r#"href="/ui">FHIR Server</a>"#), "{uri}");

@@ -259,7 +259,7 @@ async fn validation_scan_page_end_to_end() {
         attr(&html, "input[name=type]", "value"),
         vec!["Observation", "Patient"]
     );
-    assert_eq!(select(&html, ".vscan-type__count"), vec!["4", "30"]);
+    assert_eq!(select(&html, ".ds-vscan-type__count"), vec!["4", "30"]);
     let settings = select(&html, "#vscan-settings dd").join(" | ");
     assert!(settings.contains("vitalsigns"), "{settings}");
     assert!(settings.contains("Enforce"), "{settings}");
@@ -308,7 +308,7 @@ async fn validation_scan_page_end_to_end() {
         tab_keys(&html, "#vscan-tabs a[aria-current]"),
         vec!["issues"]
     );
-    assert_eq!(select(&html, "#vscan-kpis .kpi__value")[1], "10");
+    assert_eq!(select(&html, "#vscan-kpis .ds-kpi__value")[1], "10");
     let issues = attr(&html, "#vscan-by-issue tbody tr", "data-severity");
     assert_eq!(issues.len(), 3, "{issues:?}");
     assert_eq!(issues[0], "error", "errors first: {issues:?}");
@@ -353,15 +353,15 @@ async fn validation_scan_page_end_to_end() {
     );
     // The drill-down: 25 per page, links to the resource editor.
     let (_, _, html) = send(&app, get(&format!("{loc}&tab=failures"))).await;
-    let refs = attr(&html, ".vscan-item", "data-ref");
+    let refs = attr(&html, ".ds-vscan-item", "data-ref");
     assert_eq!(refs.len(), 10);
     assert_eq!(refs[0], "Patient/p00");
     assert_eq!(
-        attr(&html, ".vscan-item__ref", "href")[0],
+        attr(&html, ".ds-vscan-item__ref", "href")[0],
         "/ui/editor?type=Patient&id=p00"
     );
     assert!(
-        select(&html, ".vscan-item")
+        select(&html, ".ds-vscan-item")
             .join(" ")
             .contains("Unknown element 'foo'")
     );
@@ -382,7 +382,7 @@ async fn validation_scan_page_end_to_end() {
     )
     .await;
     assert_eq!(
-        select(&frag, ".vscan-list__empty"),
+        select(&frag, ".ds-vscan-list__empty"),
         vec!["No failing resources."]
     );
     // The live status poll of a scan that has stopped reloads the page once.
@@ -425,7 +425,7 @@ async fn validation_scan_page_end_to_end() {
     // The enforce hint now names the scan.
     let (_, _, hint) = send(&app, get("/ui/validation-scan/hint")).await;
     assert!(hint.contains("10 invalid of 34"), "{hint}");
-    assert!(hint.contains("notice--danger"), "{hint}");
+    assert!(hint.contains("ds-alert--danger"), "{hint}");
 
     // Pause (queued) → resume → cancel.
     let (_, h, _) = send(
@@ -488,8 +488,11 @@ async fn validation_scan_page_end_to_end() {
         vec!["Not safe to enable enforce yet: 10 invalid of 32."]
     );
     assert_eq!(
-        select(&html, "#vscan-skipped li"),
-        vec!["2 package resources skipped", "3 AuditEvents skipped"]
+        select(&html, "#vscan-skipped .ds-status"),
+        vec![
+            "2 package or built-in resources skipped",
+            "3 AuditEvents skipped"
+        ]
     );
     let (_, _, types) = send(&app, get(&format!("{loc3}&tab=types&all=1"))).await;
     assert_eq!(
@@ -501,7 +504,7 @@ async fn validation_scan_page_end_to_end() {
         attr(&types, "#vscan-by-type td[data-skipped]", "data-skipped"),
         vec!["0", "2"]
     );
-    let run = select(&html, ".vscan-run__settings dd").join(" | ");
+    let run = select(&html, ".ds-vscan-run__settings dd").join(" | ");
     assert!(run.contains("4.0.1 | Yes | Yes"), "{run}");
     // Both unchecked: everything is scanned, nothing skipped.
     let (_, h, _) = send(&app, post_form("/ui/validation-scan/start", "excludes=1")).await;
@@ -512,7 +515,7 @@ async fn validation_scan_page_end_to_end() {
         select(&html, "#vscan-verdict"),
         vec!["Not safe to enable enforce yet: 10 invalid of 37."]
     );
-    assert!(select(&html, "#vscan-skipped li").is_empty());
+    assert!(select(&html, "#vscan-skipped .ds-status").is_empty());
     let (_, _, types) = send(&app, get(&format!("{loc4}&tab=types&all=1"))).await;
     assert_eq!(
         attr(&types, "#vscan-by-type tbody tr", "data-type").len(),
@@ -521,8 +524,8 @@ async fn validation_scan_page_end_to_end() {
     assert!(attr(&types, "#vscan-by-type td[data-skipped]", "data-skipped").is_empty());
     let (_, _, zh) = send(&app, get(&format!("{loc3}&lang=zh-Hant"))).await;
     assert_eq!(
-        select(&zh, "#vscan-skipped li"),
-        vec!["已略過 2 筆套件資源", "已略過 3 筆 AuditEvent"]
+        select(&zh, "#vscan-skipped .ds-status"),
+        vec!["已略過 2 筆套件或內建資源", "已略過 3 筆 AuditEvent"]
     );
 
     // Translated.

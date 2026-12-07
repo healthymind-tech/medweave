@@ -175,7 +175,7 @@ const ROUTES: &[Route] = &[
         expect: "hts-jobs-list",
     },
     // Capability & Conformance. One entry — the page mirrors HFS's own
-    // capability page (stacked `.card` sections, no tab strip), so there is
+    // capability page (stacked `.ds-card` sections, no tab strip), so there is
     // no fragment endpoint. It was called "Diagnostics" at
     // `/ui/hts/diagnostics` until 2026-08-27; that path now 308s here and
     // is therefore **not** in this matrix, which asserts 200 on every row.

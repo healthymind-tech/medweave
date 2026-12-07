@@ -72,7 +72,7 @@ async fn get_as(tenant: &str, path: &str) -> Dom {
 /// match a neighboring item.
 fn rail_item<'a>(dom: &'a Dom, resource_type: &str) -> El<'a> {
     dom.one(&format!(
-        r#"#type-rail-list a.filter-rail__item[data-type="{resource_type}"]"#
+        r#"#type-rail-list a.ds-filter-rail__item[data-type="{resource_type}"]"#
     ))
 }
 
@@ -147,7 +147,7 @@ async fn the_rail_goes_from_no_counts_to_server_rendered_counts() {
         // The rail's chrome is unified across the three pages (#603
         // follow-up): the flat Resources look, not a bordered card.
         assert_eq!(
-            dom.count(".card.filter-rail"),
+            dom.count(".ds-card.ds-filter-rail"),
             0,
             "{path}: no bordered card around the type rail"
         );
@@ -213,14 +213,14 @@ async fn the_rail_goes_from_no_counts_to_server_rendered_counts() {
             Some(long_name),
             "{path}: the no-JS tooltip fallback remains available: {long_item:?}"
         );
-        let label = long_item.one("span.filter-rail__label");
+        let label = long_item.one("span.ds-filter-rail__label");
         let count = long_item.one("span.count");
         assert!(
             label.text() == long_name && label.all(".count").is_empty() && count.text() == "0",
             "{path}: the accessible name and count remain separate: {long_item:?}"
         );
         assert!(
-            !patient.text().contains('≈') && patient.all(".count--approximate").is_empty(),
+            !patient.text().contains('≈') && patient.all(".ds-count--approximate").is_empty(),
             "{path}: exact counts carry no approximation mark: {patient:?}"
         );
     }
@@ -230,7 +230,7 @@ async fn the_rail_goes_from_no_counts_to_server_rendered_counts() {
     for path in ["/ui/resources", "/ui/search"] {
         let dom = get_as(APPROXIMATE_TENANT, path).await;
         let patient = rail_item(&dom, "Patient");
-        let count = patient.one(".count.count--approximate");
+        let count = patient.one(".count.ds-count--approximate");
         assert_eq!(count.own_text(), "≈42", "{path}: {patient:?}");
         assert_eq!(
             count.attr("title"),
@@ -246,12 +246,12 @@ async fn the_rail_goes_from_no_counts_to_server_rendered_counts() {
         );
         let encounter = rail_item(&dom, "Encounter");
         assert_eq!(
-            encounter.one(".count.count--approximate").own_text(),
+            encounter.one(".count.ds-count--approximate").own_text(),
             "≈0",
             "{path}: {encounter:?}"
         );
         assert_eq!(
-            dom.count(".count:not(.count--approximate)"),
+            dom.count(".count:not(.ds-count--approximate)"),
             0,
             "{path}: no count on an approximate page reads as exact"
         );

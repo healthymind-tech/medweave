@@ -68,7 +68,7 @@
     {% if let Some(sb) = summary.superseded_by %}
     <div><dt>{{ chrome.i18n.t("hts-cs-detail-superseded-by") }}</dt><dd class="ds-mono">{{ sb }}</dd></div>
     {% endif %}
-    {% if !self.lede().is_empty() %}<div class="detail__field--wide"><dt>{{ chrome.i18n.t("hts-detail-description") }}</dt><dd>{{ self.lede() }}</dd></div>{% endif %}
+    {% if !self.lede().is_empty() %}<div class="ds-detail__field--wide"><dt>{{ chrome.i18n.t("hts-detail-description") }}</dt><dd>{{ self.lede() }}</dd></div>{% endif %}
   </dl>
 {% endif %}
 {% endblock %}

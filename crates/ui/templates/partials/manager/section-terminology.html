@@ -1,6 +1,6 @@
 {% call ui::form_section("sec-terminology", i18n.t("mgr-sec-terminology"), i18n.t("mgr-sec-terminology-desc")) %}
   {% call ui::inherit_toggle("term_inherit", v.term_inherit, "term-fields", i18n.t_arg("mgr-inherit-terminology", "url", env.terminology_server.clone())) %}{% endcall %}
-  <fieldset class="inherit-target ds-fieldset" id="term-fields"{% if v.term_inherit %} disabled{% endif %}>
+  <fieldset class="ds-inherit-target ds-fieldset" id="term-fields"{% if v.term_inherit %} disabled{% endif %}>
     <legend class="ds-visually-hidden">{{ i18n.t("mgr-sec-terminology") }}</legend>
     {% call ds::grid(2) %}
       {% call ds::field_input(i18n.t("mgr-term-server"), "term_server_url", v.term_server_url, kind="url", hint=i18n.t("mgr-term-server-hint"), error=self.err("terminology.serverUrl"), placeholder="http://hts:8090", mono=true) %}{% endcall %}
@@ -10,7 +10,7 @@
       {% call ds::field_input(i18n.t("mgr-term-timeout"), "term_timeout", v.term_timeout, kind="number", hint=i18n.t("mgr-term-timeout-hint"), error=self.err("terminology.timeoutSecs"), short=true) %}{% endcall %}
       {% call ui::secret_field(i18n.t("mgr-term-token"), "term_token", v.term_token_set, i18n.t("mgr-term-token-hint")) %}{% endcall %}
     {% endcall %}
-    {% if self.bad("terminology.token") %}<p class="mfield__error ds-field__error">{{ self.err("terminology.token") }}</p>{% endif %}
+    {% if self.bad("terminology.token") %}<p class="ds-field__error">{{ self.err("terminology.token") }}</p>{% endif %}
   </fieldset>
 {% endcall %}
 

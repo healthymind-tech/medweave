@@ -22,26 +22,26 @@ test("the sidebar always links the page, engine or no engine", async ({ chrome }
 });
 
 test("with the engine off, the page names the switch and build feature", async ({ page }) => {
-  const unavailable = await page.locator(".card.notice").count();
+  const unavailable = await page.locator(".ds-alert", { hasText: "HFS_SUBSCRIPTIONS_ENABLED" }).count();
   test.skip(unavailable === 0, "engine enabled on this server");
-  await expect(page.locator(".card.notice")).toContainText("HFS_SUBSCRIPTIONS_ENABLED=true");
-  await expect(page.locator(".card.notice")).toContainText("--features subscriptions");
+  await expect(page.locator(".ds-alert", { hasText: "HFS_SUBSCRIPTIONS_ENABLED" })).toContainText("HFS_SUBSCRIPTIONS_ENABLED=true");
+  await expect(page.locator(".ds-alert", { hasText: "HFS_SUBSCRIPTIONS_ENABLED" })).toContainText("--features subscriptions");
 });
 
 test("the page renders its cards and empty table when the engine is on", async ({ page }) => {
-  const unavailable = await page.locator(".card.notice").count();
+  const unavailable = await page.locator(".ds-alert", { hasText: "HFS_SUBSCRIPTIONS_ENABLED" }).count();
   test.skip(unavailable > 0, "hfs built without the subscriptions feature");
-  await expect(page.locator("h1.page-head__title")).toHaveText(/subscriptions/i);
-  await expect(page.locator(".card.stat")).toHaveCount(4);
-  await expect(page.locator(".card.stat .stat__value").first()).toHaveText("0");
-  await expect(page.locator(".data-table__empty")).toBeVisible();
+  await expect(page.locator("h1.ds-page-head__title")).toHaveText(/subscriptions/i);
+  await expect(page.locator(".ds-kpi")).toHaveCount(4);
+  await expect(page.locator(".ds-kpi .ds-kpi__value").first()).toHaveText("0");
+  await expect(page.locator(".ds-table__empty")).toBeVisible();
 });
 
 test("the sort control works as plain links", async ({ page }) => {
-  const unavailable = await page.locator(".card.notice").count();
+  const unavailable = await page.locator(".ds-alert", { hasText: "HFS_SUBSCRIPTIONS_ENABLED" }).count();
   test.skip(unavailable > 0, "hfs built without the subscriptions feature");
-  await page.locator(".subs-sort summary").click();
-  await page.locator('.subs-sort a[href*="sort=sent"]').click();
+  await page.locator(".ds-subs-sort summary").click();
+  await page.locator('.ds-subs-sort a[href*="sort=sent"]').click();
   await expect(page).toHaveURL(/sort=sent/);
-  await expect(page.locator(".subs-sort summary")).toContainText(/most sent/i);
+  await expect(page.locator(".ds-subs-sort summary")).toContainText(/most sent/i);
 });

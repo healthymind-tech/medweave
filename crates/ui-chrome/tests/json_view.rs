@@ -76,12 +76,12 @@ fn the_id_attribute_is_emitted_only_when_asked_for() {
     assert!(
         render(json!({ "a": 1 }), "json-view", false)
             .trim_start()
-            .starts_with(r#"<div class="json-view" id="json-view">"#)
+            .starts_with(r#"<div class="ds-json-view" id="json-view">"#)
     );
     assert!(
         render(json!({ "a": 1 }), "", false)
             .trim_start()
-            .starts_with(r#"<div class="json-view">"#)
+            .starts_with(r#"<div class="ds-json-view">"#)
     );
 }
 
@@ -102,10 +102,10 @@ fn path_attributes_are_opt_in() {
 fn foldable_lines_carry_a_labelled_toggle() {
     let out = render(json!({ "name": [1, 2, 3] }), "", false);
 
-    assert!(out.contains(r#"class="json-line json-line--foldable""#));
+    assert!(out.contains(r#"class="ds-json-line ds-json-line--foldable""#));
     assert!(out.contains(r#"aria-label="[json-view-toggle-fold]""#));
     assert!(
-        out.contains(r#"<span class="json-line__summary">[ 3 ]</span>"#),
+        out.contains(r#"<span class="ds-json-line__summary">[ 3 ]</span>"#),
         "the collapsed-state summary must render for the array",
     );
 }

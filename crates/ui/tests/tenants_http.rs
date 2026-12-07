@@ -109,14 +109,14 @@ async fn post_form(router: &Router, form: &str) -> (StatusCode, String) {
 
 /// Polls the rows fragment until no provisioning row remains (every
 /// background job settled, one way or another), or panics after ~10s. The
-/// marker is the real in-flight row class (`class="busy-status"`, the
+/// marker is the real in-flight row class (`class="ds-busy-status"`, the
 /// shared busy region since #679), not an invented one. Counts still on
 /// their way do not count: they have their own marker (#1851), see
 /// [`wait_counts_settled`].
 async fn wait_settled(router: &Router) -> String {
     for _ in 0..200 {
         let (_, html) = get(router, "/ui/tenants/rows").await;
-        if !html.contains(r#"class="busy-status""#) {
+        if !html.contains(r#"class="ds-busy-status""#) {
             return html;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -159,9 +159,13 @@ fn cell_state(html: &str, id: &str) -> Option<String> {
     let dom = Dom::page(html);
     dom.all("tbody tr")
         .into_iter()
-        .find(|row| row.all(".tenant-id__slug").iter().any(|s| s.text() == id))
+        .find(|row| {
+            row.all(".ds-tenant-id__slug")
+                .iter()
+                .any(|s| s.text() == id)
+        })
         .map(|row| {
-            row.one("td.col-num")
+            row.one("td.ds-col-num")
                 .attr("data-count-state")
                 .unwrap_or("none")
                 .to_string()
@@ -171,7 +175,7 @@ fn cell_state(html: &str, id: &str) -> Option<String> {
 /// The row ids a page or fragment lists.
 fn row_ids(html: &str) -> Vec<String> {
     Dom::page(html)
-        .all(".tenant-id__slug")
+        .all(".ds-tenant-id__slug")
         .iter()
         .map(|slug| slug.text())
         .collect()
@@ -280,6 +284,20 @@ async fn rows_fragment_filters_by_search_term() {
     let (_, filtered) = get(&router, "/ui/tenants/rows?q=river").await;
     assert!(filtered.contains("Riverside Diagnostics"));
     assert!(!filtered.contains("Acme Health"));
+    // The filter is URL-backed (DESIGN.md § 6b): the search carries the
+    // live-filter state marker, and the page itself honours ?q= (a reload,
+    // Back, or a detail page's back link show the same filtered list).
+    let (_, page) = get(&router, "/ui/tenants?q=river").await;
+    let input = &page[page.find("id=\"tenants-q\"").expect("search input")..];
+    let input = &input[..input.find('>').unwrap()];
+    assert!(input.contains("data-url-state"), "{input}");
+    assert!(input.contains("value=\"river\""), "{input}");
+    let rows = &page[page.find("id=\"tenant-rows\"").expect("rows region")..];
+    assert!(rows.contains("Riverside Diagnostics"));
+    assert!(
+        !rows.contains("Acme Health"),
+        "the page renders the filtered rows"
+    );
 }
 
 #[tokio::test]
@@ -743,7 +761,10 @@ async fn the_add_tenant_panel_offers_cancel_and_close() {
     let store = store();
     let router = app(&store);
     let (_, html) = get(&router, "/ui/tenants").await;
-    assert!(html.contains("data-addbox-close"), "close controls present");
+    assert!(
+        html.contains("data-ds-dialog-close"),
+        "close controls present"
+    );
     assert!(html.contains("Cancel"));
     assert!(html.contains("/ui/assets/tenants.js"));
 }
@@ -801,7 +822,7 @@ async fn create_signals_success_with_hx_trigger_and_failures_do_not() {
     );
     let ok_body = body_text(ok).await;
     assert!(
-        ok_body.contains(r#"class="busy-status""#),
+        ok_body.contains(r#"class="ds-busy-status""#),
         "the accepted response already shows the in-flight row: {ok_body}"
     );
 
@@ -837,7 +858,7 @@ async fn a_provisioned_tenant_settles_into_a_normal_row() {
     let html = wait_settled(&router).await;
 
     assert!(html.contains(r#"data-tenant-delete="/ui/tenants/acme""#));
-    assert!(!html.contains(r#"class="busy-status""#));
+    assert!(!html.contains(r#"class="ds-busy-status""#));
 }
 
 /// Records every write event the UI reports to its observer.
@@ -948,8 +969,15 @@ async fn delete_asks_for_the_typed_id_in_a_dialog() {
     post_form(&router, "id=acme&display_name=Acme").await;
     let html = wait_settled(&router).await;
 
-    assert!(html.contains(r#"data-tenant-delete="acme""#), "{html}");
-    assert!(html.contains(r#"role="dialog" aria-modal="true""#));
+    // A native modal dialog (ds::dialog) opened by the row's trash trigger.
+    assert!(
+        html.contains(r#"data-ds-dialog-open="tenant-delete-acme""#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"<dialog class="ds-dialog" id="tenant-delete-acme""#),
+        "{html}"
+    );
     // Merged with upstream #1851: the dialog's form is not an htmx element;
     // tenants.js issues its DELETE from the issuer outside the rows.
     assert!(html.contains(r#"<form data-tenant-delete="/ui/tenants/acme">"#));
@@ -972,7 +1000,7 @@ async fn delete_asks_for_the_typed_id_in_a_dialog() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     let (_, rows) = get(&router, "/ui/tenants/rows").await;
-    assert!(!rows.contains(r#"data-tenant-delete="acme""#));
+    assert!(!rows.contains(r#"id="tenant-delete-acme""#));
 }
 
 /// The default tenant gets no Delete, and the handler refuses it anyway.
@@ -986,10 +1014,11 @@ async fn the_default_tenant_cannot_be_deleted() {
     let router = app(&store);
 
     let (_, html) = get(&router, "/ui/tenants/rows").await;
-    assert!(!html.contains(r#"data-tenant-delete="default""#), "{html}");
+    assert!(!html.contains(r#"id="tenant-delete-default""#), "{html}");
     assert!(
-        html.contains(r#"<span class="tag tag--muted" title="The server&#39;s default tenant"#)
-            || html.contains("tag tag--muted\" title=\"The server"),
+        html.contains(
+            r#"<span class="ds-badge ds-badge--muted" title="The server&#39;s default tenant"#
+        ) || html.contains("ds-badge ds-badge--muted\" title=\"The server"),
         "{html}"
     );
 
@@ -1086,14 +1115,14 @@ async fn registry_responses_return_while_the_count_is_held() {
     assert_eq!(cell_state(&page, "acme").as_deref(), Some("pending"));
     let dom = Dom::page(&page);
     // Count loading is its own status, never the provisioning spinner.
-    assert_eq!(dom.count(".busy-status"), 0);
+    assert_eq!(dom.count(".ds-busy-status"), 0);
     assert_eq!(
         dom.one("#tenant-counts-status").attr("role"),
         Some("status")
     );
     // The no-JS way forward while counts are on their way (#1848 D18).
     assert_eq!(
-        dom.one(".counts-status__refresh").attr("href"),
+        dom.one(".ds-counts-status__refresh").attr("href"),
         Some("/ui/tenants")
     );
     let poller = dom.one("[data-counts-poll]");
@@ -1115,7 +1144,7 @@ async fn registry_responses_return_while_the_count_is_held() {
     .await;
     assert_eq!(created.0, StatusCode::OK);
     assert!(
-        created.1.contains(r#"class="busy-status""#),
+        created.1.contains(r#"class="ds-busy-status""#),
         "{}",
         created.1
     );
@@ -1221,13 +1250,13 @@ async fn a_count_only_failure_keeps_the_roster() {
     assert_eq!(row_ids(&settled), ["acme"], "the roster stays");
     assert_eq!(cell_state(&settled, "acme").as_deref(), Some("unavailable"));
     let dom = Dom::page(&settled);
-    assert_eq!(dom.count(".alert"), 0, "no registry banner: {settled}");
+    assert_eq!(dom.count(".ds-alert"), 0, "no registry banner: {settled}");
     assert_eq!(
         dom.count("[data-counts-poll]"),
         0,
         "a failure does not poll"
     );
-    assert_eq!(dom.count(".counts-status__refresh"), 0);
+    assert_eq!(dom.count(".ds-counts-status__refresh"), 0);
     // The cards say what is known: one registered tenant, no total.
     assert_eq!(dom.all("#tenant-stats .ds-kpi__value")[0].text(), "1");
     assert_eq!(dom.count("#tenant-stats .ds-kpi__value--unknown"), 1);
@@ -1255,7 +1284,7 @@ async fn a_failed_recount_keeps_the_last_counts_as_stale() {
     assert_eq!(counts_state(&stale), "stale");
     let dom = Dom::page(&stale);
     let cell = dom
-        .all("td.col-num")
+        .all("td.ds-col-num")
         .into_iter()
         .find(|td| td.attr("data-count-state") == Some("number"))
         .expect("the last count stays on show");
@@ -1361,9 +1390,9 @@ async fn deregistration_keeps_leftover_data_as_an_unregistered_row() {
         .into_iter()
         .find(|row| row.text().contains("acme"))
         .expect("the data keeps the row");
-    assert_eq!(row.one(".tag--muted").text(), "unregistered");
+    assert_eq!(row.one(".ds-badge--muted").text(), "unregistered");
     assert_eq!(
-        row.one("td.col-num").attr("data-count-state"),
+        row.one("td.ds-col-num").attr("data-count-state"),
         Some("number")
     );
 }

@@ -6,7 +6,7 @@
               {% if let Some(ep) = status.nav_endpoint() %}
               {#- The collapsed sidebar shows the chip as this avatar alone. -#}
               <span class="ep-chip__avatar" aria-hidden="true">{{ ep.initials }}</span>
-              <span class="dot dot--{{ ep.tone }}" aria-hidden="true"></span>
+              <span class="ds-dot ds-dot--{{ ep.tone }}" aria-hidden="true"></span>
               <span class="endpoint-switch__name">{{ ep.display }}</span>
               {% else %}
               <span class="ep-chip__avatar" aria-hidden="true">{% include "icons/grid.svg" %}</span>
@@ -18,7 +18,7 @@
               <div class="menu__heading">{{ i18n.t("mgr-switch-endpoint") }}</div>
               {% for ep in status.endpoint_options() %}
               <a class="menu__option" href="{{ ep.href }}" data-switch-href="{{ ep.href }}/switch"{% if let Some(cur) = status.nav_endpoint() %}{% if cur.name == ep.name %} aria-current="true"{% endif %}{% endif %}>
-                <span class="dot dot--{{ ep.tone }}" aria-hidden="true"></span>
+                <span class="ds-dot ds-dot--{{ ep.tone }}" aria-hidden="true"></span>
                 <span class="menu__option-text">{{ ep.display }}</span>
                 <small class="menu__option-meta">{{ ep.path }}</small>
               </a>

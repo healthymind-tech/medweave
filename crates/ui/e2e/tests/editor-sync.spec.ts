@@ -17,12 +17,12 @@ test("issue1720 nested collection headers and indexed entries highlight their ow
   await ed.applyJson({ resourceType: "Patient", name: [{ given: ["Ana", "Bea"] }] });
   const group = ed.rowAt("name.0.given");
   await expect(group).toHaveAttribute("data-collection", "");
-  await expect(group.locator(".editor-row__label")).toHaveText("given");
+  await expect(group.locator(".ds-editor-row__label")).toHaveText("given");
   await expect(ed.collectionAdd("name.0.given")).toHaveAttribute("data-add", "name.0");
   const groupIndent = await group.evaluate(node => parseFloat(getComputedStyle(node).paddingLeft));
   const itemIndent = await ed.rowAt("name.0.given.0").evaluate(node => parseFloat(getComputedStyle(node).paddingLeft));
   expect(itemIndent - groupIndent).toBe(18);
-  await group.locator(".editor-row__label").hover();
+  await group.locator(".ds-editor-row__label").hover();
   await expect(ed.root.locator(".cm-line--hit").filter({ hasText: '"Ana"' })).toHaveCount(1);
   await expect(ed.root.locator(".cm-line--hit").filter({ hasText: '"Bea"' })).toHaveCount(1);
   await ed.rowAt("name.0.given.0").hover();
@@ -50,17 +50,17 @@ test("the highlight scrolls its counterpart into view on a large document", asyn
     })),
     gender: "female",
   });
-  await page.locator('.editor-row[data-path="identifier.39.value"]').waitFor();
+  await page.locator('.ds-editor-row[data-path="identifier.39.value"]').waitFor();
 
   const scroller = ed.codeEditor.locator(".cm-scroller");
-  const tree = page.locator(".editor-tree");
+  const tree = page.locator(".ds-editor-tree");
   expect(await scroller.evaluate((n) => n.scrollHeight > n.clientHeight)).toBe(true);
   expect(await tree.evaluate((n) => n.scrollHeight > n.clientHeight)).toBe(true);
 
   // Hovering a row deep in the form pulls the editor down to its lines…
   await scroller.evaluate((n) => (n.scrollTop = 0));
   await tree.evaluate((n) => (n.scrollTop = n.scrollHeight));
-  await page.locator('.editor-row[data-path="identifier.39.value"]').hover();
+  await page.locator('.ds-editor-row[data-path="identifier.39.value"]').hover();
   await expect.poll(() => scroller.evaluate((n) => n.scrollTop)).toBeGreaterThan(0);
   const hit = ed.codeEditor.locator(".cm-line--hit").filter({ hasText: '"10039"' });
   await expect(hit).toHaveCount(1);
@@ -77,7 +77,7 @@ test("the highlight scrolls its counterpart into view on a large document", asyn
   const text = await ed.jsonText();
   await ed.setCursor(text.indexOf('"10035"') + 2);
   await expect.poll(() => tree.evaluate((n) => n.scrollTop), { timeout: 3000 }).toBeGreaterThan(0);
-  await expect(page.locator('.editor-row--hit[data-path="identifier.35.value"]')).toHaveCount(1);
+  await expect(page.locator('.ds-editor-row--hit[data-path="identifier.35.value"]')).toHaveCount(1);
 });
 
 test("hovering a form row lights the node's JSON lines, and back", async ({ page }) => {
@@ -85,18 +85,18 @@ test("hovering a form row lights the node's JSON lines, and back", async ({ page
   const ed = standalone(page);
   await ed.applyJson({ resourceType: "Patient", gender: "female", name: [{ family: "Sync" }] });
 
-  await page.locator('.editor-row[data-path="gender"]').hover();
+  await page.locator('.ds-editor-row[data-path="gender"]').hover();
   await expect(ed.root.locator(".cm-line--hit").filter({ hasText: '"gender"' })).toHaveCount(1);
 
   // Moving to another row moves the highlight; a parent row lights its whole subtree.
-  await page.locator('.editor-row[data-path="name.0"]').hover();
+  await page.locator('.ds-editor-row[data-path="name.0"]').hover();
   await expect(ed.root.locator(".cm-line--hit").filter({ hasText: '"gender"' })).toHaveCount(0);
   await expect(ed.root.locator(".cm-line--hit").filter({ hasText: '"family"' })).toHaveCount(1);
 
   // The reverse direction: the caret in a node marks the row that edits it.
   const text = await ed.jsonText();
   await ed.setCursor(text.indexOf('"female"') + 2);
-  await expect(page.locator('.editor-row--hit[data-path="gender"]')).toHaveCount(1, { timeout: 3000 });
+  await expect(page.locator('.ds-editor-row--hit[data-path="gender"]')).toHaveCount(1, { timeout: 3000 });
 });
 
 test("valid JSON re-renders the guided form live, and a guided edit lands in the editor", async ({ page }) => {
@@ -105,11 +105,11 @@ test("valid JSON re-renders the guided form live, and a guided edit lands in the
   await ed.fillRaw({ resourceType: "Patient", gender: "male" });
 
   // The form catches up on its own (debounced live sync)…
-  await expect(page.locator('[data-set="gender"]')).toHaveValue("male", { timeout: 5000 });
+  await expect(page.locator('[data-set-select="gender"]')).toHaveValue("male", { timeout: 5000 });
 
   // The other direction: a guided edit refreshes the editor in place.
-  await page.fill('[data-set="gender"]', "female");
-  await page.locator('[data-set="gender"]').evaluate((n) => (n as HTMLElement).blur());
+  await page.selectOption('[data-set-select="gender"]', "female", { force: true });
+  await page.locator('[data-set-select="gender"]').evaluate((n) => (n as HTMLElement).blur());
   await expect.poll(async () => (await ed.jsonText()).includes('"female"')).toBe(true);
   await expect(ed.cm).toContainText('"female"');
 });
@@ -119,10 +119,10 @@ test("the caret lights the row of the node it sits in", async ({ page }) => {
   const ed = standalone(page);
   const doc = JSON.stringify({ resourceType: "Patient", id: "x", gender: "male" }, null, 2);
   await ed.setJson(doc);
-  await expect(page.locator('[data-set="gender"]')).toHaveCount(1, { timeout: 5000 });
+  await expect(page.locator('[data-set-select="gender"]')).toHaveCount(1, { timeout: 5000 });
 
   await ed.setCursor(doc.indexOf('"male"') + 2);
-  await expect(page.locator('.editor-row--hit[data-path="gender"]')).toHaveCount(1, { timeout: 3000 });
+  await expect(page.locator('.ds-editor-row--hit[data-path="gender"]')).toHaveCount(1, { timeout: 3000 });
 });
 
 test("the element name leads the row; the description sits under it", async ({ page }) => {
@@ -130,11 +130,11 @@ test("the element name leads the row; the description sits under it", async ({ p
   const ed = standalone(page);
   await ed.applyJson({ resourceType: "Patient", gender: "female" });
 
-  const row = page.locator('.editor-row[data-path="gender"]');
-  await expect(row.locator(".editor-row__label")).toHaveText("gender");
-  await expect(row.locator(".editor-row__desc")).toContainText("male | female");
+  const row = page.locator('.ds-editor-row[data-path="gender"]');
+  await expect(row.locator(".ds-editor-row__label")).toHaveText("gender");
+  await expect(row.locator(".ds-editor-row__desc")).toContainText("male | female");
   // The description renders outside the head line, as its own block.
-  await expect(row.locator(".editor-row__head .editor-row__desc")).toHaveCount(0);
+  await expect(row.locator(".ds-editor-row__head .ds-editor-row__desc")).toHaveCount(0);
 });
 
 test("a save in the Resources modal refreshes the results table behind it", async ({
@@ -143,7 +143,7 @@ test("a save in the Resources modal refreshes the results table behind it", asyn
 }) => {
   const family = "Zz" + Date.now().toString(36);
   await resources.goto("Patient");
-  await page.fill(".query-builder__url", `GET /Patient?family=${family}`);
+  await page.fill(".ds-query-builder__url", `GET /Patient?family=${family}`);
   await page.click('[data-intent="run"]');
   await expect(page.locator("#query-results")).toBeVisible();
   await expect(page.locator("#query-results-body tr")).toHaveCount(0);

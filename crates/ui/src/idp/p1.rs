@@ -1156,7 +1156,12 @@ pub(crate) fn realm_extras(c: &IdpConsole, s: &RealmSpec) -> RealmExtras {
     let acc = &s.account;
     let smtp = acc.smtp.as_ref();
     RealmExtras {
+        // Second factors with no method turned on are off in effect (no one
+        // can enrol one): show that, not the stored "optional" a new realm
+        // starts with, so the page tells the truth and a save stays
+        // coherent (C9).
         mfa: match sec.mfa {
+            _ if !sec.mfa_available() => "off",
             MfaPolicy::Off => "off",
             MfaPolicy::Optional => "optional",
             MfaPolicy::Required => "required",
@@ -1265,6 +1270,14 @@ pub(crate) fn apply_realm_form(
     }
     if let Some(n) = num(f, "security.lockoutIpFactor", errs) {
         sec.lockout_ip_factor = n;
+    }
+    // "Optional" or "required" second factors need a method users can enrol;
+    // without one the policy silently did nothing (C9).
+    if sec.mfa != MfaPolicy::Off && !(sec.otp.enabled || sec.webauthn.enabled) {
+        errs.fields.insert(
+            "security.mfa".into(),
+            "turn on the authenticator app (or security keys) to offer second factors, or set second factors to off".into(),
+        );
     }
     let acc = &mut spec.account;
     acc.reset_password = f.checked("account.resetPassword");

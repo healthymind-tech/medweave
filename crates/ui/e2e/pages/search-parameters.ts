@@ -11,7 +11,7 @@ export class SearchParametersPage {
   }
 
   get railSearch(): Locator {
-    return this.page.locator(".filter-rail__search input[name=q]");
+    return this.page.locator(".ds-filter-rail__search input[name=q]");
   }
   get railList(): Locator {
     return this.page.locator("#sp-rail-list");
@@ -24,25 +24,25 @@ export class SearchParametersPage {
   }
   /** The "All types" row: the one `#sp-rail-list` item with no `data-type`. */
   get allTypesLink(): Locator {
-    return this.page.locator("#sp-rail-list > a.filter-rail__item:not([data-type])");
+    return this.page.locator("#sp-rail-list > a.ds-filter-rail__item:not([data-type])");
   }
   recentItem(type: string): Locator {
     return this.page.locator(`#sp-rail-recent [data-type='${type}']`);
   }
 
   facetChip(label: RegExp | string): Locator {
-    return this.page.locator(".facets a.chip", { hasText: label });
+    return this.page.locator(".facets a.ds-chip", { hasText: label });
   }
   get rows(): Locator {
-    return this.page.locator("table.data-table tbody tr");
+    return this.page.locator("table.ds-table tbody tr");
   }
   get rowLinks(): Locator {
-    return this.page.locator("a.row-link");
+    return this.page.locator("a.ds-link-stack");
   }
   get pagination(): Locator {
-    return this.page.locator("nav.pagination");
+    return this.page.locator("nav.ds-pagination__links");
   }
   get detailTitle(): Locator {
-    return this.page.locator(".detail .detail__title");
+    return this.page.locator(".ds-detail .ds-detail__title");
   }
 }

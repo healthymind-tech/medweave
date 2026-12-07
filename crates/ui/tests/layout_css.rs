@@ -4,7 +4,25 @@
 //! measures the rendered console; these checks keep the rules it found
 //! missing from being dropped again in a later stylesheet edit.
 
-const CSS: &str = include_str!("../assets/app.css");
+// Rules moved into ds.css (C7) are found there: both sheets, app.css first.
+const APP: &str = include_str!("../assets/app.css");
+
+fn strip_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(i) = rest.find("/*") {
+        out.push_str(&rest[..i]);
+        rest = rest[i + 2..]
+            .find("*/")
+            .map_or("", |j| &rest[i + 2 + j + 2..]);
+    }
+    out.push_str(rest);
+    out
+}
+const CSS: &str = concat!(
+    include_str!("../assets/app.css"),
+    include_str!("../assets/ds.css")
+);
 
 /// The body of the last top-level rule whose selector list contains `selector`.
 fn rule(selector: &str) -> &'static str {
@@ -27,14 +45,14 @@ fn form_controls_use_the_console_font() {
 #[test]
 fn name_cells_keep_tags_beside_a_truncating_url() {
     // The ICD-10-CM zh-Hant "supplement" tag was painted over its URL.
-    let url = rule(".data-table .col-name .url");
+    let url = rule(".ds-table .col-name .ds-url");
     for decl in [
         "display: block",
         "overflow: hidden",
         "text-overflow: ellipsis",
         "white-space: nowrap",
     ] {
-        assert!(url.contains(decl), "{decl} on .col-name .url");
+        assert!(url.contains(decl), "{decl} on .col-name .ds-url");
     }
     // The terminology browsers' name/tag line moved to ds::table cells
     // (Phase B step 8a); `.col-name__line` is gone with its markup.
@@ -43,10 +61,10 @@ fn name_cells_keep_tags_beside_a_truncating_url() {
 #[test]
 fn disclosures_share_one_style() {
     // Inline disclosures: no native marker, a chevron, padding, focus ring.
-    let inline = rule(".diff__textual > summary");
+    let inline = rule(".ds-diff__textual > summary");
     for decl in [
         "list-style: none",
-        "padding: 6px 10px 6px 8px",
+        "padding: calc(var(--s1) + var(--ds-gap-2xs)) calc(var(--s2) + var(--ds-gap-2xs)) calc(var(--s1) + var(--ds-gap-2xs)) var(--s2)",
         "cursor: pointer",
     ] {
         assert!(inline.contains(decl), "{decl} on inline summaries");
@@ -55,9 +73,11 @@ fn disclosures_share_one_style() {
     // Card disclosures keep the card-head padding (the import job's
     // "Raw result" label sat on the pill's left edge) and drop the head's
     // bottom rule while closed.
-    assert!(rule("details.card > summary.card-head").contains("padding: 12px 14px"));
     assert!(
-        rule("details.card:not([open]) > summary.card-head")
+        rule("details.ds-card > summary.ds-card__head").contains("padding: var(--s3) var(--s3)")
+    );
+    assert!(
+        rule("details.ds-card:not([open]) > summary.ds-card__head")
             .contains("border-bottom-color: transparent")
     );
 }
@@ -67,8 +87,8 @@ fn stacked_cards_are_spaced() {
     // Cards after a wrapper (htmx target, two-column grid) or inside a
     // classless wrapper (job detail, jobs list) touched each other.
     assert!(
-        rule(".content:not(.content--app) > div:not([class]) > :is(.card, details.card) ~ :is(.card, details.card)")
-            .contains("margin-top: 20px")
+        rule(".content:not(.content--app) > div:not([class]) > :is(.ds-card, details.ds-card) ~ :is(.ds-card, details.ds-card)")
+            .contains("margin-top: var(--ds-card-pad-roomy)")
     );
 }
 
@@ -80,59 +100,69 @@ fn fieldsets_draw_no_browser_frame() {
     for decl in ["border: 0", "padding: 0", "margin: 0", "min-width: 0"] {
         assert!(fieldset.contains(decl), "{decl} on fieldsets");
     }
-    assert!(rule(".idp-provider").contains("margin: 4px 0 20px"));
+    // C7 F3: the IdP provider fieldset spacing lives in ds.css now.
+    let ds = include_str!("../assets/ds.css");
+    assert!(ds.contains(".ds-idp-provider { margin: var(--s1) 0 calc(var(--s4) + var(--s1)); }"));
 }
 
 #[test]
 fn workspace_rail_is_narrower_and_collapses() {
-    // hm/vd-layout: the 280px rail left most of its column empty on View
-    // Definitions; it is 232px and collapses to a 44px strip.
-    let two = rule(".filter-layout--two");
-    assert!(two.contains("--rail-w: 232px"), "{two}");
-    assert!(two.contains("grid-template-columns: var(--rail-w) minmax(0, 1fr)"));
-    assert!(CSS.contains("--rail-w: 44px;"));
+    // hm/vd-layout, C7: the workspace is the page template's rail + column
+    // (`data-ws` on `.ds-pg-list`, workspace.js); the rail collapses to a
+    // 44px strip, remembered (`data-rail` / `:root[data-ws-rail]`).
+    let ds = include_str!("../assets/ds.css");
+    let at = ds
+        .find("C7 F2 — the workspace on the page templates")
+        .expect("the C7 F2 workspace block in ds.css");
+    let ws = &ds[at..];
+    assert!(
+        ws.contains("html.js .ds-pg-list[data-ws][data-rail=\"collapsed\"] > .ds-pg-list__rail,")
+    );
+    assert!(ws.contains("width: 44px;"));
     // The editor/form split and the view modes.
-    assert!(CSS.contains("flex: var(--ws-split, 50) 1 0;"));
-    assert!(CSS.contains("flex: calc(100 - var(--ws-split, 50)) 1 0;"));
-    assert!(CSS.contains(
-        r#"html[data-ws-view="json"] .editor__grid--stretch[data-ws-pair] > .editor-form"#
+    assert!(ds.contains("flex: var(--ws-split, 50) 1 0;"));
+    assert!(ds.contains("flex: calc(100 - var(--ws-split, 50)) 1 0;"));
+    assert!(ds.contains(
+        r#"html[data-ws-view="json"] .ds-editor__grid--stretch[data-ws-pair] > .ds-editor-form"#
     ));
-    assert!(CSS.contains(
-        ".editor__grid--stretch[data-ws-pair=\"fill\"] {\n    height: var(--ws-fill, 70vh);"
+    assert!(ds.contains(
+        ".ds-editor__grid--stretch[data-ws-pair=\"fill\"] {\n    height: var(--ws-fill, 70vh);"
     ));
 }
 
 #[test]
 fn collapsed_sidebar_is_a_64px_rail_that_never_moves_on_hover() {
-    let at = CSS
-        .find("Collapsible console sidebar (hm/vd-layout)")
-        .expect("sidebar collapse block");
-    let at = CSS[..at].rfind("/*").expect("the block's header comment");
-    let block = &CSS[at..];
-    assert!(block.contains(r#":root[data-sb="collapsed"] {"#));
-    assert!(block.contains("--sidebar-w: 64px;"));
-    // Hover only ever changes colours: no width/padding/transform under :hover.
-    for (i, _) in block.match_indices(":hover") {
-        // Skip mentions inside comments.
-        let before = &block[..i];
-        if before.rfind("/*") > before.rfind("*/") {
-            continue;
+    // The rail width token (one block per cascade layer, so the token rule
+    // sits with the layer's other rules, not under a section comment).
+    let tokens = &APP[APP
+        .find(r#":root[data-sb="collapsed"] {"#)
+        .expect("the collapsed-rail token rule")..];
+    assert!(tokens[..tokens.find('}').unwrap()].contains("--sidebar-w: 64px;"));
+    // Hover only ever changes colours: no rule keyed on the sidebar state
+    // (`data-sb`) and `:hover` sets geometry.
+    let css = strip_comments(APP);
+    let mut rest = css.as_str();
+    while let Some(open) = rest.find('{') {
+        let selector = rest[..open].rsplit(['}', ';']).next().unwrap_or("");
+        let Some(close) = rest[open..].find('}') else {
+            break;
+        };
+        let body = &rest[open + 1..open + close];
+        if selector.contains("data-sb") && selector.contains(":hover") && !body.contains('{') {
+            for prop in ["width", "padding", "margin", "transform", "gap", "display"] {
+                assert!(
+                    !body
+                        .lines()
+                        .any(|l| l.trim_start().starts_with(&format!("{prop}:"))),
+                    "a :hover rule on the collapsible sidebar sets {prop}: {selector} {{{body}}}"
+                );
+            }
         }
-        let open = i + block[i..].find('{').unwrap();
-        let close = open + block[open..].find('}').unwrap();
-        let body = &block[open + 1..close];
-        for prop in ["width", "padding", "margin", "transform", "gap", "display"] {
-            assert!(
-                !body
-                    .lines()
-                    .any(|l| l.trim_start().starts_with(&format!("{prop}:"))),
-                "a :hover rule in the sidebar block sets {prop}: {body}"
-            );
-        }
+        rest = &rest[open + 1..];
     }
     // The animation runs only while `.sb-anim` is set (a click or Ctrl+B),
     // never on load or resize.
-    assert!(block.contains(":root.sb-anim body {"));
+    assert!(APP.contains(":root.sb-anim body {"));
 }
 
 #[test]
@@ -150,39 +180,30 @@ fn first_paint_boot_stamps_the_layout_preferences() {
     }
 }
 
-/// The last block of app.css whose header comment names `marker`.
-fn block(marker: &str) -> &'static str {
-    let at = CSS
-        .rfind(marker)
-        .unwrap_or_else(|| panic!("no {marker} block in app.css"));
-    &CSS[at..]
-}
-
 #[test]
 fn master_detail_shows_no_detail_column_until_selected() {
     // hm/md-detail: with nothing selected the list spans the detail track
     // (no empty placeholder column); the open detail clips while its track
     // animates; the list's columns follow its own width, never a scrollbar.
-    let css = block("Master-detail: detail column only when selected (hm/md-detail)");
-    assert!(css.contains(
-        ".filter-layout[data-md]:not([data-md-open]) > [data-md-list] {\n    grid-column: 2 / -1;"
-    ));
-    // Only side by side: the stacked layout (<= 1250px) keeps one column.
-    let span = css.find("grid-column: 2 / -1").unwrap();
-    assert!(css[..span].contains("@media (min-width: 1251px)"));
-    assert!(css.contains(".filter-layout[data-md].md-resizing {\n  overflow: clip;"));
+    // The page layout itself is the List template's (`.ds-pg-md`, ds.css);
+    // the C2-era `.filter-layout[data-md]` track rules matched nothing after
+    // search-parameters moved onto it and were dropped in C7.
     assert!(
-        css.contains("[data-md] > [data-md-list] > .card {\n  container: md-list / inline-size;")
+        rule("[data-md] > [data-md-list] > .ds-card").contains("container: md-list / inline-size")
     );
-    assert!(css.contains("width: var(--md-list-w, auto);"));
     for (width, col) in [
-        ("720px", ".md-col-expr"),
-        ("560px", ".md-col-base"),
-        ("400px", ".md-col-type"),
+        ("720px", ".ds-md-col-expr"),
+        ("560px", ".ds-md-col-base"),
+        ("400px", ".ds-md-col-type"),
     ] {
-        let q =
-            format!("@container md-list (max-width: {width}) {{\n  {col} {{\n    display: none;");
-        assert!(css.contains(&q), "{q}");
+        // Whitespace-insensitive; the column rules moved to ds.css (ds-top) in C7.
+        let flat = CSS.split_whitespace().collect::<Vec<_>>().join(" ");
+        // The stacked (phone) table cell is named too: its td[data-label] rule
+        // would otherwise out-specify the bare column class.
+        let q = format!(
+            "@container md-list (max-width: {width}) {{ {col}, .ds-table.ds-table--stack td{col} {{ display: none;"
+        );
+        assert!(flat.contains(&q), "{q}");
     }
 }
 

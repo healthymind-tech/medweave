@@ -32,13 +32,13 @@
     }
     if (!data.xs || !data.xs.length || !data.series || !data.series.length) return;
 
-    var svg = wrap.querySelector("svg.chart");
+    var svg = wrap.querySelector("svg.ds-chart");
     if (!svg) return;
 
-    var guide = wrap.querySelector(".chart-guide");
+    var guide = wrap.querySelector(".ds-chart-guide");
     if (!guide) {
       guide = document.createElement("div");
-      guide.className = "chart-guide";
+      guide.className = "ds-chart-guide";
       wrap.appendChild(guide);
     }
     guide.hidden = true;
@@ -62,21 +62,21 @@
 
       tip.textContent = "";
       var date = document.createElement("div");
-      date.className = "chart-tip__date";
+      date.className = "ds-chart-tip__date";
       date.textContent = data.labels[nearest];
       tip.appendChild(date);
       data.series.forEach(function (s) {
         var row = document.createElement("div");
-        row.className = "chart-tip__row";
+        row.className = "ds-chart-tip__row";
         var name = document.createElement("span");
-        name.className = "chart-tip__name";
+        name.className = "ds-chart-tip__name";
         var dot = document.createElement("span");
-        dot.className = "chart-legend__dot chart-legend__dot--" + s.color;
+        dot.className = "ds-chart-legend__dot ds-chart-legend__dot--" + s.color;
         dot.setAttribute("aria-hidden", "true");
         name.appendChild(dot);
         name.appendChild(document.createTextNode(s.type));
         var value = document.createElement("span");
-        value.className = "chart-tip__value";
+        value.className = "ds-chart-tip__value";
         // null: the series has no measurement for this bucket yet (#1603).
         var v = s.values[nearest];
         value.textContent = v === null || v === undefined ? "\u2014" : window.HfsNumber.format(v);
@@ -273,15 +273,15 @@
   // Which option an element sits in, as a key that finds its counterpart in
   // a freshly rendered list: "all" for "view all resources", else its type.
   function optionKey(node) {
-    var option = node.closest("a.chart-pick__option");
+    var option = node.closest("a.ds-chart-pick__option");
     if (!option) return null;
-    if (option.classList.contains("chart-pick__option--all")) return "all";
+    if (option.classList.contains("ds-chart-pick__option--all")) return "all";
     return option.getAttribute("data-pick-name");
   }
 
   function optionByKey(pick, key) {
-    if (key === "all") return pick.querySelector("a.chart-pick__option--all");
-    var options = pick.querySelectorAll("a.chart-pick__option[data-pick-name]");
+    if (key === "all") return pick.querySelector("a.ds-chart-pick__option--all");
+    var options = pick.querySelectorAll("a.ds-chart-pick__option[data-pick-name]");
     for (var i = 0; i < options.length; i++) {
       if (options[i].getAttribute("data-pick-name") === key) return options[i];
     }

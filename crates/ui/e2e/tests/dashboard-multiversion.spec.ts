@@ -102,11 +102,11 @@ test("the Resource types card names the selected version, not the boot-time defa
   if (!requested) test.skip(true, "no second compiled version to request instead of the seed");
 
   await dashboard.goto();
-  await expect(dashboard.resourceTypesCard.locator(".stat__sub")).toHaveText(`used for ${before}`);
+  await expect(dashboard.resourceTypesCard.locator(".ds-stat__sub")).toHaveText(`used for ${before}`);
 
   await chrome.selectVersion(requested!);
   await dashboard.goto();
-  await expect(dashboard.resourceTypesCard.locator(".stat__sub")).toHaveText(
+  await expect(dashboard.resourceTypesCard.locator(".ds-stat__sub")).toHaveText(
     `used for ${requested}`,
   );
 

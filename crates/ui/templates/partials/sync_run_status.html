@@ -33,8 +33,8 @@
         <td class="ds-mono" data-label="{{ i18n.t("sync-col-versions") }}">{{ c.source_version.as_deref().unwrap_or("-") }} → {{ c.target_version.as_deref().unwrap_or("-") }}</td>
         <td data-label="{{ i18n.t("sync-col-reason") }}">{{ c.reason }}</td>
         {% call ds::td_actions(i18n.t("sync-col-actions")) %}
-          <form method="post" action="/ui/sync/runs/{{ run.id }}/conflicts/{{ c.resource_type }}/{{ c.resource_id }}/overwrite">{% if let Some(token) = csrf %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="btn btn--ghost ds-btn" type="submit"><span>{{ i18n.t("sync-overwrite") }}</span></button></form>
-          <form method="post" action="/ui/sync/runs/{{ run.id }}/conflicts/{{ c.resource_type }}/{{ c.resource_id }}/keep">{% if let Some(token) = csrf %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="btn btn--ghost ds-btn" type="submit"><span>{{ i18n.t("sync-keep") }}</span></button></form>
+          <form method="post" action="/ui/sync/runs/{{ run.id }}/conflicts/{{ c.resource_type }}/{{ c.resource_id }}/overwrite">{% if let Some(token) = csrf %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="ds-btn ds-btn--ghost" type="submit"><span>{{ i18n.t("sync-overwrite") }}</span></button></form>
+          <form method="post" action="/ui/sync/runs/{{ run.id }}/conflicts/{{ c.resource_type }}/{{ c.resource_id }}/keep">{% if let Some(token) = csrf %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="ds-btn ds-btn--ghost" type="submit"><span>{{ i18n.t("sync-keep") }}</span></button></form>
         {% endcall %}
       </tr>
       {% endfor %}

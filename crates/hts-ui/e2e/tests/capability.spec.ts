@@ -9,7 +9,7 @@ async function openJsonNode(scope: Locator, key: string): Promise<Locator> {
     .first();
   const body = node.locator(":scope > [data-capability-json-body]");
   await node.locator(":scope > summary").click();
-  await expect(body.locator("[data-capability-json-page], .json-view").first()).toBeVisible();
+  await expect(body.locator("[data-capability-json-page], .ds-json-view").first()).toBeVisible();
   return node;
 }
 
@@ -17,8 +17,8 @@ async function openJsonNode(scope: Locator, key: string): Promise<Locator> {
 //
 // **Shape of record (2026-08-27).** A mirror of HFS's
 // `crates/ui/templates/pages/capability-statement.html`: same sidebar label
-// and icon, same route shape, a `.page-head` followed by stacked
-// `<section class="card">` blocks. The page was called "Diagnostics" and
+// and icon, same route shape, a `.ds-page-head` followed by stacked
+// `<section class="ds-card">` blocks. The page was called "Diagnostics" and
 // lived at `/ui/hts/diagnostics` until this rename; that path now 308s here.
 //
 // Mirrors the Rust-side coverage in `crates/hts-ui/tests/capability.rs` but
@@ -60,12 +60,12 @@ test.describe("HTS Capability & Conformance shell", () => {
     await expect(
       page.getByRole("heading", { name: /Capability Statement/i, level: 1 }),
     ).toBeVisible();
-    await expect(page.locator("h1.page-head__title")).toBeVisible();
-    await expect(page.locator("p.page-head__lede")).toBeVisible();
+    await expect(page.locator("h1.ds-page-head__title")).toBeVisible();
+    await expect(page.locator("p.ds-page-head__lede")).toBeVisible();
 
     for (const heading of CARD_HEADINGS) {
       await expect(
-        page.locator(".card-head h3", { hasText: heading }).first(),
+        page.locator(".ds-card__head h3", { hasText: heading }).first(),
       ).toBeVisible();
     }
   });
@@ -88,8 +88,8 @@ test.describe("HTS Capability & Conformance shell", () => {
     await expect(page.getByRole("tabpanel")).toHaveCount(0);
     await expect(page.locator("#diag-panel")).toHaveCount(0);
     const raw = page.locator("#capability-json-fold");
-    await expect(raw.locator(":scope > .card-head > h3")).toHaveText(/^Raw CapabilityStatement/);
-    await expect(raw.locator(":scope > .card-head > [data-capability-json-actions]")).toBeVisible();
+    await expect(raw.locator(":scope > .ds-card__head > h3")).toHaveText(/^Raw CapabilityStatement/);
+    await expect(raw.locator(":scope > .ds-card__head > [data-capability-json-actions]")).toBeVisible();
     await expect(raw.locator("[data-capability-json-tree] > [data-path='']")).toBeVisible();
   });
 
@@ -119,46 +119,46 @@ test.describe("HTS Capability & Conformance shell", () => {
 });
 
 test.describe("HTS Capability & Conformance card content", () => {
-  test("the Server Summary card renders detail__field facts", async ({ page }) => {
+  test("the Server Summary card renders ds-detail__field facts", async ({ page }) => {
     await page.goto(PATH);
-    const card = page.locator("section.card").first();
-    await expect(card.locator(".detail__field").first()).toBeVisible();
+    const card = page.locator("section.ds-card").first();
+    await expect(card.locator(".ds-detail__field").first()).toBeVisible();
     // HFS's fact contract: the label is the single direct <span> child
-    // (`.detail__field > span` uppercases it) and the value is a <div> or a
+    // (`.ds-detail__field > span` uppercases it) and the value is a <div> or a
     // <code> — never a second span. Seven rows, HFS's field set exactly.
-    await expect(card.locator(".detail__field > span")).toHaveCount(7);
+    await expect(card.locator(".ds-detail__field > span")).toHaveCount(7);
     await expect(card).toContainText(/FHIR version/i);
   });
 
   test("tables render as table-wrap + data-table", async ({ page }) => {
     await page.goto(PATH);
     // Two table cards: Operations and Per-Resource Capabilities. Both
-    // scroll inside their own `.table-wrap` so the page body never scrolls
+    // scroll inside their own `.ds-table-wrap` so the page body never scrolls
     // horizontally.
-    await expect(page.locator("section.card.table-card")).toHaveCount(2);
-    await expect(page.locator(".table-wrap > table.data-table")).toHaveCount(2);
+    await expect(page.locator("section.ds-card.table-card")).toHaveCount(2);
+    await expect(page.locator(".ds-table-wrap > table.ds-table")).toHaveCount(2);
     // Each table has content or an explicit empty row — never a blank tbody.
     for (let i = 0; i < 2; i += 1) {
       await expect(
-        page.locator("table.data-table").nth(i).locator("tbody tr"),
+        page.locator("table.ds-table").nth(i).locator("tbody tr"),
       ).not.toHaveCount(0);
     }
     // HTS advertises its terminology operations at the system level.
-    await expect(page.locator("table.data-table").first()).toContainText("$lookup");
+    await expect(page.locator("table.ds-table").first()).toContainText("$lookup");
   });
 
   test("the Terminology card declares capabilities, not identity", async ({
     page,
   }) => {
     await page.goto(PATH);
-    const card = page.locator("section.card").filter({
-      has: page.locator(".card-head h3", { hasText: "Terminology Capabilities" }),
+    const card = page.locator("section.ds-card").filter({
+      has: page.locator(".ds-card__head h3", { hasText: "Terminology Capabilities" }),
     });
     // What the card is for: what $expand supports, and which parameters it
-    // accepts (rendered as `.tag` chips, HFS's own primitive).
+    // accepts (rendered as `.ds-badge` chips, HFS's own primitive).
     await expect(card).toContainText(/Hierarchical expansion/i);
     await expect(card).toContainText(/Expansion paging/i);
-    await expect(card.locator("span.tag").first()).toBeVisible();
+    await expect(card.locator("span.ds-badge").first()).toBeVisible();
     // The count links to the browser that actually lists the systems.
     await expect(card.locator('a[href="/ui/hts/code-systems"]')).toBeVisible();
     // What it must NOT repeat: the identity block already shown by the
@@ -299,7 +299,7 @@ test.describe("HTS Capability & Conformance card content", () => {
       await page.goto(PATH);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const metrics = await page.locator("#capability-json-fold").evaluate((card) => {
-        const header = card.querySelector<HTMLElement>(":scope > .card-head")!;
+        const header = card.querySelector<HTMLElement>(":scope > .ds-card__head")!;
         const tools = header.querySelector<HTMLElement>("[data-capability-json-actions]")!;
         const box = card.getBoundingClientRect();
         const toolsBox = tools.getBoundingClientRect();
@@ -323,7 +323,7 @@ test.describe("HTS Capability & Conformance per-source isolation", () => {
     // contract is covered by the Rust integration test
     // `interactions_appear_when_declared_and_one_failure_degrades_only_its_card`
     // in `crates/hts-ui/tests/capability.rs`, which seeds a 500 against an
-    // in-process mock and asserts exactly one `notice notice--warn` renders
+    // in-process mock and asserts exactly one `notice ds-alert--warn` renders
     // while the other cards keep their live data.
   });
 });

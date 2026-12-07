@@ -1963,7 +1963,7 @@ mod console_tests {
 
     /// What every standalone page shares with the console shell.
     fn assert_standalone(body: &str) {
-        assert!(body.contains(r#"<body class="auth-page">"#), "{body}");
+        assert!(body.contains(r#"<body class="ds-auth-page">"#), "{body}");
         assert!(body.contains("/ui/assets/app.css"));
         assert!(body.contains("/ui/assets/theme.js"));
         assert!(body.contains("/ui/assets/auth.js"));
@@ -1977,7 +1977,7 @@ mod console_tests {
         assert!(body.contains("/ui/assets/brand/favicon.ico"));
         assert!(body.contains("data-theme-cycle"), "theme button");
         assert!(
-            body.contains(r#"class="segmented ds-segmented auth-lang""#),
+            body.contains(r#"class="ds-segmented ds-auth-lang""#),
             "language switch"
         );
         assert!(body.contains(r#"aria-current="true""#));
@@ -2027,7 +2027,7 @@ mod console_tests {
         // a plain sign-in card, no marketing panel.
         assert!(
             r.body
-                .contains(r#"<p class="auth-logo__name">FHIR Server Console</p>"#)
+                .contains(r#"<p class="ds-auth-logo__name">FHIR Server Console</p>"#)
         );
         assert!(!r.body.contains("tagline"), "no marketing panel");
         let zh = call_h(
@@ -2040,7 +2040,7 @@ mod console_tests {
         assert!(zh.body.contains(r#"<html lang="zh-Hant""#));
         assert!(
             zh.body
-                .contains(r#"<p class="auth-logo__name">FHIR 伺服器主控台</p>"#)
+                .contains(r#"<p class="ds-auth-logo__name">FHIR 伺服器主控台</p>"#)
         );
         assert!(zh.body.contains("顯示密碼"));
     }
@@ -2096,8 +2096,10 @@ mod console_tests {
         // The dark tokens the stamped attribute selects exist in app.css.
         let css = include_str!("../assets/app.css");
         assert!(css.contains("[data-theme=\"dark\"] {\n  color-scheme: dark;"));
-        assert!(css.contains("[data-theme=\"dark\"] .auth-card"));
-        assert!(css.contains("body.auth-page {"));
+        // The sign-in card's dark treatment lives with the auth component (ds.css).
+        let ds = include_str!("../assets/ds.css");
+        assert!(ds.contains("[data-theme=\"dark\"] .ds-auth-card"));
+        assert!(ds.contains("body.ds-auth-page {"));
         // Message pages and the forced password change too.
         let r = call_h(
             &app,
@@ -2127,7 +2129,7 @@ mod console_tests {
         let r = call_h(&app, "/ui/login?signed_out=1", &[]).await;
         assert!(
             r.body.contains(
-                r#"<div class="auth-notice" id="signin-notice"><div class="notice notice--ok ds-alert ds-alert--ok" role="status">"#
+                r#"<div class="ds-auth-notice" id="signin-notice"><div class="ds-alert ds-alert--ok" role="status">"#
             ),
             "{}",
             r.body
@@ -2142,7 +2144,7 @@ mod console_tests {
         .await;
         assert_eq!(r.status, StatusCode::OK);
         assert!(r.body.contains("Your session has ended"), "{}", r.body);
-        assert!(r.body.contains("notice--info"));
+        assert!(r.body.contains("ds-alert--info"));
         let r = call_h(&app, "/ui/login", &[]).await;
         assert!(
             !r.body.contains("signin-notice"),
@@ -2161,7 +2163,7 @@ mod console_tests {
         assert_eq!(r.status, StatusCode::UNAUTHORIZED);
         assert!(
             r.body
-                .contains(r#"<div class="auth-notice" id="signin-error"><div class="notice notice--danger ds-alert ds-alert--danger" role="alert">"#),
+                .contains(r#"<div class="ds-auth-notice" id="signin-error"><div class="ds-alert ds-alert--danger" role="alert">"#),
             "{}",
             r.body
         );
@@ -2200,11 +2202,7 @@ mod console_tests {
         }
         let r = last.unwrap();
         assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
-        assert!(
-            r.body.contains("notice--warn ds-alert ds-alert--warn"),
-            "{}",
-            r.body
-        );
+        assert!(r.body.contains("ds-alert ds-alert--warn"), "{}", r.body);
         assert!(r.body.contains("Too many failed attempts"));
         assert_standalone(&r.body);
         if let Ok(dir) = std::env::var("UIP_PREVIEW_DIR") {
@@ -2231,9 +2229,9 @@ mod console_tests {
         let app = app(rt);
         let r = call_h(&app, "/ui/login", &[]).await;
         assert_standalone(&r.body);
-        assert!(r.body.contains(r#"class="btn btn--primary ds-btn ds-btn--block" href="/ui/login/oidc?next=%2Fui" id="signin-idp""#), "{}", r.body);
+        assert!(r.body.contains(r#"class="ds-btn ds-btn--primary ds-btn--block" href="/ui/login/oidc?next=%2Fui" id="signin-idp""#), "{}", r.body);
         assert!(r.body.contains("via sso.example.org"));
-        assert!(r.body.contains(r#"<p class="auth-aside"><a href="/ui/login?local=1&amp;next=%2Fui" id="signin-break-glass">"#) || r.body.contains(r#"id="signin-break-glass""#));
+        assert!(r.body.contains(r#"<p class="ds-auth-aside"><a href="/ui/login?local=1&amp;next=%2Fui" id="signin-break-glass">"#) || r.body.contains(r#"id="signin-break-glass""#));
         // Break-glass form: titled as such, with the way back to SSO.
         let r = call_h(&app, "/ui/login?local=1", &[]).await;
         assert!(r.body.contains("Administrator sign-in"));
@@ -2274,7 +2272,7 @@ mod console_tests {
         assert_eq!(r.status, StatusCode::BAD_REQUEST);
         assert_standalone(&r.body);
         assert!(r.body.contains("auth-status--danger"));
-        assert!(r.body.contains(r#"<details class="auth-detail">"#));
+        assert!(r.body.contains(r#"<details class="ds-auth-detail">"#));
         assert!(r.body.contains(r#"href="/ui/login" id="console-back""#));
         assert!(r.body.contains("Try again"));
 
@@ -2377,7 +2375,7 @@ mod console_tests {
             r#"name="current" autocomplete="current-password""#,
             r#"name="new" autocomplete="new-password""#,
             r#"name="confirm" autocomplete="new-password""#,
-            r#"class="auth-policy""#,
+            r#"class="ds-auth-policy""#,
             r#"data-rule="length" data-min="12""#,
             r#"id="pw-sign-out""#,
         ] {
@@ -2394,7 +2392,7 @@ mod console_tests {
         )
         .await;
         assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(r.body.contains(r#"class="auth-msg auth-msg--error" id="pw-new-msg" aria-live="polite">The password must have at least 12 characters."#), "{}", r.body);
+        assert!(r.body.contains(r#"class="ds-auth-msg ds-auth-msg--error" id="pw-new-msg" aria-live="polite">The password must have at least 12 characters."#), "{}", r.body);
         // Mismatch: on the confirmation.
         let r = call(
             &app,
@@ -2485,17 +2483,33 @@ mod console_tests {
                     .chars()
                     .take_while(|c| *c == '-' || c.is_ascii_alphanumeric())
                     .collect();
-                // CSS classes (`class="auth-card"`) share the prefix.
-                let css = include_str!("../assets/app.css");
-                let is_class = css.match_indices(&format!(".{key}")).any(|(j, m)| {
-                    css[j + m.len()..]
-                        .chars()
-                        .next()
-                        .is_some_and(|c| !(c.is_ascii_alphanumeric() || c == '-'))
-                });
+                // CSS classes (`class="ds-auth-card"`) share the prefix.
+                let css = concat!(
+                    include_str!("../assets/app.css"),
+                    include_str!("../assets/ds.css")
+                );
+                let is_class = css
+                    .match_indices(&format!(".{key}"))
+                    .chain(css.match_indices(&format!(".ds-{key}")))
+                    .any(|(j, m)| {
+                        css[j + m.len()..]
+                            .chars()
+                            .next()
+                            .is_some_and(|c| !(c.is_ascii_alphanumeric() || c == '-'))
+                    });
                 // File names (`partials/auth-brand.html`) share it too.
                 let is_file = src[i + 1 + key.len()..].starts_with('.');
-                if key.len() < 7 || key.ends_with('-') || is_class || is_file {
+                // Element ids (`id="auth-main"`, the skip link's target) too.
+                let is_id = [
+                    "id=",
+                    "aria-labelledby=",
+                    "aria-describedby=",
+                    "aria-controls=",
+                    "for=",
+                ]
+                .iter()
+                .any(|attr| src[..i].ends_with(attr));
+                if key.len() < 7 || key.ends_with('-') || is_class || is_file || is_id {
                     continue;
                 }
                 seen += 1;

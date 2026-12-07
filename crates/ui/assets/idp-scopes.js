@@ -74,9 +74,9 @@
 
   /* ---- toast with Undo (same look as the resource-access editor) ------ */
   function toast(message, action) {
-    var old = document.querySelector(".toast.access-toast");
+    var old = document.querySelector(".ds-toast.ds-access-toast");
     if (old) old.remove();
-    var t = el("div", "toast access-toast");
+    var t = el("div", "ds-toast ds-access-toast");
     t.setAttribute("role", "status");
     t.appendChild(el("span", null, message));
     var timer;
@@ -86,7 +86,7 @@
       setTimeout(function () { t.remove(); }, 200);
     }
     if (action) {
-      var b = el("button", "btn btn--ghost access-toast__btn", action.label);
+      var b = el("button", "ds-btn ds-btn--ghost ds-access-toast__btn", action.label);
       b.type = "button";
       b.addEventListener("click", function () { leave(); action.run(); });
       t.appendChild(b);
@@ -386,7 +386,7 @@
     this.openPaste = function () {
       if (typeof d.showModal === "function") { if (!d.open) d.showModal(); } else d.setAttribute("open", "");
       var m = motion();
-      if (m) m.enter($(".access-dialog__form", d), { dy: 8 });
+      if (m) m.enter($(".ds-access-dialog__form", d), { dy: 8 });
       if (navigator.clipboard && navigator.clipboard.readText && window.isSecureContext && !ta.value) {
         navigator.clipboard.readText().then(function (t) { if (t && !ta.value) { ta.value = t; sync(); } }, function () {});
       }
@@ -432,22 +432,22 @@
     box.classList.toggle("is-multi", multi);
     var frag = document.createDocumentFragment();
     if (!this.ctxs.length) {
-      frag.appendChild(el("p", "scopeb-table__empty", this.msg("none")));
+      frag.appendChild(el("p", "ds-scopeb-table__empty", this.msg("none")));
       box.replaceChildren(frag);
       return;
     }
     // Header (wide screens): Type · [Context] · Create … Search · Quick · Scope
-    var head = el("div", "scopeb-row scopeb-row--head");
+    var head = el("div", "ds-scopeb-row ds-scopeb-row--head");
     head.setAttribute("aria-hidden", "true");
-    head.appendChild(el("span", "scopeb-row__type", this.msg("type")));
-    var hl = el("span", "scopeb-row__lines");
-    var hline = el("span", "scopeb-line");
-    if (multi) hline.appendChild(el("span", "scopeb-line__ctx", ""));
-    var hp = el("span", "scopeb-perms");
-    this.cat.perms.forEach(function (p) { hp.appendChild(el("span", "scopeb-perm-h", p.label)); });
+    head.appendChild(el("span", "ds-scopeb-row__type", this.msg("type")));
+    var hl = el("span", "ds-scopeb-row__lines");
+    var hline = el("span", "ds-scopeb-line");
+    if (multi) hline.appendChild(el("span", "ds-scopeb-line__ctx", ""));
+    var hp = el("span", "ds-scopeb-perms");
+    this.cat.perms.forEach(function (p) { hp.appendChild(el("span", "ds-scopeb-perm-h", p.label)); });
     hline.appendChild(hp);
-    hline.appendChild(el("span", "scopeb-line__quick", this.msg("quick")));
-    hline.appendChild(el("span", "scopeb-line__scope", this.msg("scope")));
+    hline.appendChild(el("span", "ds-scopeb-line__quick", this.msg("quick")));
+    hline.appendChild(el("span", "ds-scopeb-line__scope", this.msg("scope")));
     hl.appendChild(hline);
     head.appendChild(hl);
     frag.appendChild(head);
@@ -464,13 +464,13 @@
       shown += types.length;
       var sel = g.types.filter(function (t) { return self.ctxs.some(function (c) { return self.explicit(c, t); }); }).length;
       var open = !!(self.open[g.id] || self.q || self.selectedOnly);
-      var gh = el("button", "scopeb-group");
+      var gh = el("button", "ds-scopeb-group");
       gh.type = "button";
       gh.setAttribute("data-scopeb-group", g.id);
       gh.setAttribute("aria-expanded", open ? "true" : "false");
-      gh.appendChild(el("span", "scopeb-group__chev", "›"));
+      gh.appendChild(el("span", "ds-scopeb-group__chev", "›"));
       gh.appendChild(el("span", "scopeb-group__name", g.label));
-      gh.appendChild(el("span", "scopeb-group__n", self.msg("selected", { selected: sel, count: types.length })));
+      gh.appendChild(el("span", "ds-scopeb-group__n", self.msg("selected", { selected: sel, count: types.length })));
       if (sel) gh.classList.add("has-selection");
       frag.appendChild(gh);
       if (!open) return;
@@ -480,7 +480,7 @@
         if (animateGroup === g.id) animRows.push(r);
       });
     });
-    if (!shown && !any) frag.appendChild(el("p", "scopeb-table__empty", this.msg("no-match")));
+    if (!shown && !any) frag.appendChild(el("p", "ds-scopeb-table__empty", this.msg("no-match")));
     box.replaceChildren(frag);
     var m = motion();
     if (m && animRows.length) m.stagger(animRows, { max: 14 });
@@ -488,26 +488,26 @@
 
   Builder.prototype.row = function (type, label, star) {
     var self = this;
-    var row = el("div", "scopeb-row" + (star ? " scopeb-row--star" : ""));
+    var row = el("div", "ds-scopeb-row" + (star ? " ds-scopeb-row--star" : ""));
     row.setAttribute("data-type", type);
-    var name = el("span", "scopeb-row__type");
-    name.appendChild(el("span", "scopeb-row__name", label));
-    if (star) name.appendChild(el("code", "scopeb-row__star", "*"));
+    var name = el("span", "ds-scopeb-row__type");
+    name.appendChild(el("span", "ds-scopeb-row__name", label));
+    if (star) name.appendChild(el("code", "ds-scopeb-row__star", "*"));
     row.appendChild(name);
-    var lines = el("span", "scopeb-row__lines");
+    var lines = el("span", "ds-scopeb-row__lines");
     var anySel = false;
     this.ctxs.forEach(function (ctx) {
       var bits = self.explicit(ctx, type), cover = self.cover(ctx, type);
       if (bits) anySel = true;
-      var line = el("span", "scopeb-line");
-      if (self.ctxs.length > 1) line.appendChild(el("code", "scopeb-line__ctx", ctx + "/"));
-      var perms = el("span", "scopeb-perms");
+      var line = el("span", "ds-scopeb-line");
+      if (self.ctxs.length > 1) line.appendChild(el("code", "ds-scopeb-line__ctx", ctx + "/"));
+      var perms = el("span", "ds-scopeb-perms");
       perms.setAttribute("role", "group");
       perms.setAttribute("aria-label", ctx + "/" + type);
       self.cat.perms.forEach(function (p) {
         var b = BIT[p.l];
-        var lab = el("label", "scopeb-perm");
-        var inp = el("input", "scopeb-perm__input");
+        var lab = el("label", "ds-scopeb-perm");
+        var inp = el("input", "ds-scopeb-perm__input");
         inp.type = "checkbox";
         inp.setAttribute("data-scopeb-perm", p.l);
         inp.setAttribute("data-ctx", ctx);
@@ -520,16 +520,16 @@
         }
         inp.setAttribute("aria-label", p.label);
         lab.appendChild(inp);
-        lab.appendChild(el("span", "scopeb-perm__full", p.label));
-        lab.appendChild(el("span", "scopeb-perm__short", p.l.toUpperCase()));
+        lab.appendChild(el("span", "ds-scopeb-perm__full", p.label));
+        lab.appendChild(el("span", "ds-scopeb-perm__short", p.l.toUpperCase()));
         if (!covered) lab.title = p.label;
         perms.appendChild(lab);
       });
       line.appendChild(perms);
-      var quick = el("span", "scopeb-line__quick");
+      var quick = el("span", "ds-scopeb-line__quick");
       [["rs", "read-only"], ["cruds", "full"], ["", "clear"]].forEach(function (q) {
         if (q[0] === "" && !bits) return;
-        var b = el("button", "btn btn--ghost scopeb-quick", self.msg(q[1]));
+        var b = el("button", "ds-btn ds-btn--ghost ds-scopeb-quick", self.msg(q[1]));
         b.type = "button";
         b.setAttribute("data-scopeb-quick", q[0]);
         b.setAttribute("data-ctx", ctx);
@@ -539,21 +539,21 @@
         quick.appendChild(b);
       });
       line.appendChild(quick);
-      var out = el("span", "scopeb-line__scope");
+      var out = el("span", "ds-scopeb-line__scope");
       if (bits) {
         var tok = ctx + "/" + type + "." + letters(bits);
-        out.appendChild(el("code", "scopeb-tok", tok));
+        out.appendChild(el("code", "ds-scopeb-tok", tok));
         if (self.acceptV1()) {
           var v1 = v1Of(ctx, type, bits);
-          if (v1) out.appendChild(el("code", "scopeb-tok scopeb-tok--v1", self.msg("v1", { scope: v1 })));
+          if (v1) out.appendChild(el("code", "ds-scopeb-tok ds-scopeb-tok--v1", self.msg("v1", { scope: v1 })));
         }
         if ((bits & cover) === bits || self.redundant[tok]) {
-          var tag = el("span", "scopeb-tag scopeb-tag--warn", self.msg("redundant"));
+          var tag = el("span", "ds-scopeb-tag ds-scopeb-tag--warn", self.msg("redundant"));
           tag.title = self.msg("covered", { scope: self.redundant[tok] || ctx + "/*." + letters(cover) });
           out.appendChild(tag);
         }
       } else {
-        out.appendChild(el("span", "scopeb-line__none", "—"));
+        out.appendChild(el("span", "ds-scopeb-line__none", "—"));
       }
       line.appendChild(out);
       lines.appendChild(line);
@@ -579,18 +579,18 @@
       groups.filter(function (x) { return x.id === g; })[0].items.push(s);
     });
     var frag = document.createDocumentFragment();
-    if (!this.list.length) frag.appendChild(el("p", "scopeb-table__empty", this.msg("none")));
+    if (!this.list.length) frag.appendChild(el("p", "ds-scopeb-table__empty", this.msg("none")));
     groups.forEach(function (g) {
       if (!g.items.length) return;
-      var row = el("div", "scopeb-chips__row");
-      row.appendChild(el("span", "scopeb-chips__label", g.label));
-      var ul = el("ul", "scopeb-chips__list");
+      var row = el("div", "ds-scopeb-chips__row");
+      row.appendChild(el("span", "ds-scopeb-chips__label", g.label));
+      var ul = el("ul", "ds-scopeb-chips__list");
       g.items.forEach(function (s) {
-        var li = el("li", "scopeb-chip");
-        if (self.invalid[s]) { li.classList.add("scopeb-chip--bad"); li.title = self.invalid[s]; }
-        else if (self.redundant[s]) { li.classList.add("scopeb-chip--dup"); li.title = self.msg("covered", { scope: self.redundant[s] }); }
+        var li = el("li", "ds-scopeb-chip");
+        if (self.invalid[s]) { li.classList.add("ds-scopeb-chip--bad"); li.title = self.invalid[s]; }
+        else if (self.redundant[s]) { li.classList.add("ds-scopeb-chip--dup"); li.title = self.msg("covered", { scope: self.redundant[s] }); }
         li.appendChild(el("code", null, s));
-        var x = el("button", "scopeb-chip__x", "×");
+        var x = el("button", "ds-scopeb-chip__x", "×");
         x.type = "button";
         x.setAttribute("data-scopeb-rm", s);
         x.setAttribute("aria-label", self.msg("remove", { scope: s }));
@@ -645,13 +645,13 @@
     var frag = document.createDocumentFragment();
     var self = this;
     items.forEach(function (it) {
-      var li = el("li", "scopeb-finding scopeb-finding--" + (it.warn ? "warn" : "info"));
-      var ic = el("span", "scopeb-finding__icon", it.warn ? "!" : "i");
+      var li = el("li", "ds-scopeb-finding ds-scopeb-finding--" + (it.warn ? "warn" : "info"));
+      var ic = el("span", "ds-scopeb-finding__icon", it.warn ? "!" : "i");
       ic.setAttribute("aria-hidden", "true");
       li.appendChild(ic);
-      li.appendChild(el("span", "scopeb-finding__text", it.text));
+      li.appendChild(el("span", "ds-scopeb-finding__text", it.text));
       if (it.dup) {
-        var b = el("button", "btn btn--ghost scopeb-finding__fix", self.msg("remove", { scope: it.dup }));
+        var b = el("button", "ds-btn ds-btn--ghost ds-scopeb-finding__fix", self.msg("remove", { scope: it.dup }));
         b.type = "button";
         b.setAttribute("data-scopeb-rm", it.dup);
         li.appendChild(b);
@@ -659,11 +659,11 @@
       frag.appendChild(li);
     });
     if (!items.length && this.list.length) {
-      var ok = el("li", "scopeb-finding scopeb-finding--ok");
-      var ic2 = el("span", "scopeb-finding__icon", "✓");
+      var ok = el("li", "ds-scopeb-finding ds-scopeb-finding--ok");
+      var ic2 = el("span", "ds-scopeb-finding__icon", "✓");
       ic2.setAttribute("aria-hidden", "true");
       ok.appendChild(ic2);
-      ok.appendChild(el("span", "scopeb-finding__text", this.msg("all-good")));
+      ok.appendChild(el("span", "ds-scopeb-finding__text", this.msg("all-good")));
       frag.appendChild(ok);
     }
     box.replaceChildren(frag);

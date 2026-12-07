@@ -133,7 +133,7 @@
         if (!d) {
           d = document.createElement("dialog");
           d.id = "mgr-dialog";
-          d.className = "ep-delete-dialog";
+          d.className = "ds-ep-delete-dialog";
           d.setAttribute("aria-labelledby", "ep-delete-title");
           document.body.appendChild(d);
           d.addEventListener("close", function () {
@@ -260,7 +260,7 @@
     var current = 0;
     // A failed submit lands on the first step with an error.
     for (var i = 0; i < steps.length; i++) {
-      if (steps[i].querySelector(".mfield--error, .mfield__error")) {
+      if (steps[i].querySelector(".ds-field--error, .ds-field__error")) {
         current = i;
         break;
       }
@@ -346,7 +346,7 @@
   function wireUnsaved(form) {
     if (!window.HfsUnsaved || form.__hmUnsaved) return;
     form.__hmUnsaved = true;
-    var cue = form.querySelector(".save-bar__actions, .save-bar") || form;
+    var cue = form.querySelector(".ds-save-bar__actions, .ds-save-bar") || form;
     window.HfsUnsaved.track({ root: form, form: form, cue: cue });
   }
 
@@ -408,14 +408,14 @@
       if (details) details.open = true;
       // A field of an inherited section is hidden (console redesign §6):
       // point at that section's "Inherit from server" switch instead.
-      var inherited = input.closest("fieldset.inherit-target:disabled");
+      var inherited = input.closest("fieldset.ds-inherit-target:disabled");
       if (inherited) {
         var sw = document.querySelector('[data-inherit-target~="' + inherited.id + '"]');
         if (sw) input = sw;
       }
       input.scrollIntoView({ block: "center" });
       input.focus({ preventScroll: true });
-      var field = input.closest(".mfield");
+      var field = input.closest(".ds-field");
       if (field) {
         field.classList.add("is-verify-target");
         setTimeout(function () {
@@ -451,11 +451,11 @@
   // sticky save bar: its height becomes the steps' scroll margin, so the
   // bar never covers what the check found.
   function revealVerifyResult(result, summary) {
-    var bar = document.querySelector(".save-bar");
+    var bar = document.querySelector(".ds-save-bar");
     var barHeight = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0;
     document.documentElement.style.setProperty("--save-bar-h", barHeight + "px");
-    var first = result.querySelector(".verify-step--fail") ||
-      result.querySelector(".verify-step--warn") || summary;
+    var first = result.querySelector(".ds-verify-step--fail") ||
+      result.querySelector(".ds-verify-step--warn") || summary;
     // Instant: a smooth scroll can still be under way when the reader (or
     // a screenshot) looks, with the step half under the bar.
     first.scrollIntoView({ block: "nearest", behavior: "auto" });

@@ -1,7 +1,7 @@
 /*
  * Details JSON editor mount for SQL Queries / SQL Views (#840).
  *
- * Progressive enhancement over the plain `<textarea class="json-editor"
+ * Progressive enhancement over the plain `<textarea class="ds-json-editor"
  * name="json" form="lib-editor-form">` in the Details JSON card on
  * `/ui/sql/queries` and `/ui/sql/views` (both served by `sql-library.html`):
  * if the vendored CodeMirror 6 bundle (`/ui/assets/vendor/codemirror.bundle.js`,
@@ -46,41 +46,54 @@
 (function () {
   "use strict";
 
-  var CodeEditor = window.HfsCodeEditor;
-  var CM = window.HfsCodeMirror;
-  var EditorPair = window.HfsEditorPair;
-
-  var textarea = document.querySelector(
-    'textarea[name="json"][form="lib-editor-form"]',
-  );
-  if (!textarea || !EditorPair) return;
-
-  var grid = document.getElementById("lib-details-grid");
-  var view = null;
-
-  if (CodeEditor && CM) {
-    // No `wrapperClass` — nothing here needs a class of its own to select
-    // by: sizing already comes from the shared `.editor__doc .cm-editor`
-    // rule (app.css, #843/#840) the SQL editor's own `.sql-editor` and the
-    // ViewDefinition editor's own `.vd-editor` need a dedicated class for
-    // (their own token-color/FHIRPath rules), which this plain JSON pane
-    // does not have. `id` alone gives tests a stable hook.
-    view = CodeEditor.mount(textarea, {
-      language: CM.json(),
-      highlight: CM.syntaxHighlighting(CodeEditor.jsonHighlight()),
-      fold: true,
-      format: "json",
-      id: "lib-details-editor",
-    });
+  /* Lifecycle (shell.js): this file loads once per document; the per-page
+     work runs for every matching element on load and after each in-place
+     swap (HM.page), or once on load without the persistent shell. */
+  function onPage(name, selector, init) {
+    if (window.HM && window.HM.page) {
+      window.HM.page(name, { selector: selector, init: init });
+      return;
+    }
+    var go = function () {
+      document.querySelectorAll(selector).forEach(function (el) { init(el); });
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go);
+    else go();
   }
 
-  // Missing `grid` (a page fragment other than this one's own template) or
-  // a missing `editor-form.js` load leaves the editor above exactly as it
-  // is and touches nothing else — `EditorPair.mount` guards both itself.
-  window.HfsSqlLibraryDetails = EditorPair.mount({
-    textarea: textarea,
-    view: view,
-    grid: grid,
-    fields: { hidden: "content", legend: "sql-library" },
+  onPage("sql-library-details", 'textarea[name="json"][form="lib-editor-form"]', function (textarea) {
+    var CodeEditor = window.HfsCodeEditor;
+    var CM = window.HfsCodeMirror;
+    var EditorPair = window.HfsEditorPair;
+    if (!EditorPair) return null;
+
+    var grid = document.getElementById("lib-details-grid");
+    var view = null;
+
+    if (CodeEditor && CM) {
+      // No `wrapperClass` — sizing comes from the shared `.ds-editor__doc
+      // .cm-editor` rule; `id` alone gives tests a stable hook.
+      view = CodeEditor.mount(textarea, {
+        language: CM.json(),
+        highlight: CM.syntaxHighlighting(CodeEditor.jsonHighlight()),
+        fold: true,
+        format: "json",
+        id: "lib-details-editor",
+      });
+    }
+
+    // Missing `grid` or a missing `editor-form.js` load leaves the editor
+    // above exactly as it is — `EditorPair.mount` guards both itself.
+    var api = EditorPair.mount({
+      textarea: textarea,
+      view: view,
+      grid: grid,
+      fields: { hidden: "content", legend: "sql-library" },
+    });
+    window.HfsSqlLibraryDetails = api;
+    return function () {
+      if (window.HfsSqlLibraryDetails === api) window.HfsSqlLibraryDetails = null;
+      if (view && typeof view.destroy === "function") view.destroy();
+    };
   });
 })();

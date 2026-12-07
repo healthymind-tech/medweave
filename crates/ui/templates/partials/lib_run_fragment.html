@@ -32,5 +32,5 @@
 {% when ColumnsFragment::Filled(card) %}
 {{ card.render()?|safe }}
 {% when ColumnsFragment::Stale(meta) %}
-<span id="lib-columns-meta" class="card-head__meta" hx-swap-oob="outerHTML">{{ meta }}</span>
+<span id="lib-columns-meta" class="ds-card-head__meta" hx-swap-oob="outerHTML">{{ meta }}</span>
 {% endmatch %}

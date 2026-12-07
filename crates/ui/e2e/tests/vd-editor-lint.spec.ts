@@ -423,7 +423,7 @@ test("saving with errors confirms with a plural-correct count; cancelling keeps 
   await expect(page).toHaveURL(/vd=new/);
   await expect(page).not.toHaveURL(/saved=1/);
   await expect(page.locator(".cm-lintRange-error")).toHaveCount(1);
-  await expect(page.locator("#vd-editor-form .tag--unsaved")).toBeVisible();
+  await expect(page.locator("#vd-editor-form .ds-badge--unsaved")).toBeVisible();
   await page.locator("#vd-editor-cancel").click();
   await dismissConfirm(page, "You have unsaved changes. Discard them and leave this page?");
   expect(dialogsSeen(page)).toEqual([]);
@@ -473,7 +473,7 @@ test("saving with a validator-only error confirms even though the linter has non
   "select": [{ "column": [{ "name": "id", "path": "getResourceKey()" }] }]
 }`);
   await expect(page.locator(".cm-lintRange-error")).toHaveCount(0);
-  const chip = page.locator("#vd-editor-grid .editor-validity");
+  const chip = page.locator("#vd-editor-grid .ds-editor-validity");
   await expect(chip).toHaveText(/1 issue/);
   // The Save guard reads `data-error-count` off this same chip
   // (`chipErrorCount`, vd-editor.js) — wait for the attribute itself, not
@@ -508,7 +508,7 @@ test("an unknown resource type is marked, confirmed on save and rejected by the 
   "select": [{ "column": [{ "name": "id", "path": "getResourceKey()" }] }]
 }`);
   await expect(page.locator(".cm-lintRange-error")).toHaveCount(1);
-  await expect(page.locator("#vd-editor-grid .editor-validity")).toHaveText(/1 issue/);
+  await expect(page.locator("#vd-editor-grid .ds-editor-validity")).toHaveText(/1 issue/);
 
   const save = page.locator("#vd-editor-form button[name='action'][value='save']");
   await save.click();
@@ -516,21 +516,21 @@ test("an unknown resource type is marked, confirmed on save and rejected by the 
   // Scoped away from `#run-notice`: the textarea's own `hx-trigger="input
   // changed delay:500ms"` (sql-view-definitions.html) fires a `$sql-run`
   // preview 500ms after `setDoc`'s typing settles, which also 422s on
-  // `resource: "Nope"` and swaps its own `.notice--warn` into `#run-notice`
+  // `resource: "Nope"` and swaps its own `.ds-alert--warn` into `#run-notice`
   // (`sql_run_results.html`) — mentioning "Nope" too, so filtering by text
   // alone still resolves both. The save-error notice this test cares about
   // (sql-view-definitions.html's own `save_error` paragraph) is the only
-  // `.notice--warn` outside that region (adenda, iter 1).
-  const saveNotice = page.locator(".notice--warn:not(#run-notice *)");
+  // `.ds-alert--warn` outside that region (adenda, iter 1).
+  const saveNotice = page.locator(".ds-alert--warn:not(#run-notice *)");
   await expect(saveNotice).toContainText(/Nope|unknown-resource-type|code-invalid/);
   await expect(page).not.toHaveURL(/saved=1/);
   await expect(page.locator("#vd-editor-form")).toHaveAttribute("data-unsaved-draft", "");
-  await expect(page.locator("#vd-editor-form .tag--unsaved")).toBeVisible();
+  await expect(page.locator("#vd-editor-form .ds-badge--unsaved")).toBeVisible();
   expect(await page.evaluate(() => (window as any).HfsUnsaved.isDirty())).toBe(true);
   await page.locator("#vd-editor-cancel").click();
   await dismissConfirm(page, "You have unsaved changes. Discard them and leave this page?");
   await expect(page.locator("textarea[name='json']")).toHaveValue(/"Nope"/);
-  await expect(page.locator("#vd-editor-form .tag--unsaved")).toBeVisible();
+  await expect(page.locator("#vd-editor-form .ds-badge--unsaved")).toBeVisible();
   expect(dialogsSeen(page)).toEqual([]);
 });
 

@@ -8,11 +8,11 @@ test("issue1880 internal navigation protects a draft with bearer auth enabled", 
   const editor = new VdEditor(page);
   const draft = JSON.stringify({ resourceType: "ViewDefinition", name: "auth_unsaved_navigation", status: "active", resource: "Patient", select: [{ column: [{ name: "id", path: "getResourceKey()" }] }] });
   await editor.setDoc(draft);
-  await expect(page.locator("#vd-editor-form .tag--unsaved")).toBeVisible();
+  await expect(page.locator("#vd-editor-form .ds-badge--unsaved")).toBeVisible();
   await page.locator("#vd-editor-cancel").click();
   await dismissConfirm(page, "You have unsaved changes. Discard them and leave this page?");
   expect(await editor.doc()).toBe(draft);
-  await expect(page.locator("#vd-editor-form .tag--unsaved")).toBeVisible();
+  await expect(page.locator("#vd-editor-form .ds-badge--unsaved")).toBeVisible();
   await page.locator("#vd-editor-cancel").click();
   await acceptConfirm(page, "You have unsaved changes. Discard them and leave this page?");
   await page.waitForURL(url => !url.searchParams.has("vd"));

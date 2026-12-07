@@ -37,17 +37,19 @@ export class BulkImportPage {
     await this.page.goto("/ui/bulk-import", { waitUntil: "networkidle" });
   }
 
-  /** The "New Submission" trigger — the `<summary>` of the modal disclosure. */
+  /** The "New Submission" trigger (ds::dialog_trigger). */
   get newSubmission(): Locator {
-    return this.page.locator("details.addbox--modal > summary");
+    return this.page.locator('a.ds-dialog-trigger[data-ds-dialog-open="bulk-import-create-dialog"]');
   }
 
+  /** The New Submission dialog — a native modal <dialog> (ds::dialog). */
   get createDialog(): Locator {
-    return this.page.locator("details.addbox--modal [role='dialog']");
+    return this.page.locator("dialog#bulk-import-create-dialog");
   }
 
   get submissionsTable(): Locator {
-    return this.page.locator("section.table-card table.data-table");
+    // The list card (flush cards no longer carry .ds-table-card).
+    return this.page.locator("#page-card table.ds-table");
   }
 
   /** A submissions-table row by the submission name in its first cell. */
@@ -82,17 +84,16 @@ export class BulkImportPage {
   }
 
   get backLink(): Locator {
-    return this.page.locator("a.back-link[href='/ui/bulk-import']");
+    return this.page.locator("a.ds-back[href='/ui/bulk-import']");
   }
 
   get deleteButton(): Locator {
     return this.page.locator(".ds-page-head__actions form[action$='/delete'] > button");
   }
 
+  // The Submission Log card (partials/bulk_import_log.html), polled in place.
   get logCard(): Locator {
-    return this.page
-      .locator("section.table-card")
-      .filter({ has: this.page.getByRole("heading", { name: "Submission Log" }) });
+    return this.page.locator("#submission-log");
   }
 
   get logEmptyState(): Locator {
@@ -109,7 +110,7 @@ export class BulkImportPage {
 
   /** The log's entries, newest first, as the browser currently renders them. */
   async logLines(): Promise<string[]> {
-    const entries = this.logCard.locator("pre.detail__code");
+    const entries = this.logCard.locator("pre.ds-detail__code");
     if ((await entries.count()) === 0) return [];
     return (await entries.innerText())
       .split("\n")
@@ -125,13 +126,13 @@ export class BulkImportPage {
   /** The recipient's own progress sentence, e.g.
    * "Processing 42% - 1,300 Resources written". */
   get progressText(): Locator {
-    return this.statusCard.locator(".detail__field--wide > div").last();
+    return this.statusCard.locator("p.ds-field__hint").last();
   }
 
   /** The value of one status/result field, addressed by its visible label. */
   statusField(label: string): Locator {
     return this.statusCard
-      .locator(".detail__field")
+      .locator(".ds-detail__field")
       .filter({ has: this.page.locator(`span:text-is(${JSON.stringify(label)})`) })
       .locator("div")
       .last();

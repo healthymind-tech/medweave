@@ -14,7 +14,7 @@
 
   /* Exact row identities, including the root and collection headings. */
   function rowByPath(container, path) {
-    var rows = container.querySelectorAll(".editor-row[data-path]");
+    var rows = container.querySelectorAll(".ds-editor-row[data-path]");
     for (var i = 0; i < rows.length; i++) {
       if (rows[i].dataset.path === path) return rows[i];
     }
@@ -50,9 +50,9 @@
 
   function capturePickers(container) {
     var pickers = [];
-    container.querySelectorAll("details.editor-add[open]").forEach(function (box) {
+    container.querySelectorAll("details.ds-editor-add[open]").forEach(function (box) {
       var row = box.closest("[data-path]");
-      var filter = box.querySelector(".editor-add__filter");
+      var filter = box.querySelector(".ds-editor-add__filter");
       var extGroup = box.querySelector('details[data-add-group="extensions"]');
       var active = document.activeElement;
       pickers.push({
@@ -72,14 +72,14 @@
     (pickers || []).forEach(function (saved) {
       var row = rowByPath(container, saved.path);
       if (!row) return;
-      var box = row.querySelector("details.editor-add--picker");
+      var box = row.querySelector("details.ds-editor-add--picker");
       if (!box) return;
       if (createdPath && operation && operation.pickerPath === saved.path) {
         box.removeAttribute("open");
         return;
       }
       box.setAttribute("open", "");
-      var filter = box.querySelector(".editor-add__filter");
+      var filter = box.querySelector(".ds-editor-add__filter");
       if (filter && saved.filter) {
         filter.value = saved.filter;
         filter.dispatchEvent(new Event("input", { bubbles: true }));
@@ -93,9 +93,9 @@
   }
 
   function operationFrom(trigger) {
-    var row = trigger && trigger.closest(".editor-row[data-path]");
-    var box = trigger && trigger.closest("details.editor-add--picker");
-    var owner = box && box.closest(".editor-row[data-path]");
+    var row = trigger && trigger.closest(".ds-editor-row[data-path]");
+    var box = trigger && trigger.closest("details.ds-editor-add--picker");
+    var owner = box && box.closest(".ds-editor-row[data-path]");
     return {
       originPath: row ? row.dataset.path : "",
       pickerPath: owner ? owner.dataset.path : null,
@@ -248,13 +248,20 @@
     var failure = container.querySelector("[data-editor-failure]");
     if (failure) failure.hidden = false;
     if (op !== "set") return;
-    var controls = container.querySelectorAll("[data-set]");
+    // Text fields name their path in data-set; typed FHIR inputs (a code
+    // field's combobox) in data-code-path.
+    var controls = container.querySelectorAll("[data-set], [data-code-path]");
     for (var i = 0; i < controls.length; i++) {
-      if (controls[i].dataset.set === fields.path) {
+      if ((controls[i].dataset.set || controls[i].dataset.codePath) === fields.path) {
         controls[i].setAttribute("aria-invalid", "true");
         controls[i].title = statusText(container, "msgFailed");
+        // A typed code field remembers what it last committed; that commit
+        // did not land, so the retry must send it again.
+        if (controls[i].dataset && controls[i].dataset.codePath) {
+          controls[i].dispatchEvent(new CustomEvent("fhir-input:uncommitted"));
+        }
         var row = rowByPath(container, fields.path);
-        var head = row && row.querySelector(".editor-row__head");
+        var head = row && row.querySelector(".ds-editor-row__head");
         if (failure && head) head.insertAdjacentElement("afterend", failure);
         // Keep the unsubmitted value and make the next explicit action retry
         // this field's blur before another dependent structural mutation.
@@ -262,8 +269,8 @@
         // The JSON pane is either the plain textarea or, once mounted, the
         // code editor's own content element (#1756): either way the user is
         // authoring there and keeps the focus.
-        var authoring = active && (active.matches("[data-set], #editor-source") ||
-          (active.closest && active.closest(".code-editor")));
+        var authoring = active && (active.matches("[data-set], [data-code-path], #editor-source") ||
+          (active.closest && active.closest(".ds-code-editor")));
         if (!active || active === document.body || (container.contains(active) && !authoring)) {
           controls[i].focus({ preventScroll: true });
         }
@@ -373,14 +380,19 @@
     // Only a primitive's own value control edits the created node. A complex
     // row's data-choose selector adds a child arm from inside its picker;
     // matching that parent's path does not make it the created node's input.
-    var controls = row.querySelectorAll("[data-set]");
+    // Value controls name their path in data-set (text), data-set-select
+    // (codes), data-set-bool (booleans) or, for the typed FHIR inputs
+    // (reference, canonical, quantity, multi), data-focus-key.
+    var controls = row.querySelectorAll("[data-set], [data-set-select], [data-set-bool], [data-focus-key]");
     var target = null;
     for (var i = 0; i < controls.length; i++) {
-      if (controls[i].dataset.set === createdPath) { target = controls[i]; break; }
+      var d = controls[i].dataset;
+      var key = d.set || d.setSelect || d.setBool || d.focusKey;
+      if (key === createdPath) { target = controls[i]; break; }
     }
     if (operation && operation.pickerPath !== null) {
       var owner = rowByPath(container, operation.pickerPath);
-      var picker = owner && owner.querySelector("details.editor-add--picker");
+      var picker = owner && owner.querySelector("details.ds-editor-add--picker");
       if (picker) picker.removeAttribute("open");
     }
     if (!target) target = row;
@@ -397,7 +409,7 @@
         document: canonicalDocument(doc.value),
       };
       undo.dataset.remove = createdPath;
-      var head = row.querySelector(".editor-row__head");
+      var head = row.querySelector(".ds-editor-row__head");
       if (head) head.insertAdjacentElement("afterend", note);
       else row.appendChild(note);
       note.hidden = false;
@@ -405,7 +417,7 @@
       announce(container, leafName(createdPath) + " " + statusText(container, "msgAdded"));
     }
     // Place the action first, so the final scroll range includes its height.
-    revealInTree(container.querySelector(".editor-tree"), target, target === row ? row.querySelector(".editor-row__head") : null);
+    revealInTree(container.querySelector(".ds-editor-tree"), target, target === row ? row.querySelector(".ds-editor-row__head") : null);
     return true;
   }
 
@@ -418,23 +430,23 @@
     var row = collection || origin || parent || rowByPath(container, "");
     if (!row) return false;
     // A sliced collection's Add is a disclosure; options inside it are hidden.
-    var picker = row.querySelector("details.editor-add--picker");
+    var picker = row.querySelector("details.ds-editor-add--picker");
     var target = picker ? picker.querySelector("summary") : row.querySelector("[data-collection-add]");
     if (!target && parent && parent !== row) {
-      picker = parent.querySelector("details.editor-add--picker");
+      picker = parent.querySelector("details.ds-editor-add--picker");
       target = picker && picker.querySelector("summary");
     }
     if (!target) target = row;
     target.focus({ preventScroll: true });
-    revealInTree(container.querySelector(".editor-tree"), target);
+    revealInTree(container.querySelector(".ds-editor-tree"), target);
     return true;
   }
 
   function extensionUrl(button) {
     if (button.dataset.url) return button.dataset.url;
-    var panel = button.closest(".editor-add__ext");
+    var panel = button.closest(".ds-editor-add__ext");
     if (!panel) return "";
-    return panel.querySelector(".editor-add__ext-url").value.trim();
+    return panel.querySelector(".ds-editor-add__ext-url").value.trim();
   }
 
   /* Case-insensitive substring match, empty needle matching everything —
@@ -445,7 +457,7 @@
     return name.toLowerCase().indexOf(needle.toLowerCase()) !== -1;
   }
 
-  /* Closes `box` (a `details.editor-add--picker`) and returns focus to its
+  /* Closes `box` (a `details.ds-editor-add--picker`) and returns focus to its
    * own toggle — used by the × button, Escape, and a click outside it. */
   function closePicker(box) {
     if (!box) return;
@@ -457,7 +469,9 @@
   function activePrimitiveForAction(container, event) {
     var action = event.target.closest("[data-add], [data-remove], [data-extension]");
     var active = typeof document !== "undefined" ? document.activeElement : null;
-    return action && !action.disabled && active && container.contains(active) && active.matches("[data-set]") ? active : null;
+    // A text field (data-set) or a typed FHIR input (a code field's combobox).
+    return action && !action.disabled && active && container.contains(active) &&
+      active.matches("[data-set], [data-fhir-input][data-focus-key]") ? active : null;
   }
 
   function holdDirtyPointer(container, event) {
@@ -472,6 +486,11 @@
     var input = activePrimitiveForAction(container, event);
     // Capture runs before the adapter's bubbling action handler. Blur and
     // the action reserve their queue positions within the same click turn.
+    // A typed FHIR input commits on a deferred blur: flush it first, so its
+    // set is queued before the action (C9: an immediate Add lost the code).
+    if (input && input.dataset && input.dataset.fhirInput !== undefined) {
+      input.dispatchEvent(new CustomEvent("fhir-input:flush"));
+    }
     if (input) input.blur();
   }
 
@@ -481,17 +500,17 @@
     container.addEventListener("pointerdown", function (event) { holdDirtyPointer(container, event); }, true);
     container.addEventListener("click", function (event) { flushDirtyPrimitive(container, event); }, true);
     container.addEventListener("input", function (event) {
-      var filter = event.target.closest(".editor-add__filter");
+      var filter = event.target.closest(".ds-editor-add__filter");
       if (!filter) return;
       var needle = filter.value.trim().toLowerCase();
-      var panel = filter.closest(".editor-add__panel");
+      var panel = filter.closest(".ds-editor-add__panel");
       panel.querySelectorAll("[data-add-name]").forEach(function (item) {
         item.hidden = !matches(item.dataset.addName, needle);
       });
       // A non-empty filter unfolds whichever group still has a match;
       // cleared, it returns to the default state (Elements open,
       // Extensions collapsed).
-      panel.querySelectorAll(".editor-add__group").forEach(function (group) {
+      panel.querySelectorAll(".ds-editor-add__group").forEach(function (group) {
         group.open = needle
           ? group.querySelector("[data-add-name]:not([hidden])") !== null
           : !group.hasAttribute("data-add-group");
@@ -506,11 +525,11 @@
     // before.
     container.addEventListener("click", function (event) {
       var close = event.target.closest("[data-add-close]");
-      if (close) closePicker(close.closest("details.editor-add--picker"));
+      if (close) closePicker(close.closest("details.ds-editor-add--picker"));
     });
     container.addEventListener("keydown", function (event) {
       if (event.key !== "Escape") return;
-      var box = event.target.closest("details.editor-add--picker[open]");
+      var box = event.target.closest("details.ds-editor-add--picker[open]");
       if (!box) return;
       closePicker(box);
       event.preventDefault();
@@ -524,7 +543,7 @@
     if (!container.dataset.hfsEditorAddOutside) {
       container.dataset.hfsEditorAddOutside = "1";
       document.addEventListener("click", function (event) {
-        container.querySelectorAll("details.editor-add--picker[open]").forEach(function (box) {
+        container.querySelectorAll("details.ds-editor-add--picker[open]").forEach(function (box) {
           if (!box.contains(event.target)) box.removeAttribute("open");
         });
       });

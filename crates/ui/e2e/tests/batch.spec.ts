@@ -61,31 +61,31 @@ test("a transaction bundle uploads, previews, executes, and reports", async ({ p
   await expect(page.locator("#batch-request-line")).toContainText("transaction");
   await expect(page.locator("#batch-request-line")).toContainText("2");
   await expect(page.locator("#batch-semantics")).toContainText(/all or nothing/i);
-  await expect(page.locator("#batch-rows .batch-row")).toHaveCount(2);
-  await expect(page.locator("#batch-rows .batch-chip").first()).toHaveText("POST");
+  await expect(page.locator("#batch-rows .ds-batch-row")).toHaveCount(2);
+  await expect(page.locator("#batch-rows .ds-batch-chip").first()).toHaveText("POST");
 
   // The accordion shows the entry body.
-  await page.locator("#batch-rows .batch-row__head").first().click();
-  await expect(page.locator("#batch-rows .batch-row__body").first()).toBeVisible();
-  await expect(page.locator("#batch-rows .batch-row__body .json-view").first()).toBeVisible();
-  await expect(page.locator("#batch-rows .batch-row__body").first()).toContainText("BatchUi");
+  await page.locator("#batch-rows .ds-batch-row__head").first().click();
+  await expect(page.locator("#batch-rows .ds-batch-row__body").first()).toBeVisible();
+  await expect(page.locator("#batch-rows .ds-batch-row__body .ds-json-view").first()).toBeVisible();
+  await expect(page.locator("#batch-rows .ds-batch-row__body").first()).toContainText("BatchUi");
 
   // The Bundle JSON tab shows the raw payload.
   await page.locator("#batch-tab-json").click();
   await expect(page.locator("#batch-json")).toBeVisible();
-  await expect(page.locator("#batch-json .json-view")).toBeVisible();
+  await expect(page.locator("#batch-json .ds-json-view")).toBeVisible();
   await page.locator("#batch-tab-actions").click();
 
   // The execute error slot sits above the plan card (#730), and the bottom
   // footer is gone — Cancel/Execute exist once, at the top.
-  await expect(page.locator("#batch-execute-error + .card")).toHaveCount(1);
-  await expect(page.locator("#batch-preflight .batch-footer")).toHaveCount(1);
+  await expect(page.locator("#batch-execute-error ~ .ds-card").first()).toBeVisible();
+  await expect(page.locator("#batch-preflight .ds-batch-footer")).toHaveCount(1);
 
   // Execute: outcomes per entry plus the aggregate summary.
   await page.locator("#batch-execute-top").click();
   await expect(page.locator("#batch-response")).toBeVisible();
-  await expect(page.locator("#batch-outcomes .batch-row")).toHaveCount(2);
-  await expect(page.locator("#batch-outcomes .batch-badge").first()).toContainText("201");
+  await expect(page.locator("#batch-outcomes .ds-batch-row")).toHaveCount(2);
+  await expect(page.locator("#batch-outcomes .ds-batch-badge").first()).toContainText("201");
   // The created count reads in the card head, beside the status badge (#729).
   await expect(page.locator("#batch-created")).toContainText("2");
   await expect(page.locator("#batch-created")).toContainText(/created/i);
@@ -130,9 +130,9 @@ test("JSON previews are lazy, cached, compact, accessible, and isolated per view
   await page.locator("#batch-file").setInputFiles(bundleFile("batch"));
   expect(previews).toHaveLength(0);
 
-  const heads = page.locator("#batch-rows .batch-row__head");
+  const heads = page.locator("#batch-rows .ds-batch-row__head");
   await heads.nth(0).click();
-  await expect(page.locator("#batch-rows .json-view")).toHaveCount(1);
+  await expect(page.locator("#batch-rows .ds-json-view")).toHaveCount(1);
   expect(previews).toHaveLength(1);
   expect(previews[0].contentType).toBe("application/json");
   expect(previews[0].body).not.toContain("\n");
@@ -142,27 +142,27 @@ test("JSON previews are lazy, cached, compact, accessible, and isolated per view
   expect(previews).toHaveLength(1);
 
   await heads.nth(1).click();
-  await expect(page.locator("#batch-rows .json-view")).toHaveCount(2);
+  await expect(page.locator("#batch-rows .ds-json-view")).toHaveCount(2);
   expect(previews).toHaveLength(2);
   await expect(page.locator("#batch-rows #json-view")).toHaveCount(0);
   await expect(page.locator("#batch-rows [data-jpath]")).toHaveCount(0);
 
-  const views = page.locator("#batch-rows .json-view");
-  const firstRoot = views.nth(0).locator('.json-line--foldable[data-parents=""] [data-fold]');
-  const secondRoot = views.nth(1).locator('.json-line--foldable[data-parents=""] [data-fold]');
+  const views = page.locator("#batch-rows .ds-json-view");
+  const firstRoot = views.nth(0).locator('.ds-json-line--foldable[data-parents=""] [data-fold]');
+  const secondRoot = views.nth(1).locator('.ds-json-line--foldable[data-parents=""] [data-fold]');
   await expect(firstRoot).toHaveAttribute("data-fold", "f1");
   await expect(secondRoot).toHaveAttribute("data-fold", "f1");
   await firstRoot.click();
   await expect(firstRoot).toHaveAttribute("aria-expanded", "false");
-  expect(await views.nth(0).locator(".json-line[hidden]").count()).toBeGreaterThan(0);
-  await expect(views.nth(1).locator(".json-line[hidden]")).toHaveCount(0);
+  expect(await views.nth(0).locator(".ds-json-line[hidden]").count()).toBeGreaterThan(0);
+  await expect(views.nth(1).locator(".ds-json-line[hidden]")).toHaveCount(0);
 
   await secondRoot.focus();
   await page.keyboard.press("Enter");
   await expect(secondRoot).toHaveAttribute("aria-expanded", "false");
 
   await page.locator("#batch-tab-json").click();
-  await expect(page.locator("#batch-json .json-view")).toBeVisible();
+  await expect(page.locator("#batch-json .ds-json-view")).toBeVisible();
   expect(previews).toHaveLength(3);
   await page.locator("#batch-tab-actions").click();
   await page.locator("#batch-tab-json").click();
@@ -192,17 +192,17 @@ test("no-body entries skip rendering and failures use a safe whitespace-preservi
 
   await page.goto("/ui/batch", { waitUntil: "networkidle" });
   await page.locator("#batch-file").setInputFiles(file);
-  const heads = page.locator("#batch-rows .batch-row__head");
+  const heads = page.locator("#batch-rows .ds-batch-row__head");
   await heads.nth(0).click();
   expect(previewRequests).toBe(0);
-  await expect(page.locator("#batch-rows .json-view__fallback").nth(0)).toContainText("no body");
+  await expect(page.locator("#batch-rows .ds-json-view__fallback").nth(0)).toContainText("no body");
 
   await heads.nth(1).click();
-  await expect(page.locator("#batch-rows .batch-row__body").nth(1).locator("pre.json-view__fallback")).toBeVisible();
+  await expect(page.locator("#batch-rows .ds-batch-row__body").nth(1).locator("pre.ds-json-view__fallback")).toBeVisible();
   expect(previewRequests).toBe(1);
-  const fallback = await page.locator("#batch-rows .batch-row__body").nth(1).textContent();
+  const fallback = await page.locator("#batch-rows .ds-batch-row__body").nth(1).textContent();
   expect(fallback).toContain('\n  "resourceType"');
-  await expect(page.locator("#batch-rows .batch-row__body").nth(1).locator("script")).toHaveCount(0);
+  await expect(page.locator("#batch-rows .ds-batch-row__body").nth(1).locator("script")).toHaveCount(0);
 
   // A fallback is a terminal cached result for this file, just like a
   // highlighted response: reopening never hammers a failing endpoint.
@@ -211,7 +211,7 @@ test("no-body entries skip rendering and failures use a safe whitespace-preservi
   expect(previewRequests).toBe(1);
 
   await page.locator("#batch-tab-json").click();
-  await expect(page.locator("#batch-json pre.json-view__fallback")).toBeVisible();
+  await expect(page.locator("#batch-json pre.ds-json-view__fallback")).toBeVisible();
   expect(previewRequests).toBe(2);
   await page.locator("#batch-tab-actions").click();
   await page.locator("#batch-tab-json").click();
@@ -226,12 +226,14 @@ test("an invalid replacement clears the old preview and cannot execute stale or 
 
   await page.goto("/ui/batch", { waitUntil: "networkidle" });
   await page.locator("#batch-file").setInputFiles(bundleFile("batch"));
-  await page.locator("#batch-rows .batch-row__head").first().click();
-  await expect(page.locator("#batch-rows .json-view")).toHaveCount(1);
+  await page.locator("#batch-rows .ds-batch-row__head").first().click();
+  await expect(page.locator("#batch-rows .ds-json-view")).toHaveCount(1);
 
   await page.locator("#batch-file").setInputFiles(writeRawFile("{ invalid", "invalid-replacement"));
   await expect(page.locator("#batch-upload")).toBeVisible();
-  await expect(page.locator("#batch-upload-error")).toBeVisible();
+  // A file that is not a bundle (or not JSON) is reported in the bundle
+  // check panel, before any preflight.
+  await expect(page.locator("#batch-check-errors")).toBeVisible();
   await expect(page.locator("#batch-preflight")).toBeHidden();
   await expect(page.locator("#batch-busy")).toBeHidden();
   await expect(page.locator("#batch-rows")).toBeEmpty();
@@ -241,7 +243,9 @@ test("an invalid replacement clears the old preview and cannot execute stale or 
   // reached by a user while the upload stage is visible.
   await page.locator("#batch-execute-top").evaluate((button: HTMLButtonElement) => button.click());
   expect(executeRequests).toBe(0);
-  await expect(page.locator("#batch-upload-error")).toBeVisible();
+  // A file that is not a bundle (or not JSON) is reported in the bundle
+  // check panel, before any preflight.
+  await expect(page.locator("#batch-check-errors")).toBeVisible();
 });
 
 test("a large highlighted preview folds every descendant and restores it exactly", async ({ page }) => {
@@ -263,20 +267,20 @@ test("a large highlighted preview folds every descendant and restores it exactly
 
   await page.goto("/ui/batch", { waitUntil: "networkidle" });
   await page.locator("#batch-file").setInputFiles(file);
-  await page.locator("#batch-rows .batch-row__head").click();
-  const view = page.locator("#batch-rows .json-view");
+  await page.locator("#batch-rows .ds-batch-row__head").click();
+  const view = page.locator("#batch-rows .ds-json-view");
   await expect(view).toBeVisible();
-  const lines = view.locator(".json-line");
+  const lines = view.locator(".ds-json-line");
   expect(await lines.count()).toBeGreaterThan(1_000);
 
-  const rootFold = view.locator('.json-line--foldable[data-parents=""] [data-fold]');
+  const rootFold = view.locator('.ds-json-line--foldable[data-parents=""] [data-fold]');
   await rootFold.click();
   await expect(rootFold).toHaveAttribute("aria-expanded", "false");
-  expect(await view.locator(".json-line[hidden]").count()).toBe((await lines.count()) - 1);
+  expect(await view.locator(".ds-json-line[hidden]").count()).toBe((await lines.count()) - 1);
 
   await rootFold.click();
   await expect(rootFold).toHaveAttribute("aria-expanded", "true");
-  await expect(view.locator(".json-line[hidden]")).toHaveCount(0);
+  await expect(view.locator(".ds-json-line[hidden]")).toHaveCount(0);
 });
 
 test("a render from an old file cannot overwrite the new file", async ({ page }) => {
@@ -289,13 +293,13 @@ test("a render from an old file cannot overwrite the new file", async ({ page })
     await route.fulfill({
       status: 200,
       contentType: "text/html",
-      body: `<div class="json-view"><div class="json-line" data-fold-id="" data-parents=""><span class="json-line__code">${marker}</span></div></div>`,
+      body: `<div class="ds-json-view"><div class="ds-json-line" data-fold-id="" data-parents=""><span class="ds-json-line__code">${marker}</span></div></div>`,
     }).catch(() => {});
   });
 
   await page.goto("/ui/batch", { waitUntil: "networkidle" });
   await page.locator("#batch-file").setInputFiles(bundleFile("batch"));
-  const firstHead = page.locator("#batch-rows .batch-row__head").first();
+  const firstHead = page.locator("#batch-rows .ds-batch-row__head").first();
   await firstHead.click();
   await expect.poll(() => calls).toBe(1);
   await firstHead.click();
@@ -303,7 +307,7 @@ test("a render from an old file cannot overwrite the new file", async ({ page })
   expect(calls).toBe(1);
 
   await page.locator("#batch-file").setInputFiles(bundleFile("batch"));
-  await page.locator("#batch-rows .batch-row__head").first().click();
+  await page.locator("#batch-rows .ds-batch-row__head").first().click();
   await expect(page.locator("#batch-rows")).toContainText("CURRENT_RENDER");
   releaseOld?.();
   await expect(page.locator("#batch-rows")).not.toContainText("STALE_RENDER");
@@ -315,8 +319,8 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto("/ui/batch", { waitUntil: "networkidle" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await page.locator("#batch-file").setInputFiles(bundleFile("batch"));
-    await page.locator("#batch-rows .batch-row__head").first().click();
-    await expect(page.locator("#batch-rows .json-view")).toBeVisible();
+    await page.locator("#batch-rows .ds-batch-row__head").first().click();
+    await expect(page.locator("#batch-rows .ds-json-view")).toBeVisible();
     const { violations } = await new AxeBuilder({ page })
       .include("#batch-preflight")
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
@@ -336,7 +340,9 @@ test("a non-bundle file is rejected with a message, not a crash", async ({ page 
   const file = join(tmpdir(), `hfs-e2e-notabundle-${Date.now()}.json`);
   writeFileSync(file, JSON.stringify({ resourceType: "Patient" }));
   await page.locator("#batch-file").setInputFiles(file);
-  await expect(page.locator("#batch-upload-error")).toBeVisible();
+  // A file that is not a bundle (or not JSON) is reported in the bundle
+  // check panel, before any preflight.
+  await expect(page.locator("#batch-check-errors")).toBeVisible();
   await expect(page.locator("#batch-preflight")).toBeHidden();
   // The parse-side busy region clears on the failure path too (#679).
   await expect(page.locator("#batch-busy")).toBeHidden();
@@ -421,7 +427,7 @@ test("execute busies the whole footer, ignores re-entrant clicks, and lands focu
   // The default-motion busy button (#1253): the label stays readable in its
   // resting color and the animated ring sits beside it in the flex row, not
   // over an emptied pill. The ring's room was reserved before the click
-  // (.btn--busy-slot), so the button keeps its width. The filled primary
+  // (.ds-btn--busy-slot), so the button keeps its width. The filled primary
   // gets the explicit white ring (accent-on-accent vanishes in dark theme).
   await expect(page.locator("#batch-execute-top")).toHaveText("Execute");
   const busyStyle = await page.locator("#batch-execute-top").evaluate((button) => ({
@@ -590,14 +596,13 @@ test("a bundle over the server's limit is refused before it is sent", async ({ p
 
   await page.goto("/ui/batch", { waitUntil: "networkidle" });
   await page.locator("#batch-file").setInputFiles(file);
-  await expect(page.locator("#batch-preflight")).toBeVisible();
-  await page.locator("#batch-execute-top").click();
-
-  const error = page.locator("#batch-execute-error");
-  await expect(error).toBeVisible();
-  await expect(error).toContainText(TOO_LARGE);
-  await expect(error).toContainText("> 1024 bytes");
-  for (const control of FOOTER_CONTROLS) await expect(page.locator(control)).toBeEnabled();
+  // The bundle check knows the server's limit (bundle-check.js maxBytes):
+  // an oversized bundle is refused in the check panel, before any preflight,
+  // so nothing can be sent.
+  const errors = page.locator("#batch-check-errors");
+  await expect(errors).toBeVisible();
+  await expect(errors).toContainText(TOO_LARGE);
+  await expect(page.locator("#batch-preflight")).toBeHidden();
   expect(posted).toBe(0);
 });
 
@@ -617,7 +622,7 @@ test("revealing a tall preflight neither scrolls the page nor paints a focus rin
   );
   await page.locator("#batch-file").setInputFiles(file);
   await expect(page.locator("#batch-preflight")).toBeVisible();
-  await expect(page.locator("#batch-rows .batch-row")).toHaveCount(60);
+  await expect(page.locator("#batch-rows .ds-batch-row")).toHaveCount(60);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   // The stage holds programmatic focus without the browser's default ring
   // tracing its outline (#726).

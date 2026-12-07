@@ -95,221 +95,228 @@ test.describe("query builder", () => {
     await expect(search.results.meta).toHaveText(/^2\+ results/);
   });
 
-  test("failed pagination preserves the visible page and can be retried", async ({
-    search,
-  }) => {
-    const pageOrigin = new URL(search.page.url()).origin;
-    const initialPath = "/Patient?_count=1&_sort=_id";
-    const paginationOrigin = "http://127.0.0.1:1";
-    const paginationPath =
-      "/public/fhir/acme/_paging/opaque-token?_getpages=opaque%2Ftoken&_count=1";
-    const paginationUrl = paginationOrigin + paginationPath;
-    // #1003: every fetch the page makes asks for `_total=accurate` on the
-    // wire (neither URL above already carries a `_total=`), so the routes
-    // below must match what actually goes out, not the bare server links.
-    const initialUrlWithTotal = pageOrigin + initialPath + "&_total=accurate";
-    const paginationUrlWithTotal = paginationUrl + "&_total=accurate";
-    let initialRequests = 0;
-    let paginationAttempts = 0;
+  // The console CSP (connect-src 'self') blocks a cross-origin pagination link in
+  // the browser, which is the network failure users see (with the HFS_BASE_URL
+  // hint). To observe and fail each request on purpose, this test bypasses the
+  // CSP; what it guards is the script's non-destructive failure and retry path.
+  test.describe("cross-origin pagination", () => {
+    test.use({ bypassCSP: true });
+    test("failed pagination preserves the visible page and can be retried", async ({
+      search,
+    }) => {
+      const pageOrigin = new URL(search.page.url()).origin;
+      const initialPath = "/Patient?_count=1&_sort=_id";
+      const paginationOrigin = "http://127.0.0.1:1";
+      const paginationPath =
+        "/public/fhir/acme/_paging/opaque-token?_getpages=opaque%2Ftoken&_count=1";
+      const paginationUrl = paginationOrigin + paginationPath;
+      // #1003: every fetch the page makes asks for `_total=accurate` on the
+      // wire (neither URL above already carries a `_total=`), so the routes
+      // below must match what actually goes out, not the bare server links.
+      const initialUrlWithTotal = pageOrigin + initialPath + "&_total=accurate";
+      const paginationUrlWithTotal = paginationUrl + "&_total=accurate";
+      let initialRequests = 0;
+      let paginationAttempts = 0;
 
-    const firstPage = {
-      resourceType: "Bundle",
-      type: "searchset",
-      total: 2,
-      entry: [
-        {
-          fullUrl: `${pageOrigin}/Patient/patient-page-one`,
-          resource: {
-            resourceType: "Patient",
-            id: "patient-page-one",
-            name: [{ family: "First page" }],
+      const firstPage = {
+        resourceType: "Bundle",
+        type: "searchset",
+        total: 2,
+        entry: [
+          {
+            fullUrl: `${pageOrigin}/Patient/patient-page-one`,
+            resource: {
+              resourceType: "Patient",
+              id: "patient-page-one",
+              name: [{ family: "First page" }],
+            },
           },
-        },
-      ],
-      link: [
-        { relation: "self", url: pageOrigin + initialPath },
-        { relation: "next", url: paginationUrl },
-      ],
-    };
-    const secondPage = {
-      resourceType: "Bundle",
-      type: "searchset",
-      total: 2,
-      entry: [
-        {
-          fullUrl: `${paginationOrigin}/public/fhir/acme/Patient/patient-page-two`,
-          resource: {
-            resourceType: "Patient",
-            id: "patient-page-two",
-            name: [{ family: "Second page" }],
-          },
-        },
-      ],
-      link: [{ relation: "previous", url: pageOrigin + initialPath }],
-    };
-
-    await search.page.route("**/*", async (route) => {
-      const request = route.request();
-      const url = request.url();
-      if (request.method() === "GET" && url === initialUrlWithTotal) {
-        initialRequests += 1;
-        await route.fulfill({
-          status: 200,
-          contentType: "application/fhir+json",
-          body: JSON.stringify(firstPage),
-        });
-        return;
-      }
-      if (url !== paginationUrlWithTotal) {
-        await route.continue();
-        return;
-      }
-      if (request.method() === "OPTIONS") {
-        await route.fulfill({
-          status: 204,
-          headers: {
-            "Access-Control-Allow-Origin": pageOrigin,
-            "Access-Control-Allow-Methods": "GET",
-            "Access-Control-Allow-Headers": "Accept, X-Tenant-ID",
-          },
-        });
-        return;
-      }
-
-      paginationAttempts += 1;
-      const corsHeaders = {
-        "Access-Control-Allow-Origin": pageOrigin,
-        "Content-Type": "application/fhir+json",
+        ],
+        link: [
+          { relation: "self", url: pageOrigin + initialPath },
+          { relation: "next", url: paginationUrl },
+        ],
       };
-      if (paginationAttempts === 1) {
-        await route.abort("failed");
-      } else if (paginationAttempts === 2) {
-        await route.fulfill({
-          status: 502,
-          headers: corsHeaders,
-          body: JSON.stringify({
-            resourceType: "OperationOutcome",
-            issue: [{ diagnostics: "sensitive upstream response" }],
-          }),
-        });
-      } else if (paginationAttempts === 3) {
-        await route.fulfill({
-          status: 200,
-          headers: corsHeaders,
-          body: "not-json",
-        });
-      } else {
-        await route.fulfill({
-          status: 200,
-          headers: corsHeaders,
-          body: JSON.stringify(secondPage),
-        });
-      }
-    });
-
-    await search.page.evaluate(() => {
-      const trackedWindow = window as typeof window & {
-        __hfsDataChangedFailures?: number;
-        __hfsFetchInputs?: string[];
+      const secondPage = {
+        resourceType: "Bundle",
+        type: "searchset",
+        total: 2,
+        entry: [
+          {
+            fullUrl: `${paginationOrigin}/public/fhir/acme/Patient/patient-page-two`,
+            resource: {
+              resourceType: "Patient",
+              id: "patient-page-two",
+              name: [{ family: "Second page" }],
+            },
+          },
+        ],
+        link: [{ relation: "previous", url: pageOrigin + initialPath }],
       };
-      const nativeFetch = window.fetch.bind(window);
-      trackedWindow.__hfsDataChangedFailures = 0;
-      trackedWindow.__hfsFetchInputs = [];
-      window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-        trackedWindow.__hfsFetchInputs?.push(
-          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-        );
-        return nativeFetch(input, init);
-      }) as typeof window.fetch;
-      document.addEventListener("hfs:data-changed", (event) => {
-        const detail = (event as CustomEvent).detail;
-        if (detail && detail.source === "query-results") {
-          trackedWindow.__hfsDataChangedFailures =
-            (trackedWindow.__hfsDataChangedFailures || 0) + 1;
+
+      await search.page.route("**/*", async (route) => {
+        const request = route.request();
+        const url = request.url();
+        if (request.method() === "GET" && url === initialUrlWithTotal) {
+          initialRequests += 1;
+          await route.fulfill({
+            status: 200,
+            contentType: "application/fhir+json",
+            body: JSON.stringify(firstPage),
+          });
+          return;
+        }
+        if (url !== paginationUrlWithTotal) {
+          await route.continue();
+          return;
+        }
+        if (request.method() === "OPTIONS") {
+          await route.fulfill({
+            status: 204,
+            headers: {
+              "Access-Control-Allow-Origin": pageOrigin,
+              "Access-Control-Allow-Methods": "GET",
+              "Access-Control-Allow-Headers": "Accept, X-Tenant-ID",
+            },
+          });
+          return;
+        }
+
+        paginationAttempts += 1;
+        const corsHeaders = {
+          "Access-Control-Allow-Origin": pageOrigin,
+          "Content-Type": "application/fhir+json",
+        };
+        if (paginationAttempts === 1) {
+          await route.abort("failed");
+        } else if (paginationAttempts === 2) {
+          await route.fulfill({
+            status: 502,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              resourceType: "OperationOutcome",
+              issue: [{ diagnostics: "sensitive upstream response" }],
+            }),
+          });
+        } else if (paginationAttempts === 3) {
+          await route.fulfill({
+            status: 200,
+            headers: corsHeaders,
+            body: "not-json",
+          });
+        } else {
+          await route.fulfill({
+            status: 200,
+            headers: corsHeaders,
+            body: JSON.stringify(secondPage),
+          });
         }
       });
-    });
 
-    await search.builder.run(initialPath);
-    await search.results.waitShown();
-    await expect(search.results.next).toBeVisible();
-    await expect(search.results.error).toBeHidden();
-    const visiblePage = await search.results.visibleState();
+      await search.page.evaluate(() => {
+        const trackedWindow = window as typeof window & {
+          __hfsDataChangedFailures?: number;
+          __hfsFetchInputs?: string[];
+        };
+        const nativeFetch = window.fetch.bind(window);
+        trackedWindow.__hfsDataChangedFailures = 0;
+        trackedWindow.__hfsFetchInputs = [];
+        window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+          trackedWindow.__hfsFetchInputs?.push(
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          );
+          return nativeFetch(input, init);
+        }) as typeof window.fetch;
+        document.addEventListener("hfs:data-changed", (event) => {
+          const detail = (event as CustomEvent).detail;
+          if (detail && detail.source === "query-results") {
+            trackedWindow.__hfsDataChangedFailures =
+              (trackedWindow.__hfsDataChangedFailures || 0) + 1;
+          }
+        });
+      });
 
-    // A network failure leaves every visible result field and pager URL alone.
-    await search.results.next.click();
-    await expect(search.results.error).toBeVisible();
-    await expect(search.results.error).toContainText(paginationOrigin);
-    await expect(search.results.error).toContainText("HFS_BASE_URL");
-    await expect(search.results.error).not.toContainText("opaque");
-    await expect.poll(() => paginationAttempts).toBe(1);
-    expect(await search.results.visibleState()).toEqual(visiblePage);
-    await expect
-      .poll(() =>
-        search.page.evaluate(
-          () =>
-            (window as typeof window & { __hfsDataChangedFailures?: number })
-              .__hfsDataChangedFailures,
-        ),
-      )
-      .toBe(1);
-    expect(initialRequests).toBe(1);
+      await search.builder.run(initialPath);
+      await search.results.waitShown();
+      await expect(search.results.next).toBeVisible();
+      await expect(search.results.error).toBeHidden();
+      const visiblePage = await search.results.visibleState();
 
-    // The failure event does not recurse. A real data change repeats the last
-    // successful relative path, not the failed absolute pagination URL.
-    await search.page.evaluate(() => {
-      document.dispatchEvent(
-        new CustomEvent("hfs:data-changed", { detail: { type: "Patient" } }),
+      // A network failure leaves every visible result field and pager URL alone.
+      await search.results.next.click();
+      await expect(search.results.error).toBeVisible();
+      await expect(search.results.error).toContainText(paginationOrigin);
+      await expect(search.results.error).toContainText("HFS_BASE_URL");
+      await expect(search.results.error).not.toContainText("opaque");
+      await expect.poll(() => paginationAttempts).toBe(1);
+      expect(await search.results.visibleState()).toEqual(visiblePage);
+      await expect
+        .poll(() =>
+          search.page.evaluate(
+            () =>
+              (window as typeof window & { __hfsDataChangedFailures?: number })
+                .__hfsDataChangedFailures,
+          ),
+        )
+        .toBe(1);
+      expect(initialRequests).toBe(1);
+
+      // The failure event does not recurse. A real data change repeats the last
+      // successful relative path, not the failed absolute pagination URL.
+      await search.page.evaluate(() => {
+        document.dispatchEvent(
+          new CustomEvent("hfs:data-changed", { detail: { type: "Patient" } }),
+        );
+      });
+      await expect.poll(() => initialRequests).toBe(2);
+      await expect(search.results.error).toBeHidden();
+      expect(await search.results.visibleState()).toEqual(visiblePage);
+
+      // Non-2xx and malformed JSON failures are equally non-destructive. The
+      // server response body and opaque query token never enter the alert.
+      await search.results.next.click();
+      await expect
+        .poll(() =>
+          search.page.evaluate(
+            () =>
+              (window as typeof window & { __hfsDataChangedFailures?: number })
+                .__hfsDataChangedFailures,
+          ),
+        )
+        .toBe(2);
+      await expect(search.results.error).not.toContainText("sensitive upstream response");
+      expect(await search.results.visibleState()).toEqual(visiblePage);
+
+      await search.results.next.click();
+      await expect
+        .poll(() =>
+          search.page.evaluate(
+            () =>
+              (window as typeof window & { __hfsDataChangedFailures?: number })
+                .__hfsDataChangedFailures,
+          ),
+        )
+        .toBe(3);
+      expect(await search.results.visibleState()).toEqual(visiblePage);
+
+      // The fourth click retries the server-provided URL byte for byte. A valid
+      // Bundle under a public path prefix replaces the page and clears the alert.
+      await search.results.next.click();
+      await expect(search.results.rows).toHaveCount(1);
+      await expect(search.results.rows.first()).toContainText("patient-page-two");
+      await expect(search.results.rows.first().locator("a.ds-result-id")).toHaveAttribute(
+        "href",
+        `${paginationOrigin}/public/fhir/acme/Patient/patient-page-two`,
       );
+      await expect(search.results.prev).toBeVisible();
+      await expect(search.results.error).toBeHidden();
+
+      const fetchInputs = await search.page.evaluate(
+        () =>
+          (window as typeof window & { __hfsFetchInputs?: string[] }).__hfsFetchInputs || [],
+      );
+      expect(fetchInputs.filter((input) => input === paginationUrlWithTotal)).toHaveLength(4);
     });
-    await expect.poll(() => initialRequests).toBe(2);
-    await expect(search.results.error).toBeHidden();
-    expect(await search.results.visibleState()).toEqual(visiblePage);
-
-    // Non-2xx and malformed JSON failures are equally non-destructive. The
-    // server response body and opaque query token never enter the alert.
-    await search.results.next.click();
-    await expect
-      .poll(() =>
-        search.page.evaluate(
-          () =>
-            (window as typeof window & { __hfsDataChangedFailures?: number })
-              .__hfsDataChangedFailures,
-        ),
-      )
-      .toBe(2);
-    await expect(search.results.error).not.toContainText("sensitive upstream response");
-    expect(await search.results.visibleState()).toEqual(visiblePage);
-
-    await search.results.next.click();
-    await expect
-      .poll(() =>
-        search.page.evaluate(
-          () =>
-            (window as typeof window & { __hfsDataChangedFailures?: number })
-              .__hfsDataChangedFailures,
-        ),
-      )
-      .toBe(3);
-    expect(await search.results.visibleState()).toEqual(visiblePage);
-
-    // The fourth click retries the server-provided URL byte for byte. A valid
-    // Bundle under a public path prefix replaces the page and clears the alert.
-    await search.results.next.click();
-    await expect(search.results.rows).toHaveCount(1);
-    await expect(search.results.rows.first()).toContainText("patient-page-two");
-    await expect(search.results.rows.first().locator("a.result-id")).toHaveAttribute(
-      "href",
-      `${paginationOrigin}/public/fhir/acme/Patient/patient-page-two`,
-    );
-    await expect(search.results.prev).toBeVisible();
-    await expect(search.results.error).toBeHidden();
-
-    const fetchInputs = await search.page.evaluate(
-      () =>
-        (window as typeof window & { __hfsFetchInputs?: string[] }).__hfsFetchInputs || [],
-    );
-    expect(fetchInputs.filter((input) => input === paginationUrlWithTotal)).toHaveLength(4);
   });
 
   // #1227: a same-origin error *response* (e.g. a search-less backend answering
@@ -415,12 +422,12 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?general-practitioner.name=Smith");
     await expect(search.builder.chainRows).toHaveCount(1);
     const row = search.builder.chainRows.first();
-    await expect(row.locator(".builder-row__chainref")).toHaveValue("general-practitioner");
-    await expect(row.locator(".builder-row__cparam")).toHaveValue("name");
-    await expect(row.locator(".builder-row__value")).toHaveValue("Smith");
+    await expect(row.locator(".ds-builder-row__chainref")).toHaveValue("general-practitioner");
+    await expect(row.locator(".ds-builder-row__cparam")).toHaveValue("name");
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("Smith");
 
     // Editing the value re-serializes the same chained key.
-    await row.locator(".builder-row__value").fill("Jones");
+    await row.locator(".ds-builder-row__value").fill("Jones");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?general-practitioner.name=Jones",
     );
@@ -429,15 +436,15 @@ test.describe("query builder", () => {
   test("an explicitly typed chain keeps its :Type qualifier", async ({ search }) => {
     await search.builder.setUrl("Observation?subject:Patient.name:contains=ann");
     const row = search.builder.chainRows.first();
-    await expect(row.locator(".builder-row__chainref")).toHaveValue("subject");
-    await expect(row.locator(".builder-row__cparam")).toHaveValue("name");
-    await expect(row.locator(".builder-row__modifier")).toHaveValue("contains");
+    await expect(row.locator(".ds-builder-row__chainref")).toHaveValue("subject");
+    await expect(row.locator(".ds-builder-row__cparam")).toHaveValue("name");
+    await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("contains");
     // The registry feeds Patient into the target-type select.
     await expect
-      .poll(async () => row.locator(".builder-row__ctype").inputValue())
+      .poll(async () => row.locator(".ds-builder-row__ctype").inputValue())
       .toBe("Patient");
 
-    await row.locator(".builder-row__value").fill("bob");
+    await row.locator(".ds-builder-row__value").fill("bob");
     await expect(search.builder.url).toHaveValue(
       "GET /Observation?subject:Patient.name:contains=bob",
     );
@@ -455,14 +462,14 @@ test.describe("query builder", () => {
 
     await expect(search.builder.chainRows).toHaveCount(1);
     const chain = search.builder.chainRows.first();
-    await chain.locator(".builder-row__cparam").fill("name");
-    await chain.locator(".builder-row__value").fill("Smith");
+    await chain.locator(".ds-builder-row__cparam").fill("name");
+    await chain.locator(".ds-builder-row__value").fill("Smith");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?general-practitioner.name=Smith",
     );
     // The target-type select offers this param's registry targets.
     await expect
-      .poll(async () => chain.locator(".builder-row__ctype option").count())
+      .poll(async () => chain.locator(".ds-builder-row__ctype option").count())
       .toBeGreaterThan(1);
   });
 
@@ -476,10 +483,10 @@ test.describe("query builder", () => {
     await drill.click();
 
     const chain = search.builder.chainRows.first();
-    await expect(chain.locator(".builder-row__value")).toHaveCount(2);
-    await expect(chain.locator(".builder-row__value").nth(0)).toHaveValue("a&b,c");
-    await expect(chain.locator(".builder-row__value").nth(1)).toHaveValue("d");
-    await chain.locator(".builder-row__cparam").fill("name");
+    await expect(chain.locator(".ds-builder-row__value")).toHaveCount(2);
+    await expect(chain.locator(".ds-builder-row__value").nth(0)).toHaveValue("a&b,c");
+    await expect(chain.locator(".ds-builder-row__value").nth(1)).toHaveValue("d");
+    await chain.locator(".ds-builder-row__cparam").fill("name");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?general-practitioner.name=a%26b%5C%2Cc,d",
     );
@@ -491,12 +498,12 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?_has:Observation:patient:code=1234-5");
     await expect(search.builder.hasRows).toHaveCount(1);
     const row = search.builder.hasRows.first();
-    await expect(row.locator(".builder-row__htype")).toHaveValue("Observation");
-    await expect(row.locator(".builder-row__href")).toHaveValue("patient");
-    await expect(row.locator(".builder-row__cparam")).toHaveValue("code");
-    await expect(row.locator(".builder-row__value")).toHaveValue("1234-5");
+    await expect(row.locator(".ds-builder-row__htype")).toHaveValue("Observation");
+    await expect(row.locator(".ds-builder-row__href")).toHaveValue("patient");
+    await expect(row.locator(".ds-builder-row__cparam")).toHaveValue("code");
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("1234-5");
 
-    await row.locator(".builder-row__value").fill("8480-6");
+    await row.locator(".ds-builder-row__value").fill("8480-6");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?_has:Observation:patient:code=8480-6",
     );
@@ -506,10 +513,10 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient");
     await search.builder.addButton("has").click();
     const row = search.builder.hasRows.first();
-    await row.locator(".builder-row__htype").fill("Observation");
-    await row.locator(".builder-row__href").fill("patient");
-    await row.locator(".builder-row__cparam").fill("code");
-    await row.locator(".builder-row__value").fill("1234-5");
+    await row.locator(".ds-builder-row__htype").fill("Observation");
+    await row.locator(".ds-builder-row__href").fill("patient");
+    await row.locator(".ds-builder-row__cparam").fill("code");
+    await row.locator(".ds-builder-row__value").fill("1234-5");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?_has:Observation:patient:code=1234-5",
     );
@@ -521,15 +528,15 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?general-practitioner.organization.name=Acme");
     await expect(search.builder.chainRows).toHaveCount(1);
     const row = search.builder.chainRows.first();
-    const hops = row.locator(".builder-row__hopseg");
+    const hops = row.locator(".ds-builder-row__hopseg");
     await expect(hops).toHaveCount(2);
-    await expect(hops.nth(0).locator(".builder-row__chainref")).toHaveValue(
+    await expect(hops.nth(0).locator(".ds-builder-row__chainref")).toHaveValue(
       "general-practitioner",
     );
-    await expect(hops.nth(1).locator(".builder-row__chainref")).toHaveValue("organization");
-    await expect(row.locator(".builder-row__cparam")).toHaveValue("name");
+    await expect(hops.nth(1).locator(".ds-builder-row__chainref")).toHaveValue("organization");
+    await expect(row.locator(".ds-builder-row__cparam")).toHaveValue("name");
 
-    await row.locator(".builder-row__value").fill("Beta");
+    await row.locator(".ds-builder-row__value").fill("Beta");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?general-practitioner.organization.name=Beta",
     );
@@ -540,7 +547,7 @@ test.describe("query builder", () => {
   }) => {
     await search.builder.setUrl("Patient?general-practitioner.name=x");
     const row = search.builder.chainRows.first();
-    const leaf = row.locator(".builder-row__cparam");
+    const leaf = row.locator(".ds-builder-row__cparam");
     await leaf.fill("organization");
     // organization is a reference param on the target types, so the
     // drill-deeper affordance appears.
@@ -548,9 +555,9 @@ test.describe("query builder", () => {
     await expect(deeper).toBeVisible();
     await deeper.click();
 
-    await expect(row.locator(".builder-row__hopseg")).toHaveCount(2);
+    await expect(row.locator(".ds-builder-row__hopseg")).toHaveCount(2);
     await leaf.fill("name");
-    await row.locator(".builder-row__value").fill("Acme");
+    await row.locator(".ds-builder-row__value").fill("Acme");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?general-practitioner.organization.name=Acme",
     );
@@ -561,7 +568,7 @@ test.describe("query builder", () => {
   test("comma OR values hydrate as stacked inputs and round-trip", async ({ search }) => {
     await search.builder.setUrl("Patient?name=Smith,Jones");
     const row = search.builder.conditionRows.first();
-    const values = row.locator(".builder-row__value");
+    const values = row.locator(".ds-builder-row__value");
     await expect(values).toHaveCount(2);
     await expect(values.nth(0)).toHaveValue("Smith");
     await expect(values.nth(1)).toHaveValue("Jones");
@@ -593,7 +600,7 @@ test.describe("query builder", () => {
     await search.gotoBuilder();
     await search.builder.setUrl(`Patient?name:exact=${escapedName}`);
     const row = search.builder.conditionRows.first();
-    const value = row.locator(".builder-row__value");
+    const value = row.locator(".ds-builder-row__value");
     await expect(value).toHaveCount(1);
     await expect(value).toHaveValue(literalName);
     await expect(search.page.locator("#query-plain-text")).toContainText(
@@ -625,22 +632,22 @@ test.describe("query builder", () => {
   }) => {
     await search.builder.setUrl("Patient?name=a%5C%2Cb,c");
     let row = search.builder.conditionRows.first();
-    await expect(row.locator(".builder-row__value")).toHaveCount(2);
-    await expect(row.locator(".builder-row__value").nth(0)).toHaveValue("a,b");
-    await expect(row.locator(".builder-row__value").nth(1)).toHaveValue("c");
+    await expect(row.locator(".ds-builder-row__value")).toHaveCount(2);
+    await expect(row.locator(".ds-builder-row__value").nth(0)).toHaveValue("a,b");
+    await expect(row.locator(".ds-builder-row__value").nth(1)).toHaveValue("c");
     await row.locator("[data-remove-or]").nth(1).click();
     await expect(search.builder.url).toHaveValue("GET /Patient?name=a%5C%2Cb");
 
     await search.builder.setUrl("Patient?general-practitioner.name=a%5C%2Cb,c");
     row = search.builder.chainRows.first();
-    await expect(row.locator(".builder-row__value")).toHaveCount(2);
-    await expect(row.locator(".builder-row__value").nth(0)).toHaveValue("a,b");
+    await expect(row.locator(".ds-builder-row__value")).toHaveCount(2);
+    await expect(row.locator(".ds-builder-row__value").nth(0)).toHaveValue("a,b");
 
     await search.builder.setUrl("Patient?_has:Observation:patient:code=a%5C%2Cb,c");
     row = search.builder.hasRows.first();
-    await expect(row.locator(".builder-row__value")).toHaveCount(2);
-    await expect(row.locator(".builder-row__value").nth(0)).toHaveValue("a,b");
-    await row.locator(".builder-row__value").nth(0).fill("a&b,c");
+    await expect(row.locator(".ds-builder-row__value")).toHaveCount(2);
+    await expect(row.locator(".ds-builder-row__value").nth(0)).toHaveValue("a,b");
+    await row.locator(".ds-builder-row__value").nth(0).fill("a&b,c");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?_has:Observation:patient:code=a%26b%5C%2Cc,c",
     );
@@ -652,10 +659,10 @@ test.describe("query builder", () => {
     await expect(search.builder.error).toBeVisible();
     await expect(search.builder.error).toContainText("invalid FHIR escape");
 
-    await row.locator(".builder-row__key").fill("family");
+    await row.locator(".ds-builder-row__key").fill("family");
     await expect(search.builder.url).toHaveValue("Patient?name=a%5Cx");
 
-    await row.locator(".builder-row__value").fill("a\\x");
+    await row.locator(".ds-builder-row__value").fill("a\\x");
     await expect(search.builder.error).toBeHidden();
     await expect(search.builder.url).toHaveValue("GET /Patient?family=a%5C%5Cx");
   });
@@ -674,9 +681,9 @@ test.describe("query builder", () => {
 
     await search.builder.setUrl("Patient?name:contains=a%5Cx");
     const row = search.builder.conditionRows.first();
-    await row.locator(".builder-row__key").fill("gender");
+    await row.locator(".ds-builder-row__key").fill("gender");
     await expect(row).toHaveAttribute("data-mod-type", "token");
-    await expect(row.locator(".builder-row__modifier")).toHaveValue("");
+    await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("");
     await expect(search.builder.error).toBeVisible();
     await expect(search.builder.runButton).toBeDisabled();
     await expect(search.builder.copyButton).toBeDisabled();
@@ -684,7 +691,7 @@ test.describe("query builder", () => {
     await page.keyboard.press("Enter");
     expect(searches).toEqual([]);
 
-    await row.locator(".builder-row__value").fill("a\\x");
+    await row.locator(".ds-builder-row__value").fill("a\\x");
     await expect(search.builder.error).toBeHidden();
     await expect(search.builder.url).toHaveValue("GET /Patient?gender=a%5C%5Cx");
     await expect(search.builder.runButton).toBeEnabled();
@@ -698,29 +705,29 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?name=Smith");
     const row = search.builder.conditionRows.first();
     await row.locator("[data-add-or]").click();
-    await row.locator(".builder-row__value").nth(1).fill("Jones");
+    await row.locator(".ds-builder-row__value").nth(1).fill("Jones");
     await expect(search.builder.url).toHaveValue("GET /Patient?name=Smith,Jones");
 
     await row.locator("[data-remove-or]").first().click();
-    await expect(row.locator(".builder-row__value")).toHaveCount(1);
+    await expect(row.locator(".ds-builder-row__value")).toHaveCount(1);
     await expect(search.builder.url).toHaveValue("GET /Patient?name=Jones");
   });
 
   test("unchanged empty alternatives survive an unrelated visual edit", async ({ search }) => {
     await search.builder.setUrl("Patient?name=a,,b");
     const row = search.builder.conditionRows.first();
-    await expect(row.locator(".builder-row__value")).toHaveCount(3);
-    await row.locator(".builder-row__key").fill("family");
+    await expect(row.locator(".ds-builder-row__value")).toHaveCount(3);
+    await row.locator(".ds-builder-row__key").fill("family");
     await expect(search.builder.url).toHaveValue("GET /Patient?family=a,,b");
   });
 
   test("modifier values that resemble comparators remain literal", async ({ search }) => {
     await search.builder.setUrl("Patient?name:exact=ge1980,le1990");
     const row = search.builder.conditionRows.first();
-    const comparators = row.locator(".builder-row__comparator");
-    const values = row.locator(".builder-row__value");
+    const comparators = row.locator(".ds-builder-row__comparator");
+    const values = row.locator(".ds-builder-row__value");
 
-    await expect(row.locator(".builder-row__modifier")).toHaveValue("exact");
+    await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("exact");
     await expect(comparators.nth(0)).toHaveValue("");
     await expect(comparators.nth(1)).toHaveValue("");
     await expect(values.nth(0)).toHaveValue("ge1980");
@@ -737,9 +744,9 @@ test.describe("query builder", () => {
     /* Moving the same values onto a date parameter drops `:exact`, which no
      * ordered type supports (#627); the prefixes they were hiding behind it
      * become real comparators in the same pass. */
-    await row.locator(".builder-row__key").fill("birthdate");
+    await row.locator(".ds-builder-row__key").fill("birthdate");
     await expect(row).toHaveAttribute("data-mod-type", "date");
-    await expect(row.locator(".builder-row__modifier")).toHaveValue("");
+    await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("");
     await expect(comparators.nth(0)).toHaveValue("ge");
     await expect(comparators.nth(1)).toHaveValue("le");
     await expect(values.nth(0)).toHaveValue("1981");
@@ -771,15 +778,15 @@ test.describe("query builder", () => {
       await search.builder.setUrl("Patient?name=ge1980");
       const row = search.builder.conditionRows.first();
       if (activationPath === "select") {
-        await chooseFixed(row.locator(".builder-row__modifier"), "exact");
+        await chooseFixed(row.locator(".ds-builder-row__modifier"), "exact");
       } else {
         await row.locator("[data-toggle-mods]").click();
         await row.locator("[data-mod-chip=exact]").click();
       }
 
-      await expect(row.locator(".builder-row__modifier")).toHaveValue("exact");
-      await expect(row.locator(".builder-row__comparator")).toHaveValue("ge");
-      await expect(row.locator(".builder-row__value")).toHaveValue("1980");
+      await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("exact");
+      await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("ge");
+      await expect(row.locator(".ds-builder-row__value")).toHaveValue("1980");
       await expect(search.builder.url).toHaveValue("Patient?name=ge1980");
       await expect(search.builder.runButton).toBeDisabled();
       await search.builder.runButton.evaluate((button: HTMLButtonElement) => button.click());
@@ -787,10 +794,10 @@ test.describe("query builder", () => {
 
       releaseParams();
       await expect(row).toHaveAttribute("data-mod-type", "string");
-      await expect(row.locator(".builder-row__modifier")).toHaveValue("exact");
-      await expect(row.locator(".builder-row__comparator")).toHaveValue("");
-      await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeHidden();
-      await expect(row.locator(".builder-row__value")).toHaveValue("ge1980");
+      await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("exact");
+      await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("");
+      await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeHidden();
+      await expect(row.locator(".ds-builder-row__value")).toHaveValue("ge1980");
       await expect(search.builder.url).toHaveValue("GET /Patient?name:exact=ge1980");
       await expect(page.locator("#query-plain-text")).toContainText(
         "name is exactly “ge1980”",
@@ -823,7 +830,7 @@ test.describe("query builder", () => {
       await search.builder.setUrl("Patient?birthdate=ge1980-01-01");
       let row = search.builder.conditionRows.first();
       if (activationPath === "select") {
-        await chooseFixed(row.locator(".builder-row__modifier"), "missing");
+        await chooseFixed(row.locator(".ds-builder-row__modifier"), "missing");
       } else {
         await row.locator("[data-toggle-mods]").click();
         await row.locator("[data-mod-chip=missing]").click();
@@ -839,9 +846,9 @@ test.describe("query builder", () => {
       await expect(row).toHaveAttribute("data-mod-type", "date");
       await expect(search.builder.runButton).toBeEnabled();
       const delayed = {
-        value: await row.locator(".builder-row__value").inputValue(),
-        comparator: await row.locator(".builder-row__comparator").inputValue(),
-        modifier: await row.locator(".builder-row__modifier").inputValue(),
+        value: await row.locator(".ds-builder-row__value").inputValue(),
+        comparator: await row.locator(".ds-builder-row__comparator").inputValue(),
+        modifier: await row.locator(".ds-builder-row__modifier").inputValue(),
         url: await search.builder.url.inputValue(),
         narration: await page.locator("#query-plain-text").innerText(),
       };
@@ -853,15 +860,15 @@ test.describe("query builder", () => {
       row = search.builder.conditionRows.first();
       await expect(row).toHaveAttribute("data-mod-type", "date");
       if (activationPath === "select") {
-        await chooseFixed(row.locator(".builder-row__modifier"), "missing");
+        await chooseFixed(row.locator(".ds-builder-row__modifier"), "missing");
       } else {
         await row.locator("[data-toggle-mods]").click();
         await row.locator("[data-mod-chip=missing]").click();
       }
       const resolved = {
-        value: await row.locator(".builder-row__value").inputValue(),
-        comparator: await row.locator(".builder-row__comparator").inputValue(),
-        modifier: await row.locator(".builder-row__modifier").inputValue(),
+        value: await row.locator(".ds-builder-row__value").inputValue(),
+        comparator: await row.locator(".ds-builder-row__comparator").inputValue(),
+        modifier: await row.locator(".ds-builder-row__modifier").inputValue(),
         url: await search.builder.url.inputValue(),
         narration: await page.locator("#query-plain-text").innerText(),
       };
@@ -931,16 +938,16 @@ test.describe("query builder", () => {
         await search.builder.setUrl(source.query);
         const row = search.builder.conditionRows.first();
         if (activationPath === "select") {
-          await chooseFixed(row.locator(".builder-row__modifier"), source.modifier);
+          await chooseFixed(row.locator(".ds-builder-row__modifier"), source.modifier);
         } else {
           await row.locator("[data-toggle-mods]").click();
           await row.locator(`[data-mod-chip=${source.modifier}]`).click();
         }
         await expect(search.builder.runButton).toBeDisabled();
 
-        await chooseFixed(row.locator(".builder-row__comparator"), "le");
-        await expect(row.locator(".builder-row__modifier")).toHaveValue("");
-        await expect(row.locator(".builder-row__comparator")).toHaveValue("le");
+        await chooseFixed(row.locator(".ds-builder-row__comparator"), "le");
+        await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("");
+        await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("le");
         await expect(search.builder.url).toHaveValue(source.query);
         await search.builder.copyButton.click();
         await expect
@@ -952,11 +959,11 @@ test.describe("query builder", () => {
 
         releaseParams();
         await expect(row).toHaveAttribute("data-mod-type", source.resolvedType);
-        await expect(row.locator(".builder-row__modifier")).toHaveValue("");
-        await expect(row.locator(".builder-row__comparator")).toHaveValue(
+        await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("");
+        await expect(row.locator(".ds-builder-row__comparator")).toHaveValue(
           source.finalComparator,
         );
-        await expect(row.locator(".builder-row__value")).toHaveValue(
+        await expect(row.locator(".ds-builder-row__value")).toHaveValue(
           source.finalValue,
         );
         await expect(search.builder.url).toHaveValue(source.finalUrl);
@@ -964,9 +971,9 @@ test.describe("query builder", () => {
           source.narration,
         );
         if (source.comparatorHidden) {
-          await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeHidden();
+          await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeHidden();
         } else {
-          await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeVisible();
+          await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeVisible();
         }
         await expect(search.builder.runButton).toBeEnabled();
         expect(patientRequests).toEqual([]);
@@ -997,7 +1004,7 @@ test.describe("query builder", () => {
 
       await search.builder.setUrl(source.query);
       const row = search.builder.conditionRows.first();
-      await chooseFixed(row.locator(".builder-row__comparator"), "le");
+      await chooseFixed(row.locator(".ds-builder-row__comparator"), "le");
 
       await expect(search.builder.url).toHaveValue(source.query);
       await search.builder.copyButton.click();
@@ -1010,10 +1017,10 @@ test.describe("query builder", () => {
 
       releaseParams();
       await expect(row).toHaveAttribute("data-mod-type", source.resolvedType);
-      await expect(row.locator(".builder-row__comparator")).toHaveValue(
+      await expect(row.locator(".ds-builder-row__comparator")).toHaveValue(
         source.finalComparator,
       );
-      await expect(row.locator(".builder-row__value")).toHaveValue(
+      await expect(row.locator(".ds-builder-row__value")).toHaveValue(
         source.finalValue,
       );
       await expect(search.builder.url).toHaveValue(source.finalUrl);
@@ -1048,8 +1055,8 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?name=alpha");
     const row = search.builder.conditionRows.first();
     await row.locator("[data-add-or]").click();
-    const values = row.locator(".builder-row__value");
-    const comparators = row.locator(".builder-row__comparator");
+    const values = row.locator(".ds-builder-row__value");
+    const comparators = row.locator(".ds-builder-row__comparator");
     await values.nth(1).fill("1980");
     const stable = "GET /Patient?name=alpha,1980";
     await expect(search.builder.url).toHaveValue(stable);
@@ -1105,7 +1112,7 @@ test.describe("query builder", () => {
     const original = "Patient?name=ge1980";
     await search.builder.setUrl(original);
     const row = search.builder.conditionRows.first();
-    const comparator = row.locator(".builder-row__comparator");
+    const comparator = row.locator(".ds-builder-row__comparator");
     await chooseFixed(comparator, "le");
     await expect(search.builder.url).toHaveValue(original);
     await search.builder.copyButton.click();
@@ -1123,7 +1130,7 @@ test.describe("query builder", () => {
     await expect(row).toHaveAttribute("data-mod-type", "string");
     await expect(comparator).toHaveValue("");
     await expect(fixedTrigger(comparator)).toBeHidden();
-    await expect(row.locator(".builder-row__value")).toHaveValue("1980");
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("1980");
     await expect(search.builder.url).toHaveValue("GET /Patient?name=1980");
     await expect(page.locator("#query-plain-text")).toContainText(
       "name is “1980”",
@@ -1153,12 +1160,12 @@ test.describe("query builder", () => {
     const original = "Patient?name=ge1980";
     await search.builder.setUrl(original);
     const row = search.builder.conditionRows.first();
-    const modifier = row.locator(".builder-row__modifier");
+    const modifier = row.locator(".ds-builder-row__modifier");
     await chooseFixed(modifier, "exact");
-    await chooseFixed(row.locator(".builder-row__comparator"), "le");
+    await chooseFixed(row.locator(".ds-builder-row__comparator"), "le");
     await chooseFixed(modifier, "exact");
     await chooseFixed(modifier, "");
-    await row.locator(".builder-row__key").fill("birthdate");
+    await row.locator(".ds-builder-row__key").fill("birthdate");
 
     await expect(search.builder.url).toHaveValue(original);
     await expect(search.builder.runButton).toBeDisabled();
@@ -1167,8 +1174,8 @@ test.describe("query builder", () => {
     releaseParams();
     await expect(row).toHaveAttribute("data-mod-type", "date");
     await expect(modifier).toHaveValue("");
-    await expect(row.locator(".builder-row__comparator")).toHaveValue("le");
-    await expect(row.locator(".builder-row__value")).toHaveValue("1980");
+    await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("le");
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("1980");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?birthdate=le1980",
     );
@@ -1196,12 +1203,12 @@ test.describe("query builder", () => {
 
     await search.builder.setUrl("Patient?name=ge1980");
     const row = search.builder.conditionRows.first();
-    await chooseFixed(row.locator(".builder-row__modifier"), "exact");
-    await chooseFixed(row.locator(".builder-row__comparator"), "le");
+    await chooseFixed(row.locator(".ds-builder-row__modifier"), "exact");
+    await chooseFixed(row.locator(".ds-builder-row__comparator"), "le");
     await expect(search.builder.runButton).toBeDisabled();
 
     const removedRow = await row.elementHandle();
-    const removedModifier = await row.locator(".builder-row__modifier").elementHandle();
+    const removedModifier = await row.locator(".ds-builder-row__modifier").elementHandle();
     await expect(row).toHaveAttribute("data-type-resolution", /.+/);
 
     await row.locator("[data-remove-row]").click();
@@ -1244,12 +1251,12 @@ test.describe("query builder", () => {
       await search.builder.setUrl(original);
       const row = search.builder.conditionRows.first();
       if (activationPath === "select") {
-        await chooseFixed(row.locator(".builder-row__modifier"), "exact");
+        await chooseFixed(row.locator(".ds-builder-row__modifier"), "exact");
       } else {
         await row.locator("[data-toggle-mods]").click();
         await row.locator("[data-mod-chip=exact]").click();
       }
-      await row.locator(".builder-row__value").fill("1981");
+      await row.locator(".ds-builder-row__value").fill("1981");
 
       await expect(search.builder.url).toHaveValue(original);
       await search.builder.copyButton.click();
@@ -1262,10 +1269,10 @@ test.describe("query builder", () => {
 
       releaseParams();
       await expect(row).toHaveAttribute("data-mod-type", "string");
-      await expect(row.locator(".builder-row__modifier")).toHaveValue("exact");
-      await expect(row.locator(".builder-row__comparator")).toHaveValue("");
-      await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeHidden();
-      await expect(row.locator(".builder-row__value")).toHaveValue("ge1981");
+      await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("exact");
+      await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("");
+      await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeHidden();
+      await expect(row.locator(".ds-builder-row__value")).toHaveValue("ge1981");
       await expect(search.builder.url).toHaveValue("GET /Patient?name:exact=ge1981");
       await expect(page.locator("#query-plain-text")).toContainText(
         "name is exactly “ge1981”",
@@ -1298,9 +1305,9 @@ test.describe("query builder", () => {
     test(`mixed date comparators hydrate independently: ${scenario.name}`, async ({ search }) => {
       await search.builder.setUrl(scenario.query);
       const row = search.builder.conditionRows.first();
-      const alternatives = row.locator(".builder-row__orvalue");
-      const comparators = row.locator(".builder-row__comparator");
-      const values = row.locator(".builder-row__value");
+      const alternatives = row.locator(".ds-builder-row__orvalue");
+      const comparators = row.locator(".ds-builder-row__comparator");
+      const values = row.locator(".ds-builder-row__value");
 
       await expect(alternatives).toHaveCount(2);
       await expect(comparators).toHaveCount(2);
@@ -1321,8 +1328,8 @@ test.describe("query builder", () => {
   test("editing one date comparator leaves its sibling unchanged", async ({ search }) => {
     await search.builder.setUrl("Patient?birthdate=le1979-12-31,ge1980-01-02");
     const row = search.builder.conditionRows.first();
-    const comparators = row.locator(".builder-row__comparator");
-    const values = row.locator(".builder-row__value");
+    const comparators = row.locator(".ds-builder-row__comparator");
+    const values = row.locator(".ds-builder-row__value");
 
     await chooseFixed(comparators.nth(1), "gt");
     await expect(comparators.nth(0)).toHaveValue("le");
@@ -1348,19 +1355,19 @@ test.describe("query builder", () => {
     const row = search.builder.conditionRows.first();
 
     await row.locator("[data-add-or]").click();
-    const alternatives = row.locator(".builder-row__orvalue");
+    const alternatives = row.locator(".ds-builder-row__orvalue");
     await expect(alternatives).toHaveCount(2);
-    await expect(alternatives.nth(1).locator(".builder-row__comparator")).toHaveValue("");
-    await chooseFixed(alternatives.nth(1).locator(".builder-row__comparator"), "ge");
-    await alternatives.nth(1).locator(".builder-row__value").fill("1980-01-02");
+    await expect(alternatives.nth(1).locator(".ds-builder-row__comparator")).toHaveValue("");
+    await chooseFixed(alternatives.nth(1).locator(".ds-builder-row__comparator"), "ge");
+    await alternatives.nth(1).locator(".ds-builder-row__value").fill("1980-01-02");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?birthdate=le1979-12-31,ge1980-01-02",
     );
 
     await alternatives.nth(0).locator("[data-remove-or]").click();
     await expect(alternatives).toHaveCount(1);
-    await expect(alternatives.first().locator(".builder-row__comparator")).toHaveValue("ge");
-    await expect(alternatives.first().locator(".builder-row__value")).toHaveValue(
+    await expect(alternatives.first().locator(".ds-builder-row__comparator")).toHaveValue("ge");
+    await expect(alternatives.first().locator(".ds-builder-row__value")).toHaveValue(
       "1980-01-02",
     );
     await expect(search.builder.url).toHaveValue("GET /Patient?birthdate=ge1980-01-02");
@@ -1382,14 +1389,14 @@ test.describe("query builder", () => {
     const row = search.builder.conditionRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "date");
 
-    await row.locator(".builder-row__key").fill("name");
+    await row.locator(".ds-builder-row__key").fill("name");
     await expect(row).toHaveAttribute("data-mod-type", "string");
-    await expect(row.locator(".builder-row__comparator").nth(0)).toHaveValue("");
-    await expect(row.locator(".builder-row__comparator").nth(1)).toHaveValue("");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator").nth(0))).toBeHidden();
-    await expect(fixedTrigger(row.locator(".builder-row__comparator").nth(1))).toBeHidden();
-    await expect(row.locator(".builder-row__value").nth(0)).toHaveValue("1980-01-02");
-    await expect(row.locator(".builder-row__value").nth(1)).toHaveValue("1990-12-31");
+    await expect(row.locator(".ds-builder-row__comparator").nth(0)).toHaveValue("");
+    await expect(row.locator(".ds-builder-row__comparator").nth(1)).toHaveValue("");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator").nth(0))).toBeHidden();
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator").nth(1))).toBeHidden();
+    await expect(row.locator(".ds-builder-row__value").nth(0)).toHaveValue("1980-01-02");
+    await expect(row.locator(".ds-builder-row__value").nth(1)).toHaveValue("1990-12-31");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?name=1980-01-02,1990-12-31",
     );
@@ -1415,11 +1422,11 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?name=ge1980,le1990");
     let row = search.builder.conditionRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "string");
-    await expect(row.locator(".builder-row__comparator").nth(0)).toHaveValue("");
-    await expect(row.locator(".builder-row__comparator").nth(1)).toHaveValue("");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator").nth(0))).toBeHidden();
-    await expect(row.locator(".builder-row__value").nth(0)).toHaveValue("ge1980");
-    await expect(row.locator(".builder-row__value").nth(1)).toHaveValue("le1990");
+    await expect(row.locator(".ds-builder-row__comparator").nth(0)).toHaveValue("");
+    await expect(row.locator(".ds-builder-row__comparator").nth(1)).toHaveValue("");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator").nth(0))).toBeHidden();
+    await expect(row.locator(".ds-builder-row__value").nth(0)).toHaveValue("ge1980");
+    await expect(row.locator(".ds-builder-row__value").nth(1)).toHaveValue("le1990");
     await expect(search.builder.url).toHaveValue("Patient?name=ge1980,le1990");
     await expect(page.locator("#query-plain-text")).toContainText(
       "name is “ge1980” or “le1990”",
@@ -1428,24 +1435,24 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?unregistered=ge1980");
     row = search.builder.conditionRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "");
-    await expect(row.locator(".builder-row__comparator")).toHaveValue("ge");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeVisible();
-    await expect(row.locator(".builder-row__value")).toHaveValue("1980");
+    await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("ge");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeVisible();
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("1980");
     await expect(search.builder.url).toHaveValue("Patient?unregistered=ge1980");
 
     await search.builder.setUrl("Patient?link:Patient.name=ge1980");
     row = search.builder.chainRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "string");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeHidden();
-    await expect(row.locator(".builder-row__value")).toHaveValue("ge1980");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeHidden();
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("ge1980");
     await expect(page.locator("#query-plain-text")).toContainText("name is “ge1980”");
     await expect(page.locator("#query-plain-text")).not.toContainText("on or after");
 
     await search.builder.setUrl("Patient?_has:Observation:patient:code=ge1980");
     row = search.builder.hasRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "token");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeHidden();
-    await expect(row.locator(".builder-row__value")).toHaveValue("ge1980");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeHidden();
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("ge1980");
     await expect(page.locator("#query-plain-text")).toContainText("code is “ge1980”");
     await expect(page.locator("#query-plain-text")).not.toContainText("on or after");
   });
@@ -1456,10 +1463,10 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?link:Patient.birthdate=ge1980-01-02");
     let row = search.builder.chainRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "date");
-    await row.locator(".builder-row__cparam").fill("name");
+    await row.locator(".ds-builder-row__cparam").fill("name");
     await expect(row).toHaveAttribute("data-mod-type", "string");
-    await expect(row.locator(".builder-row__comparator")).toHaveValue("");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeHidden();
+    await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeHidden();
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?link:Patient.name=1980-01-02",
     );
@@ -1469,10 +1476,10 @@ test.describe("query builder", () => {
     );
     row = search.builder.hasRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "date");
-    await row.locator(".builder-row__cparam").fill("code");
+    await row.locator(".ds-builder-row__cparam").fill("code");
     await expect(row).toHaveAttribute("data-mod-type", "token");
-    await expect(row.locator(".builder-row__comparator")).toHaveValue("");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeHidden();
+    await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeHidden();
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?_has:Observation:patient:code=2020-01-01",
     );
@@ -1499,7 +1506,7 @@ test.describe("query builder", () => {
 
     await search.builder.setUrl("Patient?birthdate=ge1980-01-02");
     const row = search.builder.conditionRows.first();
-    await row.locator(".builder-row__key").fill("name");
+    await row.locator(".ds-builder-row__key").fill("name");
     await expect(search.builder.runButton).toBeDisabled();
     await search.builder.runButton.evaluate((button: HTMLButtonElement) => button.click());
     expect(patientRequests).toEqual([]);
@@ -1527,14 +1534,14 @@ test.describe("query builder", () => {
 
     await search.builder.setUrl("Patient?name=ge1980");
     const row = search.builder.conditionRows.first();
-    await row.locator(".builder-row__key").fill("family");
+    await row.locator(".ds-builder-row__key").fill("family");
     await expect(search.builder.runButton).toBeDisabled();
 
     releaseParams();
     await expect(row).toHaveAttribute("data-mod-type", "string");
-    await expect(row.locator(".builder-row__comparator")).toHaveValue("");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeHidden();
-    await expect(row.locator(".builder-row__value")).toHaveValue("ge1980");
+    await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeHidden();
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("ge1980");
     await expect(search.builder.url).toHaveValue("GET /Patient?family=ge1980");
     await expect(page.locator("#query-plain-text")).toContainText("family is “ge1980”");
     await expect(search.builder.runButton).toBeEnabled();
@@ -1555,12 +1562,12 @@ test.describe("query builder", () => {
 
     await search.builder.setUrl("Patient?link:Patient.name=ge1980");
     let row = search.builder.chainRows.first();
-    await row.locator(".builder-row__cparam").fill("family");
+    await row.locator(".ds-builder-row__cparam").fill("family");
     await expect(search.builder.runButton).toBeDisabled();
     releasePatient();
     await expect(row).toHaveAttribute("data-mod-type", "string");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeHidden();
-    await expect(row.locator(".builder-row__value")).toHaveValue("ge1980");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeHidden();
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("ge1980");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?link:Patient.family=ge1980",
     );
@@ -1578,12 +1585,12 @@ test.describe("query builder", () => {
 
     await search.builder.setUrl("Patient?_has:Observation:patient:code=ge1980");
     row = search.builder.hasRows.first();
-    await row.locator(".builder-row__cparam").fill("category");
+    await row.locator(".ds-builder-row__cparam").fill("category");
     await expect(search.builder.runButton).toBeDisabled();
     releaseObservation();
     await expect(row).toHaveAttribute("data-mod-type", "token");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeHidden();
-    await expect(row.locator(".builder-row__value")).toHaveValue("ge1980");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeHidden();
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("ge1980");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?_has:Observation:patient:category=ge1980",
     );
@@ -1595,10 +1602,10 @@ test.describe("query builder", () => {
     await search.builder.setUrl("RiskAssessment?probability=ge0.5");
     let row = search.builder.conditionRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "number");
-    await expect(row.locator(".builder-row__comparator")).toHaveValue("ge");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeVisible();
-    await expect(row.locator(".builder-row__value")).toHaveValue("0.5");
-    await chooseFixed(row.locator(".builder-row__comparator"), "gt");
+    await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("ge");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeVisible();
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("0.5");
+    await chooseFixed(row.locator(".ds-builder-row__comparator"), "gt");
     await expect(search.builder.url).toHaveValue(
       "GET /RiskAssessment?probability=gt0.5",
     );
@@ -1606,10 +1613,10 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Observation?value-quantity=le5");
     row = search.builder.conditionRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "quantity");
-    await expect(row.locator(".builder-row__comparator")).toHaveValue("le");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeVisible();
-    await expect(row.locator(".builder-row__value")).toHaveValue("5");
-    await chooseFixed(row.locator(".builder-row__comparator"), "ge");
+    await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("le");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeVisible();
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("5");
+    await chooseFixed(row.locator(".ds-builder-row__comparator"), "ge");
     await expect(search.builder.url).toHaveValue(
       "GET /Observation?value-quantity=ge5",
     );
@@ -1620,7 +1627,7 @@ test.describe("query builder", () => {
   }) => {
     await search.builder.setUrl("Patient?link:Patient.birthdate=1980-01-02");
     const chain = search.builder.chainRows.first();
-    const chainComparator = chain.locator(".builder-row__comparator");
+    const chainComparator = chain.locator(".ds-builder-row__comparator");
     await expect(chain).toHaveAttribute("data-mod-type", "date");
     await expect(fixedTrigger(chainComparator)).toBeVisible();
     await chooseFixed(chainComparator, "ge");
@@ -1630,7 +1637,7 @@ test.describe("query builder", () => {
 
     await search.builder.setUrl("Patient?_has:Observation:patient:date=2020-01-01");
     const reverseChain = search.builder.hasRows.first();
-    const reverseComparator = reverseChain.locator(".builder-row__comparator");
+    const reverseComparator = reverseChain.locator(".ds-builder-row__comparator");
     await expect(reverseChain).toHaveAttribute("data-mod-type", "date");
     await expect(fixedTrigger(reverseComparator)).toBeVisible();
     await chooseFixed(reverseComparator, "le");
@@ -1646,9 +1653,9 @@ test.describe("query builder", () => {
     const row = search.builder.conditionRows.first();
     // string param: :contains offered, date prefixes are not
     await expect
-      .poll(async () => row.locator(".builder-row__modifier option").allTextContents())
+      .poll(async () => row.locator(".ds-builder-row__modifier option").allTextContents())
       .toContain(":contains");
-    const opts = await row.locator(".builder-row__modifier option").allTextContents();
+    const opts = await row.locator(".ds-builder-row__modifier option").allTextContents();
     expect(opts).not.toContain("ge");
     expect(opts).not.toContain(":in");
   });
@@ -1668,10 +1675,10 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?name:contains=OrAlpha556");
     const row = search.builder.conditionRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "string");
-    await row.locator(".builder-row__key").fill("gender");
+    await row.locator(".ds-builder-row__key").fill("gender");
 
     await expect(row).toHaveAttribute("data-mod-type", "token");
-    await expect(row.locator(".builder-row__modifier")).toHaveValue("");
+    await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("");
     await expect(search.builder.url).toHaveValue("GET /Patient?gender=OrAlpha556");
     await expect(page.locator("#query-plain-text")).toContainText(
       "gender is “OrAlpha556”",
@@ -1729,7 +1736,7 @@ test.describe("query builder", () => {
       await search.builder.setUrl(`Matrix?${scenario.key}=x`);
       const row = search.builder.conditionRows.first();
       await expect(row).toHaveAttribute("data-mod-type", scenario.type);
-      const values = await row.locator(".builder-row__modifier option").evaluateAll((options) =>
+      const values = await row.locator(".ds-builder-row__modifier option").evaluateAll((options) =>
         options.slice(1).map((option) => (option as HTMLOptionElement).value),
       );
       expect(values).toEqual(scenario.modifiers);
@@ -1771,11 +1778,11 @@ test.describe("query builder", () => {
         `Matrix?${transition.from}:${transition.modifier}=x`,
       );
       const row = search.builder.conditionRows.first();
-      await expect(row.locator(".builder-row__modifier")).toHaveValue(
+      await expect(row.locator(".ds-builder-row__modifier")).toHaveValue(
         transition.modifier,
       );
-      await row.locator(".builder-row__key").fill(transition.to);
-      await expect(row.locator(".builder-row__modifier")).toHaveValue("");
+      await row.locator(".ds-builder-row__key").fill(transition.to);
+      await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("");
       await expect(search.builder.url).toHaveValue(
         `GET /Matrix?${transition.to}=x`,
       );
@@ -1784,7 +1791,7 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Matrix?subject.leaf:opaque=x");
     const chain = search.builder.chainRows.first();
     await expect(chain).toHaveAttribute("data-compat-state", "unknown");
-    await expect(chain.locator(".builder-row__modifier")).toHaveValue("opaque");
+    await expect(chain.locator(".ds-builder-row__modifier")).toHaveValue("opaque");
     await expect(search.builder.url).toHaveValue("Matrix?subject.leaf:opaque=x");
   });
 
@@ -1807,15 +1814,15 @@ test.describe("query builder", () => {
         `Matrix?text-param:contains=${prefix}1980`,
       );
       const row = search.builder.conditionRows.first();
-      await row.locator(".builder-row__key").fill("ordered-param");
-      await expect(row.locator(".builder-row__modifier")).toHaveValue("");
-      await expect(row.locator(".builder-row__comparator")).toHaveValue(prefix);
-      await expect(row.locator(".builder-row__value")).toHaveValue("1980");
+      await row.locator(".ds-builder-row__key").fill("ordered-param");
+      await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("");
+      await expect(row.locator(".ds-builder-row__comparator")).toHaveValue(prefix);
+      await expect(row.locator(".ds-builder-row__value")).toHaveValue("1980");
       await expect(search.builder.url).toHaveValue(
         `GET /Matrix?ordered-param=${prefix}1980`,
       );
       if (prefix === "eq") {
-        await chooseFixed(row.locator(".builder-row__comparator"), "le");
+        await chooseFixed(row.locator(".ds-builder-row__comparator"), "le");
         await expect(search.builder.url).toHaveValue(
           "GET /Matrix?ordered-param=le1980",
         );
@@ -1829,16 +1836,16 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?name:missing=true");
     let row = search.builder.conditionRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "string");
-    await row.locator(".builder-row__key").fill("gender");
-    await expect(row.locator(".builder-row__modifier")).toHaveValue("missing");
+    await row.locator(".ds-builder-row__key").fill("gender");
+    await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("missing");
     await expect(search.builder.url).toHaveValue("GET /Patient?gender:missing=true");
 
     await search.builder.setUrl("Patient?birthdate=ge1980-01-01");
     row = search.builder.conditionRows.first();
-    await expect(row.locator(".builder-row__comparator")).toHaveValue("ge");
-    await row.locator(".builder-row__key").fill("gender");
-    await expect(row.locator(".builder-row__comparator")).toHaveValue("");
-    await expect(fixedTrigger(row.locator(".builder-row__comparator"))).toBeHidden();
+    await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("ge");
+    await row.locator(".ds-builder-row__key").fill("gender");
+    await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("");
+    await expect(fixedTrigger(row.locator(".ds-builder-row__comparator"))).toBeHidden();
     await expect(search.builder.url).toHaveValue("GET /Patient?gender=1980-01-01");
   });
 
@@ -1846,11 +1853,11 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Observation?subject:Patient.name:contains=ge1980");
     let row = search.builder.chainRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "string");
-    await row.locator(".builder-row__cparam").fill("birthdate");
+    await row.locator(".ds-builder-row__cparam").fill("birthdate");
     await expect(row).toHaveAttribute("data-mod-type", "date");
-    await expect(row.locator(".builder-row__modifier")).toHaveValue("");
-    await expect(row.locator(".builder-row__comparator")).toHaveValue("ge");
-    await expect(row.locator(".builder-row__value")).toHaveValue("1980");
+    await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("");
+    await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("ge");
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("1980");
     await expect(search.builder.url).toHaveValue(
       "GET /Observation?subject:Patient.birthdate=ge1980",
     );
@@ -1858,11 +1865,11 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?_has:Observation:patient:code:not=ge1980");
     row = search.builder.hasRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "token");
-    await row.locator(".builder-row__cparam").fill("date");
+    await row.locator(".ds-builder-row__cparam").fill("date");
     await expect(row).toHaveAttribute("data-mod-type", "date");
-    await expect(row.locator(".builder-row__modifier")).toHaveValue("");
-    await expect(row.locator(".builder-row__comparator")).toHaveValue("ge");
-    await expect(row.locator(".builder-row__value")).toHaveValue("1980");
+    await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("");
+    await expect(row.locator(".ds-builder-row__comparator")).toHaveValue("ge");
+    await expect(row.locator(".ds-builder-row__value")).toHaveValue("1980");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?_has:Observation:patient:date=ge1980",
     );
@@ -1890,7 +1897,7 @@ test.describe("query builder", () => {
 
     await search.builder.setUrl("Patient?name:contains=OrAlpha556");
     const row = search.builder.conditionRows.first();
-    await row.locator(".builder-row__key").fill("gender");
+    await row.locator(".ds-builder-row__key").fill("gender");
     await expect(row).toHaveAttribute("data-compat-state", "pending");
     await expect(search.builder.runButton).toBeDisabled();
     await expect(search.builder.copyButton).toBeDisabled();
@@ -1949,7 +1956,7 @@ test.describe("query builder", () => {
     await search.builder.setUrl("Patient?future-param:opaque=x");
     const row = search.builder.conditionRows.first();
     await expect(row).toHaveAttribute("data-compat-state", "unknown");
-    await expect(row.locator(".builder-row__modifier")).toHaveValue("opaque");
+    await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("opaque");
     await expect(search.builder.url).toHaveValue("Patient?future-param:opaque=x");
     await expect(search.builder.runButton).toBeEnabled();
   });
@@ -1960,7 +1967,7 @@ test.describe("query builder", () => {
     const row = search.builder.conditionRows.first();
 
     await expect(row).toHaveAttribute("data-compat-state", "known");
-    await expect(row.locator(".builder-row__modifier")).toHaveValue("exact");
+    await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("exact");
     await expect(search.builder.runButton).toBeEnabled();
     await expect(search.builder.url).toHaveValue(exact);
   });
@@ -1987,7 +1994,7 @@ test.describe("query builder", () => {
     await search.showBuilder();
     const row = search.builder.conditionRows.first();
     await expect(row).toHaveAttribute("data-compat-state", "pending");
-    await row.locator(".builder-row__value").fill("after");
+    await row.locator(".ds-builder-row__value").fill("after");
     releaseCatalog();
 
     await expect(row).toHaveAttribute("data-compat-state", "known");
@@ -2001,7 +2008,7 @@ test.describe("query builder", () => {
     const row = search.builder.conditionRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "string");
     await row.locator("[data-toggle-mods]").click();
-    const panel = row.locator(".builder-row__modpanel");
+    const panel = row.locator(".ds-builder-row__modpanel");
     await expect(panel).toBeVisible();
     const chip = panel.locator("[data-mod-chip=contains]");
     await expect(chip).toContainText(":contains");
@@ -2016,9 +2023,9 @@ test.describe("query builder", () => {
 
     await missingChip.click();
     await expect(missingChip).toHaveAttribute("aria-pressed", "true");
-    await chooseFixed(row.locator(".builder-row__comparator"), "ge");
+    await chooseFixed(row.locator(".ds-builder-row__comparator"), "ge");
 
-    await expect(row.locator(".builder-row__modifier")).toHaveValue("");
+    await expect(row.locator(".ds-builder-row__modifier")).toHaveValue("");
     await expect(missingChip).toHaveAttribute("aria-pressed", "false");
     await expect(search.builder.url).toHaveValue("GET /Patient?birthdate=ge1980-01-02");
   });
@@ -2079,12 +2086,12 @@ test.describe("query builder", () => {
       }
 
       const primaryControls = row.locator(
-        ":scope > .builder-row__key, :scope > .combobox--inline, :scope > .builder-row__values, " +
-          ".builder-row__or, .builder-row__adv, [data-remove-row]",
+        ":scope > .ds-builder-row__key, :scope > .ds-combobox--inline, :scope > .ds-builder-row__values, " +
+          ".ds-builder-row__or, .ds-builder-row__adv, [data-remove-row]",
       );
       const primaryBounds = () =>
         primaryControls.evaluateAll((elements) => {
-          const rowRect = elements[0].closest(".builder-row")!.getBoundingClientRect();
+          const rowRect = elements[0].closest(".ds-builder-row")!.getBoundingClientRect();
           return elements.map((element) => {
             const rect = element.getBoundingClientRect();
             return [
@@ -2099,7 +2106,7 @@ test.describe("query builder", () => {
       const before = await primaryBounds();
       const toggle = row.locator("[data-toggle-mods]");
       await toggle.click();
-      const panel = row.locator(".builder-row__modpanel");
+      const panel = row.locator(".ds-builder-row__modpanel");
       await expect(panel).toBeVisible();
       await expect(panel.locator(`[data-mod-chip='${scenario.requiredChip}']`)).toBeVisible();
 
@@ -2115,21 +2122,21 @@ test.describe("query builder", () => {
             height: rect.height,
           };
         };
-        const panel = element.querySelector(".builder-row__modpanel")!;
+        const panel = element.querySelector(".ds-builder-row__modpanel")!;
         const panelBox = relativeBox(panel);
         const panelClientRect = panel.getBoundingClientRect();
         const visibleLeaves = Array.from(
           element.querySelectorAll(
-            ".builder-row__key, [data-combobox-trigger], " +
-              ".builder-row__value, " +
-              ".builder-row__remove--or, .builder-row__or, .builder-row__adv, [data-remove-row]",
+            ".ds-builder-row__key, [data-combobox-trigger], " +
+              ".ds-builder-row__value, " +
+              ".ds-builder-row__remove--or, .ds-builder-row__or, .ds-builder-row__adv, [data-remove-row]",
           ),
         ).filter((leaf) => {
           const style = getComputedStyle(leaf);
           return leaf.getClientRects().length > 0 && style.display !== "none" && style.visibility !== "hidden";
         });
         const leafBoxes = visibleLeaves.map((leaf) => relativeBox(leaf));
-        const chips = Array.from(panel.querySelectorAll(".builder-row__modchip")).map((chip) =>
+        const chips = Array.from(panel.querySelectorAll(".ds-builder-row__modchip")).map((chip) =>
           relativeBox(chip, panelClientRect),
         );
         const overlaps = (
@@ -2147,7 +2154,7 @@ test.describe("query builder", () => {
           box.y >= -1 &&
           box.x + box.width <= width + 1 &&
           box.y + box.height <= height + 1;
-        const valueWidths = Array.from(element.querySelectorAll(".builder-row__value")).map(
+        const valueWidths = Array.from(element.querySelectorAll(".ds-builder-row__value")).map(
           (value) => value.getBoundingClientRect().width,
         );
         return {
@@ -2189,7 +2196,7 @@ test.describe("query builder", () => {
         const chip = panel.locator(`[data-mod-chip='${scenario.interaction.chip}']`);
         await chip.click();
         await expect(chip).toHaveAttribute("aria-pressed", "true");
-        await expect(row.locator(".builder-row__modifier")).toHaveValue(
+        await expect(row.locator(".ds-builder-row__modifier")).toHaveValue(
           scenario.interaction.chip,
         );
         await expect(search.builder.url).toHaveValue(scenario.interaction.url);
@@ -2236,16 +2243,16 @@ test.describe("query builder", () => {
     await search.builder.setUrl(
       "Patient?_include=Patient:general-practitioner&_revinclude:iterate=Observation:patient",
     );
-    const rows = search.page.locator("#builder-includes .builder-row--include");
+    const rows = search.page.locator("#builder-includes .ds-builder-row--include");
     await expect(rows).toHaveCount(2);
 
     const inc = rows.nth(0);
-    await expect(inc.locator(".builder-row__itype")).toHaveValue("Patient");
-    await expect(inc.locator(".builder-row__iparam")).toHaveValue("general-practitioner");
+    await expect(inc.locator(".ds-builder-row__itype")).toHaveValue("Patient");
+    await expect(inc.locator(".ds-builder-row__iparam")).toHaveValue("general-practitioner");
 
     const rev = rows.nth(1);
-    await expect(rev.locator(".builder-row__itype")).toHaveValue("Observation");
-    await expect(rev.locator(".builder-row__iparam")).toHaveValue("patient");
+    await expect(rev.locator(".ds-builder-row__itype")).toHaveValue("Observation");
+    await expect(rev.locator(".ds-builder-row__iparam")).toHaveValue("patient");
     await expect(rev.locator("[data-toggle-iterate]")).toHaveAttribute("aria-pressed", "true");
 
     // Round-trip: toggling iterate off on the revinclude re-serializes.
@@ -2258,18 +2265,18 @@ test.describe("query builder", () => {
   test("the related-data buttons build includes from scratch", async ({ search }) => {
     await search.builder.setUrl("Patient");
     await search.builder.addButton("include-rev").click();
-    const row = search.page.locator("#builder-includes .builder-row--include").first();
-    await row.locator(".builder-row__itype").fill("Observation");
-    await row.locator(".builder-row__iparam").fill("subject");
+    const row = search.page.locator("#builder-includes .ds-builder-row--include").first();
+    await row.locator(".ds-builder-row__itype").fill("Observation");
+    await row.locator(".ds-builder-row__iparam").fill("subject");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?_revinclude=Observation:subject",
     );
 
     await search.builder.addButton("include-fwd").click();
-    const inc = search.page.locator("#builder-includes .builder-row--include").nth(1);
+    const inc = search.page.locator("#builder-includes .ds-builder-row--include").nth(1);
     // The source type defaults to the base type.
-    await expect(inc.locator(".builder-row__itype")).toHaveValue("Patient");
-    await inc.locator(".builder-row__iparam").fill("general-practitioner");
+    await expect(inc.locator(".ds-builder-row__itype")).toHaveValue("Patient");
+    await inc.locator(".ds-builder-row__iparam").fill("general-practitioner");
     await expect(search.builder.url).toHaveValue(
       "GET /Patient?_revinclude=Observation:subject&_include=Patient:general-practitioner",
     );
@@ -2297,7 +2304,7 @@ test.describe("query builder", () => {
 
     // The narration follows edits made through the rows.
     const row = search.builder.conditionRows.first();
-    await row.locator(".builder-row__value").first().fill("Lopez");
+    await row.locator(".ds-builder-row__value").first().fill("Lopez");
     await expect(text).toContainText("name contains “Lopez” or “Jones”");
   });
 
@@ -2374,8 +2381,8 @@ test.describe("query builder", () => {
       await search.builder.setUrl("Location");
       await search.builder.addButton("condition").click();
       const row = search.builder.conditionRows.first();
-      await row.locator(".builder-row__key").fill("name");
-      await row.locator(".builder-row__value").fill(literal);
+      await row.locator(".ds-builder-row__key").fill("name");
+      await row.locator(".ds-builder-row__value").fill(literal);
       await expect(search.builder.url).toHaveValue(expected);
 
       const requestSent = search.page.waitForRequest((candidate) => {
@@ -2409,14 +2416,14 @@ test.describe("query builder", () => {
       await page.reload({ waitUntil: "networkidle" });
       await search.showBuilder();
       await search.builder.recentToggle.click();
-      // #1759: a SAVED row sits in the same .recent-item wrapper as a RECENT
+      // #1759: a SAVED row sits in the same .ds-recent-item wrapper as a RECENT
       // row, so both sections share padding, row height and hover.
       await expect(
-        search.builder.recentPanel.locator(".recent-item > [data-saved-load]", { hasText: savedName }),
+        search.builder.recentPanel.locator(".ds-recent-item > [data-saved-load]", { hasText: savedName }),
       ).toHaveCount(1);
       await search.builder.recentPanel.locator("[data-saved-load]", { hasText: savedName }).click();
       await expect(search.builder.url).toHaveValue(expected);
-      const values = search.builder.conditionRows.first().locator(".builder-row__value");
+      const values = search.builder.conditionRows.first().locator(".ds-builder-row__value");
       await expect(values).toHaveCount(1);
       await expect(values).toHaveValue(literal);
 
@@ -2445,7 +2452,7 @@ test.describe("query builder", () => {
       await search.builder.recentPanel.getByRole("button", { name: expected, exact: true }).click();
       await expect(search.builder.url).toHaveValue(expected);
       await expect(
-        search.builder.conditionRows.first().locator(".builder-row__value"),
+        search.builder.conditionRows.first().locator(".ds-builder-row__value"),
       ).toHaveValue(literal);
     } finally {
       await savedFixture?.remove();
@@ -2484,10 +2491,10 @@ test.describe("query builder", () => {
       .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
       .toBe(hydrated);
 
-    const countRow = page.locator("#builder-controls .builder-row");
+    const countRow = page.locator("#builder-controls .ds-builder-row");
     await expect(countRow).toHaveCount(1);
-    await expect(countRow.locator(".builder-row__key")).toHaveValue("_count");
-    await countRow.locator(".builder-row__value").fill("3");
+    await expect(countRow.locator(".ds-builder-row__key")).toHaveValue("_count");
+    await countRow.locator(".ds-builder-row__value").fill("3");
     const canonical = "GET /Location?name=A%26A%20HEALTHCARE%20LLC&_count=3";
     await expect(search.builder.url).toHaveValue(canonical);
 
@@ -2552,23 +2559,23 @@ test.describe("query builder", () => {
         await search.builder.addButton("condition").click();
         await search.builder.conditionRows
           .first()
-          .locator(".builder-row__key")
+          .locator(".ds-builder-row__key")
           .fill(sample.key);
       }
 
       let row = search.builder.conditionRows.first();
-      await expect(row.locator(".builder-row__comparator")).toHaveValue(
+      await expect(row.locator(".ds-builder-row__comparator")).toHaveValue(
         sample.comparator,
       );
-      await row.locator(".builder-row__value").fill(sample.literal);
+      await row.locator(".ds-builder-row__value").fill(sample.literal);
       const expected = `GET /${sample.type}?${sample.key}=${sample.wire}`;
       await expect(search.builder.url).toHaveValue(expected);
 
       await search.builder.setUrl(expected);
       await expect(search.builder.conditionRows).toHaveCount(1);
       row = search.builder.conditionRows.first();
-      await expect(row.locator(".builder-row__value")).toHaveValue(sample.literal);
-      await expect(row.locator(".builder-row__comparator")).toHaveValue(
+      await expect(row.locator(".ds-builder-row__value")).toHaveValue(sample.literal);
+      await expect(row.locator(".ds-builder-row__comparator")).toHaveValue(
         sample.comparator,
       );
     }
@@ -2587,8 +2594,8 @@ test.describe("query builder", () => {
       await search.builder.setUrl("Location");
       await search.builder.addButton("condition").click();
       const row = search.builder.conditionRows.first();
-      await row.locator(".builder-row__key").fill("name");
-      await row.locator(".builder-row__value").fill(sample.literal);
+      await row.locator(".ds-builder-row__key").fill("name");
+      await row.locator(".ds-builder-row__value").fill(sample.literal);
       const expected = `GET /Location?name=${sample.encoded}`;
       await expect(search.builder.url).toHaveValue(expected);
 
@@ -2606,7 +2613,7 @@ test.describe("query builder", () => {
       await search.builder.setUrl(expected);
       await expect(search.builder.conditionRows).toHaveCount(1);
       await expect(
-        search.builder.conditionRows.first().locator(".builder-row__value"),
+        search.builder.conditionRows.first().locator(".ds-builder-row__value"),
       ).toHaveValue(sample.literal);
     }
   });
@@ -2638,7 +2645,7 @@ test.describe("query builder", () => {
       await search.builder.recentToggle.click();
       await search.builder.recentPanel.locator("[data-saved-load]", { hasText: name }).click();
       await expect(search.builder.url).toHaveValue(getQuery);
-      await expect(search.builder.conditionRows.first().locator(".builder-row__value")).toHaveValue(
+      await expect(search.builder.conditionRows.first().locator(".ds-builder-row__value")).toHaveValue(
         `Copy,${tag}`,
       );
 
@@ -2666,7 +2673,7 @@ test.describe("query builder", () => {
       await search.builder.recentToggle.click();
       await search.builder.recentPanel.getByRole("button", { name: getQuery, exact: true }).click();
       await expect(search.builder.url).toHaveValue(getQuery);
-      await expect(search.builder.conditionRows.first().locator(".builder-row__value")).toHaveValue(
+      await expect(search.builder.conditionRows.first().locator(".ds-builder-row__value")).toHaveValue(
         `Copy,${tag}`,
       );
     } finally {
@@ -2700,7 +2707,7 @@ test.describe("query builder parameter typeahead", () => {
   });
 
   const key = (search: { builder: { conditionRows: import("@playwright/test").Locator } }) =>
-    search.builder.conditionRows.first().locator(".builder-row__key");
+    search.builder.conditionRows.first().locator(".ds-builder-row__key");
 
   test("typeahead: focusing the parameter opens a combobox listing the whole catalog with type pills", async ({
     search,
@@ -2723,13 +2730,13 @@ test.describe("query builder parameter typeahead", () => {
       "name",
       "general-practitioner",
     ]);
-    await expect(search.builder.typeaheadOptions.first().locator(".typeahead__hint")).toHaveText(
+    await expect(search.builder.typeaheadOptions.first().locator(".ds-typeahead__hint")).toHaveText(
       "quantity",
     );
-    await expect(search.builder.typeaheadOptions.nth(1).locator(".typeahead__hint")).toHaveText(
+    await expect(search.builder.typeaheadOptions.nth(1).locator(".ds-typeahead__hint")).toHaveText(
       "string",
     );
-    await expect(search.builder.typeaheadOptions.nth(3).locator(".typeahead__hint")).toHaveText(
+    await expect(search.builder.typeaheadOptions.nth(3).locator(".ds-typeahead__hint")).toHaveText(
       "date",
     );
   });
@@ -2742,7 +2749,7 @@ test.describe("query builder parameter typeahead", () => {
     await expect(search.builder.conditionRows).toHaveCount(2);
     await expect(search.builder.typeaheadVisibleListbox).toHaveCount(0);
     for (const row of await search.builder.conditionRows.all()) {
-      await expect(row.locator(".builder-row__key")).toHaveValue("");
+      await expect(row.locator(".ds-builder-row__key")).toHaveValue("");
     }
     await expect(search.builder.url).toHaveValue(before);
   });
@@ -2834,7 +2841,7 @@ test.describe("query builder parameter typeahead", () => {
     await expect(input).toBeFocused();
     await expect(search.builder.url).toHaveValue(/name=/);
     expect(await page.evaluate(() => document.activeElement?.className)).toContain(
-      "builder-row__key",
+      "ds-builder-row__key",
     );
   });
 
@@ -2865,7 +2872,7 @@ test.describe("query builder parameter typeahead", () => {
   }) => {
     await search.builder.setUrl("Patient?general-practitioner.organization.name=Smith");
     await expect(search.builder.chainRows).toHaveCount(1);
-    const refs = search.builder.chainRows.first().locator(".builder-row__chainref");
+    const refs = search.builder.chainRows.first().locator(".ds-builder-row__chainref");
     await expect(refs).toHaveCount(2);
     await expect(refs.nth(0)).toHaveAttribute("role", "combobox");
     await expect(refs.nth(0)).not.toHaveAttribute("list", /.*/);
@@ -2879,7 +2886,7 @@ test.describe("query builder parameter typeahead", () => {
   test("typeahead: replacing a long value keeps the list open", async ({ page, search }) => {
     await search.builder.setUrl("Patient");
     await search.builder.addButton("condition").click();
-    const input = search.builder.conditionRows.first().locator(".builder-row__key");
+    const input = search.builder.conditionRows.first().locator(".ds-builder-row__key");
     await input.focus();
     await input.fill("general-practitioner-general-practitioner-general-practitioner");
     await input.fill("general");
@@ -2913,10 +2920,10 @@ test.describe("query builder parameter typeahead", () => {
     // close it by design.
     const box = await page.evaluate(() => {
       const input = document.querySelector<HTMLInputElement>(
-        "#builder-conditions .builder-row__key",
+        "#builder-conditions .ds-builder-row__key",
       )!;
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      const listbox = document.querySelector<HTMLElement>("body > .typeahead__listbox")!;
+      const listbox = document.querySelector<HTMLElement>("body > .ds-typeahead__listbox")!;
       const rect = listbox.getBoundingClientRect();
       return { hidden: listbox.hidden, left: rect.left, right: rect.right };
     });
@@ -2953,7 +2960,7 @@ test.describe("query builder unknown parameter", () => {
   async function typeUnknown(search: any, text: string) {
     await search.builder.setUrl("Patient");
     await search.builder.addButton("condition").click();
-    const input = search.builder.conditionRows.first().locator(".builder-row__key");
+    const input = search.builder.conditionRows.first().locator(".ds-builder-row__key");
     await input.fill(text);
     await input.blur();
     return input;
@@ -3024,7 +3031,7 @@ test.describe("query builder unknown parameter", () => {
   }) => {
     await search.builder.setUrl("Patient");
     await search.builder.addButton("condition").click();
-    const input = search.builder.conditionRows.first().locator(".builder-row__key");
+    const input = search.builder.conditionRows.first().locator(".ds-builder-row__key");
     await input.focus();
     await input.pressSequentially("nam");
     await expect(search.builder.plainUnknown).toBeHidden();
@@ -3074,7 +3081,7 @@ test.describe("query builder unknown parameter", () => {
 
     await search.builder.setUrl("Patient?bogus.name=x");
     const row = search.builder.chainRows.first();
-    const first = row.locator(".builder-row__hopseg .builder-row__chainref").first();
+    const first = row.locator(".ds-builder-row__hopseg .ds-builder-row__chainref").first();
     await expect(first).toHaveAttribute("aria-invalid", "true");
     await expect(search.builder.rowError(row)).toHaveText(MESSAGE);
   });
@@ -3093,7 +3100,7 @@ test.describe("query builder unknown parameter", () => {
 
     await search.builder.setUrl("Observation?birthdate=1990");
     const row = search.builder.conditionRows.first();
-    await expect(row.locator(".builder-row__key")).toHaveAttribute("aria-invalid", "true");
+    await expect(row.locator(".ds-builder-row__key")).toHaveAttribute("aria-invalid", "true");
     await expect(search.builder.rowError(row)).toHaveText(
       "Not a search parameter for Observation. Pick one from the list.",
     );
@@ -3176,7 +3183,7 @@ test("issue1577 cancelling a search does not release a blocked builder", async (
   await expect.poll(() => pending.held.has("issue1577-blocked")).toBe(true);
   await search.builder.setUrl("Patient?name:contains=Alpha");
   const row = search.builder.conditionRows.first();
-  await row.locator(".builder-row__key").fill("gender");
+  await row.locator(".ds-builder-row__key").fill("gender");
   await expect(search.builder.runButton).toBeDisabled();
   await search.builder.cancel.click();
   await expect(search.builder.runButton).toBeDisabled();
@@ -3249,7 +3256,7 @@ for (const path of ["/ui/resources", "/ui/search"]) {
     await builder.setUrl("Patient?family=1980");
     const row = builder.conditionRows.first();
     await expect(row).toHaveAttribute("data-mod-type", "string");
-    const modifier = row.locator(".builder-row__modifier");
+    const modifier = row.locator(".ds-builder-row__modifier");
     await expect(modifier).toBeHidden();
     const trigger = fixedTrigger(modifier);
     await trigger.focus();
@@ -3263,13 +3270,13 @@ for (const path of ["/ui/resources", "/ui/search"]) {
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
     await expect(builder.url).toHaveValue("GET /Patient?family:exact=1980");
 
-    await row.locator(".builder-row__key").fill("birthdate");
+    await row.locator(".ds-builder-row__key").fill("birthdate");
     await expect(row).toHaveAttribute("data-mod-type", "date");
     await expect(trigger).toHaveAccessibleName("Modifiers is");
     await trigger.click();
     await expect(fixedControl(modifier).getByRole("option")).toHaveText(["is", ":missing"]);
     await trigger.press("Escape");
-    const comparator = row.locator(".builder-row__comparator");
+    const comparator = row.locator(".ds-builder-row__comparator");
     await chooseFixed(comparator, "ge");
     await chooseFixed(modifier, "missing");
     await expect(fixedTrigger(comparator)).toHaveAccessibleName("is is");
@@ -3282,14 +3289,20 @@ for (const path of ["/ui/resources", "/ui/search"]) {
     await chooseFixed(comparator, "le");
     await expect(trigger).toHaveAccessibleName("Modifiers is");
     await row.locator("[data-add-or]").click();
-    await chooseFixed(row.locator(".builder-row__comparator").nth(1), "gt");
-    await row.locator(".builder-row__value").nth(1).fill("1990");
+    await chooseFixed(row.locator(".ds-builder-row__comparator").nth(1), "gt");
+    await row.locator(".ds-builder-row__value").nth(1).fill("1990");
     await builder.addButton("control").click();
-    const control = page.locator("#builder-controls .builder-row");
-    await chooseFixed(control.locator("select.builder-row__key"), "_sort");
-    await control.locator(".builder-row__value").fill("birthdate");
+    const control = page.locator("#builder-controls .ds-builder-row");
+    await chooseFixed(control.locator("select.ds-builder-row__key"), "_sort");
+    await control.locator(".ds-builder-row__value").fill("birthdate");
     await expect(builder.url).toHaveValue("GET /Patient?birthdate=le1980,gt1990&_sort=birthdate");
-    await expect(page.locator("#builder-sections select:visible")).toHaveCount(0);
+    // Every builder choice is a themed control: no native <select> shows
+    // (named on failure, so a regression says which control it is).
+    await expect
+      .poll(() => page.locator("#builder-sections select:visible").evaluateAll(
+        (nodes) => nodes.map((n) => `${(n as HTMLSelectElement).className} [${(n as HTMLSelectElement).name}]`),
+      ))
+      .toEqual([]);
   });
 
   test(`issue2080 empty chain/include choices become themed registry options on ${path}`, async ({ page }) => {
@@ -3312,8 +3325,8 @@ for (const path of ["/ui/resources", "/ui/search"]) {
     if (await mode.count()) await mode.click();
     const builder = new SearchBuilder(page);
     await builder.setUrl("Observation?subject:Patient.family=Ann&_include=Observation:subject");
-    const qualifier = builder.chainRows.locator(".builder-row__ctype");
-    const target = page.locator(".builder-row__itarget");
+    const qualifier = builder.chainRows.locator(".ds-builder-row__ctype");
+    const target = page.locator(".ds-builder-row__itarget");
     await expect(fixedTrigger(qualifier)).toBeDisabled();
     await expect(fixedTrigger(target)).toBeDisabled();
     release();
@@ -3322,7 +3335,7 @@ for (const path of ["/ui/resources", "/ui/search"]) {
     await chooseFixed(qualifier, "Group");
     await chooseFixed(target, "Patient");
     await expect(builder.url).toHaveValue("GET /Observation?subject:Group.family=Ann&_include=Observation:subject:Patient");
-    await page.locator(".builder-row__iparam").fill("device");
+    await page.locator(".ds-builder-row__iparam").fill("device");
     await expect(target.locator("option")).toHaveText(["any", "Device"]);
     await chooseFixed(target, "Device");
     await expect(builder.url).toHaveValue("GET /Observation?subject:Group.family=Ann&_include=Observation:device:Device");
@@ -3450,7 +3463,7 @@ for (const workspace of ["Resources", "Search"] as const) {
       await active.builder.url.fill(queryB);
       await expect.soft(active.results.previous).toBeVisible();
       await active.builder.setUrl(queryA);
-      const value = active.builder.conditionRows.first().locator(".builder-row__value");
+      const value = active.builder.conditionRows.first().locator(".ds-builder-row__value");
       await value.fill(familyB);
       await expect.soft(active.results.previous).toBeVisible();
       await value.fill(familyA);
@@ -3526,7 +3539,9 @@ for (const workspace of ["Resources", "Search"] as const) {
     await heldSettings!.continue();
     // The old Recent button detaches when the delayed settings callback
     // renders, so the following checks run after that refresh, not before it.
-    await page.waitForFunction(button => !button!.isConnected, previousRecent);
+    // expect.poll, not page.waitForFunction: the console's CSP has no
+    // 'unsafe-eval', which waitForFunction's in-page polling needs.
+    await expect.poll(() => previousRecent!.evaluate((button) => (button as Element).isConnected)).toBe(false);
     await expect.soft(active.results.previous).toBeVisible();
     await expect(active.results.error).toBeVisible();
     await expect(active.results.error).toHaveText(diagnostic);
@@ -3679,8 +3694,8 @@ test("issue1759 Saved rows match Recent rows in alignment, height and hover", as
     if (await mode.count()) await mode.click();
     await resources.builder.recentToggle.click();
     const panel = resources.builder.recentPanel;
-    const savedRow = panel.locator(".recent-item", { has: page.locator("[data-saved-load]") }).first();
-    const recentRow = panel.locator(".recent-item", { has: page.locator("[data-recent-load]") }).first();
+    const savedRow = panel.locator(".ds-recent-item", { has: page.locator("[data-saved-load]") }).first();
+    const recentRow = panel.locator(".ds-recent-item", { has: page.locator("[data-recent-load]") }).first();
     await expect(savedRow).toBeVisible();
     await expect(recentRow).toBeVisible();
 

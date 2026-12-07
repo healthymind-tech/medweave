@@ -11,9 +11,9 @@
 {% block title %}{{ heading }}{% endblock %}
 
 {% block card %}
-          <header class="auth-head">
-            <h1 class="auth-title" id="auth-title">{{ heading }}</h1>
-            <p class="auth-lede">{{ lede }}</p>
+          <header class="ds-auth-head">
+            <h1 class="ds-auth-title" id="auth-title">{{ heading }}</h1>
+            <p class="ds-auth-lede">{{ lede }}</p>
           </header>
           {%- if let Some(b) = notice %}{% let banner_id = "signin-notice" %}
           {% include "partials/auth-banner.html" %}
@@ -22,38 +22,38 @@
           {% include "partials/auth-banner.html" %}
           {%- endif %}
           {%- if notice.is_none() && error.is_none() && !next.is_empty() && next != "/ui" && next != "/ui/" %}
-          <div class="auth-notice" id="signin-continue">{% call ds::alert("info", "", i18n.t_arg("auth-continue-to", "page", next.clone())) %}{% endcall %}</div>
+          <div class="ds-auth-notice" id="signin-continue">{% call ds::alert("info", "", i18n.t_arg("auth-continue-to", "page", next.clone())) %}{% endcall %}</div>
           {%- endif %}
           {%- if show_idp %}
-          <a class="btn btn--primary ds-btn ds-btn--block" href="{{ idp_href }}" id="signin-idp">{% include "icons/key.svg" %}<span>{{ i18n.t("console-login-with-idp") }}</span></a>
+          <a class="ds-btn ds-btn--primary ds-btn--block" href="{{ idp_href }}" id="signin-idp">{% include "icons/key.svg" %}<span>{{ i18n.t("console-login-with-idp") }}</span></a>
           {%- if !idp_host.is_empty() %}
-          <p class="auth-idp-host">{{ i18n.t_arg("auth-idp-via", "host", idp_host.clone()) }}</p>
+          <p class="ds-auth-idp-host">{{ i18n.t_arg("auth-idp-via", "host", idp_host.clone()) }}</p>
           {%- endif %}
           {%- endif %}
           {%- if show_form %}
-          <form method="post" action="/ui/login/local" id="signin-form" class="auth-form" data-auth-form>
+          <form method="post" action="/ui/login/local" id="signin-form" class="ds-auth-form" data-auth-form>
             <input type="hidden" name="next" value="{{ next }}">
-            <div class="mfield ds-field">
+            <div class="ds-field">
               <label class="ds-field__label" for="signin-username">{{ i18n.t("admin-login-user") }}</label>
               <input class="ds-field__control" id="signin-username" type="text" name="username" value="{{ user }}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required aria-describedby="signin-username-msg"{% if user.is_empty() %} autofocus{% endif %}{% if field_error %} aria-invalid="true"{% endif %} data-msg-required="{{ i18n.t("auth-required-username") }}">
-              <p class="auth-msg" id="signin-username-msg" aria-live="polite"></p>
+              <p class="ds-auth-msg" id="signin-username-msg" aria-live="polite"></p>
             </div>
-            <div class="mfield ds-field">
+            <div class="ds-field">
               <label class="ds-field__label" for="signin-password">{{ i18n.t("admin-login-password") }}</label>
-              <div class="auth-input-wrap">
+              <div class="ds-auth-input-wrap">
                 <input class="ds-field__control" id="signin-password" type="password" name="password" autocomplete="current-password" required aria-describedby="signin-password-msg"{% if !user.is_empty() %} autofocus{% endif %}{% if field_error %} aria-invalid="true"{% endif %} data-msg-required="{{ i18n.t("auth-required-password") }}" data-caps="{{ i18n.t("auth-caps-lock") }}">
                 {{ auth.reveal(i18n)?|safe }}
               </div>
-              <p class="auth-msg" id="signin-password-msg" aria-live="polite"></p>
+              <p class="ds-auth-msg" id="signin-password-msg" aria-live="polite"></p>
             </div>
-            <button class="btn btn--primary ds-btn ds-btn--block" type="submit" data-busy-label="{{ i18n.t("auth-signing-in") }}">{{ i18n.t("admin-login-submit") }}</button>
+            <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" data-busy-label="{{ i18n.t("auth-signing-in") }}">{{ i18n.t("admin-login-submit") }}</button>
           </form>
           {%- endif %}
           {%- if show_idp_link %}
-          <div class="auth-divider" role="presentation"><span>{{ i18n.t("auth-or") }}</span></div>
-          <a class="btn ds-btn" href="{{ idp_page_href }}" id="signin-back-to-idp">{% include "icons/key.svg" %}<span>{{ i18n.t("console-login-back-to-idp") }}</span></a>
+          <div class="ds-auth-divider" role="presentation"><span>{{ i18n.t("auth-or") }}</span></div>
+          <a class="ds-btn" href="{{ idp_page_href }}" id="signin-back-to-idp">{% include "icons/key.svg" %}<span>{{ i18n.t("console-login-back-to-idp") }}</span></a>
           {%- endif %}
           {%- if show_break_glass_link %}
-          <p class="auth-aside"><a href="{{ break_glass_href }}" id="signin-break-glass">{% include "icons/lock.svg" %}<span>{{ i18n.t("console-login-break-glass") }}</span></a></p>
+          <p class="ds-auth-aside"><a href="{{ break_glass_href }}" id="signin-break-glass">{% include "icons/lock.svg" %}<span>{{ i18n.t("console-login-break-glass") }}</span></a></p>
           {%- endif %}
 {% endblock %}

@@ -99,10 +99,10 @@
         {% call ds::td_num(r.concepts.clone().unwrap_or("—".to_string()), chrome.i18n.t("hts-term-col-concepts")) %}{% endcall %}
         {% call ds::td_num(r.size_label(), chrome.i18n.t("hts-term-col-size")) %}{% endcall %}
         {% call ds::td_actions(chrome.i18n.t("hts-term-col-actions")) %}
-          {% if r.first_of_system && r.version_count > 1 %}<button type="button" class="versions-toggle" data-versions-toggle aria-expanded="false">{{ chrome.i18n.t_arg("hts-term-older", "count", (r.version_count - 1).to_string()) }}</button>{% endif %}
+          {% if r.first_of_system && r.version_count > 1 %}<button type="button" class="ds-versions-toggle" data-versions-toggle aria-expanded="false">{{ chrome.i18n.t_arg("hts-term-older", "count", (r.version_count - 1).to_string()) }}</button>{% endif %}
           {% if r.has_concepts() %}{% call ds::link_button(chrome.i18n.t("tx-explore-action"), r.explore_href(), "ghost") %}{% endcall %}{% endif %}
           {% if let Some(j) = r.job_id %}
-          <a class="btn btn--ghost btn--icon ds-btn" href="{{ crate::paths::ui() }}/jobs/{{ j|urlencode_strict }}" aria-label="{{ r.import_label(chrome.i18n) }}" title="{{ r.import_label(chrome.i18n) }}">{% call ds::icon("info") %}{% endcall %}</a>
+          <a class="ds-btn ds-btn--ghost ds-btn--icon" href="{{ crate::paths::ui() }}/jobs/{{ j|urlencode_strict }}" aria-label="{{ r.import_label(chrome.i18n) }}" title="{{ r.import_label(chrome.i18n) }}">{% call ds::icon("info") %}{% endcall %}</a>
           {% endif %}
           {% if !r.is_supplement %}
           {% if r.pinned %}
@@ -110,14 +110,14 @@
             <input type="hidden" name="url" value="{{ r.url }}">
             <input type="hidden" name="version" value="{{ r.version_param }}">
             <input type="hidden" name="back" value="{{ back }}">
-            <button class="btn btn--ghost ds-btn" type="submit" name="action" value="clear"><span>{{ chrome.i18n.t("hts-term-unpin") }}</span></button>
+            <button class="ds-btn ds-btn--ghost" type="submit" name="action" value="clear"><span>{{ chrome.i18n.t("hts-term-unpin") }}</span></button>
           </form>
           {% else if !r.current && r.version_count > 1 && r.has_concepts() %}
           <form method="post" action="{{ crate::paths::manage() }}/current">
             <input type="hidden" name="url" value="{{ r.url }}">
             <input type="hidden" name="version" value="{{ r.version_param }}">
             <input type="hidden" name="back" value="{{ back }}">
-            <button class="btn btn--ghost ds-btn" type="submit" name="action" value="pin"><span>{{ chrome.i18n.t("hts-term-set-current") }}</span></button>
+            <button class="ds-btn ds-btn--ghost" type="submit" name="action" value="pin"><span>{{ chrome.i18n.t("hts-term-set-current") }}</span></button>
           </form>
           {% endif %}
           {% endif %}

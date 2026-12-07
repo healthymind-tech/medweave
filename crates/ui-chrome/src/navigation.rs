@@ -161,7 +161,7 @@ struct BreadcrumbTemplate<'a> {
     crumbs: &'a [Crumb],
 }
 
-/// A `<nav class="breadcrumb">` trail (WAI-ARIA breadcrumb pattern: an
+/// A `<nav class="ds-breadcrumb">` trail (WAI-ARIA breadcrumb pattern: an
 /// ordered list, the current page `aria-current="page"`, separators drawn by
 /// CSS so they are not read out). Empty for an empty trail. Needs the
 /// `breadcrumb-label` key.

@@ -241,7 +241,7 @@ fn notices(dom: &Dom) -> Vec<El<'_>> {
 /// unavailable mark).
 fn shows_figure(dom: &Dom, value: &str) -> bool {
     dom.all(
-        ".ds-kpi__value:not(.ds-kpi__value--unknown), .stat__value:not(.stat__value--unavailable)",
+        ".ds-kpi__value:not(.ds-kpi__value--unknown), .ds-stat__value:not(.ds-stat__value--unavailable)",
     )
     .iter()
     .any(|figure| figure.text() == value)
@@ -374,10 +374,10 @@ fn assert_no_periodic_refresh(dom: &Dom) {
 /// nothing charted and nothing dated.
 fn assert_figures_unknown(dom: &Dom) {
     assert!(
-        dom.count(".stat__value--unavailable, .ds-kpi__value--unknown") >= 3,
+        dom.count(".ds-stat__value--unavailable, .ds-kpi__value--unknown") >= 3,
         "resource types, stored resources and the chart total all read as \
          unknown while waiting, got: {}",
-        dom.count(".stat__value--unavailable, .ds-kpi__value--unknown")
+        dom.count(".ds-stat__value--unavailable, .ds-kpi__value--unknown")
     );
     assert!(!shows_figure(dom, "0"), "no figure renders as zero");
     assert_eq!(
@@ -400,7 +400,7 @@ async fn a_slow_window_renders_waiting_not_sample_data() {
         line.text().contains("Still gathering the live figures"),
         "the waiting notice should render: {line:?}"
     );
-    assert!(line.has_class("notice--warn"), "{line:?}");
+    assert!(line.has_class("ds-alert--warn"), "{line:?}");
     assert_eq!(notices(&dom).len(), 1, "one line");
     assert!(
         !dom.text().contains("no live metrics provider"),
@@ -492,7 +492,7 @@ async fn a_slow_window_never_borrows_another_windows_figures() {
     assert_figures_unknown(&dom);
     // The selectors survive the wait with the requested selection.
     assert_eq!(
-        dom.count(r#".window-picker a[href="/ui?types=Patient&window=30d"]"#),
+        dom.count(r#".ds-window-picker a[href="/ui?types=Patient&window=30d"]"#),
         1
     );
     let live = dash_live(&dom);
@@ -525,7 +525,7 @@ async fn a_slow_window_never_borrows_another_windows_figures() {
 async fn an_approximate_snapshot_charts_with_a_dated_label_and_refreshes_periodically() {
     let dom = get_as(APPROXIMATE_TENANT, "/ui?window=30d").await;
 
-    assert_eq!(dom.count("svg.chart"), 1, "the chart renders");
+    assert_eq!(dom.count("svg.ds-chart"), 1, "the chart renders");
     assert_eq!(dom.count("#chart-data"), 1);
     assert!(shows_figure(&dom, "5"));
     let line = notice(&dom, "approximate");
@@ -541,7 +541,7 @@ async fn an_approximate_snapshot_charts_with_a_dated_label_and_refreshes_periodi
         "figures are dated: {line:?}"
     );
     assert_eq!(
-        dom.count(".notice--warn"),
+        dom.count(".ds-alert--warn"),
         0,
         "approximate figures are labelled, not flagged"
     );
@@ -611,14 +611,14 @@ async fn a_ready_first_render_shows_its_figures_in_every_window() {
             "{window}: every ready page polls itself: {live:?}"
         );
         assert_watches_settled(&dom, window);
-        assert_eq!(dom.count(".chart-empty"), 0, "{window}: not waiting");
+        assert_eq!(dom.count(".ds-chart-empty"), 0, "{window}: not waiting");
         assert!(
-            !dom.all("svg.chart polyline.series").is_empty(),
+            !dom.all("svg.ds-chart polyline.ds-series").is_empty(),
             "{window}: a chart"
         );
         assert!(dom.count(".ds-kpi-row .ds-kpi__value") >= 4, "{window}");
         assert_eq!(
-            dom.count(".stat__value--unavailable, .ds-kpi__value--unknown"),
+            dom.count(".ds-stat__value--unavailable, .ds-kpi__value--unknown"),
             0,
             "{window}: headline cards show figures"
         );
@@ -631,10 +631,16 @@ async fn a_ready_first_render_shows_its_figures_in_every_window() {
 async fn the_chart_has_no_expand_toggle() {
     let dom = get_as(IMPORT_IDLE_TENANT, "/ui?types=Patient&window=30d").await;
 
-    assert!(!dom.all("svg.chart polyline.series").is_empty(), "charted");
+    assert!(
+        !dom.all("svg.ds-chart polyline.ds-series").is_empty(),
+        "charted"
+    );
     assert_eq!(dom.count(r#"[href*="expand=1"]"#), 0);
-    assert_eq!(dom.count(".chart-card__tools a.pill--square"), 0);
-    assert_eq!(dom.one("svg.chart").attr("viewBox"), Some("0 0 1060 300"));
+    assert_eq!(dom.count(".ds-chart-card__tools a.pill--square"), 0);
+    assert_eq!(
+        dom.one("svg.ds-chart").attr("viewBox"),
+        Some("0 0 1060 300")
+    );
 }
 
 /// The state hash follows the figures, not the moment they were rendered:
@@ -752,7 +758,7 @@ async fn a_complete_snapshot_carries_only_its_as_of_time() {
     assert!(!text.contains("no live metrics provider"));
     assert!(!text.contains("Still gathering the live figures"));
     assert!(!text.contains("Approximate:"));
-    assert_eq!(dom.count(".notice--warn"), 0);
+    assert_eq!(dom.count(".ds-alert--warn"), 0);
     assert_eq!(notices(&dom).len(), 1, "one line");
     notice(&dom, "live").one("time[datetime]");
     assert_eq!(dom.count("#chart-data"), 1, "the chart renders");
@@ -776,7 +782,7 @@ async fn a_tenant_whose_figures_are_pending_renders_waiting_not_zeros() {
     assert_eq!(dom.count(r#"[data-dash-notice="live"]"#), 0);
     assert_figures_unknown(&dom);
     assert!(
-        dom.one(".chart-empty")
+        dom.one(".ds-chart-empty")
             .text()
             .starts_with("Waiting for the live figures")
     );
@@ -786,7 +792,7 @@ async fn a_tenant_whose_figures_are_pending_renders_waiting_not_zeros() {
     );
     // The selectors survive the wait with the requested selection.
     assert_eq!(
-        dom.count(r#".window-picker a[href="/ui?types=Patient&window=24h"]"#),
+        dom.count(r#".ds-window-picker a[href="/ui?types=Patient&window=24h"]"#),
         1
     );
 
@@ -808,7 +814,7 @@ async fn an_empty_type_picker_on_a_waiting_page_says_it_is_waiting() {
     let dom = get_as(FIGURES_PENDING_TENANT, "/ui?window=30d").await;
 
     assert!(
-        dom.one("#chart-pick p.chart-pick__none")
+        dom.one("#chart-pick p.ds-chart-pick__none")
             .text()
             .starts_with("Waiting for the live figures"),
         "the empty picker names the wait"
@@ -853,7 +859,7 @@ async fn a_backend_that_cannot_count_says_so_and_never_polls() {
 
         let line = notice(&dom, "unsupported");
         assert!(
-            !line.has_class("notice--warn"),
+            !line.has_class("ds-alert--warn"),
             "a label, not a warning: {line:?}"
         );
         assert_eq!(notices(&dom).len(), 1, "{uri}");
@@ -863,7 +869,7 @@ async fn a_backend_that_cannot_count_says_so_and_never_polls() {
             "{uri}: {line:?}"
         );
         assert_eq!(
-            dom.one(".chart-empty").text(),
+            dom.one(".ds-chart-empty").text(),
             "Resource counts are not available for this storage backend.",
             "{uri}: the chart area names the fact"
         );
@@ -1072,7 +1078,10 @@ async fn the_dashboard_answers_each_region_with_its_own_block() {
     assert_eq!(pushed, "/ui?types=Patient&window=30d");
     let chart = Dom::fragment(&body_text(chart).await);
     let root = chart.root();
-    assert!(root.is("section#dash-chart.card.chart-card"), "{root:?}");
+    assert!(
+        root.is("section#dash-chart.ds-card.ds-chart-card"),
+        "{root:?}"
+    );
     assert_eq!(chart.count("#dash-live"), 0, "only the card");
     assert_eq!(chart.count("#sidebar"), 0);
     assert_eq!(chart.count("title"), 0);
@@ -1253,7 +1262,7 @@ async fn the_picker_and_region_carry_their_htmx_wiring() {
             "{uri}: {live:?}"
         );
 
-        let options = dom.all("#chart-pick a.chart-pick__option");
+        let options = dom.all("#chart-pick a.ds-chart-pick__option");
         for option in &options {
             let href = option.attr("href").expect("a no-JS link");
             assert_eq!(option.attr("hx-get"), Some(href), "{option:?}");
@@ -1267,14 +1276,14 @@ async fn the_picker_and_region_carry_their_htmx_wiring() {
             );
         }
         assert!(!options.is_empty(), "{uri}: at least the view-all link");
-        dom.one("#chart-pick a.chart-pick__option--all");
+        dom.one("#chart-pick a.ds-chart-pick__option--all");
 
         let filter = dom.one("#chart-pick-filter");
         assert!(filter.has_attr("hx-preserve"), "{filter:?}");
         assert!(filter.has_attr("data-pick-filter"), "{filter:?}");
 
         // Window and legend links stay plain navigations.
-        let navigations = dom.all(".window-picker a, .chart-legend a");
+        let navigations = dom.all(".ds-window-picker a, .ds-chart-legend a");
         assert!(!navigations.is_empty(), "{uri}: the window links");
         for link in navigations {
             assert!(

@@ -64,7 +64,8 @@
     sections()            the page body: cards/sections 24px apart (use once per page)
     stack(gap)            vertical flow inside a section (fields, paragraphs)
     cluster(gap, justify) wrapping inline row; justify = "start" | "between" | "end"
-    grid(cols, gap)       equal columns, cols = 2 | 3 | 4; collapses at 834/390
+    grid(cols, gap)       equal columns, cols = 2 | 3 | 4 (collapse at 900/640) or
+                          "fit" (auto-fit cards of --ds-card-min; fewer cards share the row)
     split(aside)          main column + side column (aside = "right" | "left")
 -#}
 {% macro sections() %}<div class="ds-sections">{{ caller() }}</div>{% endmacro %}
@@ -96,9 +97,9 @@
     sectioned page reads head → tabs → content.
 -#}
 {% macro page_head(title, lede="", back_href="", back_label="", eyebrow="", id="", title_id="") %}
-<header class="page-head ds-page-head"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>
+<header class="ds-page-head"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>
   {%- if !back_href.is_empty() %}
-  <a class="back-link ds-back" href="{{ back_href }}">{% call icon("chevron-left") %}{% endcall %}<span>{{ back_label }}</span></a>
+  <a class="ds-back" href="{{ back_href }}">{% call icon("chevron-left") %}{% endcall %}<span>{{ back_label }}</span></a>
   {%- endif %}
   {%- if !eyebrow.is_empty() %}
   <p class="ds-page-head__eyebrow">{{ eyebrow }}</p>
@@ -108,7 +109,7 @@
     <div class="ds-page-head__actions">{{ caller() }}</div>
   </div>
   {%- if !lede.is_empty() %}
-  <p class="page-head__lede ds-page-head__lede">{{ lede }}</p>
+  <p class="ds-page-head__lede">{{ lede }}</p>
   {%- endif %}
 </header>
 {% endmacro %}
@@ -117,7 +118,7 @@
 
 {#- breadcrumbs(items, label): Crumb list; the last crumb has no href. -#}
 {% macro breadcrumbs(items, label) %}
-<nav class="crumbs ds-crumbs" aria-label="{{ label }}">
+<nav class="ds-crumbs" aria-label="{{ label }}">
   <ol class="ds-crumbs__list">
     {%- for c in items.iter() %}
     <li class="ds-crumbs__item">
@@ -148,10 +149,10 @@
     not fit the track scrolls inside itself); links with aria-current, so it
     works without JS. Page-level navigation between routes is route_tabs. -#}
 {% macro segmented(items, label) %}
-<nav class="segmented ds-segmented" aria-label="{{ label }}">
+<nav class="ds-segmented" aria-label="{{ label }}">
   {%- for t in items.iter() %}
-  <a class="segmented__item" href="{{ t.href }}"{% if t.current %} aria-current="true"{% endif %}>{{ t.label }}
-    {%- if let Some(n) = t.count %} <span class="segmented__count">{{ n }}</span>{% endif -%}
+  <a class="ds-segmented__item" href="{{ t.href }}"{% if t.current %} aria-current="true"{% endif %}>{{ t.label }}
+    {%- if let Some(n) = t.count %} <span class="ds-segmented__count">{{ n }}</span>{% endif -%}
   </a>
   {%- endfor %}
 </nav>
@@ -168,10 +169,10 @@
     card_foot()                               slot: footer (pagination, secondary actions)
 -#}
 {% macro card(title="", sub="", id="", dense=false, flush=false) %}
-<section class="card ds-card{% if dense %} ds-card--dense{% endif %}{% if flush %} ds-card--flush{% endif %}"
+<section class="ds-card{% if dense %} ds-card--dense{% endif %}{% if flush %} ds-card--flush{% endif %}"
   {%- if !id.is_empty() %} id="{{ id }}"{% if !title.is_empty() %} aria-labelledby="{{ id }}-title"{% endif %}{% endif %}>
   {%- if !title.is_empty() %}
-  <header class="card-head ds-card__head">
+  <header class="ds-card__head">
     <div class="ds-card__titles">
       <h2 class="ds-card__title"{% if !id.is_empty() %} id="{{ id }}-title"{% endif %}>{{ title }}</h2>
       {%- if !sub.is_empty() %}<p class="ds-card__sub">{{ sub }}</p>{% endif %}
@@ -183,7 +184,7 @@
 {% endmacro %}
 
 {% macro card_head(title, sub="", id="", level=2) %}
-<header class="card-head ds-card__head">
+<header class="ds-card__head">
   <div class="ds-card__titles">
     {%- if level == 3 %}
     <h3 class="ds-card__title"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>{{ title }}</h3>
@@ -196,7 +197,7 @@
 </header>
 {% endmacro %}
 
-{% macro card_body(dense=false) %}<div class="card__body ds-card__body{% if dense %} ds-card__body--dense{% endif %}">{{ caller() }}</div>{% endmacro %}
+{% macro card_body(dense=false) %}<div class="ds-card__body{% if dense %} ds-card__body--dense{% endif %}">{{ caller() }}</div>{% endmacro %}
 
 {% macro card_foot() %}<footer class="ds-card__foot">{{ caller() }}</footer>{% endmacro %}
 
@@ -208,7 +209,10 @@
       `hx_get` + `hx_target` make it a live filter: every input / change
       (debounced 300 ms) GETs `hx_get` with the form's fields, picks
       `hx_target` out of the response (a fragment or the whole page) and
-      swaps it (outerHTML); `action` stays the no-JS fallback.
+      swaps it (outerHTML); `action` stays the no-JS fallback. The filtered
+      address (action + fields) replaces the current history entry
+      (`data-url-state`, shell.js): Back and a detail page's back link return
+      to the list as filtered, without an entry per keystroke.
     search(name, label, value="", placeholder="", id="")  the search input (label is visually hidden)
     filter_select(name, label, options, id="")            compact select; label visually hidden
     chip(label, href, active=false, count="")      toggle filter as a link
@@ -217,7 +221,7 @@
 {% macro toolbar(label, action="", method="get", id="", hx_get="", hx_target="") %}
 <form class="ds-toolbar" role="search" aria-label="{{ label }}" method="{{ method }}"{% if !action.is_empty() %} action="{{ action }}"{% endif %}
   {%- if !id.is_empty() %} id="{{ id }}"{% endif %}
-  {%- if !hx_get.is_empty() %} hx-get="{{ hx_get }}" hx-target="{{ hx_target }}" hx-select="{{ hx_target }}" hx-swap="outerHTML" hx-trigger="input changed delay:300ms, change, submit" hx-sync="this:replace"{% endif %}>
+  {%- if !hx_get.is_empty() %} hx-get="{{ hx_get }}" hx-target="{{ hx_target }}" hx-select="{{ hx_target }}" hx-swap="outerHTML" hx-trigger="input changed delay:300ms, change, submit" hx-sync="this:replace" data-url-state{% endif %}>
   {{ caller() }}
 </form>
 {% endmacro %}
@@ -266,8 +270,8 @@
     td_actions(label="")               slot: row action buttons (ghost/icon)
 -#}
 {% macro table(cols, label, dense=false, stack=false, empty=false, empty_text="") %}
-<div class="table-wrap ds-table-wrap" tabindex="0" role="region" aria-label="{{ label }}">
-  <table class="data-table ds-table{% if dense %} ds-table--dense{% endif %}{% if stack %} data-table--stack{% endif %}">
+<div class="ds-table-wrap" tabindex="0" role="region" aria-label="{{ label }}">
+  <table class="ds-table{% if dense %} ds-table--dense{% endif %}{% if stack %} ds-table--stack{% endif %}">
     <thead>
       <tr>
         {%- for c in cols.iter() %}
@@ -281,7 +285,7 @@
     </thead>
     <tbody>
       {%- if empty %}
-      <tr class="data-table__empty"><td colspan="{{ cols.len() }}">{{ empty_text }}</td></tr>
+      <tr class="ds-table__empty"><td colspan="{{ cols.len() }}">{{ empty_text }}</td></tr>
       {%- else %}
       {{ caller() }}
       {%- endif %}
@@ -307,10 +311,10 @@
 <nav class="ds-pagination" aria-label="{{ label }}">
   <span class="ds-pagination__summary">{{ summary }}</span>
   <span class="ds-pagination__links">
-    {%- if prev_href.is_empty() %}<span class="btn ds-btn--disabled" aria-disabled="true">{% call icon("chevron-left") %}{% endcall %}<span>{{ prev_label }}</span></span>
-    {%- else %}<a class="btn" href="{{ prev_href }}" rel="prev">{% call icon("chevron-left") %}{% endcall %}<span>{{ prev_label }}</span></a>{% endif %}
-    {%- if next_href.is_empty() %}<span class="btn ds-btn--disabled" aria-disabled="true"><span>{{ next_label }}</span>{% call icon("arrow-right") %}{% endcall %}</span>
-    {%- else %}<a class="btn" href="{{ next_href }}" rel="next"><span>{{ next_label }}</span>{% call icon("arrow-right") %}{% endcall %}</a>{% endif -%}
+    {%- if prev_href.is_empty() %}<span class="ds-btn ds-btn--disabled" aria-disabled="true">{% call icon("chevron-left") %}{% endcall %}<span>{{ prev_label }}</span></span>
+    {%- else %}<a class="ds-btn" href="{{ prev_href }}" rel="prev">{% call icon("chevron-left") %}{% endcall %}<span>{{ prev_label }}</span></a>{% endif %}
+    {%- if next_href.is_empty() %}<span class="ds-btn ds-btn--disabled" aria-disabled="true"><span>{{ next_label }}</span>{% call icon("arrow-right") %}{% endcall %}</span>
+    {%- else %}<a class="ds-btn" href="{{ next_href }}" rel="next"><span>{{ next_label }}</span>{% call icon("arrow-right") %}{% endcall %}</a>{% endif -%}
   </span>
 </nav>
 {% endmacro %}
@@ -332,7 +336,7 @@
       (role="alert"), the rest are role="status". Slot: extra content or
       actions (may be empty). Never colour alone: icon + text. -#}
 {% macro alert(tone, title="", text="") %}
-<div class="notice notice--{{ tone }} ds-alert ds-alert--{{ tone }}" role="{% if tone == "danger" %}alert{% else %}status{% endif %}">
+<div class="ds-alert ds-alert--{{ tone }}" role="{% if tone == "danger" %}alert{% else %}status{% endif %}">
   {%- if tone == "ok" %}{% call icon("check-circle") %}{% endcall %}
   {%- else if tone == "warn" %}{% call icon("alert") %}{% endcall %}
   {%- else if tone == "danger" %}{% call icon("x-circle") %}{% endcall %}
@@ -356,7 +360,7 @@
     kpi(label, value, sub="", href="", tone="")  one stat tile; with href the tile is a link
 -#}
 {% macro badge(tone, text, icon_name="", note="") %}
-<span class="tag tag--{{ tone }} ds-badge ds-badge--{{ tone }}">
+<span class="ds-badge ds-badge--{{ tone }}">
   {%- if !icon_name.is_empty() %}{% call icon(icon_name) %}{% endcall %}
   {%- else if tone == "ok" %}{% call icon("check-circle") %}{% endcall %}
   {%- else if tone == "warn" %}{% call icon("alert") %}{% endcall %}
@@ -369,12 +373,12 @@
 
 {% macro kpi(label, value, sub="", href="", tone="") %}
 {%- if href.is_empty() %}
-<div class="card kpi ds-kpi{% if !tone.is_empty() %} ds-kpi--{{ tone }}{% endif %}">
+<div class="ds-card ds-kpi{% if !tone.is_empty() %} ds-kpi--{{ tone }}{% endif %}">
 {%- else %}
-<a class="card kpi ds-kpi ds-kpi--link{% if !tone.is_empty() %} ds-kpi--{{ tone }}{% endif %}" href="{{ href }}">
+<a class="ds-card ds-kpi ds-kpi--link{% if !tone.is_empty() %} ds-kpi--{{ tone }}{% endif %}" href="{{ href }}">
 {%- endif %}
   <span class="ds-kpi__label">{{ label }}</span>
-  <span class="kpi__value ds-kpi__value">{{ value }}</span>
+  <span class="ds-kpi__value">{{ value }}</span>
   {%- if !sub.is_empty() %}<span class="ds-kpi__sub">{{ sub }}</span>{% endif %}
 {%- if href.is_empty() %}
 </div>
@@ -389,14 +393,14 @@
     dl_row(term, mono=false)     slot: the value (pills, links, code)
 -#}
 {% macro summary(rows, dense=false) %}
-<dl class="summary-list ds-dl{% if dense %} ds-dl--dense{% endif %}">
+<dl class="ds-summary-list ds-dl{% if dense %} ds-dl--dense{% endif %}">
   {%- for r in rows.iter() %}
   <div class="ds-dl__row"><dt>{{ r.term }}</dt><dd{% if r.mono %} class="ds-mono"{% endif %}>{{ r.value }}</dd></div>
   {%- endfor %}
 </dl>
 {% endmacro %}
 
-{% macro dl(dense=false) %}<dl class="summary-list ds-dl{% if dense %} ds-dl--dense{% endif %}">{{ caller() }}</dl>{% endmacro %}
+{% macro dl(dense=false) %}<dl class="ds-summary-list ds-dl{% if dense %} ds-dl--dense{% endif %}">{{ caller() }}</dl>{% endmacro %}
 
 {% macro dl_row(term, mono=false) %}<div class="ds-dl__row"><dt>{{ term }}</dt><dd{% if mono %} class="ds-mono"{% endif %}>{{ caller() }}</dd></div>{% endmacro %}
 
@@ -412,7 +416,7 @@
       the same look on an <a> (navigation, never an action with side effects).
 -#}
 {% macro button(label, variant="secondary", kind="button", icon_name="", icon_only=false, disabled=false, name="", value="", id="", form="") %}
-<button type="{{ kind }}" class="btn{% if variant == "primary" %} btn--primary{% else if variant == "danger" %} btn--danger{% else if variant == "ghost" %} btn--ghost{% endif %}{% if icon_only %} btn--icon{% endif %} ds-btn"
+<button type="{{ kind }}" class="ds-btn{% if variant == "primary" %} ds-btn--primary{% else if variant == "danger" %} ds-btn--danger{% else if variant == "ghost" %} ds-btn--ghost{% endif %}{% if icon_only %} ds-btn--icon{% endif %}"
   {%- if icon_only %} aria-label="{{ label }}" title="{{ label }}"{% endif %}
   {%- if disabled %} disabled{% endif %}
   {%- if !name.is_empty() %} name="{{ name }}"{% endif %}
@@ -425,7 +429,7 @@
 {%- endmacro %}
 
 {% macro link_button(label, href, variant="secondary", icon_name="", icon_only=false, external=false) %}
-<a href="{{ href }}" class="btn{% if variant == "primary" %} btn--primary{% else if variant == "danger" %} btn--danger{% else if variant == "ghost" %} btn--ghost{% endif %}{% if icon_only %} btn--icon{% endif %} ds-btn"
+<a href="{{ href }}" class="ds-btn{% if variant == "primary" %} ds-btn--primary{% else if variant == "danger" %} ds-btn--danger{% else if variant == "ghost" %} ds-btn--ghost{% endif %}{% if icon_only %} ds-btn--icon{% endif %}"
   {%- if icon_only %} aria-label="{{ label }}" title="{{ label }}"{% endif %}
   {%- if external %} target="_blank" rel="noopener noreferrer"{% endif %}>
   {%- if !icon_name.is_empty() %}{% call icon(icon_name) %}{% endcall %}{% endif %}
@@ -448,9 +452,9 @@
 -#}
 {% macro field_input(label, name, value="", kind="text", hint="", error="", required=false, placeholder="", disabled=false, mono=false, id="", autocomplete="off", short=false) %}
 {%- let fid = helios_ui_chrome::ds::field_id(id, name) -%}
-<div class="mfield ds-field{% if !error.is_empty() %} mfield--error ds-field--error{% endif %}">
-  <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="mfield__req" aria-hidden="true">*</span>{% endif %}</label>
-  <input class="ds-field__control ds-field__control{% if mono %} ds-mono{% endif %}{% if short %} ds-field__control--short{% endif %}" id="{{ fid }}" name="{{ name }}" type="{{ kind }}" value="{{ value }}" autocomplete="{{ autocomplete }}"
+<div class="ds-field{% if !error.is_empty() %} ds-field--error{% endif %}">
+  <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="ds-field__req" aria-hidden="true">*</span>{% endif %}</label>
+  <input class="ds-field__control{% if mono %} ds-mono{% endif %}{% if short %} ds-field__control--short{% endif %}" id="{{ fid }}" name="{{ name }}" type="{{ kind }}" value="{{ value }}" autocomplete="{{ autocomplete }}"
     {%- if required %} required aria-required="true"{% endif %}
     {%- if !placeholder.is_empty() %} placeholder="{{ placeholder }}"{% endif %}
     {%- if disabled %} disabled{% endif %}
@@ -460,15 +464,15 @@
   <p class="ds-field__hint" id="{{ fid }}-hint">{{ hint }}</p>
   {%- endif %}
   {%- if !error.is_empty() %}
-  <p class="mfield__error ds-field__error" id="{{ fid }}-err">{% call icon("alert") %}{% endcall %}<span>{{ error }}</span></p>
+  <p class="ds-field__error" id="{{ fid }}-err">{% call icon("alert") %}{% endcall %}<span>{{ error }}</span></p>
   {%- endif %}
 </div>
 {% endmacro %}
 
 {% macro field_select(label, name, options, hint="", error="", required=false, disabled=false, id="") %}
 {%- let fid = helios_ui_chrome::ds::field_id(id, name) -%}
-<div class="mfield ds-field{% if !error.is_empty() %} mfield--error ds-field--error{% endif %}">
-  <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="mfield__req" aria-hidden="true">*</span>{% endif %}</label>
+<div class="ds-field{% if !error.is_empty() %} ds-field--error{% endif %}">
+  <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="ds-field__req" aria-hidden="true">*</span>{% endif %}</label>
   <select class="ds-field__control ds-field__select" id="{{ fid }}" name="{{ name }}"
     {%- if required %} required aria-required="true"{% endif %}
     {%- if disabled %} disabled{% endif %}
@@ -482,16 +486,16 @@
   <p class="ds-field__hint" id="{{ fid }}-hint">{{ hint }}</p>
   {%- endif %}
   {%- if !error.is_empty() %}
-  <p class="mfield__error ds-field__error" id="{{ fid }}-err">{% call icon("alert") %}{% endcall %}<span>{{ error }}</span></p>
+  <p class="ds-field__error" id="{{ fid }}-err">{% call icon("alert") %}{% endcall %}<span>{{ error }}</span></p>
   {%- endif %}
 </div>
 {% endmacro %}
 
-{% macro field_textarea(label, name, value="", rows=4, hint="", error="", required=false, placeholder="", disabled=false, mono=false, id="") %}
+{% macro field_textarea(label, name, value="", rows=4, hint="", error="", required=false, placeholder="", disabled=false, mono=false, id="", wide=false) %}
 {%- let fid = helios_ui_chrome::ds::field_id(id, name) -%}
-<div class="mfield ds-field{% if !error.is_empty() %} mfield--error ds-field--error{% endif %}">
-  <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="mfield__req" aria-hidden="true">*</span>{% endif %}</label>
-  <textarea class="ds-field__area ds-field__control ds-field__area{% if mono %} ds-mono{% endif %}" id="{{ fid }}" name="{{ name }}" rows="{{ rows }}"
+<div class="ds-field{% if wide %} ds-field--wide{% endif %}{% if !error.is_empty() %} ds-field--error{% endif %}">
+  <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="ds-field__req" aria-hidden="true">*</span>{% endif %}</label>
+  <textarea class="ds-field__area ds-field__control{% if mono %} ds-mono{% endif %}" id="{{ fid }}" name="{{ name }}" rows="{{ rows }}"
     {%- if required %} required aria-required="true"{% endif %}
     {%- if !placeholder.is_empty() %} placeholder="{{ placeholder }}"{% endif %}
     {%- if disabled %} disabled{% endif %}
@@ -501,18 +505,18 @@
   <p class="ds-field__hint" id="{{ fid }}-hint">{{ hint }}</p>
   {%- endif %}
   {%- if !error.is_empty() %}
-  <p class="mfield__error ds-field__error" id="{{ fid }}-err">{% call icon("alert") %}{% endcall %}<span>{{ error }}</span></p>
+  <p class="ds-field__error" id="{{ fid }}-err">{% call icon("alert") %}{% endcall %}<span>{{ error }}</span></p>
   {%- endif %}
 </div>
 {% endmacro %}
 
 {% macro field_checkbox(label, name, checked=false, hint="", disabled=false, id="", value="on") %}
 {%- let fid = helios_ui_chrome::ds::field_id(id, name) -%}
-<div class="mcheck ds-check">
+<div class="ds-check">
   <input type="checkbox" class="ds-check__input" id="{{ fid }}" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %}{% if disabled %} disabled{% endif %}{% if !hint.is_empty() %} aria-describedby="{{ fid }}-hint"{% endif %}>
   <label class="ds-check__label" for="{{ fid }}">{{ label }}</label>
   {%- if !hint.is_empty() %}
-  <p class="mcheck__hint ds-check__hint" id="{{ fid }}-hint">{{ hint }}</p>
+  <p class="ds-check__hint" id="{{ fid }}-hint">{{ hint }}</p>
   {%- endif %}
 </div>
 {% endmacro %}
@@ -522,15 +526,15 @@
       validation mode). Opt.desc is the explanation. For short choices use
       field_select or segmented instead. -#}
 {% macro radio_cards(name, legend, options, hint="") %}
-<fieldset class="radio-cards ds-radio-cards"{% if !hint.is_empty() %} aria-describedby="rc-{{ name }}-hint"{% endif %}>
+<fieldset class="ds-radio-cards"{% if !hint.is_empty() %} aria-describedby="rc-{{ name }}-hint"{% endif %}>
   <legend class="ds-field__label">{{ legend }}</legend>
   {%- if !hint.is_empty() %}<p class="ds-field__hint" id="rc-{{ name }}-hint">{{ hint }}</p>{% endif %}
-  <div class="radio-cards__grid ds-radio-cards__grid">
+  <div class="ds-radio-cards__grid">
     {%- for o in options.iter() %}
-    <label class="radio-card ds-radio-card{% if o.disabled %} ds-radio-card--disabled{% endif %}">
+    <label class="ds-radio-card{% if o.disabled %} ds-radio-card--disabled{% endif %}">
       <input type="radio" name="{{ name }}" value="{{ o.value }}"{% if o.selected %} checked{% endif %}{% if o.disabled %} disabled{% endif %}>
-      <span class="radio-card__title">{{ o.label }}</span>
-      {%- if !o.desc.is_empty() %}<span class="radio-card__desc">{{ o.desc }}</span>{% endif %}
+      <span class="ds-radio-card__title">{{ o.label }}</span>
+      {%- if !o.desc.is_empty() %}<span class="ds-radio-card__desc">{{ o.desc }}</span>{% endif %}
     </label>
     {%- endfor %}
   </div>
@@ -538,11 +542,17 @@
 {% endmacro %}
 
 {#- settings_section(id, title, desc="")
-      One section of a settings page: title + description on the left,
-      fields on the right (stacked below 834px). Slot: fields; end with a
-      ds::cluster of buttons. -#}
+      One section of a settings page: a header row (title, description
+      under it) over the fields, which use the full card width in a
+      responsive grid — a short field takes a column (three at 1440, two at
+      1024, one on phones), anything wide the whole row. Slot: fields; end
+      with a ds::cluster of buttons.
+      Section-level control: give the slot's first element (or a control
+      inside it) the class `ds-settings__control` and it sits on the right
+      of the header row — read after the title and description, back in
+      flow on phones (the inherit switch, ui::inherit_toggle, does this). -#}
 {% macro settings_section(id, title, desc="") %}
-<section class="card ds-settings" id="{{ id }}" aria-labelledby="{{ id }}-title">
+<section class="ds-card ds-settings" id="{{ id }}" aria-labelledby="{{ id }}-title">
   <div class="ds-settings__intro">
     <h2 class="ds-settings__title" id="{{ id }}-title">{{ title }}</h2>
     {%- if !desc.is_empty() %}<p class="ds-settings__desc">{{ desc }}</p>{% endif %}
@@ -586,7 +596,7 @@
 
 {% macro more_filters(label, count="") %}
 <details class="ds-more"{% if !count.is_empty() %} open{% endif %}>
-  <summary class="btn btn--ghost ds-btn ds-more__toggle">{% call icon("sliders") %}{% endcall %}<span>{{ label }}</span>{% if !count.is_empty() %}<span class="ds-count">{{ count }}</span>{% endif %}</summary>
+  <summary class="ds-btn ds-btn--ghost ds-more__toggle">{% call icon("sliders") %}{% endcall %}<span>{{ label }}</span>{% if !count.is_empty() %}<span class="ds-count">{{ count }}</span>{% endif %}</summary>
   <div class="ds-more__body">{{ caller() }}</div>
 </details>
 {% endmacro %}
@@ -609,11 +619,11 @@
       data-* hook for the script (data-pkg-tab="market").
 -#}
 {% macro segmented_tabs(label, id="") %}
-<div class="segmented ds-segmented ds-segmented--tabs" role="tablist" aria-label="{{ label }}"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>{{ caller() }}</div>
+<div class="ds-segmented ds-segmented--tabs" role="tablist" aria-label="{{ label }}"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>{{ caller() }}</div>
 {% endmacro %}
 
 {% macro segmented_tab(label, id="", controls="", selected=false, data_name="", data_value="") %}
-<button type="button" class="segmented__item"{% if !id.is_empty() %} id="{{ id }}"{% endif %} role="tab" aria-selected="{% if selected %}true{% else %}false{% endif %}"
+<button type="button" class="ds-segmented__item"{% if !id.is_empty() %} id="{{ id }}"{% endif %} role="tab" aria-selected="{% if selected %}true{% else %}false{% endif %}"
   {%- if !controls.is_empty() %} aria-controls="{{ controls }}"{% endif %}
   {%- if !selected %} tabindex="-1"{% endif %}
   {%- if !data_name.is_empty() %} data-{{ data_name }}="{{ data_value }}"{% endif %}>{{ label }}</button>
@@ -625,8 +635,8 @@
       client-side previews). Rows it writes use the td_* classes (ds-num,
       ds-trunc-cell …) and data-label for the stacked phone layout. -#}
 {% macro table_live(cols, label, body_id, dense=false, stack=false) %}
-<div class="table-wrap ds-table-wrap" tabindex="0" role="region" aria-label="{{ label }}">
-  <table class="data-table ds-table{% if dense %} ds-table--dense{% endif %}{% if stack %} data-table--stack{% endif %}">
+<div class="ds-table-wrap" tabindex="0" role="region" aria-label="{{ label }}">
+  <table class="ds-table{% if dense %} ds-table--dense{% endif %}{% if stack %} ds-table--stack{% endif %}">
     <thead>
       <tr>
         {%- for c in cols.iter() %}
@@ -716,6 +726,8 @@
                 select="", sync="", push_url=false)
                            ds::search that also filters as you type (htmx):
                            GETs `get` with the enclosing form, swaps `target`.
+                           push_url=true: the filtered page address replaces
+                           the current history entry (`data-url-state`).
     wizard_steps(items, label)
                            ds::steps whose steps are buttons
                            (data-wizard-go=index) for a JS stepper; hidden
@@ -727,7 +739,7 @@
                            (base URLs, redirect URIs).
 -#}
 {% macro card_head_link(title, href, sub="", id="", level=2) %}
-<header class="card-head ds-card__head">
+<header class="ds-card__head">
   <div class="ds-card__titles">
     {%- if level == 3 %}
     <h3 class="ds-card__title"{% if !id.is_empty() %} id="{{ id }}"{% endif %}><a class="ds-card__title-link" href="{{ href }}">{{ title }}</a></h3>
@@ -742,12 +754,12 @@
 
 {% macro kpi_unknown(label, sub, unknown_label, href="") %}
 {%- if href.is_empty() %}
-<div class="card kpi ds-kpi">
+<div class="ds-card ds-kpi">
 {%- else %}
-<a class="card kpi ds-kpi ds-kpi--link" href="{{ href }}">
+<a class="ds-card ds-kpi ds-kpi--link" href="{{ href }}">
 {%- endif %}
   <span class="ds-kpi__label">{{ label }}</span>
-  <span class="kpi__value ds-kpi__value ds-kpi__value--unknown" role="img" aria-label="{{ unknown_label }}">&mdash;</span>
+  <span class="ds-kpi__value ds-kpi__value--unknown" role="img" aria-label="{{ unknown_label }}">&mdash;</span>
   {%- if !sub.is_empty() %}<span class="ds-kpi__sub">{{ sub }}</span>{% endif %}
 {%- if href.is_empty() %}
 </div>
@@ -800,7 +812,7 @@
     hx-get="{{ get }}" hx-trigger="input changed delay:250ms, search" hx-target="{{ target }}" hx-swap="{{ swap }}"
     {%- if !select.is_empty() %} hx-select="{{ select }}"{% endif %}
     {%- if !sync.is_empty() %} hx-sync="{{ sync }}"{% endif %}
-    {%- if push_url %} hx-push-url="true" hx-include="closest form"{% endif %}>
+    {%- if push_url %} data-url-state hx-include="closest form"{% endif %}>
 </label>
 {% endmacro %}
 
@@ -817,10 +829,10 @@
 </ol>
 {% endmacro %}
 
-{% macro save_bar(label) %}<div class="save-bar ds-save-bar" role="region" aria-label="{{ label }}">{{ caller() }}</div>{% endmacro %}
+{% macro save_bar(label) %}<div class="ds-save-bar" role="region" aria-label="{{ label }}">{{ caller() }}</div>{% endmacro %}
 
 {% macro copy_value(value, label) %}
-<span class="ds-copy" title="{{ value }}"><code class="ds-copy__value">{{ value }}</code><button type="button" class="btn btn--ghost btn--icon ds-btn ds-copy__btn" data-copy="{{ value }}" aria-label="{{ label }}" title="{{ label }}">{% include "ds/icons/copy.svg" %}</button></span>
+<span class="ds-copy" title="{{ value }}"><code class="ds-copy__value">{{ value }}</code><button type="button" class="ds-btn ds-btn--ghost ds-btn--icon ds-copy__btn" data-copy="{{ value }}" aria-label="{{ label }}" title="{{ label }}">{% include "ds/icons/copy.svg" %}</button></span>
 {%- endmacro %}
 
 {#- ========================================================= Page context
@@ -829,6 +841,42 @@
                    endpoint in scope, never the current page (the <h1> is).
     crumb(text, href="")  one item; without href a plain label.
 -#}
-{% macro crumbs(label) %}<nav class="crumbs ds-crumbs" aria-label="{{ label }}"><ol class="ds-crumbs__list">{{ caller() }}</ol></nav>{% endmacro %}
+{% macro crumbs(label) %}<nav class="ds-crumbs" aria-label="{{ label }}"><ol class="ds-crumbs__list">{{ caller() }}</ol></nav>{% endmacro %}
 
 {% macro crumb(text, href="") %}<li class="ds-crumbs__item">{% if href.is_empty() %}<span>{{ text }}</span>{% else %}<a href="{{ href }}">{{ text }}</a>{% endif %}</li>{% endmacro %}
+
+{#- ================================================================ Dialog
+    dialog_trigger(label, id, variant="primary", icon_name="plus",
+                   icon_only=false, trigger_id="")
+      The control that opens `dialog(id)`: a normal button that stays where
+      it is, unchanged, while the dialog is open. It is a link to `#id`, so
+      without JavaScript the dialog still opens (CSS `:target`); with
+      JavaScript ds.js opens it with showModal(). Never busy: it only opens.
+    dialog(id, title, close_label, open=false, marker="", wide=false)
+      A native modal <dialog> (top layer, ::backdrop scrim, inert page,
+      Esc, focus moved in and trapped, returned to the trigger on close).
+      Slot: the content — normally one form whose last child is the
+      `addbox__actions` row. The head and the action row stay put and only
+      the body scrolls; below 480 px it is a full-screen sheet. `open`
+      renders it opened (a submit that failed validation); `marker` stamps
+      one boolean data-attribute for scripts and tests; `wide` for content
+      that needs columns (a type grid). -#}
+{% macro dialog_trigger(label, id, variant="primary", icon_name="plus", icon_only=false, trigger_id="") %}
+<a class="ds-btn{% if variant == "primary" %} ds-btn--primary{% else if variant == "danger" %} ds-btn--danger{% else if variant == "ghost" %} ds-btn--ghost{% endif %}{% if icon_only %} ds-btn--icon{% endif %} ds-dialog-trigger" href="#{{ id }}" role="button" aria-haspopup="dialog" aria-controls="{{ id }}" data-ds-dialog-open="{{ id }}"
+  {%- if !trigger_id.is_empty() %} id="{{ trigger_id }}"{% endif %}
+  {%- if icon_only %} aria-label="{{ label }}" title="{{ label }}"{% endif %}>
+  {%- if !icon_name.is_empty() %}{% call icon(icon_name) %}{% endcall %}{% endif %}
+  {%- if !icon_only %}<span>{{ label }}</span>{% endif -%}
+</a>
+{%- endmacro %}
+
+{% macro dialog(id, title, close_label, open=false, marker="", wide=false) %}
+<dialog class="ds-dialog{% if wide %} ds-dialog--wide{% endif %}" id="{{ id }}" aria-labelledby="{{ id }}-title"
+  {%- if !marker.is_empty() %} {{ marker }}{% endif %}{% if open %} open data-ds-dialog-autoopen{% endif %}>
+  <div class="ds-dialog__head">
+    <h2 class="ds-dialog__title" id="{{ id }}-title">{{ title }}</h2>
+    <a class="ds-btn ds-btn--ghost ds-btn--icon ds-dialog__close" href="#" role="button" data-ds-dialog-close aria-label="{{ close_label }}" title="{{ close_label }}">{% call icon("x") %}{% endcall %}</a>
+  </div>
+  <div class="ds-dialog__body">{{ caller() }}</div>
+</dialog>
+{%- endmacro %}

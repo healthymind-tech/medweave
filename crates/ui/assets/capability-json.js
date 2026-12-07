@@ -38,14 +38,14 @@
 
   function withinBudget(tree) {
     return (
-      tree.querySelectorAll(".capability-json-row").length <= MAX_ROWS &&
+      tree.querySelectorAll(".ds-capability-json-row").length <= MAX_ROWS &&
       utf8Bytes(tree.innerHTML) <= MAX_BYTES
     );
   }
 
   function hasRoom(tree) {
     return (
-      tree.querySelectorAll(".capability-json-row").length < MAX_ROWS &&
+      tree.querySelectorAll(".ds-capability-json-row").length < MAX_ROWS &&
       utf8Bytes(tree.innerHTML) < MAX_BYTES
     );
   }
@@ -85,7 +85,7 @@
     var template = document.createElement("template");
     template.innerHTML = response;
     return (
-      template.content.querySelectorAll(".capability-json-row").length <= MAX_ROWS &&
+      template.content.querySelectorAll(".ds-capability-json-row").length <= MAX_ROWS &&
       utf8Bytes(template.innerHTML) <= MAX_BYTES
     );
   }
@@ -101,11 +101,11 @@
 
   function statusNode(message, failed, spinning) {
     var node = document.createElement("p");
-    node.className = failed ? "notice notice--warn" : "busy-status";
+    node.className = failed ? "ds-alert ds-alert--warn" : "ds-busy-status";
     node.setAttribute("role", "status");
     if (spinning) {
       var spinner = document.createElement("span");
-      spinner.className = "spinner";
+      spinner.className = "ds-spinner";
       spinner.setAttribute("aria-hidden", "true");
       node.appendChild(spinner);
     }

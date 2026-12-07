@@ -22,27 +22,27 @@
 {% include "partials/editor-hidden-form.html" %}
 
 {% if let Some(message) = parse_error %}
-<div class="alert" role="alert">
+<div class="ds-alert ds-alert--danger" role="alert">
   <strong>{{ i18n.t("editor-invalid-json") }}</strong>
   <code>{{ message }}</code>
 </div>
 {% else %}
 
-<div class="editor__grid" data-msg-json-invalid="{{ i18n.t("vd-form-invalid-chip") }}">
+<div class="ds-editor__grid" data-msg-json-invalid="{{ i18n.t("vd-form-invalid-chip") }}">
   <!-- ============ LEFT: JSON ============ -->
-  <section class="card editor-json">
-    <div class="card-head">
+  <section class="ds-card ds-editor-json">
+    <div class="ds-card__head">
       <h3><span class="icon">{% include "icons/code.svg" %}</span> {{ i18n.t("editor-view-json") }}</h3>
       <!-- Revealed by resource-json-editor.js once the code editor mounts. -->
-      <div class="card-head__tools card-head__tools--start">
-        <button type="button" class="editor-json__act" data-editor-fold="all" hidden title="{{ i18n.t("editor-collapse-all") }}">{{ i18n.t("editor-collapse-all") }}</button>
-        <button type="button" class="editor-json__act" data-editor-fold="none" hidden title="{{ i18n.t("editor-expand-all") }}">{{ i18n.t("editor-expand-all") }}</button>
+      <div class="ds-card__tools">
+        <button type="button" class="ds-editor-json__act" data-editor-fold="all" hidden title="{{ i18n.t("editor-collapse-all") }}">{{ i18n.t("editor-collapse-all") }}</button>
+        <button type="button" class="ds-editor-json__act" data-editor-fold="none" hidden title="{{ i18n.t("editor-expand-all") }}">{{ i18n.t("editor-expand-all") }}</button>
       </div>
-      <div class="card-head__tools card-head__tools--wrap">
-        <span class="editor-format__status" role="status" data-editor-format-status
+      <div class="ds-card__tools ds-card__tools--wrap">
+        <span class="ds-editor-format__status" role="status" data-editor-format-status
               data-msg-invalid="{{ i18n.t("editor-format-invalid") }}"></span>
-        <span class="editor-format__hint" aria-hidden="true">Shift+Alt+F</span>
-        <button type="button" class="editor-json__act" data-editor-format hidden
+        <span class="ds-editor-format__hint" aria-hidden="true">Shift+Alt+F</span>
+        <button type="button" class="ds-editor-json__act" data-editor-format hidden
                 title="{{ i18n.t("editor-format-title") }}" aria-keyshortcuts="Shift+Alt+F">{{ i18n.t("editor-format") }}</button>
       </div>
     </div>
@@ -54,8 +54,8 @@
       guided form all the same. It is also the one place the page reads the
       document from.
     -->
-    <textarea class="editor-json__source" id="editor-source" spellcheck="false" aria-label="{{ i18n.t("editor-view-json") }}">{{ pretty }}</textarea>
-    <p class="editor__source-hint">{{ i18n.t("editor-source-hint") }}</p>
+    <textarea class="ds-editor-json__source" id="editor-source" spellcheck="false" aria-label="{{ i18n.t("editor-view-json") }}">{{ pretty }}</textarea>
+    <p class="ds-editor__source-hint">{{ i18n.t("editor-source-hint") }}</p>
   </section>
 
   <!-- ============ RIGHT: Guided form ============ -->

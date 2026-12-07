@@ -3,7 +3,7 @@
   system is the page's own (shown in the head), so it is not repeated
   here (audit G4-19). Code A, code B and the version on one row.
 -#}
-<form id="hts-workbench-input"
+<form class="ds-hts-workbench-input" id="hts-workbench-input"
       method="post"
       action="{{ crate::paths::ui() }}/code-systems/{{ self.id }}/subsumes"
       hx-post="{{ crate::paths::ui() }}/code-systems/{{ self.id }}/subsumes"

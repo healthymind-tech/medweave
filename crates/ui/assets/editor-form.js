@@ -16,7 +16,7 @@
  *
  * `window.HfsEditorForm.attach(root, host)` wires all of that inside `root`
  * — an element that already contains the hidden `#editor-form` state, the
- * guided-form `section.editor-form` card, and this document's `<datalist>`s,
+ * guided-form `section.ds-editor-form` card, and this document's `<datalist>`s,
  * normally server-rendered on first paint (`editor::build_form_pane`) — and
  * drives `host` as the document's other half:
  *
@@ -134,13 +134,13 @@
       var fresh = new DOMParser().parseFromString(html, "text/html");
 
       var freshState = fresh.querySelector("#editor-form");
-      var freshCard = fresh.querySelector("section.editor-form");
+      var freshCard = fresh.querySelector("section.ds-editor-form");
       if (!freshState || !freshCard) return false;
       var oldState = root.querySelector("#editor-form");
       if (freshState && oldState) oldState.replaceWith(freshState);
       else if (freshState) root.appendChild(freshState);
 
-      var oldCard = root.querySelector("section.editor-form");
+      var oldCard = root.querySelector("section.ds-editor-form");
       if (oldCard && window.HfsCombobox) window.HfsCombobox.destroy(oldCard);
       if (freshCard && oldCard) oldCard.replaceWith(freshCard);
       else if (freshCard) root.appendChild(freshCard);
@@ -170,7 +170,7 @@
     /* ---- collapsible rows ------------------------------------------------ */
 
     function applyFolds() {
-      var rows = root.querySelectorAll(".editor-tree > .editor-row");
+      var rows = root.querySelectorAll(".ds-editor-tree > .ds-editor-row");
       var closed = [];
       rows.forEach(function (row) {
         var path = row.dataset.path || "";
@@ -178,7 +178,7 @@
         row.hidden = hidden;
         if (!row.hasAttribute("data-collapsible")) return;
         var open = path in folds ? folds[path] : row.dataset.collapsed !== "true";
-        var button = row.querySelector(":scope > .editor-row__head > [data-fold]");
+        var button = row.querySelector(":scope > .ds-editor-row__head > [data-fold]");
         if (button) {
           button.setAttribute("aria-expanded", open ? "true" : "false");
           var msgs = serverBox() ? serverBox().dataset : {};
@@ -188,7 +188,7 @@
             button.setAttribute("aria-label", text + " — " + path);
           }
         }
-        row.classList.toggle("editor-row--folded", !open);
+        row.classList.toggle("ds-editor-row--folded", !open);
         if (!open && !hidden) closed.push(path + ".");
       });
     }
@@ -199,6 +199,32 @@
 
     var serverTimer = 0;
     var serverSeq = 0;
+
+    /* The status chip and the server's row errors change the card's height
+     * (the chip can wrap the head onto a second line in a narrow host).
+     * While a pointer is pressed inside the form, those updates wait until
+     * just after the release: a reflow between pointerdown and pointerup
+     * moves the very button being pressed (an Add a fast typist reaches for
+     * right after an edit) and the click is lost (#1721). */
+    var pointerHeld = false;
+    var settledQueue = [];
+    function whenSettled(paint) {
+      if (pointerHeld) settledQueue.push(paint);
+      else paint();
+    }
+    function releasePointer() {
+      if (!pointerHeld) return;
+      pointerHeld = false;
+      // After the click this release belongs to has been dispatched.
+      setTimeout(function () {
+        var queued = settledQueue;
+        settledQueue = [];
+        queued.forEach(function (paint) { paint(); });
+      }, 0);
+    }
+    root.addEventListener("pointerdown", function () { pointerHeld = true; }, true);
+    document.addEventListener("pointerup", releasePointer, true);
+    document.addEventListener("pointercancel", releasePointer, true);
     function fhirBase() {
       var el = document.querySelector('meta[name="hfs-fhir-base"]');
       return ((el && el.content) || "").replace(/\/+$/, "");
@@ -217,8 +243,11 @@
       try { type = JSON.parse(text).resourceType; } catch (invalid) { return; }
       if (!/^[A-Z][A-Za-z]+$/.test(type || "")) return;
       var seq = ++serverSeq;
-      box.textContent = box.dataset.msgChecking || "";
-      box.className = "editor-form__server";
+      whenSettled(function () {
+        if (seq !== serverSeq) return;
+        box.textContent = box.dataset.msgChecking || "";
+        box.className = "ds-editor-form__server";
+      });
       var headers = { Accept: "application/fhir+json", "Content-Type": "application/fhir+json" };
       var tenant = document.querySelector('meta[name="hfs-tenant"]');
       if (tenant && tenant.content) headers["X-Tenant-ID"] = tenant.content;
@@ -227,28 +256,32 @@
           return r.json().catch(function () { return null; }).then(function (body) { return { status: r.status, body: body }; });
         })
         .then(function (res) {
-          if (seq !== serverSeq || !root.isConnected) return;
-          var body = res.body;
-          if (!body || body.resourceType !== "OperationOutcome" || res.status === 401 || res.status === 403 || res.status === 404 || res.status === 405 || res.status >= 500) {
-            box.textContent = box.dataset.msgUnavailable || "";
-            box.className = "editor-form__server editor-form__server--muted";
-            return;
-          }
-          showServerIssues((body.issue || []).filter(function (issue) {
-            return issue.severity === "error" || issue.severity === "fatal";
-          }));
+          whenSettled(function () {
+            if (seq !== serverSeq || !root.isConnected) return;
+            var body = res.body;
+            if (!body || body.resourceType !== "OperationOutcome" || res.status === 401 || res.status === 403 || res.status === 404 || res.status === 405 || res.status >= 500) {
+              box.textContent = box.dataset.msgUnavailable || "";
+              box.className = "ds-editor-form__server ds-editor-form__server--muted";
+              return;
+            }
+            showServerIssues((body.issue || []).filter(function (issue) {
+              return issue.severity === "error" || issue.severity === "fatal";
+            }));
+          });
         })
         .catch(function () {
-          if (seq !== serverSeq) return;
-          box.textContent = box.dataset.msgUnavailable || "";
-          box.className = "editor-form__server editor-form__server--muted";
+          whenSettled(function () {
+            if (seq !== serverSeq) return;
+            box.textContent = box.dataset.msgUnavailable || "";
+            box.className = "ds-editor-form__server ds-editor-form__server--muted";
+          });
         });
     }
     function rowFor(expression) {
       var dotted = String(expression).replace(/\[(\d+)\]/g, ".$1");
       var cut = dotted.indexOf(".");
       var path = cut < 0 ? "" : dotted.slice(cut + 1);
-      var rows = root.querySelectorAll(".editor-tree > [data-path]");
+      var rows = root.querySelectorAll(".ds-editor-tree > [data-path]");
       // The longest row path the expression starts with owns the issue.
       var best = null;
       rows.forEach(function (row) {
@@ -261,14 +294,14 @@
     }
     function showServerIssues(issues) {
       var box = serverBox();
-      root.querySelectorAll(".editor-row__error--server, .editor__server-orphans").forEach(function (el) { el.remove(); });
+      root.querySelectorAll(".ds-editor-row__error--server, .ds-editor__server-orphans").forEach(function (el) { el.remove(); });
       if (!issues.length) {
         box.textContent = box.dataset.msgOk || "";
-        box.className = "editor-form__server editor-form__server--ok";
+        box.className = "ds-editor-form__server ds-editor-form__server--ok";
         return;
       }
       box.textContent = String(box.dataset.msgIssues || "{count}").replace("{count}", String(issues.length));
-      box.className = "editor-form__server editor-form__server--error";
+      box.className = "ds-editor-form__server ds-editor-form__server--error";
       var orphans = [];
       issues.forEach(function (issue) {
         var text = issue.diagnostics || (issue.details && issue.details.text) || issue.code || "";
@@ -276,35 +309,35 @@
         if (!Array.isArray(claimed)) claimed = [claimed];
         var row = claimed.length ? rowFor(claimed[0]) : null;
         if (!row || !row.dataset.path) { orphans.push(text); return; }
-        var existing = Array.prototype.some.call(row.querySelectorAll(":scope > .editor-row__error"), function (p) {
+        var existing = Array.prototype.some.call(row.querySelectorAll(":scope > .ds-editor-row__error"), function (p) {
           return p.textContent.trim() === text.trim();
         });
         if (existing) return;
         var p = document.createElement("p");
-        p.className = "editor-row__error editor-row__error--server";
+        p.className = "ds-editor-row__error ds-editor-row__error--server";
         p.textContent = text;
-        var head = row.querySelector(":scope > .editor-row__head");
-        var errs = row.querySelectorAll(":scope > .editor-row__error");
-        var after = errs.length ? errs[errs.length - 1] : (row.querySelector(":scope > .editor-row__desc") || head);
+        var head = row.querySelector(":scope > .ds-editor-row__head");
+        var errs = row.querySelectorAll(":scope > .ds-editor-row__error");
+        var after = errs.length ? errs[errs.length - 1] : (row.querySelector(":scope > .ds-editor-row__desc") || head);
         after.insertAdjacentElement("afterend", p);
-        row.classList.add("editor-row--error");
+        row.classList.add("ds-editor-row--error");
         row.hidden = false;
       });
       if (orphans.length) {
         var wrap = document.createElement("div");
-        wrap.className = "editor__orphans editor__server-orphans";
+        wrap.className = "ds-editor__orphans ds-editor__server-orphans";
         wrap.setAttribute("role", "status");
         var title = document.createElement("div");
-        title.className = "editor__orphans-title";
+        title.className = "ds-editor__orphans-title";
         title.textContent = box.dataset.msgTitle || "";
         wrap.appendChild(title);
         orphans.forEach(function (text) {
           var p = document.createElement("p");
-          p.className = "editor__orphan";
+          p.className = "ds-editor__orphan";
           p.textContent = text;
           wrap.appendChild(p);
         });
-        var card = root.querySelector("section.editor-form");
+        var card = root.querySelector("section.ds-editor-form");
         if (card) card.appendChild(wrap);
       }
     }
@@ -320,7 +353,7 @@
      * editor state to carry across the swap. */
     function captureUiState() {
       var state = { focus: null, pickers: [], scroll: 0 };
-      var tree = root.querySelector(".editor-tree");
+      var tree = root.querySelector(".ds-editor-tree");
       if (tree) state.scroll = tree.scrollTop;
       var active = document.activeElement;
       if (active && root.contains(active) && active.dataset && (active.dataset.set || active.dataset.focusKey)) {
@@ -358,7 +391,7 @@
         }
       }
 
-      var tree = root.querySelector(".editor-tree");
+      var tree = root.querySelector(".ds-editor-tree");
       if (tree) tree.scrollTop = state.scroll;
       if (picker) picker.restoreUndoFocus(root, operation);
     }

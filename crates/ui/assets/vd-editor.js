@@ -2,7 +2,7 @@
  * ViewDefinition editor mount (#753; generalized for #838; the guided-form
  * pairing extracted onto `editor-pair.js` in #840).
  *
- * Progressive enhancement over the plain `<textarea class="json-editor"
+ * Progressive enhancement over the plain `<textarea class="ds-json-editor"
  * name="json">` in `#vd-editor-form` on `/ui/sql/view-definitions`: if the
  * vendored CodeMirror 6 bundle (`/ui/assets/vendor/codemirror.bundle.js`,
  * global `window.HfsCodeMirror`) and the shared mount helper
@@ -64,7 +64,17 @@
 
   var api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
-  if (root && root.document) api.mount(root);
+  if (!root || !root.document) return;
+  // Lifecycle (shell.js): loaded once per document; the editor mounts for
+  // the page's form on load and after each in-place navigation (HM.page),
+  // and is torn down when the page leaves.
+  if (root.HM && root.HM.page) {
+    root.HM.page("vd-editor", { selector: "#vd-editor-form", init: function () { return api.mount(root); } });
+  } else if (root.document.readyState === "loading") {
+    root.document.addEventListener("DOMContentLoaded", function () { api.mount(root); });
+  } else {
+    api.mount(root);
+  }
 })(typeof window !== "undefined" ? window : null, function () {
   "use strict";
 
@@ -417,19 +427,19 @@
         [
           {
             tag: [CM.tags.variableName, CM.tags.special(CM.tags.variableName), CM.tags.typeName],
-            class: "cmt-fp-path",
+            class: "ds-cmt-fp-path",
           },
           {
             tag: [CM.tags.function(CM.tags.variableName), CM.tags.function(CM.tags.attributeName)],
-            class: "cmt-fp-function",
+            class: "ds-cmt-fp-function",
           },
-          { tag: CM.tags.keyword, class: "cmt-fp-keyword" },
+          { tag: CM.tags.keyword, class: "ds-cmt-fp-keyword" },
           // No dedicated FHIRPath punctuation variable (the palette below has 7 --fp-*
           // tokens, not 8): parens/brackets/commas read naturally as part of
           // "operators" here.
           {
             tag: [CM.tags.operator, CM.tags.paren, CM.tags.squareBracket, CM.tags.separator],
-            class: "cmt-fp-operator",
+            class: "ds-cmt-fp-operator",
           },
           {
             tag: [
@@ -439,10 +449,10 @@
               CM.tags.literal,
               CM.tags.special(CM.tags.literal),
             ],
-            class: "cmt-fp-literal",
+            class: "ds-cmt-fp-literal",
           },
-          { tag: CM.tags.constant(CM.tags.variableName), class: "cmt-fp-constant" },
-          { tag: CM.tags.comment, class: "cmt-fp-comment" },
+          { tag: CM.tags.constant(CM.tags.variableName), class: "ds-cmt-fp-constant" },
+          { tag: CM.tags.comment, class: "ds-cmt-fp-comment" },
         ],
         { scope: fhirpathLanguage }
       );
@@ -1493,7 +1503,7 @@
         completion: [vdCompletionSource],
         fold: true,
         format: "json",
-        wrapperClass: "vd-editor",
+        wrapperClass: "ds-vd-editor",
         id: "vd-editor",
       });
 
@@ -1536,7 +1546,7 @@
        * editor-pair.js, a fragment without the pane) reads as 0. */
       var chipErrorCount = function () {
         if (!grid) return 0;
-        var chip = grid.querySelector(".editor-validity");
+        var chip = grid.querySelector(".ds-editor-validity");
         if (!chip || !chip.dataset || chip.dataset.errorCount == null) return 0;
         var n = parseInt(chip.dataset.errorCount, 10);
         return isNaN(n) || n < 0 ? 0 : n;
@@ -1610,9 +1620,13 @@
         checkOnExit: true,
         form: form,
         read: function () { return root.HfsUnsaved.withPending(root.HfsUnsaved.serialize(form), grid); },
-        cue: form.querySelector(".form-actions"),
+        cue: form.querySelector(".ds-form-actions"),
       });
     }
+
+    return function () {
+      if (view && typeof view.destroy === "function") view.destroy();
+    };
   }
 
   return {

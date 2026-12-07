@@ -284,6 +284,7 @@ history-feed-interaction = Interacción
 history-feed-when = Cuándo
 history-feed-more = Cargar más
 history-feed-empty = Todavía no hay entradas de historial.
+history-feed-loading = Cargando el historial…
 history-feed-error = No se pudo cargar el historial.
 history-diff-heading = { $from }
 history-metadata-hidden = { $count ->
@@ -623,6 +624,8 @@ editor-expand-all = Expandir todo
 json-view-toggle-fold = Alternar sección JSON
 editor-versions = Versiones
 editor-versions-none = Sin versiones anteriores.
+editor-versions-diff = Diferencias
+editor-versions-all = Todas las versiones y diferencias
 ## Historial y versiones (#236)
 
 ## Espacio de recursos (#282)
@@ -656,6 +659,7 @@ batch-lede = Suba un Bundle FHIR, revise las acciones que va a ejecutar, ejecút
 batch-upload = Subir
 batch-drop-hint = Suelte aquí un archivo JSON de bundle
 batch-drop-browse = o haga clic para explorar
+ui-drop-tap = Toque para elegir un archivo
 batch-invalid-json = Ese fichero no es JSON válido.
 batch-not-a-bundle = Ese JSON no es un Bundle FHIR.
 batch-bad-type = Aquí solo se ejecutan Bundles de tipo batch o transaction.
@@ -1709,7 +1713,7 @@ packages-upgrade-to = Actualizar a %version%
 packages-remove = Eliminar…
 packages-remove-title = Eliminar %package%
 packages-remove-lede = Borra los recursos que solo trajo este paquete, da de baja sus perfiles y elimina su terminología del servidor de terminología. Los recursos compartidos con otros paquetes, o que ya existían antes de la instalación, se conservan.
-packages-remove-blocked = No se puede eliminar mientras %packages% dependan de él.
+packages-remove-blocked = No se puede eliminar mientras estos paquetes dependan de él: %packages%.
 packages-remove-confirm = Escriba %name% para confirmar
 packages-remove-submit = Eliminar paquete
 packages-removing = Eliminando…
@@ -1943,16 +1947,16 @@ vscan-hint-none = Aún no hay análisis: los recursos almacenados que no superen
 vscan-hint-run = Compruebe lo que ya está almacenado antes de activar el modo forzado.
 vscan-hint-open = Abrir análisis de validación
 vscan-exclude-legend = Qué omitir
-vscan-exclude-packages = Omitir recursos instalados por paquetes de IG
-vscan-exclude-packages-hint = Los recursos de conformidad y ejemplos que escribió un paquete instalado no son datos de este endpoint; sus propios defectos ocultarían el resultado.
+vscan-exclude-packages = Omitir recursos de paquetes de IG y definiciones integradas
+vscan-exclude-packages-hint = Los recursos de conformidad y ejemplos que escribió un paquete instalado, y los parámetros de búsqueda y definiciones de compartimento que el servidor carga de la especificación FHIR, no son datos de este endpoint; sus propios defectos ocultarían el resultado.
 vscan-exclude-audit = Omitir AuditEvent
 vscan-exclude-audit-hint = El servidor escribe los eventos de auditoría y nunca los modifica, así que enforce no puede afectarlos. Si selecciona AuditEvent arriba, se analizan igualmente.
-vscan-exclude-packages-short = Omitir recursos de paquetes
+vscan-exclude-packages-short = Omitir recursos de paquetes e integrados
 vscan-exclude-audit-short = Omitir AuditEvent
-vscan-col-skipped = Omitidos (paquete)
+vscan-col-skipped = Omitidos (paquete / integrados)
 vscan-skipped-packages = { $n ->
-    [one] { $count } recurso de paquete omitido
-   *[other] { $count } recursos de paquete omitidos
+    [one] { $count } recurso de paquete o integrado omitido
+   *[other] { $count } recursos de paquete o integrados omitidos
 }
 vscan-skipped-audit = { $n ->
     [one] { $count } AuditEvent omitido
@@ -1973,7 +1977,7 @@ vscan-kpi-of = de { $planned } previstos
 vscan-kpi-invalid-sub = Rechazados por enforce al actualizar
 vscan-kpi-warnings-sub = Válidos, con advertencias
 vscan-kpi-skipped = Omitidos
-vscan-kpi-skipped-sub = Recursos de paquetes y AuditEvent
+vscan-kpi-skipped-sub = Recursos de paquetes e integrados, AuditEvent
 vscan-types-show-all = Mostrar los { $count } tipos
 vscan-types-only-findings = Solo tipos con hallazgos
 vscan-types-all-clean = Todos los tipos analizados están limpios.
@@ -2299,3 +2303,16 @@ cql-decl-col-detail = Detalle
 # ---- Phase C page templates ----
 hts-detail-description = Descripción
 cql-filter-more = Filtros
+bulk-export-col-name = Exportación
+bulk-export-col-status = Estado
+bulk-export-col-progress = Progreso
+bulk-export-col-files = Archivos
+bulk-export-col-actions = Acciones
+sp-facet-type-all = Todos los tipos
+sp-facet-source-all = Todos los orígenes
+sp-filter-apply = Aplicar
+packages-jobs-col-package = Paquete
+packages-jobs-col-kind = Trabajo
+packages-jobs-col-status = Estado
+packages-jobs-col-when = Iniciado
+packages-jobs-col-actions = Acciones

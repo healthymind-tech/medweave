@@ -6,7 +6,7 @@ SNOMED CT International, plus the Taiwanese zh-Hant supplements and the lab
 ObservationDefinitions that depend on them.
 
 Reference deployment: compose project `hfs-eval` (`/home/brian/projects/hfs-workspace/hfs-eval`),
-service `hts`, container `hfs-eval-hts`, public base `https://hfs.gugulu.tw/tx/`.
+service `hts`, container `hfs-eval-hts`, public base `https://medweave.gugulu.tw/tx/`.
 Since 2026-10-16 the HTS store is PostgreSQL 16 (database `hts` in container
 `hfs-eval-hfs-pg`, `HTS_STORAGE_BACKEND=postgres`); the old SQLite file
 `/data/hts.db` on the `hts-data` volume is kept only as a backup. `hts import`

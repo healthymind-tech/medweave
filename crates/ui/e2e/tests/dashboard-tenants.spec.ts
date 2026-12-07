@@ -1,6 +1,8 @@
 import { test, expect } from "../pages/fixtures";
 import { createResource, waitSearchable } from "../pages/api";
 
+
+
 // #553: the dashboard snapshot is tenant-scoped (build_index_page ->
 // dashboard::snapshot(window, &tenant.id, ...) — crates/ui/src/lib.rs), but
 // until this spec nothing proved it end to end. It drives the sidebar's own
@@ -87,7 +89,7 @@ test("the dashboard's counts and chart follow the selected tenant, with no leaka
   // trace of the default tenant's marker.
   await dashboard.goto();
   await dashboard.waitForPickerOption("Basic");
-  await expect(dashboard.pickerOption("Basic").locator(".chart-pick__count")).toHaveText("3");
+  await expect(dashboard.pickerOption("Basic").locator(".ds-chart-pick__count")).toHaveText("3");
   await expect(dashboard.pickerOption("Flag")).toHaveCount(0);
 
   // The chart follows too: charting the marker plots a real series whose
@@ -96,7 +98,7 @@ test("the dashboard's counts and chart follow the selected tenant, with no leaka
   await dashboard.waitForSeries();
   const legendEntry = dashboard.legendItems.filter({ hasText: "Basic" });
   await expect(legendEntry).toHaveCount(1);
-  await expect(legendEntry.locator(".chart-legend__total")).toHaveText("3");
+  await expect(legendEntry.locator(".ds-chart-legend__total")).toHaveText("3");
 
   // And back: the default tenant's dashboard is exactly as we left it —
   // switching forth and back leaks nothing in either direction.

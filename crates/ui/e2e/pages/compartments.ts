@@ -17,7 +17,7 @@ export class CompartmentsPage {
   }
 
   get railItems(): Locator {
-    return this.page.locator(".filter-rail__item");
+    return this.page.locator(".ds-filter-rail__item");
   }
   /**
    * One rail item by its compartment code. There is no `data-*` attribute on
@@ -29,7 +29,7 @@ export class CompartmentsPage {
     return this.railItems.filter({ hasText: code });
   }
   tab(label: RegExp | string): Locator {
-    return this.page.locator("nav.ds-segmented a.segmented__item", { hasText: label });
+    return this.page.locator("nav.ds-segmented a.ds-segmented__item", { hasText: label });
   }
   /**
    * Click a rail item or tab and wait until the swapped page marks it current.
@@ -50,7 +50,7 @@ export class CompartmentsPage {
 
   // Tester form.
   get tester(): Locator {
-    return this.page.locator("form.tester");
+    return this.page.locator("form.ds-tester");
   }
   get idInput(): Locator {
     return this.tester.locator("[name=id]");
@@ -62,7 +62,7 @@ export class CompartmentsPage {
     return this.tester.locator("button[type=submit]");
   }
   get resultTitle(): Locator {
-    return this.page.locator(".tester-result .ds-alert");
+    return this.page.locator(".ds-tester-result .ds-alert");
   }
 
   async runTester(id: string, target: string): Promise<void> {

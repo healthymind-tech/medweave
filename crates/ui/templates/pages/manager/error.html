@@ -11,6 +11,6 @@
   {% call ds::link_button(i18n.t(back_key), self.back_href.clone(), variant="primary") %}{% endcall %}
 {% endcall %}
 {% if !detail.is_empty() %}
-<details class="ds-disclosure"><summary>{{ i18n.t("mgr-error-details") }}</summary><pre class="code-block" tabindex="0">{{ detail }}</pre></details>
+<details class="ds-disclosure"><summary>{{ i18n.t("mgr-error-details") }}</summary><pre class="ds-code-block" tabindex="0">{{ detail }}</pre></details>
 {% endif %}
 </div>{% endblock %}

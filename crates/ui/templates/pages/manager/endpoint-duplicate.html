@@ -18,10 +18,10 @@
 {% call ds::alert("warn", "", self.leftover_text(l)) %}
   {% call ds::cluster("sm") %}
     {% if l.purgeable && can_admin %}
-    <button type="submit" form="dup-form" name="purge_leftover" value="1" class="btn btn--danger ds-btn" data-confirm="{{ i18n.t_arg2("mgr-leftover-confirm", "tenant", l.tenant.clone(), "count", l.resources.clone()) }}">{% call ui::icon("trash") %}{% endcall %}<span>{{ i18n.t("mgr-dup-purge-continue") }}</span></button>
+    <button type="submit" form="dup-form" name="purge_leftover" value="1" class="ds-btn ds-btn--danger" data-confirm="{{ i18n.t_arg2("mgr-leftover-confirm", "tenant", l.tenant.clone(), "count", l.resources.clone()) }}">{% call ui::icon("trash") %}{% endcall %}<span>{{ i18n.t("mgr-dup-purge-continue") }}</span></button>
     {% endif %}
     {% if !l.alternative.is_empty() && l.alternative != l.tenant %}
-    <button type="button" class="btn ds-btn" data-fill-input="f-name" data-fill-value="{{ l.alternative }}"><span>{{ i18n.t_arg("mgr-dup-use-name", "name", l.alternative.clone()) }}</span></button>
+    <button type="button" class="ds-btn" data-fill-input="f-name" data-fill-value="{{ l.alternative }}"><span>{{ i18n.t_arg("mgr-dup-use-name", "name", l.alternative.clone()) }}</span></button>
     {% endif %}
   {% endcall %}
   <p class="ds-alert__text">{{ i18n.t("mgr-dup-other-name") }}</p>
@@ -38,7 +38,7 @@
 {% if !can_admin %}
 {% call ds::card_body() %}{% call ds::alert("info", "", i18n.t("mgr-locked-role")) %}{% endcall %}{% endcall %}
 {% else %}
-<form method="post" action="/ui/e/{{ head.name }}/duplicate" class="config-form ds-fieldset ds-fieldset--sections" id="dup-form" novalidate data-unsaved-form data-busy-submit>
+<form method="post" action="/ui/e/{{ head.name }}/duplicate" class="ds-config-form ds-fieldset ds-fieldset--sections" id="dup-form" novalidate data-unsaved-form data-busy-submit>
   {% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
   {% call ui::form_section("dup-target", i18n.t("mgr-dup-target"), i18n.t("mgr-dup-target-desc")) %}
     {% call ds::grid(2) %}
@@ -59,7 +59,7 @@
       settings pages' floating save bar. -#}
   {% call ds::card_foot() %}
     {% call ds::link_button(i18n.t("action-cancel"), format!("/ui/e/{}", self.head.name), variant="ghost") %}{% endcall %}
-    <button type="submit" class="btn btn--primary ds-btn">{% call ui::icon("duplicate") %}{% endcall %}<span>{{ i18n.t("mgr-action-duplicate") }}</span></button>
+    <button type="submit" class="ds-btn ds-btn--primary">{% call ui::icon("duplicate") %}{% endcall %}<span>{{ i18n.t("mgr-action-duplicate") }}</span></button>
   {% endcall %}
 </form>
 {% endif %}

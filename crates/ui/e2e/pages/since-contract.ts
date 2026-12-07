@@ -180,7 +180,7 @@ export function fixedSinceTests(kind: Kind): void {
         const add = EventTarget.prototype.addEventListener;
         let failed = false;
         EventTarget.prototype.addEventListener = function (...args: Parameters<typeof add>) {
-          if (!failed && args[0] === "keydown" && this instanceof Element && this.matches(".combobox--fixed [role=combobox]")) {
+          if (!failed && args[0] === "keydown" && this instanceof Element && this.matches(".ds-combobox--fixed [role=combobox]")) {
             failed = true;
             throw new Error("Injected mount failure after click listener registration");
           }

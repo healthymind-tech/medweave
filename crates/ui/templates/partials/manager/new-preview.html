@@ -15,13 +15,13 @@
 {%- if !summary.is_empty() %}
 {% call ds::dl(true) %}
   {%- for r in summary %}
-  {% call ds::dl_row(r.label) %}<span>{{ r.value }}</span> <button type="button" class="btn btn--ghost ds-btn" data-wizard-go="{{ r.step }}">{{ i18n.t("mgr-review-edit") }}</button>{% endcall %}
+  {% call ds::dl_row(r.label) %}<span>{{ r.value }}</span> <button type="button" class="ds-btn ds-btn--ghost" data-wizard-go="{{ r.step }}">{{ i18n.t("mgr-review-edit") }}</button>{% endcall %}
   {%- endfor %}
 {% endcall %}
 {%- endif %}
 <details class="ds-disclosure">
   <summary>{{ i18n.t("mgr-new-preview-json") }}</summary>
-  <pre class="json-preview" tabindex="0" aria-label="{{ i18n.t("mgr-new-preview-json") }}">{{ json }}</pre>
+  <pre class="ds-json-preview" tabindex="0" aria-label="{{ i18n.t("mgr-new-preview-json") }}">{{ json }}</pre>
 </details>
 {% endcall %}
 {% endif %}

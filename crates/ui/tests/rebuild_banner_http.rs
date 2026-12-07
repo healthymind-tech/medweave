@@ -243,7 +243,7 @@ async fn home_and_resources_say_when_the_search_index_is_rebuilding() {
         assert!(
             dom.one(REBUILD_LINE)
                 .attr("class")
-                .is_some_and(|class| class.contains("notice--warn")),
+                .is_some_and(|class| class.contains("ds-alert--warn")),
             "{path}: it is a warning, not a label"
         );
 
@@ -296,7 +296,7 @@ async fn home_and_resources_keep_saying_when_the_last_rebuild_left_resources_uni
         assert!(
             notice
                 .attr("class")
-                .is_some_and(|class| class.contains("notice--warn")),
+                .is_some_and(|class| class.contains("ds-alert--warn")),
             "{path}: it is a warning"
         );
         assert_eq!(notice.attr("data-rebuild-state"), Some("failed"), "{path}");
@@ -379,7 +379,7 @@ async fn the_unindexed_line_is_localized() {
             assert!(
                 dom.one(REBUILD_LINE)
                     .attr("class")
-                    .is_some_and(|class| class.contains("notice--warn")),
+                    .is_some_and(|class| class.contains("ds-alert--warn")),
                 "{path}: it is a warning in {lang} too"
             );
 

@@ -1,21 +1,21 @@
 {% extends "idp/layout.html" %}
 {% block title %}{{ shell.i18n.t("idp-logout-title") }}{% endblock %}
 {% block card %}
-          <header class="auth-head">
-            <h1 class="auth-title" id="auth-title">{{ shell.i18n.t("idp-logout-title") }}</h1>
-            <p class="auth-lede">{{ lede }}</p>
+          <header class="ds-auth-head">
+            <h1 class="ds-auth-title" id="auth-title">{{ shell.i18n.t("idp-logout-title") }}</h1>
+            <p class="ds-auth-lede">{{ lede }}</p>
             {%- if !app_line.is_empty() %}
-            <p class="auth-hint">{{ app_line }}</p>
+            <p class="ds-auth-hint">{{ app_line }}</p>
             {%- endif %}
           </header>
-          <form method="post" action="{{ action }}" class="auth-form" id="idp-logout-form">
+          <form method="post" action="{{ action }}" class="ds-auth-form" id="idp-logout-form">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             {%- for (k, v) in carry %}
             <input type="hidden" name="{{ k }}" value="{{ v }}">
             {%- endfor %}
             <div class="idp-actions">
-              <a class="btn ds-btn" href="{{ cancel_href }}" id="idp-logout-cancel">{{ shell.i18n.t("idp-logout-cancel") }}</a>
-              <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-logout-submit">{{ shell.i18n.t("idp-logout-submit") }}</button>
+              <a class="ds-btn" href="{{ cancel_href }}" id="idp-logout-cancel">{{ shell.i18n.t("idp-logout-cancel") }}</a>
+              <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-logout-submit">{{ shell.i18n.t("idp-logout-submit") }}</button>
             </div>
           </form>
 {% endblock %}

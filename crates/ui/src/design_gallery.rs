@@ -64,6 +64,10 @@ pub(crate) struct DesignGalleryPage {
     pub(crate) step_links: Vec<GalleryStepLink>,
     pub(crate) locales: Vec<LocaleSample>,
     pub(crate) colour_roles: Vec<&'static str>,
+    /// Mobile & touch (DESIGN.md § 4a): a strip with more tabs than a phone
+    /// shows, and a stacked table with a long value and an empty cell.
+    pub(crate) mobile_tabs: Vec<Tab>,
+    pub(crate) mobile_cols: Vec<Col>,
 }
 
 /// A sample step of `ds::steps_links`.
@@ -210,6 +214,7 @@ pub(crate) async fn page(
             Tab::new("/ui/_design#page-templates", "Page templates"),
             Tab::new("/ui/_design#admin", "Admin"),
             Tab::new("/ui/_design#locales", "Locales"),
+            Tab::new("/ui/_design#mobile", "Mobile & touch"),
         ],
         view_tabs: vec![
             Tab::new("?tab=overview#tabs", "Overview").current(true),
@@ -305,6 +310,23 @@ pub(crate) async fn page(
             .filter_map(|(tag, slug)| locale_sample(tag, slug))
             .collect(),
         colour_roles: COLOUR_ROLES.to_vec(),
+        mobile_tabs: vec![
+            Tab::new("?m=overview#mobile", "Overview"),
+            Tab::new("?m=apps#mobile", "Apps"),
+            Tab::new("?m=apis#mobile", "APIs"),
+            Tab::new("?m=users#mobile", "Users").current(true),
+            Tab::new("?m=roles#mobile", "Roles & groups"),
+            Tab::new("?m=keys#mobile", "Signing keys"),
+            Tab::new("?m=sessions#mobile", "Sessions"),
+            Tab::new("?m=settings#mobile", "Settings"),
+            Tab::new("?m=test#mobile", "Test"),
+        ],
+        mobile_cols: vec![
+            Col::new("Event"),
+            Col::new("Resource"),
+            Col::new("Outcome"),
+            Col::actions("Actions"),
+        ],
     })
 }
 

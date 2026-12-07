@@ -2,15 +2,15 @@
     The groups lay out in a 3-column grid (G5-13); lifetimes are short number fields. -#}
 {% call ds::grid(3, "lg") %}
 {% for g in groups %}
-<fieldset class="checks idp-capgroup">
+<fieldset class="ds-idp-fieldset ds-checks idp-capgroup">
   <legend class="ds-field__label">{{ i18n.t(g.title_key) }}</legend>
   {% for t in g.items %}
-  <div class="mcheck ds-check"><input type="checkbox" class="ds-check__input" id="f-features.{{ t.name }}" name="{{ t.name }}" value="on"{% if t.checked %} checked{% endif %} aria-describedby="f-features.{{ t.name }}-hint"><label class="ds-check__label" for="f-features.{{ t.name }}">{{ i18n.t(t.label_key) }}</label><p class="mcheck__hint ds-check__hint" id="f-features.{{ t.name }}-hint">{{ i18n.t(t.hint_key) }}</p></div>
+  <div class="ds-check"><input type="checkbox" class="ds-check__input" id="f-features.{{ t.name }}" name="{{ t.name }}" value="on"{% if t.checked %} checked{% endif %} aria-describedby="f-features.{{ t.name }}-hint"><label class="ds-check__label" for="f-features.{{ t.name }}">{{ i18n.t(t.label_key) }}</label><p class="ds-check__hint" id="f-features.{{ t.name }}-hint">{{ i18n.t(t.hint_key) }}</p></div>
   {% endfor %}
 </fieldset>
 {% endfor %}
 {% endcall %}
-{% if !self.err("features").is_empty() %}<p class="mfield__error ds-field__error" id="f-features">{% call ds::icon("alert") %}{% endcall %}<span>{{ self.err("features") }}</span></p>{% endif %}
+{% if !self.err("features").is_empty() %}<p class="ds-field__error" id="f-features">{% call ds::icon("alert") %}{% endcall %}<span>{{ self.err("features") }}</span></p>{% endif %}
 <fieldset class="idp-lifetimes">
   <legend class="ds-field__label">{{ i18n.t("idpc-lifetimes") }}</legend>
   {% call ds::grid(3) %}

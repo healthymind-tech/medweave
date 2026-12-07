@@ -6,13 +6,21 @@
 
     Resolves "layouts/base.html" in the console that compiles it (helios-ui
     or helios-hts-ui, both link this folder as templates/ds), so it uses no
-    template variables of its own.
+    template variables of its own; the back link comes from each console's
+    partials/page-back.html.
 
     Head slots (identical geometry on every page, enforced by
     crates/ui/e2e/tests/page-templates.spec.ts):
       head_context  one line above the title: breadcrumbs (ds::crumbs) — the
                     parent pages, or the endpoint in scope. Reserved even when
-                    empty, so every title sits at the same height.
+                    empty, so every title sits at the same height. When the
+                    page was opened from another page (a valid `return_to`),
+                    the layout puts a back link to that exact origin first on
+                    this line (partials/page-back.html, one per console:
+                    `status.back_href()` / `chrome.back_href()`, in block
+                    head_back, which a page with its own origin logic — the
+                    resource editor — overrides); the crumbs stay structural
+                    (DESIGN.md § 6b).
       head_title    the page's single <h1> text.
       head_actions  actions on the title's baseline (one primary at most).
       head_sub      one line under the title: the lede text, or a
@@ -28,8 +36,8 @@
 {% extends "layouts/base.html" %}
 
 {% block page_head %}
-<header class="page-head ds-page-head ds-pg-head" id="page-head">
-  <div class="ds-pg-head__context">{% block head_context %}{% endblock %}</div>
+<header class="ds-page-head ds-pg-head" id="page-head">
+  <div class="ds-pg-head__context">{% block head_back %}{% include "partials/page-back.html" %}{% endblock %}{% block head_context %}{% endblock %}</div>
   <div class="ds-page-head__row ds-pg-head__row">
     <h1 class="page-head__title ds-page-head__title">{% block head_title %}{% endblock %}</h1>
     <div class="ds-page-head__actions ds-pg-head__actions">{% block head_actions %}{% endblock %}</div>

@@ -54,47 +54,48 @@
       {% call ds::segmented_tab(i18n.t("batch-mode-file"), "batch-mode-file", "batch-pane-file", true) %}{% endcall %}
       {% call ds::segmented_tab(i18n.t("batch-mode-paste"), "batch-mode-paste", "batch-pane-paste") %}{% endcall %}
     {% endcall %}
-    <div class="batch-pane" id="batch-pane-file" role="tabpanel" aria-labelledby="batch-mode-file">
-      <button type="button" class="batch-drop" id="batch-drop">
-        <strong>{{ i18n.t("batch-drop-hint") }}</strong>
-        <span>{{ i18n.t("batch-drop-browse") }}</span>
+    <div class="ds-batch-pane" id="batch-pane-file" role="tabpanel" aria-labelledby="batch-mode-file">
+      <button type="button" class="ds-batch-drop" id="batch-drop">
+        <strong class="ds-touch-only">{{ i18n.t("ui-drop-tap") }}</strong>
+        <strong class="ds-hover-only">{{ i18n.t("batch-drop-hint") }}</strong>
+        <span class="ds-hover-only">{{ i18n.t("batch-drop-browse") }}</span>
       </button>
       <input type="file" id="batch-file" accept=".json,application/json,application/fhir+json" hidden>
     </div>
-    <div class="batch-pane ds-stack ds-gap-sm" id="batch-pane-paste" role="tabpanel" aria-labelledby="batch-mode-paste" hidden>
+    <div class="ds-batch-pane ds-stack ds-gap-sm" id="batch-pane-paste" role="tabpanel" aria-labelledby="batch-mode-paste" hidden>
       <div class="ds-cluster ds-gap-sm">
-        <button type="button" class="btn ds-btn" id="batch-format"><span class="icon">{% include "icons/code.svg" %}</span> {{ i18n.t("batch-format") }}</button>
-        <span class="muted batch-paste__hint">{{ i18n.t("batch-paste-hint") }}</span>
+        <button type="button" class="ds-btn" id="batch-format"><span class="icon">{% include "icons/code.svg" %}</span> {{ i18n.t("batch-format") }}</button>
+        <span class="ds-muted ds-batch-paste__hint">{{ i18n.t("batch-paste-hint") }}</span>
       </div>
-      <div class="editor__doc batch-paste__doc">
-        <textarea class="json-editor batch-paste__source" id="batch-paste" spellcheck="false" autocomplete="off" autocapitalize="off"
+      <div class="ds-editor__doc ds-batch-paste__doc">
+        <textarea class="ds-json-editor" id="batch-paste" spellcheck="false" autocomplete="off" autocapitalize="off"
                   aria-label="{{ i18n.t("batch-paste-label") }}" placeholder="{{ i18n.t("batch-paste-placeholder") }}"></textarea>
       </div>
     </div>
 
     <!-- The live check report (bundle-check.js): errors with line:column,
          warnings, and the entry tally. Polite: it updates as the user types. -->
-    <div class="batch-check" id="batch-check" aria-live="polite" hidden>
-      <p class="batch-check__ok" id="batch-check-ok" hidden><span class="icon">{% include "icons/check.svg" %}</span> {{ i18n.t("batch-check-ok") }}</p>
-      <div class="batch-check__group batch-check__group--error" id="batch-check-errors" hidden>
-        <h3>{{ i18n.t("batch-check-errors") }} <span class="batch-check__count"></span></h3>
+    <div class="ds-batch-check" id="batch-check" aria-live="polite" hidden>
+      <p class="ds-batch-check__ok" id="batch-check-ok" hidden><span class="icon">{% include "icons/check.svg" %}</span> {{ i18n.t("batch-check-ok") }}</p>
+      <div class="ds-batch-check__group ds-batch-check__group--error" id="batch-check-errors" hidden>
+        <h3>{{ i18n.t("batch-check-errors") }} <span class="ds-batch-check__count"></span></h3>
         <ul></ul>
       </div>
-      <div class="batch-check__group batch-check__group--warning" id="batch-check-warnings" hidden>
-        <h3>{{ i18n.t("batch-check-warnings") }} <span class="batch-check__count"></span></h3>
+      <div class="ds-batch-check__group ds-batch-check__group--warning" id="batch-check-warnings" hidden>
+        <h3>{{ i18n.t("batch-check-warnings") }} <span class="ds-batch-check__count"></span></h3>
         <ul></ul>
       </div>
-      <div class="batch-check__summary" id="batch-check-summary" hidden>
-        <div><h3>{{ i18n.t("batch-check-by-method") }}</h3><ul class="batch-check__chips" id="batch-check-methods"></ul></div>
-        <div><h3>{{ i18n.t("batch-check-by-type") }}</h3><ul class="batch-check__chips" id="batch-check-types"></ul></div>
+      <div class="ds-batch-check__summary" id="batch-check-summary" hidden>
+        <div><h3>{{ i18n.t("batch-check-by-method") }}</h3><ul class="ds-batch-check__chips" id="batch-check-methods"></ul></div>
+        <div><h3>{{ i18n.t("batch-check-by-type") }}</h3><ul class="ds-batch-check__chips" id="batch-check-types"></ul></div>
       </div>
     </div>
 
-    <p class="notice notice--danger ds-alert ds-alert--danger" id="batch-upload-error" role="alert" hidden></p>
+    <p class="ds-alert ds-alert--danger" id="batch-upload-error" role="alert" hidden></p>
 
     <div class="ds-cluster ds-gap-sm ds-justify-end" id="batch-paste-actions" hidden>
-      <span class="muted batch-check__blocked" id="batch-continue-blocked" hidden>{{ i18n.t("batch-check-blocked") }}</span>
-      <button type="button" class="btn btn--primary ds-btn" id="batch-continue" disabled>{{ i18n.t("batch-continue") }}</button>
+      <span class="ds-muted ds-batch-check__blocked" id="batch-continue-blocked" hidden>{{ i18n.t("batch-check-blocked") }}</span>
+      <button type="button" class="ds-btn ds-btn--primary" id="batch-continue" disabled>{{ i18n.t("batch-continue") }}</button>
     </div>
     {% endcall %}
   {% endcall %}
@@ -107,39 +108,39 @@
   <section class="ds-stack ds-gap-md" id="batch-preflight" tabindex="-1" hidden>
     <!-- Cancel/Execute sit once, above the plan (#675): a large bundle
          must not push the only actions below the fold. -->
-    <div class="batch-footer batch-footer--top ds-cluster ds-gap-sm ds-justify-end">
-      <button type="button" class="btn ds-btn" id="batch-cancel-top">{{ i18n.t("batch-cancel") }}</button>
-      <button type="button" class="btn btn--primary btn--busy-slot ds-btn" id="batch-execute-top">{{ i18n.t("batch-execute") }}</button>
+    <div class="ds-batch-footer ds-batch-footer--top ds-cluster ds-gap-sm ds-justify-end">
+      <button type="button" class="ds-btn" id="batch-cancel-top">{{ i18n.t("batch-cancel") }}</button>
+      <button type="button" class="ds-btn ds-btn--primary ds-btn--busy-slot" id="batch-execute-top">{{ i18n.t("batch-execute") }}</button>
     </div>
 
     <!-- Server-side validation without importing (#p1): $validate on the
          whole Bundle, optionally on every entry against its own
          meta.profile. Nothing is stored. -->
     <div class="ds-cluster ds-gap-md">
-      <button type="button" class="btn btn--busy-slot ds-btn" id="batch-validate"><span class="icon">{% include "icons/check-circle.svg" %}</span> {{ i18n.t("validate-run") }}</button>
-      <div class="mcheck ds-check">
+      <button type="button" class="ds-btn ds-btn--busy-slot" id="batch-validate"><span class="icon">{% include "icons/check-circle.svg" %}</span> {{ i18n.t("validate-run") }}</button>
+      <div class="ds-check">
         <input type="checkbox" class="ds-check__input" id="batch-validate-per-entry" aria-describedby="batch-validate-hint">
         <label class="ds-check__label" for="batch-validate-per-entry">{{ i18n.t("validate-per-entry") }}</label>
       </div>
-      <span class="muted ds-field__hint" id="batch-validate-hint">{{ i18n.t("validate-run-hint") }}</span>
+      <span class="ds-muted ds-field__hint" id="batch-validate-hint">{{ i18n.t("validate-run-hint") }}</span>
     </div>
 
-    <div class="request-strip">
-      <span class="request-strip__label">{{ i18n.t("batch-request") }}</span>
+    <div class="ds-request-strip">
+      <span class="ds-request-strip__label">{{ i18n.t("batch-request") }}</span>
       <code id="batch-request-line"></code>
     </div>
 
     <!-- The point of the preflight: say what is about to run, and how the
          server will treat failures — all-or-nothing vs. entry-by-entry. -->
-    <p class="notice notice--info ds-alert ds-alert--info" id="batch-semantics"></p>
+    <p class="ds-alert ds-alert--info" id="batch-semantics"></p>
 
     <!-- A failed execute reports here, above the plan (#730) — on a long
          plan the page may be scrolled anywhere when the attempt fails. -->
-    <p class="notice notice--danger ds-alert ds-alert--danger" id="batch-execute-error" role="alert" hidden></p>
+    <p class="ds-alert ds-alert--danger" id="batch-execute-error" role="alert" hidden></p>
 
     <!-- Warnings from the client-side check stay visible next to the plan;
          they do not block Execute. -->
-    <div class="notice notice--warn batch-preflight-warnings" id="batch-preflight-warnings" hidden>
+    <div class="ds-alert ds-alert--warn ds-batch-preflight-warnings" id="batch-preflight-warnings" hidden>
       <strong>{{ i18n.t("batch-check-warnings") }}</strong>
       <ul></ul>
     </div>
@@ -148,8 +149,8 @@
     {% call ds::card() %}
       {% call ds::card_head(i18n.t("validate-result-heading")) %}{% endcall %}
       {% call ds::card_body() %}
-      <p class="busy-status" id="batch-validation-progress" role="status" hidden><span class="spinner" aria-hidden="true"></span><span data-busy-label></span></p>
-      <div class="validate-results" id="batch-validation-results"></div>
+      <p class="ds-busy-status" id="batch-validation-progress" role="status" hidden><span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span></p>
+      <div class="ds-validate-results" id="batch-validation-results"></div>
       {% endcall %}
     {% endcall %}
     </div>
@@ -162,8 +163,8 @@
         {% endcall %}
       {% endcall %}
       {% call ds::card_body() %}
-      <ol class="batch-rows" id="batch-rows"></ol>
-      <div class="batch-json" id="batch-json" hidden></div>
+      <ol class="ds-batch-rows" id="batch-rows"></ol>
+      <div class="ds-batch-json" id="batch-json" hidden></div>
       {% endcall %}
     {% endcall %}
 
@@ -175,18 +176,18 @@
       {% call ds::card_head(i18n.t("batch-response-heading")) %}
         <!-- The created count reads at a glance next to the status (#729);
              the rest of the tally stays in the summary line below. -->
-        <span class="batch-created" id="batch-created"></span>
-        <span class="batch-badge" id="batch-overall"></span>
+        <span class="ds-batch-created" id="batch-created"></span>
+        <span class="ds-batch-badge" id="batch-overall"></span>
       {% endcall %}
       {% call ds::card_body() %}
-      <p class="batch-summary" id="batch-summary"></p>
-      <ol class="batch-rows" id="batch-outcomes"></ol>
+      <p class="ds-batch-summary" id="batch-summary"></p>
+      <ol class="ds-batch-rows" id="batch-outcomes"></ol>
       {% endcall %}
     {% endcall %}
     <!-- One way out (#675): the run already happened, so the only offer is
          Done — no re-running a mutation that succeeded. -->
     <div class="ds-cluster ds-gap-sm ds-justify-end">
-      <button type="button" class="btn btn--primary ds-btn" id="batch-done">{{ i18n.t("batch-done") }}</button>
+      <button type="button" class="ds-btn ds-btn--primary" id="batch-done">{{ i18n.t("batch-done") }}</button>
     </div>
   </section>
   {% endcall %}
@@ -194,7 +195,7 @@
   <!-- #679: the shared busy region, shipped in the shell so the live region
        exists before it is ever labelled. One instance serves the parse and
        execute phases; busy.js reveals it and writes [data-busy-label]. -->
-  <p class="busy-status batch-busy" id="batch-busy" role="status" hidden><span class="spinner" aria-hidden="true"></span><span data-busy-label></span></p>
+  <p class="ds-busy-status ds-batch-busy" id="batch-busy" role="status" hidden><span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span></p>
 
   <!-- Cloned by batch.js into each row's disclosure control (#674). -->
   <template id="batch-chevron"><span class="icon">{% include "icons/chevron-down.svg" %}</span></template>
@@ -204,9 +205,9 @@
 {% endblock %}
 
 {% block after %}
-<script src="/ui/assets/vendor/codemirror.bundle.js" defer></script>
-<script src="/ui/assets/code-editor.js" defer></script>
-<script src="/ui/assets/bundle-check.js" defer></script>
-<script src="/ui/assets/fhir-validate.js" defer></script>
-<script src="/ui/assets/batch.js" defer></script>
+<script src="/ui/assets/vendor/codemirror.bundle.js" defer data-swap-safe></script>
+<script src="/ui/assets/code-editor.js" defer data-swap-safe></script>
+<script src="/ui/assets/bundle-check.js" defer data-swap-safe></script>
+<script src="/ui/assets/fhir-validate.js" defer data-swap-safe></script>
+<script src="/ui/assets/batch.js" defer data-swap-safe></script>
 {% endblock %}

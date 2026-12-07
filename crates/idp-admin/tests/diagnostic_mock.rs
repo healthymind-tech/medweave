@@ -869,3 +869,39 @@ async fn auth_off_endpoint_is_not_a_discovery_failure() {
     assert!(fails(&r).is_empty(), "{:#?}", r.problems());
     assert_ne!(r.status, Status::Fail);
 }
+
+/// C9: a realm with no FHIR endpoint bound (the wizard lets you skip the
+/// binding) has no audience for a SMART sign-in. The sign-in step says so
+/// as a skip instead of failing with the server's "aud is required", which
+/// used to become the report's "fix this first" item.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_bound_endpoint_skips_sign_in_instead_of_failing_it() {
+    let (base, _st, backend) = spawn(Faults::default()).await;
+    let mut cfg = config(&base, backend);
+    cfg.endpoints.clear();
+    let mut report = diagnostic::Report::new("r", &cfg.issuer);
+    diagnostic::runner::run(cfg, &mut report).await;
+    report.finish();
+    let flow = report
+        .check("authorization-code.flow")
+        .expect("sign-in check");
+    assert_eq!(flow.status, Status::Skipped, "{flow:#?}");
+    assert_eq!(flow.code, "signin-needs-endpoint");
+    assert!(
+        !fails(&report)
+            .iter()
+            .any(|(id, _)| id.starts_with("authorization-code")),
+        "{:#?}",
+        report.problems()
+    );
+    // Backend Services: no endpoint to target either, a skip, not a failure.
+    let backend = report.check("backend.token").expect("backend check");
+    assert_eq!(backend.status, Status::Skipped, "{backend:#?}");
+    assert!(
+        !fails(&report)
+            .iter()
+            .any(|(id, _)| id.starts_with("backend")),
+        "{:#?}",
+        report.problems()
+    );
+}

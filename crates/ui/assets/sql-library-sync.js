@@ -308,14 +308,16 @@
 // with no `document` in sight): silently does nothing without both
 // textareas `sql-library.html` defines, same silent-degradation contract
 // every script in this family follows.
+// Lifecycle (shell.js): this file loads once per document; the mount runs
+// for the page's SQL textarea on load and after each in-place navigation
+// (HM.page), or once on load without the persistent shell.
 if (typeof window !== "undefined" && window.document) {
   (function () {
     "use strict";
 
+    function mountOn(sqlTextarea) {
     var jsonTextarea = document.querySelector('textarea[name="json"][form="lib-editor-form"]');
-    var sqlTextarea = document.querySelector('#lib-editor-form textarea[name="sql"]');
     if (!jsonTextarea || !sqlTextarea) return;
-
     // The "unreadable attachment" chip (#1233): server-painted `hidden`,
     // with no text of its own — `sql-library.html` only ever sets
     // `data-msg-unreadable`. Missing entirely on a page without this chip
@@ -338,12 +340,25 @@ if (typeof window !== "undefined" && window.document) {
         if (state === "unreadable") {
           stateChip.textContent = stateChip.dataset.msgUnreadable;
           stateChip.hidden = false;
-          stateChip.classList.remove("editor-validity--ok");
+          stateChip.classList.remove("ds-editor-validity--ok");
         } else {
           stateChip.hidden = true;
           stateChip.textContent = "";
         }
       },
     });
+    }
+
+    var SELECTOR = '#lib-editor-form textarea[name="sql"]';
+    if (window.HM && window.HM.page) {
+      window.HM.page("sql-library-sync", { selector: SELECTOR, init: mountOn });
+    } else {
+      var go = function () {
+        var t = document.querySelector(SELECTOR);
+        if (t) mountOn(t);
+      };
+      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go);
+      else go();
+    }
   })();
 }

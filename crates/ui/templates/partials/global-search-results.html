@@ -3,14 +3,18 @@
   One half of the global search's results (crates/ui/src/global_search.rs):
   `part` = "static" (pages, sections, fields) or "data" (endpoints, apps,
   users, code systems…) inside the topbar listbox, or "page" on the
-  no-JavaScript results page. Each hit names where it lives as a path.
+  no-JavaScript results page. Each hit names where it lives as a path. On
+  the results page a group is a plain list (role="list", one listitem per
+  hit); in the listbox the hits are its options.
 -#}
 {%- let listbox = part != "page" -%}
 <div class="gs-part" data-gs-part="{{ part }}" data-gs-count="{{ self.count() }}">
 {%- for g in groups %}
   <div class="gs-group{% if loop.first %} gs-group--first{% endif %}"{% if listbox %} role="group" aria-labelledby="gs-{{ part }}-{{ g.id }}"{% endif %}>
     <div class="gs-group__title" id="gs-{{ part }}-{{ g.id }}"{% if listbox %} role="presentation"{% endif %}>{{ i18n.t(g.title_key) }}</div>
+    {%- if !listbox %}<div class="gs-group__list" role="list">{% endif %}
     {%- for h in g.hits %}
+    {%- if !listbox %}<div class="gs-group__item" role="listitem">{% endif %}
     <a class="gs-hit" id="{{ h.dom_id }}" href="{{ h.href }}"{% if listbox %} role="option" tabindex="-1" aria-selected="false"{% endif %}
        {%- if !h.target.is_empty() %} data-gs-target="{{ h.target }}"{% endif %}
        {%- if !h.fallback.is_empty() %} data-gs-fallback="{{ h.fallback }}"{% endif %}
@@ -27,7 +31,9 @@
       </span>
       <span class="gs-hit__kind">{{ i18n.t(h.kind_key) }}</span>
     </a>
+    {%- if !listbox %}</div>{% endif %}
     {%- endfor %}
+    {%- if !listbox %}</div>{% endif %}
   </div>
 {%- endfor %}
 </div>

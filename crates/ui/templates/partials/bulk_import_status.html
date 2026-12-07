@@ -19,8 +19,8 @@
     {% if let Some(pct) = percent %}
     {% call ds::progress(pct, i18n.t("bulk-import-processing")) %}{% endcall %}
     {% else %}
-    <div class="progress-track progress-track--indeterminate" role="progressbar" aria-label="{{ i18n.t("bulk-import-processing") }}">
-      <div class="progress-fill"></div>
+    <div class="ds-progress-track ds-progress-track--indeterminate" role="progressbar" aria-label="{{ i18n.t("bulk-import-processing") }}">
+      <div class="ds-progress-fill"></div>
     </div>
     {% endif %}
     <p class="ds-field__hint">{% if !progress.is_empty() %}{{ progress }}{% else %}{{ i18n.t("bulk-import-processing-waiting") }}{% endif %}</p>
@@ -60,7 +60,7 @@
    empty (not polling, not finished) form. The detail page renders the same
    host, filled, so a hard reload shows it too. #}
 {% if !status_error.is_empty() %}
-<div id="submission-error" class="notice notice--danger ds-alert ds-alert--danger" role="alert" hx-swap-oob="true"><p class="ds-alert__text">{{ status_error }}</p></div>
+<div id="submission-error" class="ds-alert ds-alert--danger" role="alert" hx-swap-oob="true"><p class="ds-alert__text">{{ status_error }}</p></div>
 {% else %}
 <div id="submission-error" hx-swap-oob="true"></div>
 {% endif %}

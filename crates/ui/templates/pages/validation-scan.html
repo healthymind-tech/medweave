@@ -8,16 +8,11 @@
 {% block head_actions %}
     {% call ds::link_button(i18n.t("vscan-validate-one"), validate_href, "secondary", "check-circle") %}{% endcall %}
     {% if available %}
-    <details class="addbox addbox--modal vscan-new">
-      <summary class="btn btn--primary" id="vscan-new">{% call ui::icon("activity") %}{% endcall %}{{ i18n.t("vscan-start") }}</summary>
-      <div class="addbox__panel vscan-new__panel" role="dialog" aria-modal="true" aria-labelledby="vscan-start-title">
-        <div class="addbox__head">
-          <div class="addbox__title" id="vscan-start-title">{{ i18n.t("vscan-start-title") }}</div>
-          <button type="button" class="addbox__x" data-addbox-close aria-label="{{ i18n.t("ui-close") }}">×</button>
-        </div>
-        <form class="vscan-start__form" method="post" action="{{ start_action }}" id="vscan-start-form">
+    {% call ds::dialog_trigger(i18n.t("vscan-start"), "vscan-start-dialog", "primary", "check", false, "vscan-new") %}{% endcall %}
+    {% call ds::dialog("vscan-start-dialog", i18n.t("vscan-start-title"), i18n.t("ui-close"), false, "", true) %}
+        <form class="ds-vscan-start__form" method="post" action="{{ start_action }}" id="vscan-start-form">
           {% if let Some(token) = csrf %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
-          <fieldset class="vscan-group-field">
+          <fieldset class="ds-vscan-group-field">
             <legend class="ds-field__label" id="vscan-types-legend">{{ i18n.t("vscan-types") }}</legend>
             {% if types_unavailable || type_options.is_empty() %}
             <p class="ds-field__hint" id="vscan-types-hint">{{ i18n.t("vscan-types-text-hint") }}</p>
@@ -25,62 +20,61 @@
                    aria-labelledby="vscan-types-legend" aria-describedby="vscan-types-hint" placeholder="Patient, Observation" autocomplete="off" spellcheck="false">
             {% else %}
             <p class="ds-field__hint" id="vscan-types-hint">{{ i18n.t("vscan-types-hint") }}{% if !types_total.is_empty() %} {{ types_total }}{% endif %}</p>
-            <div class="vscan-types__grid">
+            <div class="ds-vscan-types__grid ds-dialog__flat">
               {% for t in type_options %}
-              <label class="vscan-type"><input type="checkbox" name="type" value="{{ t.name }}"> <span class="vscan-type__name">{{ t.name }}</span> <span class="vscan-type__count">{{ t.count }}</span></label>
+              <label class="ds-vscan-type"><input type="checkbox" name="type" value="{{ t.name }}"> <span class="ds-vscan-type__name">{{ t.name }}</span> <span class="ds-vscan-type__count">{{ t.count }}</span></label>
               {% endfor %}
             </div>
             {% endif %}
           </fieldset>
-          <fieldset class="vscan-group-field">
+          <fieldset class="ds-vscan-group-field">
             <legend class="ds-field__label">{{ i18n.t("vscan-exclude-legend") }}</legend>
             <input type="hidden" name="excludes" value="1">
-            <div class="mcheck">
+            <div class="ds-check">
               <input type="checkbox" class="ds-check__input" name="exclude_packages" value="1" id="vscan-exclude-packages" aria-describedby="vscan-exclude-packages-hint" checked>
               <label class="ds-check__label" for="vscan-exclude-packages">{{ i18n.t("vscan-exclude-packages") }}</label>
-              <p class="mcheck__hint" id="vscan-exclude-packages-hint">{{ i18n.t("vscan-exclude-packages-hint") }}</p>
+              <p class="ds-check__hint" id="vscan-exclude-packages-hint">{{ i18n.t("vscan-exclude-packages-hint") }}</p>
             </div>
-            <div class="mcheck">
+            <div class="ds-check">
               <input type="checkbox" class="ds-check__input" name="exclude_audit" value="1" id="vscan-exclude-audit" aria-describedby="vscan-exclude-audit-hint" checked>
               <label class="ds-check__label" for="vscan-exclude-audit">{{ i18n.t("vscan-exclude-audit") }}</label>
-              <p class="mcheck__hint" id="vscan-exclude-audit-hint">{{ i18n.t("vscan-exclude-audit-hint") }}</p>
+              <p class="ds-check__hint" id="vscan-exclude-audit-hint">{{ i18n.t("vscan-exclude-audit-hint") }}</p>
             </div>
           </fieldset>
-          <details class="vscan-advanced disclosure">
-            <summary class="disclosure__summary"><span class="icon disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>{{ i18n.t("vscan-advanced") }}</summary>
+          <details class="ds-vscan-advanced ds-disclosure">
+            <summary class="ds-disclosure__summary"><span class="icon ds-disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>{{ i18n.t("vscan-advanced") }}</summary>
             <p class="ds-field__hint">{{ i18n.t("vscan-defaults") }} {{ defaults }}</p>
-            <div class="vscan-advanced__row">
-              <div class="mfield">
+            <div class="ds-vscan-advanced__row">
+              <div class="ds-field">
                 <label class="ds-field__label" for="vscan-concurrency">{{ i18n.t("vscan-concurrency") }}</label>
                 <input class="ds-field__control ds-field__control--short" type="number" min="1" max="16" name="concurrency" id="vscan-concurrency" inputmode="numeric" placeholder="{{ default_concurrency }}">
               </div>
-              <div class="mfield">
+              <div class="ds-field">
                 <label class="ds-field__label" for="vscan-rate">{{ i18n.t("vscan-rate") }}</label>
                 <input class="ds-field__control ds-field__control--short" type="number" min="0" max="100000" name="max_per_second" id="vscan-rate" inputmode="numeric" aria-describedby="vscan-rate-hint" placeholder="{{ default_rate }}">
                 <p class="ds-field__hint" id="vscan-rate-hint">{{ i18n.t("vscan-rate-hint") }}</p>
               </div>
             </div>
           </details>
-          <details class="vscan-advanced disclosure">
-            <summary class="disclosure__summary"><span class="icon disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>{{ i18n.t("vscan-settings-title") }}</summary>
+          <details class="ds-vscan-advanced ds-disclosure">
+            <summary class="ds-disclosure__summary"><span class="icon ds-disclosure__chevron" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>{{ i18n.t("vscan-settings-title") }}</summary>
             <p class="ds-field__hint">{{ i18n.t("vscan-settings-lede") }}</p>
-            <dl class="summary-list ds-dl ds-dl--dense" id="vscan-settings">
+            <dl class="ds-summary-list ds-dl ds-dl--dense" id="vscan-settings">
               {% for r in settings %}
-              <div class="ds-dl__row"><dt>{{ r.label }}</dt><dd{% if r.mono %} class="summary-list__mono vscan-pre"{% else %} class="vscan-pre"{% endif %}>{{ r.value }}</dd></div>
+              <div class="ds-dl__row"><dt>{{ r.label }}</dt><dd{% if r.mono %} class="ds-summary-list__mono ds-vscan-pre"{% else %} class="ds-vscan-pre"{% endif %}>{{ r.value }}</dd></div>
               {% endfor %}
             </dl>
           </details>
-          <div class="addbox__actions vscan-start__actions">
+          <div class="ds-addbox__actions ds-vscan-start__actions">
             {% if !can_run %}
             <p class="ds-field__hint">{{ i18n.t("vscan-needs-admin") }}</p>
             {% else if active_scan %}
             <p class="ds-field__hint">{{ i18n.t("vscan-one-active") }}</p>
             {% endif %}
-            <button class="btn btn--primary" type="submit" id="vscan-start"{% if !can_run || active_scan %} disabled{% endif %}>{% call ui::icon("activity") %}{% endcall %}{{ i18n.t("vscan-start") }}</button>
+            <button class="ds-btn ds-btn--primary" type="submit" id="vscan-start"{% if !can_run || active_scan %} disabled{% endif %}>{% call ui::icon("activity") %}{% endcall %}{{ i18n.t("vscan-start") }}</button>
           </div>
         </form>
-      </div>
-    </details>
+    {% endcall %}
     {% endif %}
 {% endblock %}
 {% block head_sub %}

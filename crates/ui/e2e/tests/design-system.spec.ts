@@ -24,7 +24,7 @@ import { recordFindings } from "../pages/ratchet";
 // auto-generated, per-load-unique theme classes ("ͼ1", "ͼ2", ...) that no
 // app.css rule can reasonably target. The "cm-" prefix requires the literal
 // hyphen, so it does not also swallow "cmt-" — this crate's own
-// token-highlighting classes (e.g. `cmt-sql-keyword`, `cmt-json-key`) —
+// token-highlighting classes (e.g. `cmt-sql-keyword`, `ds-cmt-json-key`) —
 // which stay held to the same "must have a rule" bar as everything else.
 const RUNTIME_CLASSES = /^(?:htmx-|cm-|ͼ)/;
 
@@ -43,7 +43,7 @@ async function stylesheet(request: APIRequestContext): Promise<string> {
 }
 
 // A class is load-bearing if a rule styles it — or if shipped script selects
-// it (a JS hook like .json-line--foldable). Only dot-prefixed names inside JS
+// it (a JS hook like .ds-json-line--foldable). Only dot-prefixed names inside JS
 // string literals count, so createElement("table") never legitimizes a dead
 // class="table". Scripts load per page, so the sweep collects every
 // `<script src>` it encounters and legitimizes across the union.
@@ -62,8 +62,8 @@ async function jsHookClasses(request: APIRequestContext, sources: Set<string>): 
 // A SQL Export job's detail page (`/ui/sql/export/{id}`, #835) is
 // deliberately not added to ROUTES/this sweep (nor to a11y.spec.ts's or
 // no-cdn.spec.ts's own ROUTES-driven loops), unlike `seedBulkImportDetail`.
-// Every class its templates render — `.job-card`, `.tag`, `.progress`,
-// `.kv-grid`, `.detail__tags`, `.job-card__files` — is exercised, name for
+// Every class its templates render — `.ds-job-card`, `.ds-badge`, `.progress`,
+// `.ds-kv-grid`, `.ds-detail__tags`, `.ds-job-card__files` — is exercised, name for
 // name, by the Rust template-rendering coverage in `sql_export_http.rs`
 // (fast, seeded fixtures covering every status) and by this same file's own
 // "every exercised detail field" test just above (a real, end-to-end
@@ -128,11 +128,11 @@ test("every page <h1> uses the canonical .page-head__title", async ({ page, requ
   expect(offenders, `page titles off the canonical class:\n${offenders.join("\n")}`).toEqual([]);
 });
 
-test("every rendered table uses the canonical .data-table", async ({ page, request }) => {
+test("every rendered table uses the canonical .ds-table", async ({ page, request }) => {
   const offenders: string[] = [];
   for (const route of [...ROUTES, await seedBulkImportDetail(request)]) {
     await page.goto(route, { waitUntil: "networkidle" });
-    const tables = await page.$$eval("table:not(.data-table)", (nodes) =>
+    const tables = await page.$$eval("table:not(.ds-table)", (nodes) =>
       nodes.map((node) => {
         const id = node.id ? `#${node.id}` : "";
         const classes = Array.from(node.classList)
@@ -152,23 +152,23 @@ test("data tables share one alignment contract", async ({ page }) => {
   await page.evaluate(() => {
     const probe = document.createElement("table");
     probe.id = "data-table-contract";
-    probe.className = "data-table";
+    probe.className = "ds-table";
     probe.innerHTML = `
       <thead>
         <tr>
           <th data-probe="ordinary-header">Name</th>
-          <th class="col-num" data-probe="numeric-header">Count</th>
-          <th class="col-actions" data-probe="actions-header">Actions</th>
+          <th class="ds-col-num" data-probe="numeric-header">Count</th>
+          <th data-probe="actions-header"><span class="ds-visually-hidden">Actions</span></th>
         </tr>
       </thead>
       <tbody>
         <tr>
           <td data-probe="ordinary-cell">Example</td>
-          <td class="col-num" data-probe="numeric-cell">123</td>
-          <td class="col-actions" data-probe="actions-cell"></td>
+          <td class="ds-col-num" data-probe="numeric-cell">123</td>
+          <td class="ds-actions-cell" data-probe="actions-cell"><div class="ds-row-actions" data-probe="actions-row"><button type="button" class="ds-btn ds-btn--ghost">Edit</button></div></td>
         </tr>
-        <tr class="data-table__empty">
-          <td class="col-actions" colspan="3" data-probe="empty-cell">No results</td>
+        <tr class="ds-table__empty">
+          <td colspan="3" data-probe="empty-cell">No results</td>
         </tr>
       </tbody>
     `;
@@ -182,10 +182,13 @@ test("data tables share one alignment contract", async ({ page }) => {
   for (const name of ["numeric-header", "numeric-cell"]) {
     await expect(probe.locator(`[data-probe='${name}']`)).toHaveCSS("font-variant-numeric", "tabular-nums");
   }
-  for (const name of ["actions-header", "actions-cell"]) {
-    const action = probe.locator(`[data-probe='${name}']`);
-    await expect(action).toHaveCSS("text-align", "right");
-  }
+  // Row actions (ds::td_actions) sit at the row's end and the column
+  // shrinks to them; its header is read by assistive tech only.
+  await expect(probe.locator("[data-probe='actions-row']")).toHaveCSS("justify-content", "flex-end");
+  await expect(probe.locator("[data-probe='actions-cell']")).toHaveCSS("white-space", "nowrap");
+  const actionsBox = await probe.locator("[data-probe='actions-cell']").boundingBox();
+  const buttonBox = await probe.locator("[data-probe='actions-row'] .ds-btn").boundingBox();
+  expect(Math.round(actionsBox!.x + actionsBox!.width - (buttonBox!.x + buttonBox!.width))).toBeLessThanOrEqual(24);
   await expect(probe.locator("[data-probe='empty-cell']")).toHaveCSS("text-align", "center");
 });
 
@@ -194,7 +197,7 @@ test("ordinary actions resolve to the canonical button scale on every page", asy
   const primaryColors = new Map<string, string[]>();
   for (const route of [...ROUTES, await seedBulkImportDetail(request)]) {
     await page.goto(route, { waitUntil: "networkidle" });
-    const actions = await page.$$eval(".btn, .icon-button", (nodes) =>
+    const actions = await page.$$eval(".ds-btn, .ds-icon-button", (nodes) =>
       nodes
         .filter((n) => n instanceof HTMLElement && n.offsetParent !== null)
         .map((n) => {
@@ -202,10 +205,10 @@ test("ordinary actions resolve to the canonical button scale on every page", asy
           const box = n.getBoundingClientRect();
           return {
             label: `${n.tagName.toLowerCase()}.${Array.from(n.classList).join(".")} “${(n.textContent ?? "").trim().slice(0, 30)}”`,
-            isButton: n.classList.contains("btn"),
-            isIconButton: n.classList.contains("icon-button"),
-            isIconShape: n.classList.contains("btn--icon"),
-            isPrimary: n.classList.contains("btn--primary"),
+            isButton: n.classList.contains("ds-btn"),
+            isIconButton: n.classList.contains("ds-icon-button"),
+            isIconShape: n.classList.contains("ds-btn--icon"),
+            isPrimary: n.classList.contains("ds-btn--primary"),
             height: s.height,
             width: s.width,
             radius: s.borderRadius,
@@ -260,14 +263,14 @@ test("emphasis variants cannot declare geometry and the retired accent variant s
   const offenders: string[] = [];
   const contextual: string[] = [];
   root.walkRules((rule) => {
-    const emphasis = rule.selectors.filter((selector) => /\.btn--(?:primary|danger|current)(?![-\w])/.test(selector));
+    const emphasis = rule.selectors.filter((selector) => /\.ds-btn--(?:primary|danger|current)(?![-\w])/.test(selector));
     rule.walkDecls((decl) => {
       if (!geometry.test(decl.prop)) return;
       if (emphasis.length) offenders.push(`${emphasis.join(", ")}: ${decl.prop}: ${decl.value}`);
       for (const selector of rule.selectors) {
         const target = selector.trim();
-        if (!/\.btn(?:--[\w-]+)?(?:\[[^\]]+\]|:[\w()-]+)*$/.test(target)) continue;
-        if (target === ".btn" || target === ".btn--icon" || target === ".addbox--modal[open] > summary.btn") continue;
+        if (!/\.ds-btn(?:--[\w-]+)?(?:\[[^\]]+\]|:[\w()-]+)*$/.test(target)) continue;
+        if (target === ".ds-btn" || target === ".ds-btn--icon") continue;
         contextual.push(`${target}: ${decl.prop}: ${decl.value}`);
       }
     });
@@ -283,12 +286,12 @@ test("shared query-builder actions stay 32px while their inputs keep the field s
     await page.goto(route, { waitUntil: "networkidle" });
     const form = page.locator("#saved-query-form");
     await expect(form, `${route} should render the shared query builder`).toBeVisible();
-    for (const control of ["#query-copy", ".query-recent__toggle", "[data-intent='run']"]) {
+    for (const control of ["#query-copy", ".ds-query-recent__toggle", "[data-intent='run']"]) {
       await expect(form.locator(control)).toHaveCSS("height", "32px");
     }
     await expect(form.locator("#query-copy")).toHaveCSS("width", "32px");
     await expect(form.locator("#query-copy")).toHaveCSS("padding-left", "0px");
-    await expect(form.locator(".query-builder__url")).toHaveCSS("height", "38px");
+    await expect(form.locator(".ds-query-builder__url")).toHaveCSS("height", "38px");
 
   }
 
@@ -303,154 +306,66 @@ test("shared query-builder actions stay 32px while their inputs keep the field s
       }, theme);
       await page.goto("/ui/resources", { waitUntil: "networkidle" });
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      for (const control of ["#query-copy", ".query-recent__toggle", "[data-intent='run']"]) {
+      for (const control of ["#query-copy", ".ds-query-recent__toggle", "[data-intent='run']"]) {
         await expect(page.locator(`#saved-query-form ${control}`)).toHaveCSS("height", "32px");
       }
     }
   }
 });
 
-test("shared back links match the Figma geometry on every consumer", async ({
-  page,
-  request,
-}) => {
-  const css = postcss.parse(await stylesheet(request));
-  let sourceRule:
-    | { selectors: string[]; declarations: Record<string, string> }
-    | undefined;
-  css.walkRules((rule) => {
-    if (!rule.selectors.includes(".back-link") || !rule.selectors.includes(".back-link:visited")) {
-      return;
-    }
-    const declarations: Record<string, string> = {};
-    rule.walkDecls((declaration) => {
-      declarations[declaration.prop] = declaration.value;
-    });
-    sourceRule = { selectors: rule.selectors, declarations };
-  });
-  expect(sourceRule?.selectors).toEqual(
-    expect.arrayContaining([".back-link", ".back-link:visited"]),
-  );
-  expect(sourceRule?.declarations).toMatchObject({
-    display: "inline-flex",
-    "align-items": "center",
-    gap: "7px",
-    "margin-bottom": "24px",
-    "font-size": "13px",
-    color: "var(--accent-text)",
-    "text-decoration": "none",
-  });
-  let headerRule: Record<string, string> | undefined;
-  css.walkRules((rule) => {
-    if (!rule.selectors.includes(".page-head--back-link")) return;
-    const declarations: Record<string, string> = {};
-    rule.walkDecls((declaration) => {
-      declarations[declaration.prop] = declaration.value;
-    });
-    headerRule = declarations;
-  });
-  expect(headerRule).toMatchObject({
-    display: "grid",
-    "grid-template-columns": "minmax(0, 1fr) auto",
-    "column-gap": "16px",
-    "align-items": "start",
-  });
-  expect(headerRule?.["grid-template-areas"]).toContain('"back-link ."');
-  expect(headerRule?.["grid-template-areas"]).toContain('"copy action"');
-
-  // One-shot bulk import (#781) dropped the detail page's action slot; its
-  // copy column simply spans. The shared link geometry still binds both.
-  const consumers = [
-    { name: "bulk import detail", route: await seedBulkImportDetail(request), hasAction: false },
-    { name: "new bulk export", route: "/ui/bulk-export/new", hasAction: false },
-  ];
+test("the page head's back link returns to the origin with one shared look", async ({ page, request }) => {
+  // C8 (DESIGN.md § 6b): a page opened with a valid `return_to` shows
+  // ds-back first on its context line, pointing at exactly that origin
+  // (query and fragment kept); without one, or with a hostile one, none.
+  const detail = await seedBulkImportDetail(request);
+  const origin = "/ui/bulk-import?state=all#jobs";
+  const withOrigin = `${detail}?return_to=${encodeURIComponent(origin)}`;
+  await page.goto("/ui");
+  const host = new URL(page.url()).hostname;
   for (const theme of ["light", "dark"] as const) {
-    await page.goto("/ui");
-    await page.evaluate((selected) => localStorage.setItem("hfs-theme", selected), theme);
+    // The theme is a server-read preference cookie (hfs_theme).
+    await page.context().addCookies([{ name: "hfs_theme", value: theme, domain: host, path: "/" }]);
     for (const viewport of [
       { name: "wide", width: 1440, height: 900 },
       { name: "narrow", width: 390, height: 844 },
     ] as const) {
       await page.setViewportSize(viewport);
-      for (const consumer of consumers) {
-        await page.goto(consumer.route, { waitUntil: "networkidle" });
-        await expect(page.locator("html"), `${consumer.name} should use ${theme} theme`).toHaveAttribute(
-          "data-theme",
-          theme,
-        );
-
-        const link = page.locator("a.back-link");
-        const icon = link.locator("svg");
-        const label = link.locator(":scope > span").last();
-        const title = page.locator(".page-head__title");
-        const action = page.locator(".page-head--back-link > .page-head__action");
-        const actionControl = action.locator(
-          ":scope > a.btn, :scope > details > summary.btn",
-        );
-        if (consumer.hasAction) {
-          await expect(action).toHaveCount(1);
-          await expect(actionControl).toHaveCount(1);
-          await expect(actionControl).toBeVisible();
-        } else {
-          await expect(action).toHaveCount(0);
-        }
-        // Grid items are blockified, so the authored inline-flex computes to
-        // flex here. The source-rule assertion above guards the shared value.
-        await expect(link).toHaveCSS("display", "flex");
-        await expect(link).toHaveCSS("font-size", "13px");
-        await expect(link).toHaveCSS("gap", "7px");
-        await expect(link).toHaveCSS("margin-bottom", "24px");
-        await expect(icon).toHaveAttribute("width", "5");
-        await expect(icon).toHaveAttribute("height", "8");
-
-        const [linkBox, iconBox, labelBox, titleBox] = await Promise.all([
-          link.boundingBox(),
-          icon.boundingBox(),
-          label.boundingBox(),
-          title.boundingBox(),
-        ]);
-        const actionBox = consumer.hasAction ? await action.boundingBox() : null;
-        expect(linkBox).not.toBeNull();
-        expect(iconBox).not.toBeNull();
-        expect(labelBox).not.toBeNull();
-        expect(titleBox).not.toBeNull();
-        expect(Math.abs(labelBox!.x - (iconBox!.x + iconBox!.width) - 7)).toBeLessThanOrEqual(1);
-        expect(Math.abs(titleBox!.y - (linkBox!.y + linkBox!.height) - 24)).toBeLessThanOrEqual(1);
-        if (consumer.hasAction) {
-          expect(actionBox).not.toBeNull();
-          expect(actionBox!.y).toBeGreaterThan(linkBox!.y + linkBox!.height);
-          expect(Math.abs(actionBox!.y - titleBox!.y)).toBeLessThanOrEqual(1);
-        }
-
-        const normal = await link.evaluate((element) => {
-          const style = getComputedStyle(element);
-          return { color: style.color, decoration: style.textDecorationLine };
-        });
-        expect(normal.decoration).toBe("none");
-        await link.hover();
-        await expect(link).toHaveCSS("color", normal.color);
-        await expect(link).toHaveCSS("text-decoration-line", /underline/);
-        await link.focus();
-        await expect(link).toHaveCSS("outline-style", "solid");
-        await expect(link).toHaveCSS("outline-width", "2px");
-        await expect(link).toHaveCSS("outline-color", normal.color);
-
-        if (viewport.name === "narrow") {
-          expect(
-            await page.evaluate(
-              () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-            ),
-          ).toBe(true);
-        }
+      await page.goto(withOrigin, { waitUntil: "networkidle" });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const link = page.locator(".ds-pg-head__context > a.ds-back");
+      await expect(link, `${theme} ${viewport.name}: one back link on the context line`).toHaveCount(1);
+      await expect(link).toHaveAttribute("href", origin);
+      await expect(link.locator("svg")).toHaveCount(1);
+      await expect(link).toHaveCSS("font-size", "13px");
+      await expect(link).toHaveCSS("margin-top", "0px");
+      const normal = await link.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { color: style.color, decoration: style.textDecorationLine };
+      });
+      expect(normal.decoration).toBe("none");
+      await link.hover();
+      await expect(link).not.toHaveCSS("color", normal.color);
+      await link.focus();
+      await expect(link).toHaveCSS("outline-style", "solid");
+      await expect(link).toHaveCSS("outline-width", "2px");
+      if (viewport.name === "narrow") {
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+        ).toBe(true);
       }
     }
+  }
+  // No origin, or a hostile one: no back link (the crumbs are the way up).
+  for (const bad of ["", "https://evil.example/ui", "//evil.example/ui", "/ui/../../etc", "javascript:alert(1)"]) {
+    await page.goto(bad ? `${detail}?return_to=${encodeURIComponent(bad)}` : detail, { waitUntil: "networkidle" });
+    await expect(page.locator("a.ds-back"), `return_to=${bad || "(none)"}`).toHaveCount(0);
   }
 });
 
 test("icon-only action shapes compute to the shared 32px square", async ({ page }) => {
   await page.goto("/ui");
   const metrics = await page.evaluate(() => {
-    const classes = ["btn btn--icon", "icon-button"];
+    const classes = ["ds-btn ds-btn--icon", "ds-icon-button"];
     return classes.map((className) => {
       const probe = document.createElement("button");
       probe.className = className;
@@ -471,8 +386,8 @@ test("icon-only action shapes compute to the shared 32px square", async ({ page 
     });
   });
   expect(metrics).toEqual([
-    { className: "btn btn--icon", width: "32px", height: "32px", radius: "6px", paddingLeft: "0px", paddingRight: "0px" },
-    { className: "icon-button", width: "32px", height: "32px", radius: "6px", paddingLeft: "0px", paddingRight: "0px" },
+    { className: "ds-btn ds-btn--icon", width: "32px", height: "32px", radius: "6px", paddingLeft: "0px", paddingRight: "0px" },
+    { className: "ds-icon-button", width: "32px", height: "32px", radius: "6px", paddingLeft: "0px", paddingRight: "0px" },
   ]);
 });
 
@@ -520,8 +435,8 @@ test("every exercised detail field gets external spacing from its direct parent"
     await page.goto("/ui/capability-statement", { waitUntil: "networkidle" });
     await expectDetailFieldSpacing(page, "Capability Statement summary");
 
-    // /ui/sql/export/new (#834) left the `.detail__field` vocabulary this
-    // sweep guards: its builder form now speaks Bulk Export's own `.field`
+    // /ui/sql/export/new (#834) left the `.ds-detail__field` vocabulary this
+    // sweep guards: its builder form now speaks Bulk Export's own `.ds-field`
     // instead, the same reason /ui/bulk-export/new never joined this sweep.
     // The retired Files lookup page (#835) used to be what exercised this
     // vocabulary for the SQL Export workspace; its own job detail page (the
@@ -536,7 +451,7 @@ test("every exercised detail field gets external spacing from its direct parent"
       })
     ).text();
     const detailHref = exportListHtml.match(
-      new RegExp(`href="(/ui/sql/export/[^"]+)"[^>]*>${vdName}<`),
+      new RegExp(`href="(/ui/sql/export/[^"]+)"[^>]*>(?:<span[^>]*>)?${vdName}<`),
     )?.[1];
     if (!detailHref) {
       throw new Error(`seeded SQL Export job "${vdName}" not found on the list`);
@@ -548,16 +463,16 @@ test("every exercised detail field gets external spacing from its direct parent"
     await expect(page.locator("h1")).toHaveCount(1);
 
     await page.goto("/ui/search-parameters", { waitUntil: "networkidle" });
-    await page.locator("a.row-link").first().click();
-    await expect(page.locator(".detail .detail__field").first()).toBeVisible();
+    await page.locator("a.ds-link-stack").first().click();
+    await expect(page.locator(".ds-detail .ds-detail__field").first()).toBeVisible();
     await expectDetailFieldSpacing(page, "Search Parameters detail");
 
     await page.goto("/ui/compartments", { waitUntil: "networkidle" });
     await expectDetailFieldSpacing(page, "Compartments definition");
-    await page.locator(".ds-card__head .ds-segmented .segmented__item").last().click();
-    const tester = page.locator("form.tester");
+    await page.locator(".ds-card__head .ds-segmented .ds-segmented__item").last().click();
+    const tester = page.locator("form.ds-tester");
     await expect(tester).toBeVisible();
-    // Phase B composes the tester from ds fields; the .detail__field
+    // Phase B composes the tester from ds fields; the .ds-detail__field
     // vocabulary this sweep guards is gone there.
 
     await page.goto(await seedBulkImportDetail(request), { waitUntil: "networkidle" });
@@ -584,10 +499,10 @@ test("every exercised detail field gets external spacing from its direct parent"
 test("Capability cards share edge-to-edge headers and compact interaction spacing", async ({ page }) => {
   await page.goto("/ui/capability-statement", { waitUntil: "networkidle" });
 
-  for (const selector of [".cap-operations-card", ".cap-resource-card"]) {
+  for (const selector of [".ds-cap-operations-card", ".ds-cap-resource-card"]) {
     const geometry = await page.locator(selector).evaluate((card) => {
       const surface = card.querySelector<HTMLElement>(":scope > section.ds-card")!;
-      const header = surface.querySelector<HTMLElement>(":scope > .card-head")!;
+      const header = surface.querySelector<HTMLElement>(":scope > .ds-card__head")!;
       const cardBox = surface.getBoundingClientRect();
       const headerBox = header.getBoundingClientRect();
       const heading = header.querySelector<HTMLElement>("h2")!;
@@ -602,13 +517,13 @@ test("Capability cards share edge-to-edge headers and compact interaction spacin
     expect(geometry.headingFont).toBe("16px");
   }
 
-  const interactions = page.locator(".cap-interaction-tags");
+  const interactions = page.locator(".ds-cap-interaction-tags");
   await expect(interactions).toHaveCSS("display", "flex");
   await expect(interactions).toHaveCSS("margin-top", "0px");
   await expect(interactions).toHaveCSS("margin-left", "0px");
-  const firstTag = interactions.locator(":scope > .tag").first();
+  const firstTag = interactions.locator(":scope > .ds-badge").first();
   const alignment = await interactions.evaluate((row) => {
-    const tag = row.querySelector<HTMLElement>(":scope > .tag")!;
+    const tag = row.querySelector<HTMLElement>(":scope > .ds-badge")!;
     const rowBox = row.getBoundingClientRect();
     const tagBox = tag.getBoundingClientRect();
     return { left: tagBox.left - rowBox.left, top: tagBox.top - rowBox.top };
@@ -620,7 +535,7 @@ test("Capability cards share edge-to-edge headers and compact interaction spacin
 
 for (const viewport of [
   { width: 1440, height: 900, columns: 4 },
-  { width: 1024, height: 800, columns: 2 },
+  { width: 1024, height: 800, columns: 3 },
   { width: 390, height: 844, columns: 1 },
 ] as const) {
   test(`Capability Summary follows the shared metadata grid at ${viewport.width}px`, async ({
@@ -631,10 +546,10 @@ for (const viewport of [
 
     // The Detail template's summary panel (#page-summary) stays empty here: the
     // shared capability Summary card is the first card of the workbench.
-    const summary = page.locator("section.card:not(#page-summary)").first();
-    const body = summary.locator(":scope > .card__body");
-    const grid = body.locator(":scope > .kv-grid");
-    const fields = grid.locator(":scope > .detail__field");
+    const summary = page.locator("section.ds-card:not(#page-summary)").first();
+    const body = summary.locator(":scope > .ds-card__body");
+    const grid = body.locator(":scope > .ds-kv-grid");
+    const fields = grid.locator(":scope > .ds-detail__field");
     await expect(fields).toHaveCount(7);
 
     // A deliberately hostile implementation URL proves the shared field/grid
@@ -647,9 +562,9 @@ for (const viewport of [
       });
 
     const metrics = await summary.evaluate((element) => {
-      const body = element.querySelector<HTMLElement>(":scope > .card__body")!;
-      const grid = body.querySelector<HTMLElement>(":scope > .kv-grid")!;
-      const fields = Array.from(grid.querySelectorAll<HTMLElement>(":scope > .detail__field"));
+      const body = element.querySelector<HTMLElement>(":scope > .ds-card__body")!;
+      const grid = body.querySelector<HTMLElement>(":scope > .ds-kv-grid")!;
+      const fields = Array.from(grid.querySelectorAll<HTMLElement>(":scope > .ds-detail__field"));
       const bodyBox = body.getBoundingClientRect();
       const gridBox = grid.getBoundingClientRect();
       const boxes = fields.map((field) => field.getBoundingClientRect().toJSON());
@@ -668,9 +583,10 @@ for (const viewport of [
       };
     });
 
-    // ds-facts (DESIGN.md § 5): 4 / 2 / 1 columns, 16 px rows, 24 px
+    // ds-facts (DESIGN.md § 5): 4 / 3 / 2 / 1 columns, 16 px rows, 24 px
     // columns, 4 px label gap, the card body's 16 px inset; the two wide
-    // facts (description, URL) span two columns.
+    // facts (description, URL) span two of four columns and take one column
+    // below that (spanning would leave space empty, § 4b).
     expect(metrics.columns).toBe(viewport.columns);
     expect(metrics.rowGap).toBe("16px");
     expect(metrics.columnGap).toBe("24px");
@@ -678,12 +594,14 @@ for (const viewport of [
     expect(metrics.fieldGap).toBe("4px");
     expect(Math.abs(metrics.bottomInset - 16)).toBeLessThanOrEqual(1);
     expect(metrics.documentOverflows).toBe(false);
-    const wide = viewport.columns === 4 ? (metrics.gridWidth - 24) / 2 : metrics.gridWidth;
+    const n = viewport.columns;
+    const wide = n === 4 ? (metrics.gridWidth - 24) / 2 : (metrics.gridWidth - 24 * (n - 1)) / n;
     expect(Math.abs(metrics.boxes[0].width - wide)).toBeLessThanOrEqual(1);
 
     if (viewport.columns > 1) {
-      expect(Math.abs(metrics.boxes[2].y - metrics.boxes[3].y)).toBeLessThanOrEqual(1);
-      expect(metrics.boxes[3].x).toBeGreaterThan(metrics.boxes[2].x);
+      // Kind and date share a row at 4, 3 and 2 columns.
+      expect(Math.abs(metrics.boxes[4].y - metrics.boxes[5].y)).toBeLessThanOrEqual(1);
+      expect(metrics.boxes[5].x).toBeGreaterThan(metrics.boxes[4].x);
     } else {
       for (const box of metrics.boxes) {
         expect(Math.abs(box.width - metrics.gridWidth)).toBeLessThanOrEqual(1);
@@ -703,7 +621,7 @@ test("light theme: a card's border contrasts with the page background and it has
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 
   const { border, page_bg, shadow } = await page.evaluate(() => {
-    const card = document.querySelector(".card") as HTMLElement;
+    const card = document.querySelector(".ds-card") as HTMLElement;
     const style = getComputedStyle(card);
     const probe = document.createElement("span");
     probe.style.color = getComputedStyle(document.documentElement).getPropertyValue("--bg-content").trim();

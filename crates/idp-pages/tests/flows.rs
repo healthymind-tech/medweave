@@ -1273,3 +1273,32 @@ async fn advertised_endpoints_exist_and_unknown_paths_are_oauth_404s() {
         StatusCode::OK
     );
 }
+
+/// C9: the patient picker always offers Cancel, which returns to the app
+/// with access_denied (and its state), as the consent page's Deny does.
+/// A user with no linked patient record used to be stranded on the picker.
+#[tokio::test]
+async fn patient_picker_cancel_returns_access_denied_to_the_app() {
+    let e = env().await;
+    let mut b = Browser::default();
+    let lp = start(&e, &mut b, PATIENT_SCOPE, &[]).await;
+    let r = login(&e, &mut b, &lp, "carol", "carol-password-1").await;
+    let picker = location(&r);
+    let html = b.get(&e.server, &picker).await.text();
+    assert!(html.contains("id=\"idp-picker-cancel\""), "{html}");
+    let r = b
+        .post(
+            &e.server,
+            "/idp/clinic/select-patient",
+            &[
+                ("ix", &field(&html, "ix")),
+                ("csrf", &field(&html, "csrf")),
+                ("decision", "cancel"),
+            ],
+        )
+        .await;
+    let q = query_of(&location(&r));
+    assert_eq!(q["error"], "access_denied");
+    assert_eq!(q["state"], "st-123");
+    assert!(!q.contains_key("code"));
+}

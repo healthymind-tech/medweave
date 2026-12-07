@@ -11,9 +11,9 @@
   (#1848 D18); the reload reads the shared cache and never counts in the
   request.
 #}
-<p id="tenant-counts-status" class="counts-status" role="status"{% if oob %} hx-swap-oob="innerHTML"{% endif %}>
+<p id="tenant-counts-status" class="ds-counts-status" role="status"{% if oob %} hx-swap-oob="innerHTML"{% endif %}>
   <span data-counts-state="{{ counts.state }}">{{ counts.message }}</span>
   {% if let Some(href) = counts.refresh_href %}
-  <a class="counts-status__refresh" href="{{ href }}">{{ i18n.t("tenants-counts-refresh") }}</a>
+  <a class="ds-counts-status__refresh" href="{{ href }}">{{ i18n.t("tenants-counts-refresh") }}</a>
   {% endif %}
 </p>

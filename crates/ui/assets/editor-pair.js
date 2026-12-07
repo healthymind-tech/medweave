@@ -33,7 +33,7 @@
  *     the same sync against the plain textarea instead, no CodeMirror
  *     concept involved.
  *   - `grid` (required) - the container that already holds the hidden
- *     `#editor-form` state, the guided-form `section.editor-form` card, and
+ *     `#editor-form` state, the guided-form `section.ds-editor-form` card, and
  *     this render's `<datalist>`s (`editor::build_form_pane`'s own markup -
  *     what `editor-form.js` calls `root`).
  *   - `fields` (optional) - extra `{name: value}` pairs added to every
@@ -41,9 +41,9 @@
  *     the JSON -> form `refresh` below), e.g. `{ hidden: "content", legend:
  *     "sql-library" }` for a Library's Details document (#840).
  *   - `invalidJsonMessage` (optional) - the text the validity chip
- *     (`.editor-validity`) switches to while the editor's text does not
+ *     (`.ds-editor-validity`) switches to while the editor's text does not
  *     parse as JSON at all. Defaults to `grid`'s initial
- *     `.editor-validity`'s own `data-msg-invalid-json` attribute, read once
+ *     `.ds-editor-validity`'s own `data-msg-invalid-json` attribute, read once
  *     at mount - a round trip through `editor-form.js` always swaps that
  *     element for one `editor::build_form_pane` renders with `needs_js`
  *     false (no attribute at all, #843), so reading it fresh on every
@@ -70,7 +70,7 @@
  *     keystroke and, if it parses and its canonical form actually changed,
  *     re-requests the guided-form panel alone - invalid JSON never reaches
  *     the server; the panel keeps its rows and the validity chip
- *     (`.editor-validity`) switches to a short client-side "invalid JSON"
+ *     (`.ds-editor-validity`) switches to a short client-side "invalid JSON"
  *     state instead, restored the moment the text parses again.
  *
  * Cross-highlight (only with `view`, since it needs the editor's syntax
@@ -79,7 +79,7 @@
  * `cm-line--hit` in `app.css`) and reveals them inside the editor's own
  * viewport; moving the cursor in the editor marks the row for the node it
  * now sits in (or its nearest ancestor with a row), 120ms after it settles,
- * and reveals it inside `.editor-tree`. Both directions resolve a node by
+ * and reveals it inside `.ds-editor-tree`. Both directions resolve a node by
  * walking the browser's own CodeMirror syntax tree - a row's dotted path
  * (`select.0.column.0.path`) down to its node, or a cursor position up
  * through its ancestors back to a dotted path - never by re-parsing the
@@ -297,7 +297,7 @@
      * response missing the attribute never blanks this out. */
     var invalidJsonMessage = options.invalidJsonMessage || "";
     if (!invalidJsonMessage) {
-      var initialChip = grid.querySelector(".editor-validity");
+      var initialChip = grid.querySelector(".ds-editor-validity");
       if (initialChip) invalidJsonMessage = initialChip.dataset.msgInvalidJson || "";
     }
 
@@ -315,7 +315,7 @@
 
       /* ---- row <-> editor cross-highlight ----------------------------------
        *
-       * `.editor-row--hit` already exists (the form-side mark
+       * `.ds-editor-row--hit` already exists (the form-side mark
        * predates this pairing); the JSON side has no equivalent to reach
        * for, because a CodeMirror `EditorView` has no server-rendered
        * per-node line markup to toggle a class on. A line decoration is CM6's own
@@ -406,7 +406,7 @@
        * gives the document's own top-level object a row). */
       var rowForPathOrAncestor = function (path) {
         for (;;) {
-          var rows = grid.querySelectorAll(".editor-row[data-path]");
+          var rows = grid.querySelectorAll(".ds-editor-row[data-path]");
           for (var i = 0; i < rows.length; i++) {
             if (rows[i].dataset.path === path) return rows[i];
           }
@@ -416,12 +416,12 @@
         }
       };
 
-      /* Container-only reveal (`.editor-tree`'s own scroll, never the
+      /* Container-only reveal (`.ds-editor-tree`'s own scroll, never the
        * page's) - a small self-contained helper, kept local rather than
        * shared: importing one six-line helper across a page boundary is not
        * worth the coupling. */
       var revealRow = function (row) {
-        var tree = grid.querySelector(".editor-tree");
+        var tree = grid.querySelector(".ds-editor-tree");
         if (!tree || !row || tree.scrollHeight <= tree.clientHeight) return;
         var delta = row.getBoundingClientRect().top - tree.getBoundingClientRect().top;
         var top = tree.scrollTop + delta;
@@ -437,8 +437,8 @@
         if (hitKey === null) return;
         hitKey = null;
         view.dispatch({ effects: HighlightEffect.of(CM.Decoration.none) });
-        grid.querySelectorAll(".editor-row--hit").forEach(function (row) {
-          row.classList.remove("editor-row--hit");
+        grid.querySelectorAll(".ds-editor-row--hit").forEach(function (row) {
+          row.classList.remove("ds-editor-row--hit");
         });
       };
 
@@ -472,7 +472,7 @@
       };
 
       var handleRowEnter = function (event) {
-        var row = event.target.closest ? event.target.closest(".editor-row[data-path]") : null;
+        var row = event.target.closest ? event.target.closest(".ds-editor-row[data-path]") : null;
         if (!row || !grid.contains(row)) return;
         clearTimeout(selectionTimer);
         var key = "r:" + row.dataset.path;
@@ -482,10 +482,10 @@
       };
 
       var handleRowLeave = function (event) {
-        var row = event.target.closest ? event.target.closest(".editor-row[data-path]") : null;
+        var row = event.target.closest ? event.target.closest(".ds-editor-row[data-path]") : null;
         if (!row) return;
         var to = event.relatedTarget;
-        if (to && grid.contains(to) && to.closest && to.closest(".editor-row[data-path]")) return;
+        if (to && grid.contains(to) && to.closest && to.closest(".ds-editor-row[data-path]")) return;
         clearHighlight();
       };
 
@@ -499,7 +499,7 @@
         selectionTimer = setTimeout(function () {
           // Guided focus owns its reveal until the user returns to JSON.
           var active = document.activeElement;
-          if (active && grid.contains(active) && active.closest(".editor-row[data-path]")) return;
+          if (active && grid.contains(active) && active.closest(".ds-editor-row[data-path]")) return;
           var path;
           try {
             path = nodePathAtCursor();
@@ -515,7 +515,7 @@
           if (hitKey === key) return;
           clearHighlight();
           hitKey = key;
-          row.classList.add("editor-row--hit");
+          row.classList.add("ds-editor-row--hit");
           revealRow(row);
         }, 120);
       };
@@ -626,7 +626,7 @@
     }
 
     function chip() {
-      return grid.querySelector(".editor-validity");
+      return grid.querySelector(".ds-editor-validity");
     }
 
     /* The validity chip switches to a short, purely client-side "invalid
@@ -649,10 +649,10 @@
       if (!invalidChip) {
         invalidChip = {
           text: el.textContent,
-          ok: el.classList.contains("editor-validity--ok"),
+          ok: el.classList.contains("ds-editor-validity--ok"),
         };
       }
-      el.classList.remove("editor-validity--ok");
+      el.classList.remove("ds-editor-validity--ok");
       el.textContent = invalidJsonMessage || el.dataset.msgInvalidJson || el.textContent;
     }
 
@@ -661,7 +661,7 @@
       var el = chip();
       if (el) {
         el.textContent = invalidChip.text;
-        if (invalidChip.ok) el.classList.add("editor-validity--ok");
+        if (invalidChip.ok) el.classList.add("ds-editor-validity--ok");
       }
       invalidChip = null;
     }

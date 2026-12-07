@@ -186,9 +186,9 @@
   }
 
   function issueTable(issues, bundle, m) {
-    var wrap = el("div", "table-wrap");
+    var wrap = el("div", "ds-table-wrap");
     wrap.tabIndex = 0;
-    var table = el("table", "data-table data-table--stack validate-table");
+    var table = el("table", "ds-table ds-table--stack ds-validate-table");
     var thead = el("thead");
     var hr = el("tr");
     [m.colSeverity, m.colLocation, m.colCode, m.colMessage].forEach(function (h) {
@@ -200,23 +200,23 @@
     issues.forEach(function (issue) {
       var tr = el("tr");
       var sev = severityOf(issue);
-      var tdSev = el("td", "validate-table__sev");
+      var tdSev = el("td", "ds-validate-table__sev");
       tdSev.setAttribute("data-label", m.colSeverity);
-      tdSev.appendChild(el("span", "validate-sev validate-sev--" + groupOf(sev), m["sev" + sev.charAt(0).toUpperCase() + sev.slice(1)] || sev));
-      var tdLoc = el("td", "validate-table__loc");
+      tdSev.appendChild(el("span", "ds-validate-sev ds-validate-sev--" + groupOf(sev), m["sev" + sev.charAt(0).toUpperCase() + sev.slice(1)] || sev));
+      var tdLoc = el("td", "ds-validate-table__loc");
       tdLoc.setAttribute("data-label", m.colLocation);
       var where = issueWhere(issue);
       var bp = bundlePath(where);
       if (bp && bundle && Array.isArray(bundle.entry)) {
         var label = entryLabel(bundle.entry[bp.entry], bp.entry);
-        tdLoc.appendChild(el("span", "validate-entry", labelText(label, m)));
+        tdLoc.appendChild(el("span", "ds-validate-entry", labelText(label, m)));
       }
-      if (where) tdLoc.appendChild(el("code", "validate-path", where));
-      else tdLoc.appendChild(el("span", "muted", "—"));
-      var tdCode = el("td", "validate-table__code");
+      if (where) tdLoc.appendChild(el("code", "ds-validate-path", where));
+      else tdLoc.appendChild(el("span", "ds-muted", "—"));
+      var tdCode = el("td", "ds-validate-table__code");
       tdCode.setAttribute("data-label", m.colCode);
       tdCode.appendChild(el("code", null, issue.code || ""));
-      var tdMsg = el("td", "validate-table__msg", messageOf(issue));
+      var tdMsg = el("td", "ds-validate-table__msg", messageOf(issue));
       tdMsg.setAttribute("data-label", m.colMessage);
       tr.appendChild(tdSev);
       tr.appendChild(tdLoc);
@@ -237,19 +237,19 @@
 
   function badge(c, m) {
     var v = verdict(c, m);
-    return el("span", "validate-badge validate-badge--" + v.cls, v.text);
+    return el("span", "ds-validate-badge ds-validate-badge--" + v.cls, v.text);
   }
 
   /* One OperationOutcome, grouped by severity. */
   function renderRun(target, runResult, bundle, m) {
     if (runResult.error && !runResult.outcome) {
-      target.appendChild(el("p", "alert", fill(m.requestFailed, { detail: runResult.error })));
+      target.appendChild(el("p", "ds-alert ds-alert--danger", fill(m.requestFailed, { detail: runResult.error })));
       return;
     }
-    if (runResult.error) target.appendChild(el("p", "alert", fill(m.requestFailed, { detail: runResult.error })));
+    if (runResult.error) target.appendChild(el("p", "ds-alert ds-alert--danger", fill(m.requestFailed, { detail: runResult.error })));
     var issues = issuesOf(runResult.outcome);
     var c = counts(issues);
-    var head = el("p", "validate-verdict");
+    var head = el("p", "ds-validate-verdict");
     head.appendChild(badge(c, m));
     target.appendChild(head);
     ["error", "warning", "information"].forEach(function (group) {
@@ -257,8 +257,8 @@
         return groupOf(severityOf(issue)) === group;
       });
       if (!subset.length) return;
-      var section = el("section", "validate-group validate-group--" + group);
-      var h = el("h3", "validate-group__title", (m["group" + group.charAt(0).toUpperCase() + group.slice(1)] || group) + "\u00a0·\u00a0" + subset.length);
+      var section = el("section", "ds-validate-group ds-validate-group--" + group);
+      var h = el("h3", "ds-validate-group__title", (m["group" + group.charAt(0).toUpperCase() + group.slice(1)] || group) + "\u00a0·\u00a0" + subset.length);
       section.appendChild(h);
       section.appendChild(issueTable(subset, bundle, m));
       target.appendChild(section);
@@ -271,32 +271,32 @@
     var bundle = options.resource && options.resource.resourceType === "Bundle" ? options.resource : null;
     container.textContent = "";
 
-    var topCard = el("div", "validate-run");
-    topCard.appendChild(el("h3", "validate-run__title", options.resource && options.resource.resourceType === "Bundle" ? m.headingBundle : m.headingResource));
+    var topCard = el("div", "ds-validate-run");
+    topCard.appendChild(el("h3", "ds-validate-run__title", options.resource && options.resource.resourceType === "Bundle" ? m.headingBundle : m.headingResource));
     renderRun(topCard, result.top, bundle, m);
     container.appendChild(topCard);
 
     if (!result.entries.length) return;
-    var list = el("div", "validate-entries");
+    var list = el("div", "ds-validate-entries");
     var total = { error: 0, warning: 0, information: 0 };
     result.entries.forEach(function (item) {
       var c = counts(issuesOf(item.run.outcome));
       total.error += c.error;
       total.warning += c.warning;
-      var details = el("details", "validate-entry-result");
+      var details = el("details", "ds-validate-entry-result");
       if (c.error || item.run.error) details.open = true;
-      var summary = el("summary", "validate-entry-result__head");
-      summary.appendChild(el("span", "validate-entry", labelText(item.label, m)));
-      if (item.profiles.length) summary.appendChild(el("code", "validate-entry-result__profiles", item.profiles.join(", ")));
-      summary.appendChild(item.run.error && !item.run.outcome ? el("span", "validate-badge validate-badge--error", item.run.error) : badge(c, m));
+      var summary = el("summary", "ds-validate-entry-result__head");
+      summary.appendChild(el("span", "ds-validate-entry", labelText(item.label, m)));
+      if (item.profiles.length) summary.appendChild(el("code", "ds-validate-entry-result__profiles", item.profiles.join(", ")));
+      summary.appendChild(item.run.error && !item.run.outcome ? el("span", "ds-validate-badge ds-validate-badge--error", item.run.error) : badge(c, m));
       details.appendChild(summary);
-      var body = el("div", "validate-entry-result__body");
+      var body = el("div", "ds-validate-entry-result__body");
       renderRun(body, item.run, null, m);
       details.appendChild(body);
       list.appendChild(details);
     });
-    var heading = el("h3", "validate-run__title", m.headingEntries);
-    var overall = el("p", "validate-verdict");
+    var heading = el("h3", "ds-validate-run__title", m.headingEntries);
+    var overall = el("p", "ds-validate-verdict");
     overall.appendChild(badge(total, m));
     container.appendChild(heading);
     container.appendChild(overall);

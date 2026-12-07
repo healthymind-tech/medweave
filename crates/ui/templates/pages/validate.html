@@ -30,24 +30,24 @@
     {% call ds::card_body() %}
     <form class="validate-form ds-stack ds-gap-md" id="validate-form" novalidate>
       <div class="ds-cluster ds-gap-sm">
-        <button type="button" class="btn ds-btn" id="validate-upload"><span class="icon">{% include "icons/import.svg" %}</span> {{ i18n.t("batch-mode-file") }}</button>
+        <button type="button" class="ds-btn" id="validate-upload"><span class="icon">{% include "icons/import.svg" %}</span> {{ i18n.t("batch-mode-file") }}</button>
         <input type="file" id="validate-file" accept=".json,application/json,application/fhir+json" hidden>
-        <button type="button" class="btn ds-btn" id="validate-format"><span class="icon">{% include "icons/code.svg" %}</span> {{ i18n.t("batch-format") }}</button>
-        <span class="muted batch-paste__hint" id="validate-file-name"></span>
+        <button type="button" class="ds-btn" id="validate-format"><span class="icon">{% include "icons/code.svg" %}</span> {{ i18n.t("batch-format") }}</button>
+        <span class="ds-muted ds-batch-paste__hint" id="validate-file-name"></span>
       </div>
-      <div class="editor__doc batch-paste__doc">
-        <textarea class="json-editor batch-paste__source" id="validate-text" spellcheck="false" autocomplete="off" autocapitalize="off"
+      <div class="ds-editor__doc ds-batch-paste__doc">
+        <textarea class="ds-json-editor" id="validate-text" spellcheck="false" autocomplete="off" autocapitalize="off"
                   aria-label="{{ i18n.t("validate-input-label") }}" placeholder="{{ i18n.t("validate-input-placeholder") }}"></textarea>
       </div>
 
-      <div class="batch-check" id="validate-check" aria-live="polite" hidden>
-        <div class="batch-check__group batch-check__group--error" id="validate-check-errors" hidden>
-          <h3>{{ i18n.t("batch-check-errors") }} <span class="batch-check__count"></span></h3>
+      <div class="ds-batch-check" id="validate-check" aria-live="polite" hidden>
+        <div class="ds-batch-check__group ds-batch-check__group--error" id="validate-check-errors" hidden>
+          <h3>{{ i18n.t("batch-check-errors") }} <span class="ds-batch-check__count"></span></h3>
           <ul></ul>
         </div>
       </div>
 
-      <div class="mfield ds-field">
+      <div class="ds-field">
         <label class="ds-field__label" for="validate-profile">{{ i18n.t("validate-profile") }}</label>
         <input class="ds-field__control" type="text" id="validate-profile" name="profile" list="validate-profiles"
                inputmode="url" autocomplete="off" spellcheck="false"
@@ -56,13 +56,13 @@
       </div>
       <datalist id="validate-profiles"></datalist>
 
-      <div class="mcheck ds-check" id="validate-per-entry-option" hidden>
+      <div class="ds-check" id="validate-per-entry-option" hidden>
         <input type="checkbox" class="ds-check__input" id="validate-per-entry" aria-describedby="validate-per-entry-hint">
         <label class="ds-check__label" for="validate-per-entry">{{ i18n.t("validate-per-entry") }}</label>
-        <p class="mcheck__hint ds-check__hint" id="validate-per-entry-hint" hidden>{{ i18n.t("validate-per-entry-hint") }}</p>
+        <p class="ds-check__hint" id="validate-per-entry-hint" hidden>{{ i18n.t("validate-per-entry-hint") }}</p>
       </div>
       <div class="ds-cluster ds-gap-sm ds-justify-end">
-        <button type="submit" class="btn btn--primary btn--busy-slot ds-btn" id="validate-run" disabled><span class="icon">{% include "icons/check-circle.svg" %}</span> {{ i18n.t("validate-run") }}</button>
+        <button type="submit" class="ds-btn ds-btn--primary ds-btn--busy-slot" id="validate-run" disabled><span class="icon">{% include "icons/check-circle.svg" %}</span> {{ i18n.t("validate-run") }}</button>
       </div>
     </form>
     {% endcall %}
@@ -72,8 +72,8 @@
   {% call ds::card() %}
     {% call ds::card_head(i18n.t("validate-result-heading")) %}{% endcall %}
     {% call ds::card_body() %}
-    <p class="busy-status" id="validate-progress" role="status" hidden><span class="spinner" aria-hidden="true"></span><span data-busy-label></span></p>
-    <div class="validate-results" id="validate-results"></div>
+    <p class="ds-busy-status" id="validate-progress" role="status" hidden><span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span></p>
+    <div class="ds-validate-results" id="validate-results"></div>
     {% endcall %}
   {% endcall %}
   </div>
@@ -85,9 +85,9 @@
 {% endblock %}
 
 {% block after %}
-<script src="/ui/assets/vendor/codemirror.bundle.js" defer></script>
-<script src="/ui/assets/code-editor.js" defer></script>
-<script src="/ui/assets/bundle-check.js" defer></script>
-<script src="/ui/assets/fhir-validate.js" defer></script>
-<script src="/ui/assets/validate-page.js" defer></script>
+<script src="/ui/assets/vendor/codemirror.bundle.js" defer data-swap-safe></script>
+<script src="/ui/assets/code-editor.js" defer data-swap-safe></script>
+<script src="/ui/assets/bundle-check.js" defer data-swap-safe></script>
+<script src="/ui/assets/fhir-validate.js" defer data-swap-safe></script>
+<script src="/ui/assets/validate-page.js" defer data-swap-safe></script>
 {% endblock %}

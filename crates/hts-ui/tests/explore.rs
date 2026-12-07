@@ -153,7 +153,8 @@ async fn page_picks_the_kind_and_embeds_the_config() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"data-kind="snomed""#), "{html}");
     assert!(html.contains("term-explorer.js"));
-    assert!(html.contains("term-explorer.css"));
+    // The explorer styles are ds components (ds.css), no own stylesheet.
+    assert!(!html.contains("term-explorer.css"));
     assert!(html.contains("SNOMED CT"));
     let start = html.find(r#"id="tx-explorer-config">"#).unwrap();
     let rest = &html[start + r#"id="tx-explorer-config">"#.len()..];
@@ -182,8 +183,10 @@ async fn unknown_systems_render_the_outcome() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(html.contains("is not stored"), "{html}");
     assert!(!html.contains("term-explorer.js"));
+    // Without a system the explorer has nothing to show: it sends the
+    // reader to the code-system browser (C9), it no longer answers 400.
     let (status, _, _) = get_text(&app, "/ui/hts/explore").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(status.is_redirection(), "{status}");
 }
 
 #[tokio::test]
@@ -269,5 +272,24 @@ fn explorer_catalogs_define_the_same_keys() {
                 "tx-explore-{k} missing in en"
             );
         }
+    }
+}
+
+/// C9: the explorer opened without a code system (a bare link, a typed
+/// URL) sends the visitor to the code-system browser instead of rendering
+/// an explorer with no title and an untranslated "system is required".
+#[tokio::test]
+async fn explore_without_a_system_goes_to_the_code_system_browser() {
+    let (base, _) = start_mock().await;
+    let app = app(&base);
+    for uri in ["/ui/hts/explore", "/ui/hts/explore?version=1"] {
+        let res = app
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert!(res.status().is_redirection(), "{uri}: {}", res.status());
+        let to = res.headers()[header::LOCATION].to_str().unwrap();
+        assert!(to.ends_with("/ui/hts/code-systems"), "{uri} -> {to}");
     }
 }

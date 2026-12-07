@@ -304,28 +304,8 @@ fn builtin() -> Vec<NavItem> {
         if matches!(i.id, "account" | "about") {
             i.sidebar = false;
         }
-        // Pages whose own scripts are not lifecycle-clean yet load as a full
-        // document (persistent-shell spec §9.4 item 1); every other page is
-        // swapped in place.
-        if matches!(
-            i.id,
-            "resources"
-                | "batch"
-                | "validate"
-                | "bulk-import"
-                | "bulk-export"
-                | "sql-view-definitions"
-                | "sql-queries"
-                | "sql-views"
-                | "sql-export"
-                | "cql"
-                | "search-parameters"
-                | "compartments"
-                | "tenants"
-                | "account"
-        ) {
-            i.boost = false;
-        }
+        // Every page script is lifecycle-clean (HM.page, data-swap-safe;
+        // ds_lint.py tpl-script-swap is zero): every page swaps in place.
     }
     v
 }

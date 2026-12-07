@@ -45,6 +45,10 @@
        progress bar, active nav state, scroll, focus, errors, page-script
        lifecycle (window.HM.page). Ahead of every other script. -->
   <script src="{{ status.assets() }}/shell.js" defer></script>
+  <!-- Design-system behaviours (DESIGN.md § 4a): scrolling strips show the
+       current item and fade only an edge that continues; dialogs move focus
+       in and trap it; empty stacked-table cells are marked. -->
+  <script src="{{ status.assets() }}/ds.js" defer></script>
   <!-- The shared busy states (#679); ahead of every page script by defer's
        document order, because page scripts call into window.hfsBusy. -->
   <script src="{{ status.assets() }}/busy.js" defer></script>
@@ -285,7 +289,7 @@
     {% endif %}
     {% if status.manager_on() %}
     {#- Collapse the sidebar to an icon rail (hm/vd-layout; sidebar-collapse.js).
-        From 1025px up only (below that the sidebar is a drawer). The state
+        From 901px up only (below that the sidebar is a drawer). The state
         lives in localStorage `hfs-sidebar` and is stamped on <html
         data-sb> before first paint (`helios_ui_chrome::theme_boot`). -#}
     <div class="sidebar__collapse-row">
@@ -324,7 +328,7 @@
         <!-- Live activity (console redesign §5.2): running imports and sync
              runs; the chip fills itself in after the page (src/activity.rs). -->
         <a class="activity-chip" id="activity-chip" href="/ui/sync" hx-get="/ui/activity" hx-trigger="load delay:300ms" hx-swap="outerHTML" hx-boost="false">
-          <span class="dot" aria-hidden="true"></span><span class="activity-chip__label">{{ i18n.t("activity-jobs") }}</span>
+          <span class="ds-dot" aria-hidden="true"></span><span class="activity-chip__label">{{ i18n.t("activity-jobs") }}</span>
         </a>
         {% endif %}
         <!-- The theme toggle stays in the topbar (#725): it is a one-click,

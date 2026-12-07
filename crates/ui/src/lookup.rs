@@ -237,7 +237,7 @@ pub(crate) fn fhir_json(version: FhirVersion) -> String {
 // ---------------------------------------------------------------------------
 
 /// One run of a [`LookupOption`]'s label: `matched` runs render inside a
-/// `<mark class="combobox__match">`, so the visitor sees which words of the
+/// `<mark class="ds-combobox__match">`, so the visitor sees which words of the
 /// name the query hit.
 struct LabelPart {
     text: String,

@@ -17,6 +17,14 @@ pub const T_COST: u32 = 2;
 pub const P_COST: u32 = 1;
 /// The floor under any configured minimum length.
 pub const MIN_LENGTH_FLOOR: u8 = 8;
+
+/// The minimum length the policy enforces: the configured value, never below
+/// [`MIN_LENGTH_FLOOR`] (`HFS_CONSOLE_PASSWORD_MIN_LENGTH=5` still means 8).
+/// Pages that state the rule show this number, so the hint and the check
+/// agree.
+pub fn effective_min_length(configured: u8) -> u8 {
+    configured.max(MIN_LENGTH_FLOOR)
+}
 /// Upper bound on accepted password length (argon2 cost is per byte; a
 /// megabyte "password" would be a cheap denial of service).
 pub const MAX_LENGTH: usize = 256;
@@ -105,7 +113,7 @@ impl std::fmt::Display for PolicyViolation {
 
 /// Checks a new password against the policy.
 pub fn check_policy(password: &str, username: &str, min_length: u8) -> Result<(), PolicyViolation> {
-    let min = usize::from(min_length.max(MIN_LENGTH_FLOOR));
+    let min = usize::from(effective_min_length(min_length));
     let chars = password.chars().count();
     if chars < min {
         return Err(PolicyViolation::TooShort(min));
@@ -220,5 +228,18 @@ mod tests {
             assert_eq!(p.len(), 20);
             assert!(check_policy(&p, "admin", 12).is_ok(), "{p}");
         }
+    }
+
+    #[test]
+    fn a_configured_minimum_below_the_floor_is_shown_and_enforced_as_the_floor() {
+        // C9: HFS_CONSOLE_PASSWORD_MIN_LENGTH=5 made the password page say
+        // "at least 5 characters" while the policy refused anything under 8.
+        assert_eq!(effective_min_length(5), MIN_LENGTH_FLOOR);
+        assert_eq!(effective_min_length(12), 12);
+        assert_eq!(
+            check_policy("Kq7-vex", "carol", 5),
+            Err(PolicyViolation::TooShort(usize::from(MIN_LENGTH_FLOOR)))
+        );
+        assert!(check_policy("Kq7-vex2", "carol", 5).is_ok());
     }
 }

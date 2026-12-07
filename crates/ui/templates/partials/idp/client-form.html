@@ -2,14 +2,14 @@
   "Add an app" fields (wizard step 4 and the Clients page). The page provides
   `client_kinds`, `sb` (scope builder), `v(name)` and `err(name)`.
 -#}
-<fieldset class="radio-cards ds-radio-cards idp-kinds">
+<fieldset class="ds-radio-cards idp-kinds">
   <legend class="ds-field__label">{{ i18n.t("idpc-client-kind") }}</legend>
-  <div class="radio-cards__grid ds-radio-cards__grid">
+  <div class="ds-radio-cards__grid">
     {% for k in client_kinds %}
-    <label class="radio-card ds-radio-card">
+    <label class="ds-radio-card">
       <input type="radio" name="client_kind" value="{{ k.value }}"{% if k.checked %} checked{% endif %} data-idp-kind>
-      <span class="radio-card__title">{{ i18n.t(k.label_key) }}</span>
-      <span class="radio-card__desc">{{ i18n.t(k.hint_key) }}</span>
+      <span class="ds-radio-card__title">{{ i18n.t(k.label_key) }}</span>
+      <span class="ds-radio-card__desc">{{ i18n.t(k.hint_key) }}</span>
     </label>
     {% endfor %}
   </div>
@@ -20,13 +20,13 @@
 {% endcall %}
 <div class="ds-stack ds-gap-md" data-idp-for-kind="public secret key">
   {% call ds::field_textarea(i18n.t("idpc-client-redirects"), "redirect_uris", self.v("redirect_uris"), rows=2, hint=i18n.t("idpc-client-redirects-hint"), error=self.err("redirect_uris"), placeholder="https://app.example.org/callback", mono=true) %}{% endcall %}
-  <fieldset class="checks{% if !self.err("launch").is_empty() %} checks--error{% endif %}" id="f-launch">
+  <fieldset class="ds-idp-fieldset ds-checks{% if !self.err("launch").is_empty() %} checks--error{% endif %}" id="f-launch">
     <legend class="ds-field__label">{{ i18n.t("idpc-client-launch") }}</legend>
     {% call ds::cluster("lg") %}
-    <div class="mcheck ds-check"><input type="checkbox" class="ds-check__input" id="f-launch-standalone" name="launch" value="standalone" checked><label class="ds-check__label" for="f-launch-standalone">{{ i18n.t("idpc-client-launch-standalone") }}</label></div>
-    <div class="mcheck ds-check"><input type="checkbox" class="ds-check__input" id="f-launch-ehr" name="launch" value="ehr"><label class="ds-check__label" for="f-launch-ehr">{{ i18n.t("idpc-client-launch-ehr") }}</label></div>
+    <div class="ds-check"><input type="checkbox" class="ds-check__input" id="f-launch-standalone" name="launch" value="standalone" checked><label class="ds-check__label" for="f-launch-standalone">{{ i18n.t("idpc-client-launch-standalone") }}</label></div>
+    <div class="ds-check"><input type="checkbox" class="ds-check__input" id="f-launch-ehr" name="launch" value="ehr"><label class="ds-check__label" for="f-launch-ehr">{{ i18n.t("idpc-client-launch-ehr") }}</label></div>
     {% endcall %}
-    {% if !self.err("launch").is_empty() %}<p class="mfield__error ds-field__error">{% call ds::icon("alert") %}{% endcall %}<span>{{ self.err("launch") }}</span></p>{% endif %}
+    {% if !self.err("launch").is_empty() %}<p class="ds-field__error">{% call ds::icon("alert") %}{% endcall %}<span>{{ self.err("launch") }}</span></p>{% endif %}
   </fieldset>
 </div>
 <div class="ds-stack ds-gap-md" data-idp-for-kind="key backend" hidden>

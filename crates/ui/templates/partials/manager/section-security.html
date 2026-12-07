@@ -10,7 +10,7 @@
   {% endcall %}
   <p class="ds-field__hint">{{ i18n.t("mgr-effective-customise") }}</p>
   </div>
-  <fieldset class="inherit-target ds-fieldset" id="auth-fields"{% if v.auth_inherit %} disabled{% endif %}>
+  <fieldset class="ds-inherit-target ds-fieldset" id="auth-fields"{% if v.auth_inherit %} disabled{% endif %}>
     <legend class="ds-visually-hidden">{{ i18n.t("mgr-field-auth-mode") }}</legend>
     <div id="f-auth_mode">
     {% call ds::radio_cards("auth_mode", i18n.t("mgr-field-auth-mode"), self.auth_mode_options()) %}{% endcall %}
@@ -29,7 +29,7 @@
     {% endcall %}
     </div>
   </fieldset>
-  <fieldset class="inherit-target ds-fieldset" id="auth-fields-more"{% if v.auth_inherit %} disabled{% endif %}>
+  <fieldset class="ds-inherit-target ds-fieldset" id="auth-fields-more"{% if v.auth_inherit %} disabled{% endif %}>
     <legend class="ds-visually-hidden">{{ i18n.t("mgr-sec-advanced") }}</legend>
     <div class="ds-stack ds-gap-md" data-show-when="auth_mode=write-protect|full">
     <fieldset class="ds-fieldset" id="f-scopes"{% if self.bad("auth.scopes") %} aria-describedby="f-scopes-err"{% endif %}>
@@ -40,7 +40,7 @@
       {% call ds::field_checkbox(i18n.t("mgr-scope-system"), "scopes_allow_system", v.scopes_allow_system) %}{% endcall %}
       {% call ds::field_checkbox(i18n.t("mgr-scope-v1"), "scopes_accept_v1", v.scopes_accept_v1, hint=i18n.t("mgr-scope-v1-hint")) %}{% endcall %}
       {% endcall %}
-      {% if self.bad("auth.scopes") %}<p class="mfield__error ds-field__error" id="f-scopes-err">{{ self.err("auth.scopes") }}</p>{% endif %}
+      {% if self.bad("auth.scopes") %}<p class="ds-field__error" id="f-scopes-err">{{ self.err("auth.scopes") }}</p>{% endif %}
     </fieldset>
     {% call ds::field_select(i18n.t("mgr-field-non-compartment"), "scopes_non_compartment", self.non_compartment_options()) %}{% endcall %}
     <details class="ds-disclosure" id="sec-auth-advanced"{% if self.bad("auth.algorithms") || self.bad("auth.clockSkewSecs") || self.bad("auth.jwksMaxAgeSecs") %} open{% endif %}>
@@ -67,7 +67,7 @@
 
 {% call ui::form_section("sec-cors", i18n.t("mgr-sec-cors"), i18n.t("mgr-sec-cors-desc")) %}
   {% call ui::inherit_toggle("cors_inherit", v.cors_inherit, "cors-fields", i18n.t_arg("mgr-inherit-cors", "origins", env.cors_origins.clone())) %}{% endcall %}
-  <fieldset class="inherit-target ds-fieldset" id="cors-fields"{% if v.cors_inherit %} disabled{% endif %}>
+  <fieldset class="ds-inherit-target ds-fieldset" id="cors-fields"{% if v.cors_inherit %} disabled{% endif %}>
     <legend class="ds-visually-hidden">{{ i18n.t("mgr-sec-cors") }}</legend>
     <div class="ds-stack ds-gap-md">
     {% call ds::field_checkbox(i18n.t("mgr-cors-enabled"), "cors_enabled", v.cors_enabled) %}{% endcall %}
@@ -82,7 +82,7 @@
 
 {% call ui::form_section("sec-rate", i18n.t("mgr-sec-rate"), i18n.t("mgr-sec-rate-desc")) %}
   {% call ui::inherit_toggle("rl_inherit", v.rl_inherit, "rl-fields", i18n.t_arg("mgr-inherit-rate", "limits", env.rate_limit.clone())) %}{% endcall %}
-  <fieldset class="inherit-target ds-fieldset" id="rl-fields"{% if v.rl_inherit %} disabled{% endif %}>
+  <fieldset class="ds-inherit-target ds-fieldset" id="rl-fields"{% if v.rl_inherit %} disabled{% endif %}>
     <legend class="ds-visually-hidden">{{ i18n.t("mgr-sec-rate") }}</legend>
     {% call ds::grid(3) %}
       {% call ds::field_input(i18n.t("mgr-rate-anonymous"), "rl_anonymous", v.rl_anonymous, kind="number", hint=i18n.t("mgr-rate-zero-unlimited"), error=self.err("rateLimit.anonymousPerMinute"), short=true) %}{% endcall %}

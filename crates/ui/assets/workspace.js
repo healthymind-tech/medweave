@@ -1,6 +1,8 @@
 /*
  * The list-and-editor workspace (hm/vd-layout): View Definitions, SQL
- * Queries, SQL Views and Compartments — every `.filter-layout--two[data-ws]`.
+ * Queries, SQL Views and Compartments — every `[data-ws]` row of a page
+ * template (DESIGN.md § 6): the `filter-rail` aside in the template's rail
+ * slot, the work column (`[data-ws-center]` / the list card) beside it.
  *
  *  - The list rail collapses to a slim strip (and back) from its own toggle.
  *    On wide screens the choice is remembered (localStorage `hfs-ws-rail`);
@@ -29,6 +31,9 @@
   "use strict";
 
   var html = document.documentElement;
+  // The work column beside the rail: the Detail template's column or the
+  // List template's card.
+  var CENTER = "[data-ws-center], .ds-pg-list__card";
   var KEY_RAIL = "hfs-ws-rail";
   var KEY_VIEW = "hfs-ws-view";
   var KEY_SPLIT = "hfs-ws-split";
@@ -37,6 +42,21 @@
   var PANE_MIN_PX = 300;
   var narrowQuery = window.matchMedia ? window.matchMedia("(max-width: 1250px)") : null;
   var phoneQuery = window.matchMedia ? window.matchMedia("(max-width: 900px)") : null;
+
+  // A listener on a long-lived target (document, window, a media query) for
+  // one workspace: it removes itself once `el` has left the page, so an
+  // in-place navigation (this script is `data-swap-safe`, loaded once per
+  // document) never piles up handlers for layouts that are gone.
+  function bound(el, target, type, fn, opts) {
+    function handler(event) {
+      if (!el.isConnected) {
+        target.removeEventListener(type, handler, opts);
+        return;
+      }
+      fn(event);
+    }
+    target.addEventListener(type, handler, opts);
+  }
 
   function store(key, value) {
     try {
@@ -96,20 +116,20 @@
       store(KEY_RAIL, state);
     }
     syncToggles(layout);
-    var rail = layout.querySelector(".filter-rail");
+    var rail = layout.querySelector(".ds-filter-rail");
     var m = motion();
     if (state === "open" && rail && m) {
       // The column (or the overlay) grows through its CSS transition; the
       // contents fade in from the left behind it.
       var kids = rail.children;
       for (var i = 0; i < kids.length; i++) {
-        if (!kids[i].classList.contains("filter-rail__top")) m.enter(kids[i], { dx: -8, duration: m.tokens.d3, delay: 40 });
+        if (!kids[i].classList.contains("ds-filter-rail__top")) m.enter(kids[i], { dx: -8, duration: m.tokens.d3, delay: 40 });
       }
       if (narrow()) m.enter(rail, { dx: phone() ? 0 : -12, dy: phone() ? 16 : 0, duration: m.tokens.d3 });
     }
     if (opts.focus && state === "open" && rail) {
-      var input = rail.querySelector(".filter-rail__search input[type=search]");
-      var current = rail.querySelector(".filter-rail__item[aria-current='true']");
+      var input = rail.querySelector(".ds-filter-rail__search input[type=search]");
+      var current = rail.querySelector(".ds-filter-rail__item[aria-current='true']");
       var target = opts.focus === "search" ? input : current || input;
       if (target) target.focus({ preventScroll: false });
     }
@@ -121,7 +141,7 @@
     syncToggles(layout);
     // An active rail filter keeps the rail open: its search box is where the
     // filter can be seen and cleared.
-    var search = layout.querySelector(".filter-rail__search input[type=search]");
+    var search = layout.querySelector(".ds-filter-rail__search input[type=search]");
     if (search && search.value && !narrow()) layout.setAttribute("data-rail", "open");
     syncToggles(layout);
 
@@ -135,15 +155,15 @@
 
     // Narrow screens: the open rail floats over the work area. Escape, a
     // click outside it, or following one of its links closes it.
-    document.addEventListener("keydown", function (event) {
+    bound(layout, document, "keydown", function (event) {
       if (event.key !== "Escape" || !narrow() || railState(layout) !== "open") return;
-      var toggle = layout.querySelector(".filter-center [data-rail-toggle]") || layout.querySelector("[data-rail-toggle]");
-      if (phone()) toggle = layout.querySelector(".ws-title__rail") || toggle;
+      var toggle = layout.querySelector(CENTER + " [data-rail-toggle]") || layout.querySelector("[data-rail-toggle]");
+      if (phone()) toggle = layout.querySelector(".ds-ws-title__rail") || toggle;
       setRail(layout, "collapsed", { returnFocus: toggle });
     });
-    document.addEventListener("pointerdown", function (event) {
+    bound(layout, document, "pointerdown", function (event) {
       if (!narrow() || railState(layout) !== "open") return;
-      var rail = layout.querySelector(".filter-rail");
+      var rail = layout.querySelector(".ds-filter-rail");
       if (!rail || rail.contains(event.target)) return;
       if (event.target.closest && event.target.closest("[data-rail-toggle]")) return;
       setRail(layout, "collapsed");
@@ -155,20 +175,20 @@
       if (layout.hasAttribute("data-rail") && !(search && search.value && !narrow())) layout.removeAttribute("data-rail");
       syncToggles(layout);
     }
-    if (narrowQuery && narrowQuery.addEventListener) narrowQuery.addEventListener("change", onResize);
-    if (phoneQuery && phoneQuery.addEventListener) phoneQuery.addEventListener("change", onResize);
+    if (narrowQuery && narrowQuery.addEventListener) bound(layout, narrowQuery, "change", onResize);
+    if (phoneQuery && phoneQuery.addEventListener) bound(layout, phoneQuery, "change", onResize);
   }
 
   /* ---- the quick switcher ------------------------------------------------ */
 
   function initSwitcher(layout) {
-    var host = layout.querySelector(".ws-switch");
+    var host = layout.querySelector(".ds-ws-switch");
     if (!host) return;
     var btn = host.querySelector("[data-ws-switch]");
-    var pop = host.querySelector(".ws-switch__pop");
-    var input = host.querySelector(".ws-switch__input");
-    var list = host.querySelector(".ws-switch__list");
-    var empty = host.querySelector(".ws-switch__empty");
+    var pop = host.querySelector(".ds-ws-switch__pop");
+    var input = host.querySelector(".ds-ws-switch__input");
+    var list = host.querySelector(".ds-ws-switch__list");
+    var empty = host.querySelector(".ds-ws-switch__empty");
     var more = host.querySelector("[data-ws-switch-more]");
     var rail = document.getElementById(host.getAttribute("data-ws-switch-for"));
     if (!btn || !pop || !input || !list || !rail) return;
@@ -179,15 +199,15 @@
     function collect() {
       var seen = {};
       var out = [];
-      var links = rail.querySelectorAll("a.filter-rail__item");
+      var links = rail.querySelectorAll("a.ds-filter-rail__item");
       for (var i = 0; i < links.length; i++) {
         var a = links[i];
         var href = a.getAttribute("href");
         if (!href || seen[href]) continue;
-        if (a.closest(".filter-rail__group[hidden]")) continue;
+        if (a.closest(".ds-filter-rail__group[hidden]")) continue;
         seen[href] = true;
-        var label = a.querySelector(".filter-rail__label");
-        var meta = a.querySelector(".filter-rail__meta, .count");
+        var label = a.querySelector(".ds-filter-rail__label");
+        var meta = a.querySelector(".ds-filter-rail__meta, .count");
         out.push({
           link: a,
           name: (a.getAttribute("data-full-name") || (label ? label.textContent : a.textContent) || "").trim(),
@@ -208,18 +228,18 @@
       items.forEach(function (o, i) {
         var li = document.createElement("li");
         li.id = list.id + "-" + i;
-        li.className = "ws-switch__opt";
+        li.className = "ds-ws-switch__opt";
         li.setAttribute("role", "option");
         li.setAttribute("aria-selected", o.current ? "true" : "false");
         if (o.current) li.classList.add("is-current");
         var name = document.createElement("span");
-        name.className = "ws-switch__name";
+        name.className = "ds-ws-switch__name";
         name.textContent = o.name;
         name.title = o.name;
         li.appendChild(name);
         if (o.meta) {
           var meta = document.createElement("span");
-          meta.className = "ws-switch__meta";
+          meta.className = "ds-ws-switch__meta";
           meta.textContent = o.meta;
           li.appendChild(meta);
         }
@@ -261,6 +281,12 @@
       pop.hidden = false;
       btn.setAttribute("aria-expanded", "true");
       render();
+      // Capped to the room below the button, so its foot ("Open the full
+      // list") never runs past the screen's bottom edge (844 × 390, RWD-23);
+      // the list scrolls inside.
+      pop.style.maxHeight = "";
+      var room = window.innerHeight - pop.getBoundingClientRect().top - 12;
+      if (room < pop.getBoundingClientRect().height) pop.style.maxHeight = Math.max(160, room) + "px";
       var m = motion();
       if (m) m.animate(pop, [
         { opacity: 0, transform: "translateY(-4px) scale(.98)" },
@@ -310,14 +336,14 @@
         var needle = input.value.trim();
         close(false);
         setRail(layout, "open", { remember: !narrow(), focus: "search" });
-        var search = rail.querySelector(".filter-rail__search input[type=search]");
+        var search = rail.querySelector(".ds-filter-rail__search input[type=search]");
         if (search && needle) {
           search.value = needle;
           search.dispatchEvent(new Event("input", { bubbles: true }));
         }
       });
     }
-    document.addEventListener("pointerdown", function (event) {
+    bound(host, document, "pointerdown", function (event) {
       if (isOpen() && !host.contains(event.target)) close(false);
     });
     // Ctrl/Cmd+Shift+O-free: "/" belongs to global search, so the switcher
@@ -340,7 +366,7 @@
   function setSplit(v, remember) {
     v = Math.round(Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, v)) * 10) / 10;
     html.style.setProperty("--ws-split", String(v));
-    var handles = document.querySelectorAll(".ws-split");
+    var handles = document.querySelectorAll(".ds-ws-split");
     for (var i = 0; i < handles.length; i++) {
       handles[i].setAttribute("aria-valuenow", String(Math.round(v)));
       handles[i].setAttribute("aria-valuetext", Math.round(v) + "% / " + Math.round(100 - v) + "%");
@@ -365,7 +391,7 @@
     var pairs = document.querySelectorAll("[data-ws-pair]");
     var m = motion();
     for (var i = 0; i < pairs.length && m; i++) {
-      var shown = pairs[i].querySelectorAll(":scope > .card");
+      var shown = pairs[i].querySelectorAll(":scope > .ds-card");
       for (var k = 0; k < shown.length; k++) {
         if (shown[k].offsetParent !== null) m.fade(shown[k], { duration: m.tokens.d2 });
       }
@@ -376,7 +402,7 @@
     var view = currentView();
     // On phones "both" stacks nothing side by side: it shows the editor.
     var shown = phone() && view === "both" ? "json" : view;
-    var segs = document.querySelectorAll(".ws-seg");
+    var segs = document.querySelectorAll(".ds-ws-seg");
     for (var i = 0; i < segs.length; i++) {
       var prev = null;
       var next = null;
@@ -388,12 +414,12 @@
         btns[k].setAttribute("aria-pressed", on ? "true" : "false");
       }
       var m = motion();
-      if (m && from && before !== undefined && prev && next && segs[i].contains(from)) m.glide(prev, next, "ws-seg__ink");
+      if (m && from && before !== undefined && prev && next && segs[i].contains(from)) m.glide(prev, next, "ds-ws-seg__ink");
     }
   }
 
   function initSegs() {
-    var segs = document.querySelectorAll(".ws-seg");
+    var segs = document.querySelectorAll(".ds-ws-seg");
     for (var i = 0; i < segs.length; i++) {
       if (segs[i].__ws) continue;
       segs[i].__ws = true;
@@ -417,16 +443,21 @@
       });
     }
     syncSegs();
-    if (phoneQuery && phoneQuery.addEventListener) phoneQuery.addEventListener("change", function () { syncSegs(); });
+    // Once per document: syncSegs looks the segments up itself.
+    if (!segsWatched && phoneQuery && phoneQuery.addEventListener) {
+      segsWatched = true;
+      phoneQuery.addEventListener("change", function () { syncSegs(); });
+    }
   }
+  var segsWatched = false;
 
   function initPair(grid) {
     if (grid.__ws) return;
     grid.__ws = true;
-    var json = grid.querySelector(":scope > .card:not(.editor-form)");
+    var json = grid.querySelector(":scope > .ds-card:not(.ds-editor-form)");
     if (!json) return;
     var handle = document.createElement("div");
-    handle.className = "ws-split";
+    handle.className = "ds-ws-split";
     handle.setAttribute("role", "separator");
     handle.setAttribute("tabindex", "0");
     handle.setAttribute("aria-orientation", "vertical");
@@ -465,7 +496,7 @@
       if (dragging === null) return;
       try { handle.releasePointerCapture(dragging); } catch (e) {}
       dragging = null;
-      grid.classList.remove("is-resizing");
+      grid.classList.remove("ds-is-resizing");
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", stop);
       window.removeEventListener("pointercancel", stop);
@@ -477,7 +508,7 @@
       event.preventDefault();
       dragging = event.pointerId;
       try { handle.setPointerCapture(event.pointerId); } catch (e) {}
-      grid.classList.add("is-resizing");
+      grid.classList.add("ds-is-resizing");
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", stop);
       window.addEventListener("pointercancel", stop);
@@ -505,10 +536,10 @@
 
   // The pairing reaches the bottom of the visible work area (less a small
   // margin), never below `min` px. On wide screens the work column scrolls
-  // itself (`.content--app .filter-center`); below 1101px the page scrolls,
-  // under the sticky title row.
+  // itself when it is a scroll container; otherwise (the page templates:
+  // the page scrolls) the pairing fills the viewport under the title row.
   function initFill(grid) {
-    var center = grid.closest(".filter-center");
+    var center = grid.closest(CENTER);
     var MIN = 420;
     var raf = 0;
     function measure() {
@@ -520,18 +551,33 @@
         var top = grid.getBoundingClientRect().top - cTop + scroller.scrollTop;
         h = scroller.clientHeight - top - 16;
       } else {
-        var head = center ? center.querySelector(".ws-head") : null;
+        var head = center ? center.querySelector(".ds-ws-head") : null;
         var topbar = parseFloat(getComputedStyle(html).getPropertyValue("--topbar-h")) || 52;
         h = window.innerHeight - topbar - (head ? head.getBoundingClientRect().height : 0) - 32;
       }
       grid.style.setProperty("--ws-fill", Math.max(MIN, Math.round(h)) + "px");
     }
+    var ro = null;
+    // Loaded once per document (`data-swap-safe`): when an in-place
+    // navigation takes the pairing away, its listeners go with it.
+    function release() {
+      window.removeEventListener("resize", schedule);
+      document.removeEventListener("htmx:afterSettle", schedule);
+      if (ro) ro.disconnect();
+    }
     function schedule() {
+      if (!grid.isConnected) {
+        release();
+        return;
+      }
       if (!raf) raf = requestAnimationFrame(measure);
     }
     measure();
     window.addEventListener("resize", schedule);
-    if (window.ResizeObserver && center) new ResizeObserver(schedule).observe(center);
+    if (window.ResizeObserver && center) {
+      ro = new ResizeObserver(schedule);
+      ro.observe(center);
+    }
     // Notices above the editor (a save error, "selection filtered") come and
     // go with htmx swaps.
     document.addEventListener("htmx:afterSettle", schedule);
@@ -541,7 +587,7 @@
 
   function init(root) {
     root = root || document;
-    var layouts = root.querySelectorAll(".filter-layout--two[data-ws]");
+    var layouts = root.querySelectorAll("[data-ws]");
     for (var i = 0; i < layouts.length; i++) {
       var layout = layouts[i];
       if (layout.__ws) continue;
@@ -550,13 +596,13 @@
       initSwitcher(layout);
       // The title truncates and narrow work areas show Duplicate/Delete as
       // icons: their full text becomes the tooltip.
-      var titled = layout.querySelectorAll(".ws-title__name, .ws-head > .page-head__actions > .btn");
+      var titled = layout.querySelectorAll(".ds-ws-title__name, .ds-ws-head > .ds-ws-actions > .ds-btn");
       for (var t = 0; t < titled.length; t++) {
         if (!titled[t].getAttribute("title")) titled[t].setAttribute("title", titled[t].textContent.replace(/\s+/g, " ").trim());
       }
-      layout.classList.add("ws-ready");
+      layout.classList.add("ds-ws-ready");
     }
-    var pairs = root.querySelectorAll(".editor__grid--stretch[data-ws-pair]");
+    var pairs = root.querySelectorAll(".ds-editor__grid--stretch[data-ws-pair]");
     for (var k = 0; k < pairs.length; k++) initPair(pairs[k]);
     initSegs();
   }

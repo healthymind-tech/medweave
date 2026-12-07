@@ -28,7 +28,7 @@ test("the standalone editor shows the cue only while the document differs from t
   await page.goto(`/ui/editor?type=Patient&id=${id}`, { waitUntil: "networkidle" });
 
   const ed = new Editor(page, page.locator("#editor-body"));
-  const cue = page.locator("#editor .tag--unsaved");
+  const cue = page.locator("#editor .ds-badge--unsaved");
   const original = await ed.currentDoc();
   await expect(cue).toBeHidden();
 
@@ -46,7 +46,7 @@ test("a whitespace-only raw edit does not mark the editor dirty", async ({ page,
   await page.goto(`/ui/editor?type=Patient&id=${id}`, { waitUntil: "networkidle" });
 
   const ed = new Editor(page, page.locator("#editor-body"));
-  const cue = page.locator("#editor .tag--unsaved");
+  const cue = page.locator("#editor .ds-badge--unsaved");
   await expect(cue).toBeHidden();
 
   await ed.enterRaw();
@@ -66,7 +66,7 @@ test("saving clears the cue and leaving afterwards asks nothing", async ({
   await page.goto(`/ui/editor?type=Patient&id=${id}`, { waitUntil: "networkidle" });
 
   const ed = new Editor(page, page.locator("#editor-body"));
-  const cue = page.locator("#editor .tag--unsaved");
+  const cue = page.locator("#editor .ds-badge--unsaved");
   const original = await ed.currentDoc();
   await ed.applyJson({ ...original, gender: "female" });
   await expect(cue).toBeVisible();
@@ -91,7 +91,7 @@ test("leaving the editor with unsaved changes asks the shared confirmation", asy
   await page.goto(`/ui/editor?type=Patient&id=${id}`, { waitUntil: "networkidle" });
 
   const ed = new Editor(page, page.locator("#editor-body"));
-  const cue = page.locator("#editor .tag--unsaved");
+  const cue = page.locator("#editor .ds-badge--unsaved");
   const original = await ed.currentDoc();
   await ed.applyJson({ ...original, gender: "other" });
   await expect(cue).toBeVisible();
@@ -116,7 +116,7 @@ test("the Resources modal asks before closing with unsaved changes and keeps the
   await ed.applyJson({ resourceType: "Patient", name: [{ family: "ModalDirty" }] });
   await expect(resources.modal.unsavedCue).toBeVisible();
 
-  await page.locator(".modal__x").click();
+  await page.locator(".ds-modal__x").click();
   await dismissConfirm(page, DISCARD_MESSAGE);
   await expect(resources.modal.root).toBeVisible();
   await expect(resources.modal.unsavedCue).toBeVisible();
@@ -139,7 +139,7 @@ test("typing in a form field and closing the modal asks before discarding", asyn
   await resources.goto("Patient");
   await page
     .locator(
-      `#query-results-body a.result-id[data-resource-type='Patient'][data-resource-id='${id}']`,
+      `#query-results-body a.ds-result-id[data-resource-type='Patient'][data-resource-id='${id}']`,
     )
     .click();
   await resources.modal.waitOpen();
@@ -148,7 +148,7 @@ test("typing in a form field and closing the modal asks before discarding", asyn
   await page.fill('[data-set="name.0.family"]', "TypedInModalEdited");
   await expect(resources.modal.unsavedCue).toBeVisible();
 
-  await page.locator(".modal__x").click();
+  await page.locator(".ds-modal__x").click();
   await dismissConfirm(page, DISCARD_MESSAGE);
   await expect(resources.modal.root).toBeVisible();
 
@@ -204,7 +204,7 @@ test("accepting the discard on a fast × click leaves the closed modal clean", a
   await resources.goto("Patient");
   await page
     .locator(
-      `#query-results-body a.result-id[data-resource-type='Patient'][data-resource-id='${id}']`,
+      `#query-results-body a.ds-result-id[data-resource-type='Patient'][data-resource-id='${id}']`,
     )
     .click();
   await resources.modal.waitOpen();
@@ -212,7 +212,7 @@ test("accepting the discard on a fast × click leaves the closed modal clean", a
   await page.fill('[data-set="name.0.family"]', "FastCloseEdited");
   await expect(resources.modal.unsavedCue).toBeVisible();
 
-  await page.locator(".modal__x").click();
+  await page.locator(".ds-modal__x").click();
   await acceptConfirm(page, DISCARD_MESSAGE);
   await expect(resources.modal.root).toBeHidden();
 
@@ -230,7 +230,7 @@ test("typing in a form field and leaving the editor asks the shared confirmation
   const id = await createResource(request, "Patient", { name: [{ family: "TypedInEditor" }] });
   await page.goto(`/ui/editor?type=Patient&id=${id}`, { waitUntil: "networkidle" });
 
-  const cue = page.locator("#editor .tag--unsaved");
+  const cue = page.locator("#editor .ds-badge--unsaved");
   await expect(cue).toBeHidden();
 
   // No blur: the value sits on screen, uncommitted to #editor-doc.
@@ -252,7 +252,7 @@ test("Escape on a clean modal closes without asking", async ({ resources, page, 
   await resources.goto("Patient");
   await page
     .locator(
-      `#query-results-body a.result-id[data-resource-type='Patient'][data-resource-id='${id}']`,
+      `#query-results-body a.ds-result-id[data-resource-type='Patient'][data-resource-id='${id}']`,
     )
     .click();
   await resources.modal.waitOpen();
@@ -312,7 +312,7 @@ test("the View Definition editor shows the cue on a real change and hides it whe
 
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
   const vd = new VdEditor(page);
-  const cue = page.locator("#vd-editor-form .tag--unsaved");
+  const cue = page.locator("#vd-editor-form .ds-badge--unsaved");
   await expect(cue).toBeHidden();
 
   const original = await vd.doc();
@@ -342,7 +342,7 @@ test("saving a View Definition does not ask and lands clean", async ({ page, req
 
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
   const vd = new VdEditor(page);
-  const cue = page.locator("#vd-editor-form .tag--unsaved");
+  const cue = page.locator("#vd-editor-form .ds-badge--unsaved");
   const original = await vd.doc();
   const parsed = JSON.parse(original);
   await vd.setDoc(JSON.stringify({ ...parsed, name: `${parsed.name}_edited` }));
@@ -367,7 +367,7 @@ test("leaving a dirty View Definition asks the shared confirmation", async ({ pa
 
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
   const vd = new VdEditor(page);
-  const cue = page.locator("#vd-editor-form .tag--unsaved");
+  const cue = page.locator("#vd-editor-form .ds-badge--unsaved");
   const original = await vd.doc();
   const parsed = JSON.parse(original);
   await vd.setDoc(JSON.stringify({ ...parsed, name: `${parsed.name}_dirty` }));
@@ -423,11 +423,11 @@ test("the SQL library cue follows the SQL pane, the Details JSON and a server-si
   await waitSearchable(request, "Library", libId);
 
   await page.goto(`/ui/sql/queries?lib=${libId}`);
-  const cue = page.locator("#lib-editor-form .tag--unsaved");
+  const cue = page.locator("#lib-editor-form .ds-badge--unsaved");
   await expect(cue).toBeHidden();
 
   // The SQL pane.
-  const sqlEditor = page.locator(".sql-editor .cm-content[role='textbox']");
+  const sqlEditor = page.locator(".ds-sql-editor .cm-content[role='textbox']");
   const sqlTextarea = page.locator("textarea[name='sql']");
   const originalSql = await sqlTextarea.inputValue();
   await sqlEditor.click();
@@ -483,8 +483,8 @@ test("the SQL export form never shows the cue and leaving does not ask", async (
   chrome,
 }) => {
   await sqlExport.gotoNew();
-  await page.locator("form.bulk-export-form input[name='name']").fill("Ward census");
-  await expect(page.locator("form.bulk-export-form .tag--unsaved")).toHaveCount(0);
+  await page.locator("form.ds-bulk-export-form input[name='name']").fill("Ward census");
+  await expect(page.locator("form.ds-bulk-export-form .ds-badge--unsaved")).toHaveCount(0);
 
   dialogsSeen(page);
   await chrome.navLink("/ui").click();
@@ -500,7 +500,7 @@ test("the bulk export form never shows the cue and leaving does not ask", async 
   await bulkExport.goto();
   await bulkExport.nameInput.fill("Nightly export");
   await bulkExport.clearButton.click();
-  await expect(page.locator("form.bulk-export-form .tag--unsaved")).toHaveCount(0);
+  await expect(page.locator("form.ds-bulk-export-form .ds-badge--unsaved")).toHaveCount(0);
 
   dialogsSeen(page);
   await chrome.navLink("/ui").click();
@@ -518,7 +518,7 @@ test("the bulk import New Submission dialog closes with typed values without ask
 
   const nameInput = page.locator("input[name='name']");
   await nameInput.fill("Typed Submission");
-  await expect(bulkImport.createDialog.locator(".tag--unsaved")).toHaveCount(0);
+  await expect(bulkImport.createDialog.locator(".ds-badge--unsaved")).toHaveCount(0);
 
   // Cancel closes and resets, no confirm.
   dialogsSeen(page);
@@ -527,11 +527,11 @@ test("the bulk import New Submission dialog closes with typed values without ask
   expect(dialogsSeen(page)).toEqual([]);
   await expect(confirmDialog(page)).toHaveCount(0);
 
-  // The backdrop (the addbox--modal's own <summary>) closes without asking too.
+  // The ::backdrop (a click outside the native dialog) closes without asking too.
   await bulkImport.newSubmission.click();
   await expect(nameInput).toHaveValue("");
   await nameInput.fill("Backdrop Submission");
-  await bulkImport.newSubmission.click({ position: { x: 4, y: 4 }, force: true });
+  await page.mouse.click(4, 4);
   await expect(bulkImport.createDialog).toBeHidden();
   expect(dialogsSeen(page)).toEqual([]);
   await expect(confirmDialog(page)).toHaveCount(0);
@@ -542,26 +542,26 @@ test("the bulk import Edit dialog asks before discarding typed values", async ({
   request,
   bulkImport,
 }) => {
-  // Editing a stored submission is still tracked: the addbox--modal's
-  // backdrop click is a native <details> toggle routed through close().
+  // Editing a stored submission is still tracked: a click on the dialog's
+  // ::backdrop is routed through the same ask-before-discard close.
   await bulkImport.seedAndGoto(request, `e2e-unsaved-edit-${Date.now().toString(36)}`);
-  const toggle = page.locator("details.addbox--modal > summary");
-  const dialog = page.locator("details.addbox--modal [role='dialog']");
+  const toggle = page.locator('a.ds-dialog-trigger[data-ds-dialog-open="bulk-import-edit-dialog"]');
+  const dialog = page.locator("dialog#bulk-import-edit-dialog");
   await toggle.click();
   await expect(dialog).toBeVisible();
 
   const nameInput = dialog.locator("input[name='name']");
-  const cue = dialog.locator(".tag--unsaved");
+  const cue = dialog.locator(".ds-badge--unsaved");
   await expect(cue).toBeHidden();
   await nameInput.fill("Edited Submission");
   await expect(cue).toBeVisible();
 
-  await toggle.click({ position: { x: 4, y: 4 }, force: true });
+  await page.mouse.click(4, 4);
   await dismissConfirm(page, DISCARD_MESSAGE);
   await expect(dialog).toBeVisible();
   await expect(nameInput).toHaveValue("Edited Submission");
 
-  await toggle.click({ position: { x: 4, y: 4 }, force: true });
+  await page.mouse.click(4, 4);
   await acceptConfirm(page, DISCARD_MESSAGE);
   await expect(dialog).toBeHidden();
 });
@@ -573,14 +573,14 @@ test("Escape on the dirty bulk import Edit dialog asks, and cancelling keeps the
   bulkImport,
 }) => {
   await bulkImport.seedAndGoto(request, `e2e-unsaved-esc-${Date.now().toString(36)}`);
-  const toggle = page.locator("details.addbox--modal > summary");
-  const dialog = page.locator("details.addbox--modal [role='dialog']");
+  const toggle = page.locator('a.ds-dialog-trigger[data-ds-dialog-open="bulk-import-edit-dialog"]');
+  const dialog = page.locator("dialog#bulk-import-edit-dialog");
   await toggle.click();
   await expect(dialog).toBeVisible();
 
   const nameInput = dialog.locator("input[name='name']");
   await nameInput.fill("Edited By Escape");
-  await expect(dialog.locator(".tag--unsaved")).toBeVisible();
+  await expect(dialog.locator(".ds-badge--unsaved")).toBeVisible();
 
   await page.keyboard.press("Escape");
   await dismissConfirm(page, DISCARD_MESSAGE);
@@ -603,7 +603,7 @@ test("the tenants add panel closes with a typed name without asking", async ({
 
   await tenants.addToggle.click();
   await tenants.addForm.locator("input[name=display_name]").fill("E2eEscapeTyped");
-  await expect(tenants.addForm.locator(".tag--unsaved")).toHaveCount(0);
+  await expect(tenants.addForm.locator(".ds-badge--unsaved")).toHaveCount(0);
 
   dialogsSeen(page);
   await page.keyboard.press("Escape");

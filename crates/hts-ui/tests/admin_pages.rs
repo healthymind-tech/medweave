@@ -322,6 +322,30 @@ async fn inventory_lists_versions_with_current_pin_and_actions() {
     no_raw_keys(&zh);
 }
 
+/// Filtering the inventory replaces the history entry; paging pushes one
+/// (DESIGN.md § 6b). The filter form (and the stats refresh) send their id
+/// in `HX-Trigger`; a paging or tab link has none.
+#[tokio::test]
+async fn inventory_filter_replaces_history_and_paging_pushes() {
+    let (base, _) = start_mock(true).await;
+    let app = app(&base);
+    let ask = |trigger: Option<&str>| {
+        let mut req = axum::http::Request::get("/ui/hts/terminology?q=snomed")
+            .header(header::ACCEPT_LANGUAGE, "en")
+            .header("HX-Request", "true");
+        if let Some(t) = trigger {
+            req = req.header("HX-Trigger", t);
+        }
+        app.clone().oneshot(req.body(Body::empty()).unwrap())
+    };
+    let filtered = ask(Some("hts-term-filters")).await.unwrap();
+    assert!(filtered.headers().contains_key("HX-Replace-Url"));
+    assert!(!filtered.headers().contains_key("HX-Push-Url"));
+    let paged = ask(None).await.unwrap();
+    assert!(paged.headers().contains_key("HX-Push-Url"));
+    assert!(!paged.headers().contains_key("HX-Replace-Url"));
+}
+
 /// The ICD-10-CM zh-Hant supplement row: the name cell is the ds row link
 /// (the title, full value in its tooltip) over the shortened canonical URL;
 /// the "supplement" badge lives in the version cell, so no tag can paint

@@ -2,7 +2,7 @@
  * The shared busy/working states (#679): one convention for "this control is
  * doing something". Buttons get `disabled` plus `aria-busy="true"` — the CSS
  * ring in app.css keys off the ARIA attribute, so a script cannot get the
- * visuals without the semantics. Regions are pre-rendered `.busy-status`
+ * visuals without the semantics. Regions are pre-rendered `.ds-busy-status`
  * `role="status"` elements the helper reveals and labels; revealing FIRST
  * and writing the label a tick later is what makes the announcement
  * reliable (a hidden live region is not in the accessibility tree, and text
@@ -15,7 +15,7 @@
  * `<button>` whose request is not a GET is busy for the request's lifetime
  * and ignores repeat clicks. Non-button htmx elements keep using
  * `hx-disabled-elt` (#581). Any htmx element with
- * `data-busy-region="<selector>"` reveals that `.busy-status` for its
+ * `data-busy-region="<selector>"` reveals that `.ds-busy-status` for its
  * request's lifetime, labelled with the region's `data-busy-text` (the SQL
  * preview's "Running query…"). The form's buttons are disabled a tick AFTER
  * the submit event, never inside it: a disabled submitter is left out of the

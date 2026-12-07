@@ -475,7 +475,10 @@ impl IdpConsole {
         } else {
             not_bound = w.endpoints.clone();
         }
-        let report = if bound.is_empty() && !w.endpoints.is_empty() {
+        // Nothing bound in between (no endpoint chosen, or none could be
+        // bound): the first run already is the result. Running it again
+        // only recorded the same run twice in the realm's test history (C9).
+        let report = if bound.is_empty() {
             pre
         } else {
             self.diagnose(

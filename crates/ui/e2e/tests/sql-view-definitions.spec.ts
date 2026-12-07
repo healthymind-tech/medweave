@@ -10,6 +10,15 @@
 import { acceptConfirm, dialogsSeen, expect, test } from "../pages/fixtures";
 import { createResource, deleteByNamePrefix, deleteResources, readResource, updateResource, waitSearchable } from "../pages/api";
 import type { APIRequestContext, Page } from "@playwright/test";
+
+// A short rail starts collapsed (workspace.js `data-rail-few`); these specs
+// read the rail's groups, so they start from a stored "open" preference, as a
+// reader who opened it once would.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    try { window.localStorage.setItem("hfs-ws-rail", "open"); } catch {}
+  });
+});
 import { VdEditor } from "../pages/vd-editor";
 import { Editor } from "../pages/editor";
 
@@ -82,14 +91,14 @@ test("Duplicate assigns two ViewDefinition copies their own canonicals and prese
       return entries.find((entry: { resource?: Record<string, unknown> }) => entry.resource?.id === second.id)?.resource?.where;
     }, { timeout: 15_000 }).toEqual(changedWhere);
     await page.goto(`/ui/sql/view-definitions?vd=${second.id}`);
-    await expect(page.locator("#run-results-meta")).toHaveText(/^0 rows · [\d,]+ ms$/);
+    await expect(page.locator("#run-results-meta")).toHaveText(/^0 rows\s·\s[\d,]+ ms$/);
 
     await page.goto(`/ui/sql/views?lib=${dependentId}`);
-    const row = page.locator("#lib-tables .lib-tables__row").filter({ has: page.locator(".lib-tables__alias", { hasText: /^pd$/ }) });
+    const row = page.locator("#lib-tables .ds-lib-tables__row").filter({ has: page.locator(".ds-lib-tables__alias", { hasText: /^pd$/ }) });
     await expect(row.locator("a")).toHaveText(name);
     await expect(row.locator("a")).toHaveAttribute("href", `/ui/sql/view-definitions?vd=${originalId}&return_to=${encodeURIComponent(`/ui/sql/views?lib=${dependentId}`)}`);
-    await expect(page.locator("#run-results-meta")).toHaveText(/^1 rows · [\d,]+ ms$/);
-    await expect(page.locator("#run-results .data-table tbody td")).toHaveText([patientId]);
+    await expect(page.locator("#run-results-meta")).toHaveText(/^1 rows\s·\s[\d,]+ ms$/);
+    await expect(page.locator("#run-results .ds-table tbody td")).toHaveText([patientId]);
     expect(await readResource(request, "ViewDefinition", originalId)).toEqual(original);
     expect(await readResource(request, "Library", dependentId)).toEqual(dependent);
   } finally {
@@ -121,6 +130,9 @@ test("Duplicate preserves an absent ViewDefinition url", async ({ page, request 
 });
 
 test("a stored ViewDefinition lists, edits, and previews rows", async ({ page, request }) => {
+  // Wide enough that the work column keeps its full head buttons: under
+  // 820 px (@container ws-center) secondary actions collapse to icons.
+  await page.setViewportSize({ width: 1600, height: 900 });
   const patientId = await createResource(request, "Patient", {
     name: [{ family: "ViewDefE2E" }],
   });
@@ -149,7 +161,10 @@ test("a stored ViewDefinition lists, edits, and previews rows", async ({ page, r
 
   const createNew = page.locator("a[data-editor-link][href^='/ui/sql/view-definitions?vd=new&']");
   await expect(createNew).toHaveAttribute("href", `/ui/sql/view-definitions?vd=new&return_to=${encodeURIComponent(`/ui/sql/view-definitions?vd=${vdId}`)}`);
-  await expect(createNew).toHaveClass(/\bbtn--primary\b/);
+  // A secondary action beside the selected item (its Save is the view's one
+  // primary); the empty state's New is the primary one.
+  await expect(createNew).toHaveClass(/\bds-btn\b/);
+  await expect(createNew).not.toHaveClass(/\bds-btn--primary\b/);
   await expect(createNew).not.toHaveClass(/\bbtn--accent\b/);
   await expect(createNew).toHaveCSS("height", "32px");
   await expect(createNew).toHaveCSS("padding-left", "12px");
@@ -157,8 +172,8 @@ test("a stored ViewDefinition lists, edits, and previews rows", async ({ page, r
   // #752: the preview loads itself — no click, no Run link at all — and
   // the seeded patient's key is among the rows.
   await expect(page.locator("a[href*='run=1']")).toHaveCount(0);
-  await expect(page.locator(".data-table")).toBeVisible();
-  await expect(page.locator(".data-table td", { hasText: patientId }).first()).toBeVisible();
+  await expect(page.locator(".ds-table")).toBeVisible();
+  await expect(page.locator(".ds-table td", { hasText: patientId }).first()).toBeVisible();
 
   // Create New swaps the editor to the starter document.
   await page.goto("/ui/sql/view-definitions?vd=new");
@@ -184,7 +199,7 @@ test("the CodeMirror editor syncs typed keystrokes to the hidden textarea, saves
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
 
   const textarea = page.locator("textarea[name='json']");
-  const editor = page.locator(".vd-editor .cm-content[role='textbox']");
+  const editor = page.locator(".ds-vd-editor .cm-content[role='textbox']");
   await expect(editor).toBeVisible();
   await expect(textarea).toBeHidden();
 
@@ -221,7 +236,7 @@ test("the CodeMirror editor syncs typed keystrokes to the hidden textarea, saves
   await save.click();
   await page.waitForURL(/saved=1/);
   await expect(page.locator("textarea[name='json']")).toContainText(`zcm_${stamp}_after`);
-  await expect(page.locator(".vd-editor .cm-content")).toContainText(`zcm_${stamp}_after`);
+  await expect(page.locator(".ds-vd-editor .cm-content")).toContainText(`zcm_${stamp}_after`);
 });
 
 // #752: the live preview follows the editor's *current* text, in or out of
@@ -246,8 +261,8 @@ test("editing the view in CodeMirror refreshes the results live, without a page 
   await waitSearchable(request, "Patient", patientId);
 
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
-  await expect(page.locator(".data-table th")).toHaveText(["id"]);
-  await expect(page.locator(".data-table td", { hasText: patientId }).first()).toBeVisible();
+  await expect(page.locator(".ds-table th")).toHaveText(["id"]);
+  await expect(page.locator(".ds-table td", { hasText: patientId }).first()).toBeVisible();
 
   const good = JSON.stringify(
     {
@@ -271,7 +286,7 @@ test("editing the view in CodeMirror refreshes the results live, without a page 
   await page.keyboard.insertText(good);
 
   // The debounced live preview lands within ~3s, with no navigation.
-  await expect(page.locator(".data-table th")).toHaveText(["patient_key"], { timeout: 3000 });
+  await expect(page.locator(".ds-table th")).toHaveText(["patient_key"], { timeout: 3000 });
   await expect(page).toHaveURL(new RegExp(`vd=${vdId}$`));
   await expect(cmContent).toBeFocused();
   await expect(cmContent).toContainText("patient_key");
@@ -282,10 +297,10 @@ test("editing the view in CodeMirror refreshes the results live, without a page 
   await cmContent.click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText(broken);
-  await expect(page.locator(".notice--warn")).toContainText("Could not run the view", {
+  await expect(page.locator(".ds-alert--warn")).toContainText("Could not run the view", {
     timeout: 3000,
   });
-  await expect(page.locator(".data-table th")).toHaveText(["patient_key"]);
+  await expect(page.locator(".ds-table th")).toHaveText(["patient_key"]);
   await expect(page.locator("#run-results-meta")).toHaveText("last successful run");
   await expect(cmContent).toContainText("patient_key");
 
@@ -293,15 +308,15 @@ test("editing the view in CodeMirror refreshes the results live, without a page 
   await cmContent.click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText(good);
-  await expect(page.locator(".notice--warn")).toHaveCount(0, { timeout: 3000 });
-  await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows · [\d,]+ ms$/);
+  await expect(page.locator(".ds-alert--warn")).toHaveCount(0, { timeout: 3000 });
+  await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows\s·\s[\d,]+ ms$/);
 });
 
 test("?vd=new produces results on arrival, before any edit", async ({ page }) => {
   await page.goto("/ui/sql/view-definitions?vd=new");
   await expect(page.locator("textarea[name='json']")).toContainText("new_view");
   await expect(page.locator("#run-results")).toBeVisible({ timeout: 3000 });
-  await expect(page.locator(".data-table")).toBeVisible();
+  await expect(page.locator(".ds-table")).toBeVisible();
 });
 
 // The rail is name-sorted and paged at 50, and the specs here look their view
@@ -372,7 +387,7 @@ test("the search box filters the rail to exactly the matching names, case-insens
   // Typed lowercase against stored mixed/upper case — a case-insensitive
   // substring match either side, per the SQL-on-FHIR IG's `name:contains`.
   await page.goto(`/ui/sql/view-definitions?filter=${stamp}_patients`);
-  const rail = page.locator("#vd-rail-list .filter-rail__item");
+  const rail = page.locator("#vd-rail-list .ds-filter-rail__item");
   await expect(rail).toHaveCount(2);
   await expect(page.locator(`#vd-rail-list [data-type='${alphaId}']`)).toBeVisible();
   await expect(page.locator(`#vd-rail-list [data-type='${betaId}']`)).toBeVisible();
@@ -394,9 +409,9 @@ test("paginates the rail past 50 views, preserving the filter across pages", asy
   await Promise.all(ids.map((id) => waitSearchable(request, "ViewDefinition", id)));
 
   await page.goto(`/ui/sql/view-definitions?filter=zpage_${stamp}`);
-  const rail = page.locator("#vd-rail-list .filter-rail__item");
+  const rail = page.locator("#vd-rail-list .ds-filter-rail__item");
   await expect(rail).toHaveCount(50);
-  const pagination = page.locator("nav.pagination");
+  const pagination = page.locator("nav.ds-pagination__links");
   const next = pagination.locator("a", { hasText: "Next" });
   await expect(next).toBeVisible();
   await expect(pagination.locator("a", { hasText: "Previous" })).toHaveCount(0);
@@ -451,11 +466,11 @@ test("visiting six views in order keeps the five most recent, MRU-ordered, dedup
   await page.reload();
 
   const recentGroup = page.locator("#vd-rail-recent");
-  await expect(recentGroup.locator(".filter-rail__item")).toHaveCount(5);
+  await expect(recentGroup.locator(".ds-filter-rail__item")).toHaveCount(5);
   // The oldest visit (ids[0]) is the one capped out.
   await expect(recentGroup.locator(`[data-type='${ids[0]}']`)).toHaveCount(0);
   const order = await recentGroup
-    .locator(".filter-rail__item")
+    .locator(".ds-filter-rail__item")
     .evaluateAll((els) => els.map((el) => el.getAttribute("data-type")));
   expect(order[0]).toBe(ids[5]);
 
@@ -463,7 +478,7 @@ test("visiting six views in order keeps the five most recent, MRU-ordered, dedup
   await page.goto(`/ui/sql/view-definitions?vd=${ids[2]}`);
   await page.reload();
   const reordered = await recentGroup
-    .locator(".filter-rail__item")
+    .locator(".ds-filter-rail__item")
     .evaluateAll((els) => els.map((el) => el.getAttribute("data-type")));
   expect(reordered[0]).toBe(ids[2]);
   expect(reordered.filter((id) => id === ids[2])).toHaveLength(1);
@@ -564,7 +579,7 @@ test("typing in the rail filter narrows the list and the recent group without En
 
     // Typing alone (no Enter) swaps list and group and replaces the URL (no
     // new history entry), so a reload keeps the filter.
-    const filter = page.locator("form.filter-rail__search input[name='filter']");
+    const filter = page.locator("form.ds-filter-rail__search input[name='filter']");
     const historyLength = await page.evaluate(() => history.length);
     await filter.fill(`${stamp}_a_keep`);
     await expect(page.locator(`#vd-rail-list [data-type='${otherId}']`)).toHaveCount(0);
@@ -577,9 +592,9 @@ test("typing in the rail filter narrows the list and the recent group without En
 
     // A term matching nothing empties the rail and hides the group.
     await filter.fill(`zzzznomatch_${stamp}`);
-    await expect(page.locator("#vd-rail-list .filter-rail__item")).toHaveCount(0);
+    await expect(page.locator("#vd-rail-list .ds-filter-rail__item")).toHaveCount(0);
     await expect(recent).toBeHidden();
-    await expect(recent.locator(".filter-rail__item")).toHaveCount(0);
+    await expect(recent.locator(".ds-filter-rail__item")).toHaveCount(0);
 
     // Clearing the box restores both.
     await filter.fill("");
@@ -606,7 +621,7 @@ test("typing in the rail filter keeps the 'not in the filtered list' notice curr
 
     // The selected view drops off the filtered list: the notice appears
     // without a page load.
-    const filter = page.locator("form.filter-rail__search input[name='filter']");
+    const filter = page.locator("form.ds-filter-rail__search input[name='filter']");
     await filter.fill(`${stamp}_a_keep`);
     await expect(notice).toBeVisible();
     await expect(notice).toContainText(`${stamp}_a_keep`);
@@ -626,10 +641,10 @@ test("typing in the rail filter with a dirty editor asks nothing and keeps the d
   const editor = new VdEditor(page);
   const draft = JSON.stringify(starter(`dirty_${Date.now().toString(36)}`));
   await editor.setDoc(draft);
-  await expect(page.locator("#vd-editor-form .tag--unsaved")).toBeVisible();
+  await expect(page.locator("#vd-editor-form .ds-badge--unsaved")).toBeVisible();
 
   dialogsSeen(page);
-  const filter = page.locator("form.filter-rail__search input[name='filter']");
+  const filter = page.locator("form.ds-filter-rail__search input[name='filter']");
   const swapped = page.waitForResponse(
     (r) => r.request().method() === "GET" && new URL(r.url()).searchParams.get("filter") === "zzdirty",
   );
@@ -637,8 +652,8 @@ test("typing in the rail filter with a dirty editor asks nothing and keeps the d
   await swapped;
 
   expect(dialogsSeen(page)).toEqual([]);
-  await expect(page.locator(".confirm-dialog")).toHaveCount(0);
-  await expect(page.locator("#vd-editor-form .tag--unsaved")).toBeVisible();
+  await expect(page.locator(".ds-confirm-dialog")).toHaveCount(0);
+  await expect(page.locator("#vd-editor-form .ds-badge--unsaved")).toBeVisible();
   expect(JSON.parse(await editor.doc()).name).toBe(JSON.parse(draft).name);
 });
 
@@ -667,12 +682,12 @@ test("a long name clipped by the rail shows an accessible tooltip on keyboard fo
 });
 
 // #843: the guided-form card beside the editor — server-rendered on first
-// paint (`.editor__grid--stretch`), driven by `editor-form.js` +
+// paint (`.ds-editor__grid--stretch`), driven by `editor-form.js` +
 // `vd-editor.js`, synced with the CodeMirror-mounted editor in both
 // directions. `Editor`, the same page object `editor-controls.spec.ts` uses
 // for the Resources modal and the standalone editor, works here unmodified:
-// `#vd-editor-grid` carries the identical `#editor-form`/`.editor-row`/
-// `.editor-add` contract, since it is the same engine (`editor::build_form_pane`).
+// `#vd-editor-grid` carries the identical `#editor-form`/`.ds-editor-row`/
+// `.ds-editor-add` contract, since it is the same engine (`editor::build_form_pane`).
 
 test("adding a column from the guided form lands the typed fields in the document and the live results", async ({
   page,
@@ -692,11 +707,11 @@ test("adding a column from the guided form lands the typed fields in the documen
   await waitSearchable(request, "Patient", patientId);
 
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
-  await expect(page.locator(".data-table th")).toHaveText(["id"]);
+  await expect(page.locator(".ds-table th")).toHaveText(["id"]);
 
   const ed = new Editor(page, page.locator("#vd-editor-grid"));
   const selectRow = ed.rowAt("select.0");
-  await selectRow.locator("summary.editor-add__toggle").click();
+  await selectRow.locator("summary.ds-editor-add__toggle").click();
   await selectRow.locator("[data-add-name='column']").click();
 
   // The new column starts empty (`{}`) — an unset required primitive is
@@ -705,7 +720,7 @@ test("adding a column from the guided form lands the typed fields in the documen
   // add step on the new row before they exist as fields to fill.
   const columnRow = ed.rowAt("select.0.column.1");
   await expect(columnRow).toBeVisible();
-  await columnRow.locator("summary.editor-add__toggle").click();
+  await columnRow.locator("summary.ds-editor-add__toggle").click();
   await columnRow.locator("[data-add-name='name']").click();
   const nameField = page.locator('[data-set="select.0.column.1.name"]');
   await expect(nameField).toBeVisible();
@@ -713,8 +728,8 @@ test("adding a column from the guided form lands the typed fields in the documen
   await nameField.blur();
 
   // Each creation closes its own picker (#1721); reopen for the next field.
-  await expect(columnRow.locator("details.editor-add")).not.toHaveAttribute("open");
-  await columnRow.locator("summary.editor-add__toggle").click();
+  await expect(columnRow.locator("details.ds-editor-add")).not.toHaveAttribute("open");
+  await columnRow.locator("summary.ds-editor-add__toggle").click();
   await columnRow.locator("[data-add-name='path']").click();
   const pathField = page.locator('[data-set="select.0.column.1.path"]');
   await expect(pathField).toBeVisible();
@@ -739,9 +754,9 @@ test("adding a column from the guided form lands the typed fields in the documen
 
   // The live results table (already wired to the textarea's `input`
   // event, #752) picks up the new column without a page reload.
-  await expect(page.locator(".data-table th")).toHaveText(["id", "family"], { timeout: 3000 });
+  await expect(page.locator(".ds-table th")).toHaveText(["id", "family"], { timeout: 3000 });
   await expect(
-    page.locator(".data-table td", { hasText: "GuidedAddE2E" }).first(),
+    page.locator(".ds-table td", { hasText: "GuidedAddE2E" }).first(),
   ).toBeVisible();
 });
 
@@ -761,13 +776,13 @@ test("the guided form closes the owning picker, focuses the added field and keep
 
   const ed = new Editor(page, page.locator("#vd-editor-grid"));
   const selectRow = ed.rowAt("select.0");
-  await selectRow.locator("summary.editor-add__toggle").click();
+  await selectRow.locator("summary.ds-editor-add__toggle").click();
   await selectRow.locator("[data-add-name='column']").click();
 
   const columnRow = ed.rowAt("select.0.column.1");
   await expect(columnRow).toBeVisible();
   const rowEd = new Editor(page, columnRow);
-  await columnRow.locator("summary.editor-add__toggle").click();
+  await columnRow.locator("summary.ds-editor-add__toggle").click();
   await expect(rowEd.addPanel).toHaveAttribute("open", "");
   await rowEd.addItem("name").click();
 
@@ -797,7 +812,8 @@ test("editing resource in the JSON editor updates the guided form's resource row
 
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
   const ed = new Editor(page, page.locator("#vd-editor-grid"));
-  const resourceField = ed.rowAt("resource").locator("[data-set='resource']");
+  // A code bound to the resource-types value set: a typed combobox input.
+  const resourceField = ed.control("resource");
   await expect(resourceField).toHaveValue("Patient");
 
   const cmContent = page.locator("#vd-editor .cm-content");
@@ -850,8 +866,9 @@ test("Ctrl+Z after a guided-form edit restores the previous JSON as one step", a
   const before = await textarea.inputValue();
 
   const ed = new Editor(page, page.locator("#vd-editor-grid"));
-  const statusField = ed.rowAt("status").locator("[data-set='status']");
-  await statusField.fill("retired");
+  // A code bound to a value set: a select behind the combobox.
+  const statusField = ed.control("status");
+  await statusField.selectOption("retired", { force: true });
   await statusField.blur();
   await expect
     .poll(async () => ed.currentDoc())
@@ -894,7 +911,7 @@ test("the editor and guided-form cards share one height and each scrolls inside 
 
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
   const grid = page.locator("#vd-editor-grid");
-  const cards = grid.locator("> .card");
+  const cards = grid.locator("> .ds-card");
   await expect(cards).toHaveCount(2);
 
   const [editorBox, formBox] = await Promise.all([
@@ -905,14 +922,16 @@ test("the editor and guided-form cards share one height and each scrolls inside 
   expect(formBox).not.toBeNull();
   expect(Math.abs(editorBox!.height - formBox!.height)).toBeLessThanOrEqual(1);
 
-  // Neither card's own height exceeds the 70vh cap the row itself enforces.
-  const viewportHeight = page.viewportSize()!.height;
-  expect(editorBox!.height).toBeLessThanOrEqual(viewportHeight * 0.7 + 1);
+  // The pair's height is the row's own (`data-ws-pair="fill"`: the
+  // `--ws-fill` height workspace.js computes, 70vh before it runs): neither
+  // card grows past that shared cap with its content.
+  const cap = await page.locator("#vd-editor-grid").evaluate((el) => el.getBoundingClientRect().height);
+  expect(editorBox!.height).toBeLessThanOrEqual(cap + 1);
 
   // Each scrolls inside its own content area rather than growing past the
   // shared cap.
   const scroller = page.locator("#vd-editor .cm-scroller");
-  const tree = page.locator("#vd-editor-grid .editor-tree");
+  const tree = page.locator("#vd-editor-grid .ds-editor-tree");
   await expect
     .poll(async () => scroller.evaluate((el) => el.scrollHeight - el.clientHeight))
     .toBeGreaterThan(0);
@@ -956,7 +975,7 @@ test("hovering a row highlights its node's lines in the editor, and leaving clea
 
   // Leaving the row (mouse over something outside the guided-form card)
   // paints nothing.
-  await page.locator("h1.page-head__title").hover();
+  await page.locator("h1.ds-page-head__title").hover();
   await expect(hitLines).toHaveCount(0);
 });
 
@@ -980,14 +999,14 @@ test("clicking inside the editor's JSON highlights the row for that node", async
   // locator's default) usually lands past a short line's visible text
   // altogether. An exact match on the rendered `"resource"` key, not a
   // substring one: `"resourceType"` would otherwise match too.
-  await page.locator("#vd-editor .cmt-json-key", { hasText: /^"resource"$/ }).click();
+  await page.locator("#vd-editor .ds-cmt-json-key", { hasText: /^"resource"$/ }).click();
   await expect(ed.rowAt("resource")).toHaveClass(/editor-row--hit/);
 
   // The first column's own `name` field — the row for it, not for its
   // enclosing column or select entry, since a cursor inside a property's
   // key counts as that property. Two keys render as exactly `"name"`: the
   // view's own top-level name (index 0) and this column's (index 1).
-  await page.locator("#vd-editor .cmt-json-key", { hasText: /^"name"$/ }).nth(1).click();
+  await page.locator("#vd-editor .ds-cmt-json-key", { hasText: /^"name"$/ }).nth(1).click();
   await expect(ed.rowAt("select.0.column.0.name")).toHaveClass(/editor-row--hit/);
 });
 
@@ -1013,6 +1032,10 @@ test("hovering a deep row on a long document scrolls the editor pane, not the pa
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
   const ed = new Editor(page, page.locator("#vd-editor-grid"));
   const scroller = page.locator("#vd-editor .cm-scroller");
+  // Bring the deep row into view first: Playwright's hover() scrolls its
+  // target into view on its own, which may nudge the page when the pair
+  // fills to the viewport's bottom edge. The reveal itself must not.
+  await ed.rowAt("select.0.column.29.path").scrollIntoViewIfNeeded();
   const pageScrollBefore = await page.evaluate(() => window.scrollY);
 
   await ed.rowAt("select.0.column.29.path").hover();
@@ -1089,17 +1112,20 @@ test("Shift+Alt+F on an already formatted document reports unchanged", async ({ 
 
 // #1757: the Format button in the "Definition (JSON)" card head.
 const invalidMsg = "Fix the JSON syntax errors before formatting.";
-const formatCard = (page: Page) => page.locator("section.card:has(#vd-editor)");
+const formatCard = (page: Page) => page.locator("section.ds-card:has(#vd-editor)");
 const formatButton = (page: Page) => formatCard(page).locator("[data-editor-format]");
 const formatStatus = (page: Page) => formatCard(page).locator("[data-editor-format-status]");
 
 test("the Format button shows in the Definition (JSON) head with its shortcut beside it", async ({ page }) => {
   await loadCompact(page, compactVd);
-  const head = formatCard(page).locator(".card-head");
+  const head = formatCard(page).locator(".ds-card__head");
   const button = head.locator("[data-editor-format]");
   await expect(button).toBeVisible();
   await expect(button).toHaveText("Format");
-  await expect(head.getByText("Shift+Alt+F", { exact: true })).toBeVisible();
+  // The shortcut is announced on the button itself (Phase B moved the
+  // visible hint into its title and aria-keyshortcuts).
+  await expect(button).toHaveAttribute("aria-keyshortcuts", "Shift+Alt+F");
+  await expect(button).toHaveAttribute("title", /Shift\+Alt\+F/);
 });
 
 test("clicking Format formats a compact document, syncs the textarea and focuses the editor", async ({ page }) => {
@@ -1148,7 +1174,7 @@ for (const size of [
     await loadCompact(page, '{"name":"fmt",}');
     await page.keyboard.press("Shift+Alt+F");
     await expect(formatStatus(page)).toHaveText(invalidMsg);
-    const head = formatCard(page).locator(".card-head");
+    const head = formatCard(page).locator(".ds-card__head");
     await expect(formatButton(page)).toBeVisible();
     const fits = await head.evaluate((el) => el.scrollWidth <= el.clientWidth);
     expect(fits).toBe(true);

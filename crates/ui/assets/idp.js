@@ -32,11 +32,11 @@
     var el = document.getElementById(id);
     if (!el) return;
     var target = el.matches("input,select,textarea,button,a") ? el : el.querySelector("input,select,textarea,button,a") || el;
-    var box = el.closest(".mfield, .mcheck, .idp-ep, tr, fieldset, section") || el;
+    var box = el.closest(".ds-field, .ds-check, .ds-idp-ep, tr, fieldset, section") || el;
     if (box.closest("details") && !box.closest("details").open) box.closest("details").open = true;
     box.scrollIntoView({ block: "center" });
-    box.classList.add("idp-highlight");
-    setTimeout(function () { box.classList.remove("idp-highlight"); }, 2400);
+    box.classList.add("ds-idp-highlight");
+    setTimeout(function () { box.classList.remove("ds-idp-highlight"); }, 2400);
     if (target.focus) target.focus({ preventScroll: true });
   }
 
@@ -56,7 +56,7 @@
     ["auth_issuer", "auth_jwks_url", "auth_algorithms", "smart_authorization_endpoint", "smart_token_endpoint", "smart_jwks_uri", "smart_discover"].forEach(function (n) {
       var i = form.querySelector('[name="' + n + '"]');
       if (!i) return;
-      var box = i.closest(".mfield, .mcheck") || i;
+      var box = i.closest(".ds-field, .ds-check") || i;
       box.hidden = internal;
     });
     var smart = form.querySelector('[name="smart_authorization_endpoint"]');
@@ -127,7 +127,7 @@
     box.scrollIntoView({ block: "start", behavior: window.HM && window.HM.motion && window.HM.motion.reduced ? "auto" : "smooth" });
     var s = box.querySelector("summary");
     if (s && s.focus) s.focus({ preventScroll: true });
-    if (window.HM && window.HM.motion) window.HM.motion.enter(box.querySelector(".smart-how__body"), { dy: 6 });
+    if (window.HM && window.HM.motion) window.HM.motion.enter(box.querySelector(".ds-smart-how__body"), { dy: 6 });
     return true;
   }
 
@@ -148,9 +148,12 @@
     init(document);
     if (location.hash === "#smart-how") openHow();
     else if (location.hash.length > 1) goTo(decodeURIComponent(location.hash.slice(1)));
-    var summary = document.querySelector(".idp-errors[data-autofocus]");
+    var summary = document.querySelector(".ds-idp-errors[data-autofocus]");
     if (summary && location.hash.length <= 1) summary.focus();
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
   document.addEventListener("htmx:afterSwap", function (e) { init(e.target); });
+  // Loaded once per document (shell.js): every realm page an in-place
+  // navigation brings in gets the same pass (idempotent per element).
+  document.addEventListener("hm:navigated", boot);
 })();

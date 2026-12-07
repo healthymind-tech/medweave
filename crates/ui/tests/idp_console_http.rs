@@ -398,7 +398,7 @@ async fn idp_console_end_to_end() {
     );
     assert!(
         html.contains("EHR launch")
-            && html.contains("<code class=\"scope-chip__code\">launch</code>"),
+            && html.contains("<code class=\"ds-scope-chip__code\">launch</code>"),
         "{html}"
     );
     assert!(html.contains("id=\"smart-how\"") && html.contains("How SMART access works"));

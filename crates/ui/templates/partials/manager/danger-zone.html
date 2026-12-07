@@ -13,10 +13,10 @@
       <input type="hidden" name="back" value="/ui/e/{{ head.name }}/config">
       {% if head.enabled %}
       <input type="hidden" name="action" value="disable">
-      <button type="submit" class="btn ds-btn" data-confirm="{{ i18n.t_arg("mgr-confirm-disable", "endpoint", head.name.clone()) }}">{% call ui::icon("power") %}{% endcall %}<span>{{ i18n.t("mgr-action-disable") }}</span></button>
+      <button type="submit" class="ds-btn" data-confirm="{{ i18n.t_arg("mgr-confirm-disable", "endpoint", head.name.clone()) }}">{% call ui::icon("power") %}{% endcall %}<span>{{ i18n.t("mgr-action-disable") }}</span></button>
       {% else %}
       <input type="hidden" name="action" value="enable">
-      <button type="submit" class="btn ds-btn">{% call ui::icon("power") %}{% endcall %}<span>{{ i18n.t("mgr-action-enable") }}</span></button>
+      <button type="submit" class="ds-btn">{% call ui::icon("power") %}{% endcall %}<span>{{ i18n.t("mgr-action-enable") }}</span></button>
       {% endif %}
     </form>
   </div>
@@ -25,6 +25,6 @@
       <h3 class="ds-danger-row__title">{{ i18n.t("mgr-action-delete") }}</h3>
       <p class="ds-field__hint">{{ i18n.t("mgr-danger-delete-desc") }}</p>
     </div>
-    <a class="btn btn--danger ds-btn" href="/ui/e/{{ head.name }}/delete" hx-boost="false" data-dialog-href aria-haspopup="dialog">{% call ui::icon("trash") %}{% endcall %}<span>{{ i18n.t("mgr-action-delete") }}…</span></a>
+    <a class="ds-btn ds-btn--danger" href="/ui/e/{{ head.name }}/delete" hx-boost="false" data-dialog-href aria-haspopup="dialog">{% call ui::icon("trash") %}{% endcall %}<span>{{ i18n.t("mgr-action-delete") }}…</span></a>
   </div>
 {% endcall %}

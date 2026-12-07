@@ -1,3 +1,3 @@
 {#- Back / Save and continue of a wizard step (inside the step card's card_foot). -#}
-{% if step > 2 %}<button type="submit" class="btn ds-btn" name="action" value="back" formnovalidate>{% call ds::icon("chevron-left") %}{% endcall %}<span>{{ i18n.t("idpc-back") }}</span></button>{% else %}<span></span>{% endif %}
-<button type="submit" class="btn btn--primary ds-btn" name="action" value="next"><span>{{ i18n.t("idpc-save-continue") }}</span>{% call ds::icon("arrow-right") %}{% endcall %}</button>
+{% if step > 2 %}<button type="submit" class="ds-btn" name="action" value="back" formnovalidate>{% call ds::icon("chevron-left") %}{% endcall %}<span>{{ i18n.t("idpc-back") }}</span></button>{% else %}<span></span>{% endif %}
+<button type="submit" class="ds-btn ds-btn--primary" name="action" value="next"><span>{{ i18n.t("idpc-save-continue") }}</span>{% call ds::icon("arrow-right") %}{% endcall %}</button>

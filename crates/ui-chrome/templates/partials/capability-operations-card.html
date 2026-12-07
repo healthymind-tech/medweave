@@ -14,14 +14,14 @@
   terminology server declares none.
 #}
 {% import "ds/macros.html" as ds %}
-<div class="cap-operations-card">
+<div class="ds-cap-operations-card">
 {% call ds::card(flush=true) %}
   {% call ds::card_head(i18n.t("cap-operations-heading")) %}{% endcall %}
   {%- if let Some(notice) = notice %}
-  {% call ds::card_body() %}<p class="notice notice--warn">{{ notice }}</p>{% endcall %}
+  {% call ds::card_body() %}<p class="ds-alert ds-alert--warn">{{ notice }}</p>{% endcall %}
   {%- else %}
-  <div class="table-wrap ds-table-wrap" tabindex="0" role="region" aria-label="{{ i18n.t("cap-operations-heading") }}">
-    <table class="data-table ds-table ds-table--dense data-table--stack">
+  <div class="ds-table-wrap" tabindex="0" role="region" aria-label="{{ i18n.t("cap-operations-heading") }}">
+    <table class="ds-table ds-table--dense ds-table--stack">
       <thead>
         <tr>
           <th scope="col">{{ i18n.t("cap-col-operation") }}</th>
@@ -34,15 +34,15 @@
           <td class="ds-nowrap ds-mono" data-label="{{ i18n.t("cap-col-operation") }}">${{ op.name }}</td>
           <td class="ds-trunc-cell" data-label="{{ i18n.t("cap-col-definition") }}">
             {% if !op.definition_href.is_empty() %}
-            <a class="url ds-trunc ds-mono" href="{{ op.definition_href }}" target="_blank" rel="noopener" title="{{ op.definition }}">{{ op.definition }}</a>
+            <a class="ds-url ds-trunc ds-mono" href="{{ op.definition_href }}" target="_blank" rel="noopener" title="{{ op.definition }}">{{ op.definition }}</a>
             {% else %}
-            <span class="url ds-trunc ds-mono" title="{{ op.definition }}">{{ op.definition }}</span>
+            <span class="ds-url ds-trunc ds-mono" title="{{ op.definition }}">{{ op.definition }}</span>
             {% endif %}
           </td>
         </tr>
         {% endfor %}
         {% if let Some(empty_key) = empty_key %}{% if operations.is_empty() %}
-        <tr class="data-table__empty"><td colspan="2">{{ i18n.t(empty_key) }}</td></tr>
+        <tr class="ds-table__empty"><td colspan="2">{{ i18n.t(empty_key) }}</td></tr>
         {% endif %}{% endif %}
       </tbody>
     </table>

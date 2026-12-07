@@ -154,12 +154,23 @@ pub const DENSITY: &[(&str, &str)] = &[
     ("--ds-page-head-min-h", "56px"),
     ("--ds-measure", "72ch"),
     ("--ds-content-narrow", "960px"),
-    ("--ds-settings-intro-w", "240px"),
+    ("--ds-settings-field-min", "320px"),
+    ("--ds-card-min", "320px"),
+    ("--ds-settings-control-w", "220px"),
     ("--ds-aside-w", "320px"),
     ("--ds-badge-h", "20px"),
     ("--ds-icon", "16px"),
     ("--ds-border", "1px"),
     ("--ds-gap-2xs", "2px"),
+    // Composite geometry (DESIGN.md § 3): tracks are sums of their parts.
+    ("--ds-track-pad", "var(--ds-gap-2xs)"),
+    (
+        "--ds-segment-h",
+        "calc(var(--ds-control-h-compact) + 2 * var(--ds-border) - 2 * var(--ds-track-pad))",
+    ),
+    // Touch (DESIGN.md § 4a): the least hit area on a coarse pointer.
+    ("--ds-touch-target", "40px"),
+    ("--ds-touch-target-lg", "44px"),
 ];
 
 /// Both themes.

@@ -79,7 +79,7 @@ function fixture({ primitive = true, path = "base.0", doc = '{"base":[""]}' } = 
   const row = {
     dataset: { path },
     querySelectorAll() { return primitive ? [input] : [child]; },
-    querySelector(selector) { return selector === ".editor-row__head" ? head : null; },
+    querySelector(selector) { return selector === ".ds-editor-row__head" ? head : null; },
     focus(options) { this.focusOptions = options; },
     getBoundingClientRect() { return { top: 160, bottom: 228 }; },
   };
@@ -96,10 +96,10 @@ function fixture({ primitive = true, path = "base.0", doc = '{"base":[""]}' } = 
     getBoundingClientRect() { return { top: 100, bottom: 400 }; },
   };
   const container = {
-    querySelectorAll(selector) { return selector === "[data-set]" ? [input] : [row]; },
+    querySelectorAll(selector) { return selector.includes("[data-set]") ? [input] : [row]; },
     querySelector(selector) {
       return {
-        ".editor-tree": tree, "[data-add-status]": status,
+        ".ds-editor-tree": tree, "[data-add-status]": status,
         "[data-add-undo-note]": note, "[data-add-undo]": undo,
         "#editor-doc": { value: doc },
       }[selector] || null;
@@ -157,7 +157,7 @@ test("extension creation ignores its hidden child-choice selector and focuses th
 test("fitting complex reveal includes the newly placed Undo and child Add actions", () => {
   const f = fixture({ primitive: false, path: "contact.0", doc: '{"contact":[{}]}' });
   f.row.getBoundingClientRect = () => ({ top: 369, bottom: f.note.placed ? 472 : 420 });
-  f.row.querySelector(".editor-row__head").getBoundingClientRect = () => ({ top: 369, bottom: 397 });
+  f.row.querySelector(".ds-editor-row__head").getBoundingClientRect = () => ({ top: 369, bottom: 397 });
   editorAdd.revealCreated(f.container, "contact.0", { originPath: "", pickerPath: null });
   assert.equal(f.note.placed, true);
   assert.equal(f.tree.scrollTop, 72); // the heading alone was already visible
@@ -166,7 +166,7 @@ test("fitting complex reveal includes the newly placed Undo and child Add action
 test("oversized complex row reveals its heading rather than the full subtree", () => {
   const f = fixture({ primitive: false, path: "contact.0", doc: '{"contact":[{}]}' });
   f.row.getBoundingClientRect = () => ({ top: 369, bottom: 800 });
-  f.row.querySelector(".editor-row__head").getBoundingClientRect = () => ({ top: 369, bottom: 397 });
+  f.row.querySelector(".ds-editor-row__head").getBoundingClientRect = () => ({ top: 369, bottom: 397 });
   editorAdd.revealCreated(f.container, "contact.0", { originPath: "", pickerPath: null });
   assert.equal(f.tree.scrollTop, 0);
 });
@@ -269,7 +269,7 @@ test("restore closes only the actual scoped picker and retains unrelated filter 
     const filter = { value: "", dispatchEvent() { this.filtered = true; }, focus() { this.focused = true; } };
     const box = {
       open: true,
-      querySelector(selector) { return selector === ".editor-add__filter" ? filter : null; },
+      querySelector(selector) { return selector === ".ds-editor-add__filter" ? filter : null; },
       setAttribute() { this.open = true; },
       removeAttribute() { this.open = false; },
     };

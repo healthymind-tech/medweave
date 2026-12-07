@@ -1,9 +1,10 @@
 {#- ================================================== Page template: Settings
-    Configuration of one thing, in the narrow reading column.
+    Configuration of one thing, full width.
       [notices]   alerts (inherited-value notices, save results)
-      sections    a stack of ds::settings_section — label column and field
-                  column at the same x on every settings page; dangerous
-                  actions last (ds::action_row in a section)
+      sections    a stack of ds::settings_section — a header row (title,
+                  description, optional section control on the right) over
+                  full-width fields in a responsive grid, the same on every
+                  settings page; dangerous actions last (ds::action_row)
       [after]     a ds::save_bar, hidden forms
 -#}
 {% extends "ds/pages/page.html" %}

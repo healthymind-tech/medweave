@@ -17,8 +17,8 @@
   {% if enabled %}
   <span class="ds-field__hint" id="pkg-upgrade-note" aria-live="polite"></span>
   <span id="pkg-cql" hidden></span>
-  <button type="button" class="btn ds-btn" id="pkg-upgrade"><span class="icon">{% include "icons/import.svg" %}</span> {{ i18n.t("packages-upgrade") }}</button>
-  <button type="button" class="btn btn--danger ds-btn" id="pkg-remove"><span class="icon">{% include "icons/trash.svg" %}</span> {{ i18n.t("packages-remove") }}</button>
+  <button type="button" class="ds-btn" id="pkg-upgrade"><span class="icon">{% include "icons/import.svg" %}</span> {{ i18n.t("packages-upgrade") }}</button>
+  <button type="button" class="ds-btn ds-btn--danger" id="pkg-remove"><span class="icon">{% include "icons/trash.svg" %}</span> {{ i18n.t("packages-remove") }}</button>
   {% endif %}
 {% endblock %}
 {% block head_sub %}<span id="pkg-detail-lede"></span>{% endblock %}
@@ -34,9 +34,9 @@
 
 {% block main %}
 {% if enabled %}
-<div id="pkg-detail" class="pkg ds-sections" data-name="{{ name }}" data-version="{{ version }}">
-  <p class="busy-status" id="pkg-detail-busy" role="status"><span class="spinner" aria-hidden="true"></span><span>{{ i18n.t("packages-detail-loading") }}</span></p>
-  <div class="notice notice--warn ds-alert ds-alert--warn" id="pkg-detail-error" hidden></div>
+<div id="pkg-detail" class="ds-pkg ds-sections" data-name="{{ name }}" data-version="{{ version }}">
+  <p class="ds-busy-status" id="pkg-detail-busy" role="status"><span class="ds-spinner" aria-hidden="true"></span><span>{{ i18n.t("packages-detail-loading") }}</span></p>
+  <div class="ds-alert ds-alert--warn" id="pkg-detail-error" hidden></div>
 
   <div id="pkg-detail-body" class="ds-sections" hidden>
     {% call ds::grid(2) %}
@@ -45,11 +45,10 @@
         {% let dep_cols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-requested")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-resolved"))] %}
         {% call ds::table_live(dep_cols, i18n.t("packages-detail-dependencies"), "pkg-deps", true, true) %}{% endcall %}
       {% endcall %}
-      {% call ds::card() %}
+      {% call ds::card(flush=true) %}
         {% call ds::card_head(i18n.t("packages-detail-dependents")) %}{% endcall %}
-        {% call ds::card_body(true) %}
-        <ul class="pkg-deps" id="pkg-dependents"></ul>
-        {% endcall %}
+        {% let dependent_cols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-detail-dependents"))] %}
+        {% call ds::table_live(dependent_cols, i18n.t("packages-detail-dependents"), "pkg-dependents", true, true) %}{% endcall %}
       {% endcall %}
     {% endcall %}
 
@@ -59,26 +58,26 @@
     {% endcall %}
   </div>
 
-  <dialog class="pkg-dialog" id="pkg-remove-dialog" aria-labelledby="pkg-remove-title">
-    <form method="dialog" class="pkg-dialog__form" id="pkg-remove-form" novalidate>
-      <h2 class="pkg-dialog__title" id="pkg-remove-title"></h2>
+  <dialog class="ds-pkg-dialog" id="pkg-remove-dialog" aria-labelledby="pkg-remove-title">
+    <form method="dialog" class="ds-pkg-dialog__form" id="pkg-remove-form" novalidate>
+      <h2 class="ds-pkg-dialog__title" id="pkg-remove-title"></h2>
       <p>{{ i18n.t("packages-remove-lede") }}</p>
-      <div class="notice notice--warn" id="pkg-remove-blocked" hidden></div>
-      <label class="field">
-        <span class="field__label" id="pkg-remove-label"></span>
-        <input class="field__input" type="text" id="pkg-remove-input" autocomplete="off" spellcheck="false" autocapitalize="off">
+      <div class="ds-alert ds-alert--warn" id="pkg-remove-blocked" hidden></div>
+      <label class="ds-field">
+        <span class="ds-field__label" id="pkg-remove-label"></span>
+        <input class="ds-field__input" type="text" id="pkg-remove-input" autocomplete="off" spellcheck="false" autocapitalize="off">
       </label>
-      <p class="busy-status" id="pkg-remove-status" role="status" hidden><span class="spinner" aria-hidden="true"></span><span data-busy-label></span></p>
-      <div class="notice notice--warn" id="pkg-remove-error" hidden></div>
-      <div class="pkg-dialog__actions">
-        <button type="button" class="btn" id="pkg-remove-cancel">{{ i18n.t("packages-cancel") }}</button>
-        <button type="submit" class="btn btn--danger" id="pkg-remove-submit" disabled>{{ i18n.t("packages-remove-submit") }}</button>
+      <p class="ds-busy-status" id="pkg-remove-status" role="status" hidden><span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span></p>
+      <div class="ds-alert ds-alert--warn" id="pkg-remove-error" hidden></div>
+      <div class="ds-pkg-dialog__actions">
+        <button type="button" class="ds-btn" id="pkg-remove-cancel">{{ i18n.t("packages-cancel") }}</button>
+        <button type="submit" class="ds-btn ds-btn--danger" id="pkg-remove-submit" disabled>{{ i18n.t("packages-remove-submit") }}</button>
       </div>
     </form>
   </dialog>
 
 {% include "partials/packages-messages.html" %}
 </div>
-<script src="/ui/assets/packages.js" defer></script>
+<script src="/ui/assets/packages.js" defer data-swap-safe></script>
 {% endif %}
 {% endblock %}

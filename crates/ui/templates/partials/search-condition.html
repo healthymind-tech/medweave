@@ -1,6 +1,6 @@
 {#- The query pairs a typed value control builds (`/ui/resources/condition`).
     `data-parts` carries them `&`-joined for search-builder.js; the visible
     text previews them. -#}
-<output class="search-value__result" data-parts="{{ parts.join("&") }}"{% if !error.is_empty() %} data-error="true"{% endif %}>
-{%- if error.is_empty() %}{% for p in parts %}<code>{{ p }}</code>{% endfor %}{% else %}<span class="field__hint--error">{{ error }}</span>{% endif -%}
+<output class="ds-search-value__result" data-parts="{{ parts.join("&") }}"{% if !error.is_empty() %} data-error="true"{% endif %}>
+{%- if error.is_empty() %}{% for p in parts %}<code>{{ p }}</code>{% endfor %}{% else %}<span class="ds-field__hint--error">{{ error }}</span>{% endif -%}
 </output>

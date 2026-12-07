@@ -64,21 +64,21 @@
     var messageId = "hfs-confirm-message-" + sequence;
 
     var dialog = document.createElement("dialog");
-    dialog.className = "confirm-dialog";
+    dialog.className = "ds-confirm-dialog";
     dialog.setAttribute("aria-describedby", messageId);
     dialog.setAttribute("aria-label", message);
 
     var body = document.createElement("p");
-    body.className = "confirm-dialog__message";
+    body.className = "ds-confirm-dialog__message";
     body.id = messageId;
     body.textContent = message;
 
     var actions = document.createElement("div");
-    actions.className = "confirm-dialog__actions";
+    actions.className = "ds-confirm-dialog__actions";
 
     var cancel = document.createElement("button");
     cancel.type = "button";
-    cancel.className = "btn";
+    cancel.className = "ds-btn";
     cancel.setAttribute("data-confirm-cancel", "");
     cancel.textContent = text.cancel;
     /* The safe answer has focus first: Enter right after the dialog opens
@@ -87,7 +87,7 @@
 
     var ok = document.createElement("button");
     ok.type = "button";
-    ok.className = opts.danger ? "btn btn--danger" : "btn btn--primary";
+    ok.className = opts.danger ? "ds-btn ds-btn--danger" : "ds-btn ds-btn--primary";
     ok.setAttribute("data-confirm-ok", "");
     ok.textContent = opts.confirmLabel || text.ok;
 

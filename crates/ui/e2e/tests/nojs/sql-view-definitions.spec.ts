@@ -32,15 +32,15 @@ test("with JavaScript disabled, the results region only fills after Save", async
   await expect(editor).toBeVisible();
   await expect(editor).toContainText("e2e_nojs_playground");
   await expect(page.locator("a[href*='run=1']")).toHaveCount(0);
-  await expect(page.locator(".data-table")).toHaveCount(0);
+  await expect(page.locator(".ds-table")).toHaveCount(0);
 
   // Save is a plain form POST; its redirect (`?vd=<id>&saved=1`) is what
   // finally runs the definition and renders its results.
   await page.locator("#vd-editor-form button[name='action'][value='save']").click();
   await expect(page).toHaveURL(new RegExp(`vd=${vdId}&saved=1`));
-  await expect(page.locator(".notice", { hasText: "Saved." })).toBeVisible();
-  await expect(page.locator(".data-table")).toBeVisible();
-  await expect(page.locator(".data-table td", { hasText: patientId }).first()).toBeVisible();
+  await expect(page.locator(".ds-alert", { hasText: "Saved." })).toBeVisible();
+  await expect(page.locator(".ds-table")).toBeVisible();
+  await expect(page.locator(".ds-table td", { hasText: patientId }).first()).toBeVisible();
 });
 
 // #843: `theme.js` never runs `<html class="js">` here, so `needs-js`

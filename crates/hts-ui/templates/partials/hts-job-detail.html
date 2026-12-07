@@ -38,21 +38,21 @@
   {% call ds::card() %}
     {% call ds::card_head(chrome.i18n.t("hts-job-log"), "", "hts-job-log-heading") %}
       {% if !log.is_empty() %}
-      <button type="button" class="btn btn--ghost ds-btn" data-log-wrap aria-pressed="true" aria-controls="hts-job-log"><span>{{ chrome.i18n.t("hts-job-log-wrap") }}</span></button>
-      <button type="button" class="btn btn--ghost ds-btn" data-log-copy="hts-job-log"><span>{{ chrome.i18n.t("hts-job-log-copy") }}</span></button>
+      <button type="button" class="ds-btn ds-btn--ghost" data-log-wrap aria-pressed="true" aria-controls="hts-job-log"><span>{{ chrome.i18n.t("hts-job-log-wrap") }}</span></button>
+      <button type="button" class="ds-btn ds-btn--ghost" data-log-copy="hts-job-log"><span>{{ chrome.i18n.t("hts-job-log-copy") }}</span></button>
       {% endif %}
     {% endcall %}
     {% call ds::card_body() %}
       {% if log.is_empty() %}<p class="ds-field__hint">{{ chrome.i18n.t("hts-job-log-empty") }}</p>
-      {% else %}<pre class="detail__code log" id="hts-job-log">{% for l in log %}{{ l }}
+      {% else %}<pre class="ds-detail__code ds-log" id="hts-job-log">{% for l in log %}{{ l }}
 {% endfor %}</pre>{% endif %}
     {% endcall %}
   {% endcall %}
 
   {% if let Some(r) = job.result_json %}
-  <details class="card disclosure">
-    <summary class="disclosure__summary card-head"><h3>{{ chrome.i18n.t("hts-job-result-raw") }}</h3></summary>
-    <div class="panel"><pre class="detail__code">{{ r }}</pre></div>
+  <details class="ds-card ds-disclosure">
+    <summary class="ds-disclosure__summary ds-card__head"><h3>{{ chrome.i18n.t("hts-job-result-raw") }}</h3></summary>
+    <div class="ds-panel"><pre class="ds-detail__code">{{ r }}</pre></div>
   </details>
   {% endif %}
 </div>

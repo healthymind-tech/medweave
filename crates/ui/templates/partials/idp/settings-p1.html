@@ -1,21 +1,23 @@
 {#- P1 settings: MFA, lockout backoff, account & e-mail. Needs `p1: RealmExtras`, `revision`.
-    Settings sections (label left, fields right, G5-13); the form's Save
-    closes its last section. -#}
+    Settings sections (header row over full-width fields, DESIGN.md § 6);
+    each switch and its options disclosure is a ds-settings__pair. The
+    form's Save closes its last section. -#}
 <form method="post" action="{{ head.href("/settings/mfa-account") }}" novalidate data-idp-track id="mfa-account" class="ds-sections">
   <input type="hidden" name="revision" value="{{ revision }}">
   {% call ds::settings_section("mfa", i18n.t("idpc-mfa-title"), i18n.t("idpc-mfa-desc")) %}
-    <fieldset class="checks{% if !self.err("security.mfa").is_empty() %} mfield--error{% endif %}" id="f-security.mfa">
+    <fieldset class="ds-idp-fieldset ds-checks{% if !self.err("security.mfa").is_empty() %} mfield--error{% endif %}" id="f-security.mfa">
       <legend class="ds-field__label">{{ i18n.t("idpc-mfa-policy") }}</legend>
-      <div class="seg-radios" role="radiogroup" aria-describedby="f-security.mfa-hint">
+      <div class="ds-seg-radios" role="radiogroup" aria-describedby="f-security.mfa-hint">
         {% for (val, key) in [("off", "idpc-mfa-off"), ("optional", "idpc-mfa-optional"), ("required", "idpc-mfa-required")] %}<label><input type="radio" name="security.mfa" value="{{ val }}"{% if p1.sel("mfa", val) %} checked{% endif %}><span>{{ i18n.t(key) }}</span></label>{% endfor %}
       </div>
       <p class="ds-field__hint" id="f-security.mfa-hint">{{ i18n.t("idpc-mfa-policy-hint") }}</p>
-      {% if !self.err("security.mfa").is_empty() %}<p class="mfield__error ds-field__error">{% call ds::icon("alert") %}{% endcall %}<span>{{ self.err("security.mfa") }}</span></p>{% endif %}
+      {% if !self.err("security.mfa").is_empty() %}<p class="ds-field__error">{% call ds::icon("alert") %}{% endcall %}<span>{{ self.err("security.mfa") }}</span></p>{% endif %}
     </fieldset>
+    <div class="ds-settings__pair">
     {% call ds::field_checkbox(i18n.t("idpc-otp-enabled"), "security.otp.enabled", p1.otp_enabled, i18n.t("idpc-otp-enabled-hint")) %}{% endcall %}
-    <details class="disclosure"{% if p1.otp_enabled || !self.err("security.otp.skew").is_empty() %} open{% endif %}>
-      <summary class="disclosure__summary"><span>{{ i18n.t("idpc-otp-options") }}</span></summary>
-      <div class="disclosure__body">
+    <details class="ds-disclosure"{% if p1.otp_enabled || !self.err("security.otp.skew").is_empty() %} open{% endif %}>
+      <summary class="ds-disclosure__summary"><span>{{ i18n.t("idpc-otp-options") }}</span></summary>
+      <div class="ds-disclosure__body">
     {% call ds::grid(4) %}
       {% call ds::field_select(i18n.t("idpc-otp-digits"), "security.otp.digits", p1.opts(i18n, "digits")) %}{% endcall %}
       {% call ds::field_select(i18n.t("idpc-otp-period"), "security.otp.period", p1.opts(i18n, "period")) %}{% endcall %}
@@ -24,16 +26,19 @@
     {% endcall %}
       </div>
     </details>
+    </div>
+    <div class="ds-settings__pair">
     {% call ds::field_checkbox(i18n.t("idpc-lockout-backoff"), "security.lockoutBackoff", p1.backoff, i18n.t("idpc-lockout-backoff-hint")) %}{% endcall %}
-    <details class="disclosure"{% if p1.backoff || !self.err("security.lockoutMaxSecs").is_empty() || !self.err("security.lockoutIpFactor").is_empty() %} open{% endif %}>
-      <summary class="disclosure__summary"><span>{{ i18n.t("idpc-lockout-options") }}</span></summary>
-      <div class="disclosure__body">
+    <details class="ds-disclosure"{% if p1.backoff || !self.err("security.lockoutMaxSecs").is_empty() || !self.err("security.lockoutIpFactor").is_empty() %} open{% endif %}>
+      <summary class="ds-disclosure__summary"><span>{{ i18n.t("idpc-lockout-options") }}</span></summary>
+      <div class="ds-disclosure__body">
     {% call ds::grid(2) %}
       {% call ds::field_input(i18n.t("idpc-lockout-max"), "security.lockoutMaxSecs", p1.lockout_max, kind="number", hint=i18n.t("idpc-lockout-max-hint"), error=self.err("security.lockoutMaxSecs"), short=true) %}{% endcall %}
       {% call ds::field_input(i18n.t("idpc-lockout-ip-factor"), "security.lockoutIpFactor", p1.ip_factor, kind="number", hint=i18n.t("idpc-lockout-ip-factor-hint"), error=self.err("security.lockoutIpFactor"), short=true) %}{% endcall %}
     {% endcall %}
       </div>
     </details>
+    </div>
   {% endcall %}
   {% call ds::settings_section("account", i18n.t("idpc-account-title"), i18n.t("idpc-account-desc")) %}
     {% call ds::grid(2) %}
@@ -50,22 +55,22 @@
     {% endcall %}
     {% call ds::grid(2) %}
     {% if !p1.default_roles.is_empty() %}
-    <fieldset class="checks" id="f-account.defaultRoles"><legend class="ds-field__label">{{ i18n.t("idpc-account-default-roles") }}</legend>
-      {% call ds::cluster("lg") %}{% for r in p1.default_roles %}<div class="mcheck ds-check"><input type="checkbox" class="ds-check__input" id="idp-default-role-{{ r.value }}" name="account.defaultRoles" value="{{ r.value }}"{% if r.checked %} checked{% endif %}><label class="ds-check__label" for="idp-default-role-{{ r.value }}">{{ r.label }}</label></div>{% endfor %}{% endcall %}
+    <fieldset class="ds-idp-fieldset ds-checks" id="f-account.defaultRoles"><legend class="ds-field__label">{{ i18n.t("idpc-account-default-roles") }}</legend>
+      {% call ds::cluster("lg") %}{% for r in p1.default_roles %}<div class="ds-check"><input type="checkbox" class="ds-check__input" id="idp-default-role-{{ r.value }}" name="account.defaultRoles" value="{{ r.value }}"{% if r.checked %} checked{% endif %}><label class="ds-check__label" for="idp-default-role-{{ r.value }}">{{ r.label }}</label></div>{% endfor %}{% endcall %}
     </fieldset>
     {% endif %}
     {% if !p1.default_groups.is_empty() %}
-    <fieldset class="checks" id="f-account.defaultGroups"><legend class="ds-field__label">{{ i18n.t("idpc-account-default-groups") }}</legend>
-      {% call ds::cluster("lg") %}{% for g in p1.default_groups %}<div class="mcheck ds-check"><input type="checkbox" class="ds-check__input" id="idp-default-group-{{ g.value }}" name="account.defaultGroups" value="{{ g.value }}"{% if g.checked %} checked{% endif %}><label class="ds-check__label" for="idp-default-group-{{ g.value }}">{{ g.label }}</label></div>{% endfor %}{% endcall %}
+    <fieldset class="ds-idp-fieldset ds-checks" id="f-account.defaultGroups"><legend class="ds-field__label">{{ i18n.t("idpc-account-default-groups") }}</legend>
+      {% call ds::cluster("lg") %}{% for g in p1.default_groups %}<div class="ds-check"><input type="checkbox" class="ds-check__input" id="idp-default-group-{{ g.value }}" name="account.defaultGroups" value="{{ g.value }}"{% if g.checked %} checked{% endif %}><label class="ds-check__label" for="idp-default-group-{{ g.value }}">{{ g.label }}</label></div>{% endfor %}{% endcall %}
     </fieldset>
     {% endif %}
     {% endcall %}
   {% endcall %}
   {% call ds::settings_section("smtp", i18n.t("idpc-smtp-title"), i18n.t("idpc-smtp-on-hint")) %}
     {% call ds::field_checkbox(i18n.t("idpc-smtp-on"), "smtp_on", p1.smtp_on) %}{% endcall %}
-    <details class="disclosure"{% if p1.smtp_on || self.smtp_error() %} open{% endif %}>
-      <summary class="disclosure__summary"><span>{{ i18n.t("idpc-smtp-fields") }}</span></summary>
-      <div class="disclosure__body ds-stack ds-gap-md">
+    <details class="ds-disclosure"{% if p1.smtp_on || self.smtp_error() %} open{% endif %}>
+      <summary class="ds-disclosure__summary"><span>{{ i18n.t("idpc-smtp-fields") }}</span></summary>
+      <div class="ds-disclosure__body ds-stack ds-gap-md">
     {% call ds::grid(3) %}
       {% call ds::field_input(i18n.t("idpc-smtp-host"), "account.smtp.host", p1.smtp_host, error=self.err("account.smtp.host"), placeholder="smtp.example.org", mono=true) %}{% endcall %}
       {% call ds::field_input(i18n.t("idpc-smtp-port"), "account.smtp.port", p1.smtp_port, kind="number", error=self.err("account.smtp.port"), placeholder="587", short=true) %}{% endcall %}
@@ -74,11 +79,11 @@
       {% call ds::field_input(i18n.t("idpc-smtp-from"), "account.smtp.from", p1.smtp_from, kind="email", error=self.err("account.smtp.from"), placeholder="no-reply@example.org") %}{% endcall %}
       {% call ds::field_input(i18n.t("idpc-smtp-from-name"), "account.smtp.fromName", p1.smtp_from_name, error=self.err("account.smtp.fromName")) %}{% endcall %}
     {% endcall %}
-    <div class="mfield ds-field secret-field{% if !self.err("account.smtp.password").is_empty() %} mfield--error ds-field--error{% endif %}">
+    <div class="ds-field secret-field{% if !self.err("account.smtp.password").is_empty() %} mfield--error ds-field--error{% endif %}">
       <label class="ds-field__label" for="f-account.smtp.password"><span class="ds-cluster ds-gap-xs">{{ i18n.t("idpc-smtp-password") }}{% if p1.smtp_password_set %}{% call ds::badge("ok", i18n.t("mgr-secret-set")) %}{% endcall %}{% else %}{% call ds::badge("muted", i18n.t("mgr-secret-unset")) %}{% endcall %}{% endif %}</span></label>
       <input class="ds-field__control ds-mono" id="f-account.smtp.password" name="account.smtp.password" type="password" value="" autocomplete="new-password"{% if !p1.keys_available %} disabled{% endif %} aria-describedby="f-account.smtp.password-hint" placeholder="{% if p1.smtp_password_set %}{{ i18n.t("mgr-secret-replace") }}{% else %}{{ i18n.t("mgr-secret-enter") }}{% endif %}">
       <p class="ds-field__hint" id="f-account.smtp.password-hint">{{ i18n.t("idpc-smtp-password-hint") }}</p>
-      {% if !self.err("account.smtp.password").is_empty() %}<p class="mfield__error ds-field__error" id="f-account.smtp.password-err">{% call ds::icon("alert") %}{% endcall %}<span>{{ self.err("account.smtp.password") }}</span></p>{% endif %}
+      {% if !self.err("account.smtp.password").is_empty() %}<p class="ds-field__error" id="f-account.smtp.password-err">{% call ds::icon("alert") %}{% endcall %}<span>{{ self.err("account.smtp.password") }}</span></p>{% endif %}
       {% if p1.smtp_password_set %}{% call ds::field_checkbox(i18n.t("mgr-secret-clear"), "account.smtp.password_clear", false, "", !p1.keys_available) %}{% endcall %}{% endif %}
     </div>
       </div>

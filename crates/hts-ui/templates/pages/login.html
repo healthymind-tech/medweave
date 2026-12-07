@@ -8,32 +8,32 @@
 {% block title %}{{ chrome.i18n.t("admin-login-title") }}{% endblock %}
 
 {% block card %}
-          <header class="auth-head">
-            <h1 class="auth-title" id="auth-title">{{ chrome.i18n.t("admin-login-title") }}</h1>
-            <p class="auth-lede">{{ chrome.i18n.t("auth-hts-lede") }}</p>
+          <header class="ds-auth-head">
+            <h1 class="ds-auth-title" id="auth-title">{{ chrome.i18n.t("admin-login-title") }}</h1>
+            <p class="ds-auth-lede">{{ chrome.i18n.t("auth-hts-lede") }}</p>
           </header>
           {%- if locked %}
-          <div class="notice notice--warn auth-notice" role="alert" id="admin-login-locked">{% include "icons/lock.svg" %}<span>{{ chrome.i18n.t_arg("admin-login-locked", "var", "HTS_ADMIN_PASSWORD") }}</span></div>
+          <div class="ds-alert ds-alert--warn ds-auth-notice" role="alert" id="admin-login-locked">{% include "icons/lock.svg" %}<span>{{ chrome.i18n.t_arg("admin-login-locked", "var", "HTS_ADMIN_PASSWORD") }}</span></div>
           {%- else %}
           {%- if let Some(message) = error %}
-          <div class="notice notice--danger auth-notice" role="alert" id="admin-login-error">{% include "icons/alert.svg" %}<span>{{ message }}</span></div>
+          <div class="ds-alert ds-alert--danger ds-auth-notice" role="alert" id="admin-login-error">{% include "icons/alert.svg" %}<span>{{ message }}</span></div>
           {%- endif %}
-          <form method="post" action="/ui/hts/login" class="auth-form" data-auth-form>
+          <form method="post" action="/ui/hts/login" class="ds-auth-form" data-auth-form>
             <input type="hidden" name="next" value="{{ next }}">
-            <div class="auth-field">
-              <label class="auth-label" for="admin-username">{{ chrome.i18n.t("admin-login-user") }}</label>
-              <input class="auth-input" id="admin-username" type="text" name="username" value="{{ user }}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required aria-describedby="admin-username-msg" data-msg-required="{{ chrome.i18n.t("auth-required-username") }}">
-              <p class="auth-msg" id="admin-username-msg" aria-live="polite"></p>
+            <div class="ds-auth-field">
+              <label class="ds-auth-label" for="admin-username">{{ chrome.i18n.t("admin-login-user") }}</label>
+              <input class="ds-auth-input" id="admin-username" type="text" name="username" value="{{ user }}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required aria-describedby="admin-username-msg" data-msg-required="{{ chrome.i18n.t("auth-required-username") }}">
+              <p class="ds-auth-msg" id="admin-username-msg" aria-live="polite"></p>
             </div>
-            <div class="auth-field">
-              <label class="auth-label" for="admin-password">{{ chrome.i18n.t("admin-login-password") }}</label>
-              <div class="auth-input-wrap">
-                <input class="auth-input" id="admin-password" type="password" name="password" autocomplete="current-password" required autofocus aria-describedby="admin-password-msg"{% if error.is_some() %} aria-invalid="true"{% endif %} data-msg-required="{{ chrome.i18n.t("auth-required-password") }}" data-caps="{{ chrome.i18n.t("auth-caps-lock") }}">
+            <div class="ds-auth-field">
+              <label class="ds-auth-label" for="admin-password">{{ chrome.i18n.t("admin-login-password") }}</label>
+              <div class="ds-auth-input-wrap">
+                <input class="ds-auth-input" id="admin-password" type="password" name="password" autocomplete="current-password" required autofocus aria-describedby="admin-password-msg"{% if error.is_some() %} aria-invalid="true"{% endif %} data-msg-required="{{ chrome.i18n.t("auth-required-password") }}" data-caps="{{ chrome.i18n.t("auth-caps-lock") }}">
                 {{ auth.reveal(chrome.i18n)?|safe }}
               </div>
-              <p class="auth-msg" id="admin-password-msg" aria-live="polite"></p>
+              <p class="ds-auth-msg" id="admin-password-msg" aria-live="polite"></p>
             </div>
-            <button class="btn btn--primary auth-btn" type="submit" data-busy-label="{{ chrome.i18n.t("auth-signing-in") }}">{{ chrome.i18n.t("admin-login-submit") }}</button>
+            <button class="ds-btn ds-btn--primary ds-auth-btn" type="submit" data-busy-label="{{ chrome.i18n.t("auth-signing-in") }}">{{ chrome.i18n.t("admin-login-submit") }}</button>
           </form>
           {%- endif %}
 {% endblock %}

@@ -13,12 +13,12 @@
 {% block head_context %}{% include "partials/shell/context.html" %}{% endblock %}
 {% block head_title %}{{ i18n.t("mgr-nav-group-conformance") }}{% endblock %}
 {% block head_actions %}
-  <a class="btn btn--primary ds-btn" id="sp-new" data-md-sync href="{{ self.editor_href("") }}" data-editor-link>{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("sp-new") }}</span></a>
+  <a class="ds-btn ds-btn--primary" id="sp-new" data-md-sync href="{{ self.editor_href("") }}" data-editor-link>{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("sp-new") }}</span></a>
 {% endblock %}
 {% block head_sub %}
 {% if view.versions.len() > 1 %}
 {% call ds::page_meta() %}
-  <nav class="version-switch" id="sp-versions" data-md-sync aria-label="{{ i18n.t("sp-version-label") }}">
+  <nav class="ds-version-switch" id="sp-versions" data-md-sync aria-label="{{ i18n.t("sp-version-label") }}">
     {% for v in view.versions %}
     <a href="{{ v.href }}"{% if v.current %} aria-current="true"{% endif %}>{{ v.label }}</a>
     {% endfor %}
@@ -57,9 +57,9 @@
     swaps `#sp-rail-list` and pulls the filtered `#sp-rail-recent` in with
     `hx-select-oob`, so the group narrows with the list (#1275).
   -->
-  <aside class="filter-rail ds-rail" aria-label="{{ i18n.t("sp-rail-label") }}" data-md-rail>
-    <div class="filter-rail__heading">{{ i18n.t("sp-rail-types") }}</div>
-    <form class="filter-rail__search" method="get" action="/ui/search-parameters" role="search">
+  <aside class="ds-filter-rail ds-rail" aria-label="{{ i18n.t("sp-rail-label") }}" data-md-rail>
+    <div class="ds-filter-rail__heading">{{ i18n.t("sp-rail-types") }}</div>
+    <form class="ds-filter-rail__search" method="get" action="/ui/search-parameters" role="search">
       {% for field in view.hidden_fields %}
       <input type="hidden" name="{{ field.0 }}" value="{{ field.1 }}">
       {% endfor %}
@@ -67,23 +67,23 @@
       <input type="search" name="q" value="{{ view.q }}"
              placeholder="{{ i18n.t("sp-rail-search") }}"
              aria-label="{{ i18n.t("sp-rail-search") }}"
-             hx-get="/ui/search-parameters" hx-include="closest form"
+             hx-get="/ui/search-parameters" hx-include="closest form" data-url-state="/ui/search-parameters"
              hx-trigger="input changed delay:300ms, search"
              hx-target="#sp-rail-list" hx-select="#sp-rail-list" hx-swap="outerHTML"
              hx-select-oob="#sp-rail-recent">
     </form>
     {% call recent::group("sp-rail-recent", "sp-rail-list", view.rail_page, view.max_recent, i18n.t("sp-rail-recent"), view.recent, false) %}{% endcall %}
-    <div class="filter-rail__divider" aria-hidden="true"></div>
-    <div class="filter-rail__heading filter-rail__heading--group">{{ i18n.t("rail-all-types-heading") }}</div>
-    <div class="filter-rail__list" id="sp-rail-list">
-      <a class="filter-rail__item" href="{{ view.rail_all.href }}"{% if view.rail_all.current %} aria-current="true"{% endif %}>
+    <div class="ds-filter-rail__divider" aria-hidden="true"></div>
+    <div class="ds-filter-rail__heading ds-filter-rail__heading--group">{{ i18n.t("rail-all-types-heading") }}</div>
+    <div class="ds-filter-rail__list" id="sp-rail-list">
+      <a class="ds-filter-rail__item" href="{{ view.rail_all.href }}"{% if view.rail_all.current %} aria-current="true"{% endif %}>
         <span>{{ i18n.t("sp-rail-all") }}</span>
         <span class="count">{{ i18n.num(view.rail_all.count) }}</span>
       </a>
       {% for item in view.rail %}
-      <a class="filter-rail__item" data-type="{{ item.name }}" data-full-name="{{ item.name }}"
+      <a class="ds-filter-rail__item" data-type="{{ item.name }}" data-full-name="{{ item.name }}"
          href="{{ item.href }}" title="{{ item.name }}"{% if item.current %} aria-current="true"{% endif %}>
-        <span class="filter-rail__label">{{ item.name }}</span>
+        <span class="ds-filter-rail__label">{{ item.name }}</span>
         <span class="count">{{ i18n.num(item.count) }}</span>
       </a>
       {% endfor %}
@@ -92,55 +92,46 @@
 {% endblock %}
 
 {% block toolbar %}
-  <div class="ds-toolbar" role="group" aria-label="{{ i18n.t("sp-heading") }}">
-    <div class="ds-cluster ds-gap-md">
-        <div class="ds-cluster ds-gap-xs" role="group" aria-label="{{ i18n.t("sp-facet-type-label") }}">
-          <span class="ds-field__hint">{{ i18n.t("sp-facet-type") }}</span>
-          {% for f in view.facets_type %}
-          {% call ds::chip(f.label, f.href, f.pressed, i18n.num(f.count)) %}{% endcall %}
-          {% endfor %}
-        </div>
-        <div class="ds-cluster ds-gap-xs" role="group" aria-label="{{ i18n.t("sp-facet-source-label") }}">
-          <span class="ds-field__hint">{{ i18n.t("sp-facet-source") }}</span>
-          {% for f in view.facets_source %}
-          {% if f.key.is_empty() %}
-          {% call ds::chip(f.label, f.href, f.pressed, i18n.num(f.count)) %}{% endcall %}
-          {% else %}
-          {% call ds::chip(i18n.t(f.key.as_str()), f.href, f.pressed, i18n.num(f.count)) %}{% endcall %}
-          {% endif %}
-          {% endfor %}
-        </div>
-      </div>
-  </div>
+  {#- One toolbar row like every list: the parameter-type and source facets
+      as selects (with counts); a live filter over the whole page body (the
+      rail counts follow the filters), a plain GET without JavaScript. -#}
+  {% call ds::toolbar(i18n.t("sp-heading"), "/ui/search-parameters", "get", "sp-filters", "/ui/search-parameters", "#page-body") %}
+    {% for field in view.hidden_fields %}{% if field.0 != "type" && field.0 != "source" %}<input type="hidden" name="{{ field.0 }}" value="{{ field.1 }}">{% endif %}{% endfor %}
+    {% if !view.q.is_empty() %}<input type="hidden" name="q" value="{{ view.q }}">{% endif %}
+    {% call ds::filter_select("type", i18n.t("sp-facet-type-label"), view.type_options(i18n), "sp-filter-type") %}{% endcall %}
+    {% call ds::filter_select("source", i18n.t("sp-facet-source-label"), view.source_options(i18n), "sp-filter-source") %}{% endcall %}
+    {% call ds::toolbar_spacer() %}{% endcall %}
+    <noscript>{% call ds::button(i18n.t("sp-filter-apply"), "secondary", "submit") %}{% endcall %}</noscript>
+  {% endcall %}
 {% endblock %}
 
 {% block table %}
 <div class="ds-pg-md">
   <div class="ds-pg-md__list" data-md-list>
-      <div class="table-wrap ds-table-wrap" tabindex="0">
-        <table class="data-table ds-table sp-table" data-row-navigation aria-label="{{ i18n.t("sp-heading") }}">
+      <div class="ds-table-wrap" tabindex="0">
+        <table class="ds-table ds-table--stack ds-sp-table" data-row-navigation aria-label="{{ i18n.t("sp-heading") }}">
           <thead>
             <tr>
               <th>{{ i18n.t("sp-col-code") }}</th>
-              <th class="md-col-type">{{ i18n.t("sp-col-type") }}</th>
-              <th class="md-col-base">{{ i18n.t("sp-col-base") }}</th>
-              <th class="md-col-expr">{{ i18n.t("sp-col-expression") }}</th>
+              <th class="ds-md-col-type">{{ i18n.t("sp-col-type") }}</th>
+              <th class="ds-md-col-base">{{ i18n.t("sp-col-base") }}</th>
+              <th class="ds-md-col-expr">{{ i18n.t("sp-col-expression") }}</th>
               <th>{{ i18n.t("sp-col-source") }}</th>
             </tr>
           </thead>
           <tbody>
             {% for row in view.rows %}
             <tr{% if row.selected %} aria-selected="true"{% endif %}>
-              <td class="ds-primary-cell">
-                <a class="row-link ds-row-link" href="{{ row.href }}" title="{{ row.url }}">
+              <td class="ds-primary-cell" data-label="{{ i18n.t("sp-col-code") }}">
+                <a class="ds-link-stack ds-row-link" href="{{ row.href }}" title="{{ row.url }}">
                   <span class="code ds-trunc">{{ row.code }}</span>
                 </a>
                 <span class="ds-cell-sub ds-trunc ds-mono" title="{{ row.url }}">{{ row.url }}</span>
               </td>
-              <td class="md-col-type">{% call ds::badge("muted", row.type_label) %}{% endcall %}</td>
-              <td class="md-col-base ds-trunc-cell"><span class="ds-trunc" title="{{ row.bases }}">{{ row.bases }}</span></td>
-              <td class="md-col-expr ds-clamp-cell"><code class="ds-clamp ds-mono" title="{{ row.expression }}">{{ row.expression }}</code></td>
-              <td>
+              <td class="ds-md-col-type" data-label="{{ i18n.t("sp-col-type") }}">{% call ds::badge("muted", row.type_label) %}{% endcall %}</td>
+              <td class="ds-md-col-base ds-trunc-cell" data-label="{{ i18n.t("sp-col-base") }}"><span class="ds-trunc" title="{{ row.bases }}">{{ row.bases }}</span></td>
+              <td class="ds-md-col-expr ds-clamp-cell" data-label="{{ i18n.t("sp-col-expression") }}"><code class="ds-clamp ds-mono" title="{{ row.expression }}">{{ row.expression }}</code></td>
+              <td data-label="{{ i18n.t("sp-col-source") }}">
                 <span class="ds-cluster ds-gap-xs">
                 {% call ds::badge(row.source_tone(), i18n.t(row.source_key)) %}{% endcall %}
                 {% for chip in row.chips %}
@@ -155,22 +146,22 @@
       </div>
   </div>
   {% if let Some(d) = view.detail %}
-  <aside class="detail ds-pg-md__detail" id="sp-detail" aria-label="{{ i18n.t("sp-detail-label") }}" data-md-detail>
-    <div class="detail__head">
-      <h2 class="detail__title">{{ d.code }}
+  <aside class="ds-detail ds-pg-md__detail" id="sp-detail" aria-label="{{ i18n.t("sp-detail-label") }}" data-md-detail>
+    <div class="ds-detail__head">
+      <h2 class="ds-detail__title">{{ d.code }}
         {% call ds::badge(d.source_tone(), i18n.t(d.source_key)) %}{% endcall %}
       </h2>
-      <a class="btn btn--icon detail__close" href="{{ view.close_href }}" data-md-close
+      <a class="ds-btn ds-btn--icon ds-detail__close" href="{{ view.close_href }}" data-md-close
          aria-label="{{ i18n.t("sp-detail-close") }}" title="{{ i18n.t("sp-detail-close") }}">{% include "icons/x.svg" %}</a>
     </div>
     {% if d.source == "embedded" %}
-    <p class="detail__hint">{{ i18n.t("sp-detail-readonly") }}</p>
+    <p class="ds-detail__hint">{{ i18n.t("sp-detail-readonly") }}</p>
     {% endif %}
     {% if d.source == "stored" %}
     {% if let Some(rid) = d.resource_id %}
-    <div class="detail__actions">
-      <a class="btn" href="{{ self.editor_href(rid) }}" data-editor-link>{{ i18n.t("sp-edit") }}</a>
-      <button type="button" class="btn btn--danger btn--busy-slot" data-crud-delete
+    <div class="ds-detail__actions">
+      <a class="ds-btn" href="{{ self.editor_href(rid) }}" data-editor-link>{{ i18n.t("sp-edit") }}</a>
+      <button type="button" class="ds-btn ds-btn--danger ds-btn--busy-slot" data-crud-delete
               data-type="SearchParameter" data-id="{{ rid }}"
               data-confirm="{{ i18n.t("sp-delete-confirm") }}"
               data-failed="{{ i18n.t("crud-delete-failed") }}"
@@ -178,39 +169,39 @@
     </div>
     {% endif %}
     {% endif %}
-    <div class="detail__field"><span>{{ i18n.t("sp-field-url") }}</span><code>{{ d.url }}</code></div>
-    <div class="detail__field"><span>{{ i18n.t("sp-field-name") }}</span><div>{{ d.name }}</div></div>
-    <div class="detail__field"><span>{{ i18n.t("sp-col-type") }}</span><div>{% call ds::badge("muted", d.type_label) %}{% endcall %}</div></div>
-    <div class="detail__field"><span>{{ i18n.t("sp-field-status") }}</span><div>{{ d.status }} <span class="detail__hint-inline">{{ i18n.t("sp-status-hint") }}</span></div></div>
-    <div class="detail__field">
+    <div class="ds-detail__field"><span>{{ i18n.t("sp-field-url") }}</span><code>{{ d.url }}</code></div>
+    <div class="ds-detail__field"><span>{{ i18n.t("sp-field-name") }}</span><div>{{ d.name }}</div></div>
+    <div class="ds-detail__field"><span>{{ i18n.t("sp-col-type") }}</span><div>{% call ds::badge("muted", d.type_label) %}{% endcall %}</div></div>
+    <div class="ds-detail__field"><span>{{ i18n.t("sp-field-status") }}</span><div>{{ d.status }} <span class="ds-detail__hint-inline">{{ i18n.t("sp-status-hint") }}</span></div></div>
+    <div class="ds-detail__field">
       <span>{{ i18n.t("sp-field-base") }}</span>
-      <div class="detail__tags">
+      <div class="ds-detail__tags">
         {% for b in d.bases %}{% call ds::badge("muted", b) %}{% endcall %}{% endfor %}
       </div>
     </div>
-    <div class="detail__field"><span>{{ i18n.t("sp-field-expression") }}</span><pre class="detail__code">{{ d.expression }}</pre></div>
+    <div class="ds-detail__field"><span>{{ i18n.t("sp-field-expression") }}</span><pre class="ds-detail__code">{{ d.expression }}</pre></div>
     {% if !d.description.is_empty() %}
-    <div class="detail__field"><span>{{ i18n.t("sp-field-description") }}</span><div>{{ d.description }}</div></div>
+    <div class="ds-detail__field"><span>{{ i18n.t("sp-field-description") }}</span><div>{{ d.description }}</div></div>
     {% endif %}
     {% if !d.targets.is_empty() %}
-    <div class="detail__field">
+    <div class="ds-detail__field">
       <span>{{ i18n.t("sp-field-target") }}</span>
-      <div class="detail__tags">
+      <div class="ds-detail__tags">
         {% for t in d.targets %}{% call ds::badge("muted", t) %}{% endcall %}{% endfor %}
       </div>
     </div>
     {% endif %}
     {% if !d.components.is_empty() %}
-    <div class="detail__field">
+    <div class="ds-detail__field">
       <span>{{ i18n.t("sp-field-components") }}</span>
-      {% for c in d.components %}<pre class="detail__code">{{ c }}</pre>{% endfor %}
+      {% for c in d.components %}<pre class="ds-detail__code">{{ c }}</pre>{% endfor %}
     </div>
     {% endif %}
     {% if !d.notes.is_empty() %}
-    <div class="lint">
+    <div class="ds-lint">
       {% for note in d.notes %}
-      <div class="lint__item lint__item--{{ note.severity }}">
-        <span class="lint__sev" aria-hidden="true">{% if note.severity == "error" %}✕{% else if note.severity == "warn" %}▲{% else %}ⓘ{% endif %}</span>
+      <div class="ds-lint__item ds-lint__item--{{ note.severity }}">
+        <span class="ds-lint__sev" aria-hidden="true">{% if note.severity == "error" %}✕{% else if note.severity == "warn" %}▲{% else %}ⓘ{% endif %}</span>
         <span>
           {% if note.kind == "conflict" %}{{ i18n.t_arg("sp-note-conflict", "url", note.arg.clone()) }}
           {% else if note.kind == "duplicate" %}{{ i18n.t_arg("sp-note-duplicate", "url", note.arg.clone()) }}
@@ -232,15 +223,15 @@
 {% block foot %}
         <span class="ds-pagination__summary">{{ i18n.t_arg("sp-total", "count", view.total) }}</span>
         {% if view.page_count > 1 %}
-        <nav class="pagination ds-pagination__links" aria-label="{{ i18n.t("sp-pagination-label") }}">
+        <nav class="ds-pagination__links" aria-label="{{ i18n.t("sp-pagination-label") }}">
           {% if let Some(href) = view.prev_href %}
-          <a class="btn" href="{{ href }}">{{ i18n.t("sp-page-prev") }}</a>
+          <a class="ds-btn" href="{{ href }}">{{ i18n.t("sp-page-prev") }}</a>
           {% endif %}
           {% for p in view.pages %}
-          <a class="btn{% if p.current %} btn--current{% endif %}" href="{{ p.href }}"{% if p.current %} aria-current="page"{% endif %}>{{ p.label }}</a>
+          <a class="ds-btn{% if p.current %} ds-btn--current{% endif %}" href="{{ p.href }}"{% if p.current %} aria-current="page"{% endif %}>{{ p.label }}</a>
           {% endfor %}
           {% if let Some(href) = view.next_href %}
-          <a class="btn" href="{{ href }}">{{ i18n.t("sp-page-next") }}</a>
+          <a class="ds-btn" href="{{ href }}">{{ i18n.t("sp-page-next") }}</a>
           {% endif %}
         </nav>
         {% endif %}

@@ -39,9 +39,9 @@
 {% block after %}
 <form method="post" action="{{ head.href("/clients") }}" novalidate data-idp-track>
 {% call ds::card() %}
-  <details class="disclosure idp-add" id="client-add"{% if open_form || rows.is_empty() %} open{% endif %}>
-    <summary class="disclosure__summary">{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("idpc-client-add") }}</span>{% if rows.is_empty() %}<span class="ds-card__sub">{{ i18n.t("idpc-clients-none-detail") }}</span>{% endif %}</summary>
-    <div class="disclosure__body">
+  <details class="ds-disclosure ds-idp-add" id="client-add"{% if open_form || rows.is_empty() %} open{% endif %}>
+    <summary class="ds-disclosure__summary">{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("idpc-client-add") }}</span>{% if rows.is_empty() %}<span class="ds-card__sub">{{ i18n.t("idpc-clients-none-detail") }}</span>{% endif %}</summary>
+    <div class="ds-disclosure__body">
       {% include "partials/idp/client-form.html" %}
     </div>
     {% call ds::card_foot() %}

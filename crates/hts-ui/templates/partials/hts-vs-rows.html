@@ -9,7 +9,7 @@
   `versions::older_rows`).
 -#}
 {% import "ds/macros.html" as ds %}
-<div id="hts-vs-rows">
+<div id="hts-vs-rows" class="ds-hts-rows">
   {%- let kind = crate::versions::Kind::ValueSet %}
   {% if let Some(reason) = view.degraded_reason() %}
   {% call ds::alert("warn", chrome.i18n.t("hts-degraded-title"), chrome.i18n.t(format!("hts-degraded-reason-{}", reason).as_str())) %}<p class="ds-alert__text">{{ chrome.i18n.t("hts-degraded-body") }}</p>{% endcall %}
@@ -28,7 +28,7 @@
       {% call ds::td_meta(view.dash(row.version.as_str()), row.date, chrome.i18n.t("hts-vs-browser-column-version")) %}{% endcall %}
       <td data-label="{{ chrome.i18n.t("hts-vs-browser-column-status") }}">{% if row.status.is_empty() %}&mdash;{% else %}{% call ds::badge(crate::ds_view::status_tone(row.status.as_str()), chrome.i18n.t(format!("hts-vs-status-{}", row.status).as_str())) %}{% endcall %}{% endif %}</td>
       {% call ds::td_actions(chrome.i18n.t("hts-term-col-actions")) %}
-        {% if row.version_count.clone() > 1 %}<button type="button" class="versions-toggle" data-versions-toggle data-versions-src="{{ kind.older_href(row.url) }}{{ view.filters.match_query() }}"{% if view.filters.misses(row.name.as_str(), row.title.as_str(), row.status.as_str()) %} data-autoexpand{% endif %} aria-expanded="false">{{ chrome.i18n.t_arg("hts-term-older", "count", (row.version_count.clone() - 1).to_string()) }}</button>{% endif %}
+        {% if row.version_count.clone() > 1 %}<button type="button" class="ds-versions-toggle" data-versions-toggle data-versions-src="{{ kind.older_href(row.url) }}{{ view.filters.match_query() }}"{% if view.filters.misses(row.name.as_str(), row.title.as_str(), row.status.as_str()) %} data-autoexpand{% endif %} aria-expanded="false">{{ chrome.i18n.t_arg("hts-term-older", "count", (row.version_count.clone() - 1).to_string()) }}</button>{% endif %}
         {% let m_id = row.id.clone() %}{% let m_url = row.url.clone() %}{% let m_version = row.version.clone() %}{% let m_current = true %}{% let m_count = row.version_count %}
         {% include "partials/hts-version-menu.html" %}
       {% endcall %}

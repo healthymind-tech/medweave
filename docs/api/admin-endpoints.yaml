@@ -108,8 +108,8 @@ paths:
               fhirVersion: R4
               auth:
                 mode: write-protect
-                issuer: https://hfs.gugulu.tw/auth/realms/hfs-test
-                jwksUrl: https://hfs.gugulu.tw/auth/realms/hfs-test/protocol/openid-connect/certs
+                issuer: https://medweave.gugulu.tw/auth/realms/hfs-test
+                jwksUrl: https://medweave.gugulu.tw/auth/realms/hfs-test/protocol/openid-connect/certs
                 audience: twcore-api
               validation: {mode: enforce, terminology: remote}
               terminology: {serverUrl: "https://tx.example.org/fhir"}

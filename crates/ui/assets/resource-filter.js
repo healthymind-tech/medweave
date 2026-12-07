@@ -11,7 +11,7 @@
  * keeps only the two behaviors that apply to every rail item regardless of
  * where it came from — the server-rendered list or the server-rendered
  * "Recently used" group — since both render the identical
- * `a.filter-rail__item` shape and both are covered by the delegated
+ * `a.ds-filter-rail__item` shape and both are covered by the delegated
  * selectors below:
  *   - an accessible tooltip for a label the rail's fixed width clips;
  *   - scrolling the list so the selected item is visible on arrival.
@@ -28,8 +28,8 @@
   "use strict";
 
   var ITEM_SELECTOR = [
-    "a.filter-rail__item[data-full-name]",
-    "label.typegrid__item[data-full-name]",
+    "a.ds-filter-rail__item[data-full-name]",
+    "label.ds-typegrid__item[data-full-name]",
     "#query-results-body td[data-full-name]",
   ].join(", ");
   var tooltip = document.createElement("div");
@@ -38,7 +38,7 @@
   var hoveredItem = null;
   var focusedItem = null;
   var focusedTrigger = null;
-  tooltip.className = "filter-rail__tooltip";
+  tooltip.className = "ds-filter-rail__tooltip";
   tooltip.id = "filter-rail-tooltip";
   tooltip.setAttribute("role", "tooltip");
   tooltip.hidden = true;
@@ -78,14 +78,14 @@
     return range.getBoundingClientRect().width > label.getBoundingClientRect().width + 0.01;
   }
 
-  /* An open modal dialog (the Resources editor, or a shared `addbox--modal`)
+  /* An open modal dialog (the Resources editor, or a ds::dialog)
      paints over the page but leaves the item that opened it focused and,
      until the pointer moves, hovered. The tooltip sits above the dialog's
      z-index band, so without this check it would stay drawn over the open
      dialog (#1770). A dialog's panel only has client rects while it is
      rendered, which covers both `[hidden]` and a closed `<details>`. */
   function isUnderOpenModal(item) {
-    var dialogs = document.querySelectorAll('[aria-modal="true"]');
+    var dialogs = document.querySelectorAll('[aria-modal="true"], dialog[open]');
     for (var i = 0; i < dialogs.length; i++) {
       if (dialogs[i].getClientRects().length && !dialogs[i].contains(item)) {
         return true;
@@ -96,15 +96,15 @@
 
   function show(item) {
     var label = item && item.querySelector(
-      ".filter-rail__label, .typegrid__label, .result-cell, .result-id"
+      ".ds-filter-rail__label, .ds-typegrid__label, .ds-result-cell, .ds-result-id"
     );
     var fullName = item && item.getAttribute("data-full-name");
     var trigger = focusedItem === item && focusedTrigger
       ? focusedTrigger
-      : item && item.matches("a.filter-rail__item")
+      : item && item.matches("a.ds-filter-rail__item")
         ? item
         : item && item.matches("td")
-          ? item.querySelector("a.result-id") || item
+          ? item.querySelector("a.ds-result-id") || item
           : item && item.querySelector('input[type="checkbox"]');
     /* HTMX can replace Search Parameters rail items after the initial sweep;
        remove their fallback lazily as well. */
@@ -272,7 +272,7 @@
 (function () {
   "use strict";
   function reveal() {
-    document.querySelectorAll(".filter-rail__list").forEach(function (list) {
+    document.querySelectorAll(".ds-filter-rail__list").forEach(function (list) {
       var current = list.querySelector('[aria-current="true"]');
       if (!current) return;
       var offset =

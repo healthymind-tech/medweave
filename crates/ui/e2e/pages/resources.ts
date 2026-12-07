@@ -37,7 +37,7 @@ export class ResourcesPage {
   }
   /** The type-naming text inside Create ("Create new Patient"), #605. */
   get createLabel(): Locator {
-    return this.page.locator("#resource-create .resources-create__label");
+    return this.page.locator("#resource-create .ds-resources-create__label");
   }
 
   // Direct-child combinator keeps this scoped to the full, unfiltered list;
@@ -51,14 +51,14 @@ export class ResourcesPage {
 
   /** Every resource type the rail offers, in DOM order. */
   async railTypes(): Promise<string[]> {
-    return this.page.$$eval("#type-rail-list > a.filter-rail__item[data-type]", (els) =>
+    return this.page.$$eval("#type-rail-list > a.ds-filter-rail__item[data-type]", (els) =>
       els.map((e) => (e as HTMLElement).dataset.type!).filter(Boolean),
     );
   }
 
   /** Rail items currently visible (not filtered out). */
   async visibleRailTypes(): Promise<string[]> {
-    return this.page.$$eval("#type-rail-list > a.filter-rail__item[data-type]", (els) =>
+    return this.page.$$eval("#type-rail-list > a.ds-filter-rail__item[data-type]", (els) =>
       els
         .filter((e) => (e as HTMLElement).offsetParent !== null)
         .map((e) => (e as HTMLElement).dataset.type!),
@@ -75,12 +75,12 @@ export class ResourcesPage {
   /** Separates Recently used from the general list (#603 follow-up): only
    * visible once the recent group actually has entries. */
   get recentDivider(): Locator {
-    return this.page.locator("#type-rail-recent + .filter-rail__divider");
+    return this.page.locator("#type-rail-recent + .ds-filter-rail__divider");
   }
   /** The general list's own section heading (#603 follow-up). */
   get generalHeading(): Locator {
     return this.page.locator(
-      "#type-rail-recent + .filter-rail__divider + .filter-rail__heading--group",
+      "#type-rail-recent + .ds-filter-rail__divider + .ds-filter-rail__heading--group",
       { hasText: "All Types" },
     );
   }
@@ -128,7 +128,7 @@ export class ResourceModal {
   }
   /** The "Unsaved changes" pill next to Save/Delete/× (#1240). */
   get unsavedCue(): Locator {
-    return this.page.locator("#resource-modal .tag--unsaved");
+    return this.page.locator("#resource-modal .ds-badge--unsaved");
   }
 
   tab(name: "edit" | "history"): Locator {
@@ -150,7 +150,7 @@ export class ResourceModal {
    */
   async close(opts: { discard?: boolean } = {}): Promise<void> {
     // The × button, not the backdrop (which sits behind the editor grid).
-    await this.page.locator(".modal__x").click();
+    await this.page.locator(".ds-modal__x").click();
     if (opts.discard) await acceptConfirm(this.page);
     // Bounded, so an unexpected confirmation fails in seconds, not at the test timeout.
     await this.root.waitFor({ state: "hidden", timeout: CLOSE_TIMEOUT_MS });
@@ -183,7 +183,7 @@ export class ModalHistory {
   constructor(readonly page: Page) {}
 
   get versions(): Locator {
-    return this.page.locator("#resource-history-versions .history-version");
+    return this.page.locator("#resource-history-versions .ds-history-version");
   }
   get fromSelect(): Locator {
     return this.page.locator("#resource-history-from");

@@ -13,7 +13,7 @@
 {% block head_title %}{% if realm.is_empty() %}{{ i18n.t("idpc-new-title") }}{% else %}{{ display_name }}{% endif %}{% endblock %}
 {% block head_actions %}
 {%- if !realm.is_empty() && finish.is_none() %}
-  <form method="post" action="/ui/idp/new/{{ realm }}/discard"><button type="submit" class="btn btn--ghost ds-btn" data-confirm="{{ i18n.t("idpc-discard-confirm") }}">{% call ds::icon("trash") %}{% endcall %}<span>{{ i18n.t("idpc-discard") }}</span></button></form>
+  <form method="post" action="/ui/idp/new/{{ realm }}/discard"><button type="submit" class="ds-btn ds-btn--ghost" data-confirm="{{ i18n.t("idpc-discard-confirm") }}">{% call ds::icon("trash") %}{% endcall %}<span>{{ i18n.t("idpc-discard") }}</span></button></form>
 {%- endif %}
 {% endblock %}
 {% block head_sub %}
@@ -44,15 +44,15 @@
       {% call ds::field_input(i18n.t("idpc-field-display-name"), "display_name", self.v("display_name"), hint=i18n.t("idpc-field-display-name-hint"), error=self.err("display_name"), required=true, placeholder="Patient apps") %}{% endcall %}
       {% call ds::field_input(i18n.t("idpc-field-name"), "name", self.v("name"), hint=i18n.t("idpc-field-name-hint"), error=self.err("name"), required=true, placeholder="patients", mono=true) %}{% endcall %}
     {% endcall %}
-    <p class="idp-preview ds-field__hint" data-idp-issuer-preview data-base="{{ public_base }}/idp/">{{ i18n.t("idpc-issuer-preview") }} <code data-idp-issuer>{{ public_base }}/idp/{% if self.v("name").is_empty() %}…{% else %}{{ self.v("name") }}{% endif %}</code></p>
-    <fieldset class="radio-cards ds-radio-cards">
+    <p class="ds-idp-preview ds-field__hint" data-idp-issuer-preview data-base="{{ public_base }}/idp/">{{ i18n.t("idpc-issuer-preview") }} <code data-idp-issuer>{{ public_base }}/idp/{% if self.v("name").is_empty() %}…{% else %}{{ self.v("name") }}{% endif %}</code></p>
+    <fieldset class="ds-radio-cards">
       <legend class="ds-field__label">{{ i18n.t("idpc-template") }}</legend>
-      <div class="radio-cards__grid ds-radio-cards__grid">
+      <div class="ds-radio-cards__grid">
         {% for t in templates %}
-        <label class="radio-card ds-radio-card">
+        <label class="ds-radio-card">
           <input type="radio" name="template" value="{{ t.value }}"{% if t.checked %} checked{% endif %}>
-          <span class="radio-card__title">{{ i18n.t(t.label_key) }}</span>
-          <span class="radio-card__desc">{{ i18n.t(t.hint_key) }}</span>
+          <span class="ds-radio-card__title">{{ i18n.t(t.label_key) }}</span>
+          <span class="ds-radio-card__desc">{{ i18n.t(t.hint_key) }}</span>
         </label>
         {% endfor %}
       </div>
@@ -60,7 +60,7 @@
   {% endcall %}
   {% call ds::card_foot() %}
     <span></span>
-    <button type="submit" class="btn btn--primary ds-btn"{% if !keys_available %} disabled{% endif %}><span>{{ i18n.t("idpc-next") }}</span>{% call ds::icon("arrow-right") %}{% endcall %}</button>
+    <button type="submit" class="ds-btn ds-btn--primary"{% if !keys_available %} disabled{% endif %}><span>{{ i18n.t("idpc-next") }}</span>{% call ds::icon("arrow-right") %}{% endcall %}</button>
   {% endcall %}
 {% endcall %}
 </form>
@@ -70,14 +70,14 @@
 {% call ds::card(id="keys-step") %}
   {% call ds::card_body() %}
     <div class="ds-stack ds-gap-xs"><h2 class="ds-card__title">{{ self.step_label() }}</h2><p class="ds-card__sub">{{ self.step_desc() }}</p></div>
-    <fieldset class="checks{% if !self.err("signingAlgs").is_empty() %} checks--error{% endif %}" id="f-signingAlgs">
+    <fieldset class="ds-idp-fieldset ds-checks{% if !self.err("signingAlgs").is_empty() %} checks--error{% endif %}" id="f-signingAlgs">
       <legend class="ds-field__label">{{ i18n.t("idpc-algs") }}</legend>
       {% call ds::grid(3) %}
       {% for a in algs %}
-      <div class="mcheck ds-check"><input type="checkbox" class="ds-check__input" id="f-alg-{{ a.value }}" name="alg" value="{{ a.value }}"{% if a.checked %} checked{% endif %} aria-describedby="f-alg-{{ a.value }}-hint"><label class="ds-check__label" for="f-alg-{{ a.value }}">{{ i18n.t(a.label_key) }}</label><p class="mcheck__hint ds-check__hint" id="f-alg-{{ a.value }}-hint">{{ i18n.t(a.hint_key) }}</p></div>
+      <div class="ds-check"><input type="checkbox" class="ds-check__input" id="f-alg-{{ a.value }}" name="alg" value="{{ a.value }}"{% if a.checked %} checked{% endif %} aria-describedby="f-alg-{{ a.value }}-hint"><label class="ds-check__label" for="f-alg-{{ a.value }}">{{ i18n.t(a.label_key) }}</label><p class="ds-check__hint" id="f-alg-{{ a.value }}-hint">{{ i18n.t(a.hint_key) }}</p></div>
       {% endfor %}
       {% endcall %}
-      {% if !self.err("signingAlgs").is_empty() %}<p class="mfield__error ds-field__error">{% call ds::icon("alert") %}{% endcall %}<span>{{ self.err("signingAlgs") }}</span></p>{% endif %}
+      {% if !self.err("signingAlgs").is_empty() %}<p class="ds-field__error">{% call ds::icon("alert") %}{% endcall %}<span>{{ self.err("signingAlgs") }}</span></p>{% endif %}
       {% if oidc_on %}<p class="ds-field__hint">{{ i18n.t("idpc-algs-oidc-note") }}</p>{% endif %}
     </fieldset>
     {% call ds::grid(3) %}
@@ -96,12 +96,12 @@
 {% call ds::card(id="users") %}
   {% call ds::card_body() %}
     <div class="ds-stack ds-gap-xs"><h2 class="ds-card__title">{{ self.step_label() }}</h2><p class="ds-card__sub">{{ self.step_desc() }}</p></div>
-    <fieldset class="radio-cards ds-radio-cards" id="f-userSource">
+    <fieldset class="ds-radio-cards" id="f-userSource">
       <legend class="ds-field__label">{{ i18n.t("idpc-source") }}</legend>
-      <div class="radio-cards__grid ds-radio-cards__grid">
-        <label class="radio-card ds-radio-card"><input type="radio" name="user_source" value="local"{% if user_source == "local" %} checked{% endif %}><span class="radio-card__title">{{ i18n.t("idpc-source-local") }}</span><span class="radio-card__desc">{{ i18n.t("idpc-source-local-desc") }}</span></label>
-        <label class="radio-card ds-radio-card"><input type="radio" name="user_source" value="console"{% if user_source == "console" %} checked{% endif %}><span class="radio-card__title">{{ i18n.t("idpc-source-console") }}</span><span class="radio-card__desc">{{ i18n.t("idpc-source-console-desc") }}</span></label>
-        <label class="radio-card ds-radio-card ds-radio-card--disabled"><input type="radio" name="user_source" value="upstream" disabled><span class="radio-card__title">{{ i18n.t("idpc-source-upstream") }}</span><span class="radio-card__desc">{{ i18n.t("idpc-source-upstream-desc") }}</span></label>
+      <div class="ds-radio-cards__grid">
+        <label class="ds-radio-card"><input type="radio" name="user_source" value="local"{% if user_source == "local" %} checked{% endif %}><span class="ds-radio-card__title">{{ i18n.t("idpc-source-local") }}</span><span class="ds-radio-card__desc">{{ i18n.t("idpc-source-local-desc") }}</span></label>
+        <label class="ds-radio-card"><input type="radio" name="user_source" value="console"{% if user_source == "console" %} checked{% endif %}><span class="ds-radio-card__title">{{ i18n.t("idpc-source-console") }}</span><span class="ds-radio-card__desc">{{ i18n.t("idpc-source-console-desc") }}</span></label>
+        <label class="ds-radio-card ds-radio-card--disabled"><input type="radio" name="user_source" value="upstream" disabled><span class="ds-radio-card__title">{{ i18n.t("idpc-source-upstream") }}</span><span class="ds-radio-card__desc">{{ i18n.t("idpc-source-upstream-desc") }}</span></label>
       </div>
     </fieldset>
     {% call ds::grid(3) %}
@@ -115,11 +115,11 @@
     {% for u in users %}<tr><td data-label="{{ i18n.t("idpc-user-username") }}">{{ u.username }}</td><td data-label="{{ i18n.t("idpc-user-kind") }}">{{ i18n.t(u.kind_key) }}</td><td data-label="{{ i18n.t("idpc-user-link") }}">{% if u.fhir_user.is_empty() %}—{% else %}<code class="ds-mono">{{ u.fhir_user }}</code>{% endif %}</td></tr>{% endfor %}
     {% endcall %}
     {% endif %}
-    <details class="disclosure"{% if !self.v("user_username").is_empty() || !self.err("user_username").is_empty() || !self.err("user_password").is_empty() || !self.err("user_reference").is_empty() %} open{% endif %}>
-      <summary class="disclosure__summary">{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("idpc-user-add") }}</span></summary>
-      <div class="disclosure__body ds-stack ds-gap-md">
+    <details class="ds-disclosure"{% if !self.v("user_username").is_empty() || !self.err("user_username").is_empty() || !self.err("user_password").is_empty() || !self.err("user_reference").is_empty() %} open{% endif %}>
+      <summary class="ds-disclosure__summary">{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("idpc-user-add") }}</span></summary>
+      <div class="ds-disclosure__body ds-stack ds-gap-md">
         {% include "partials/idp/user-form.html" %}
-        {% call ds::cluster() %}<button type="submit" class="btn ds-btn" name="action" value="add_user">{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("idpc-user-add") }}</span></button>{% endcall %}
+        {% call ds::cluster() %}<button type="submit" class="ds-btn" name="action" value="add_user">{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("idpc-user-add") }}</span></button>{% endcall %}
       </div>
     </details>
   {% endcall %}
@@ -139,16 +139,16 @@
       {% call ds::td_trunc(cl.client_id.clone(), i18n.t("idpc-client-id"), true) %}{% endcall %}
       <td data-label="{{ i18n.t("idpc-client-kind") }}">{{ i18n.t(cl.kind_key) }}</td>
       {% if cl.redirects.is_empty() %}<td data-label="{{ i18n.t("idpc-client-redirects") }}">—</td>{% else %}{% call ds::td_trunc(cl.redirects.clone(), i18n.t("idpc-client-redirects"), true) %}{% endcall %}{% endif %}
-      {% call ds::td_actions(i18n.t("idpc-col-actions")) %}<form method="post" action="/ui/idp/new/{{ realm }}/4"><button type="submit" class="btn btn--ghost btn--icon ds-btn" name="action" value="delete_client:{{ cl.client_id }}" aria-label="{{ i18n.t("idpc-delete") }} {{ cl.client_id }}" title="{{ i18n.t("idpc-delete") }}" data-confirm="{{ i18n.t_arg("idpc-client-delete-confirm", "client", cl.client_id.clone()) }}">{% call ds::icon("trash") %}{% endcall %}</button></form>{% endcall %}
+      {% call ds::td_actions(i18n.t("idpc-col-actions")) %}<form method="post" action="/ui/idp/new/{{ realm }}/4"><button type="submit" class="ds-btn ds-btn--ghost ds-btn--icon" name="action" value="delete_client:{{ cl.client_id }}" aria-label="{{ i18n.t("idpc-delete") }} {{ cl.client_id }}" title="{{ i18n.t("idpc-delete") }}" data-confirm="{{ i18n.t_arg("idpc-client-delete-confirm", "client", cl.client_id.clone()) }}">{% call ds::icon("trash") %}{% endcall %}</button></form>{% endcall %}
     </tr>{% endfor %}
     {% endcall %}
     {% endif %}
     <form method="post" action="/ui/idp/new/{{ realm }}/4" novalidate data-idp-track>
-      <details class="disclosure"{% if clients.is_empty() || !errors.is_empty() %} open{% endif %}>
-        <summary class="disclosure__summary">{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("idpc-client-add") }}</span></summary>
-        <div class="disclosure__body ds-stack ds-gap-md">
+      <details class="ds-disclosure"{% if clients.is_empty() || !errors.is_empty() %} open{% endif %}>
+        <summary class="ds-disclosure__summary">{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("idpc-client-add") }}</span></summary>
+        <div class="ds-disclosure__body ds-stack ds-gap-md">
           {% include "partials/idp/client-form.html" %}
-          {% call ds::cluster() %}<button type="submit" class="btn ds-btn" name="action" value="add_client">{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("idpc-client-add") }}</span></button>{% endcall %}
+          {% call ds::cluster() %}<button type="submit" class="ds-btn" name="action" value="add_client">{% call ds::icon("plus") %}{% endcall %}<span>{{ i18n.t("idpc-client-add") }}</span></button>{% endcall %}
         </div>
       </details>
     </form>
@@ -164,10 +164,10 @@
     <div class="ds-stack ds-gap-xs"><h2 class="ds-card__title">{{ self.step_label() }}</h2><p class="ds-card__sub">{{ self.step_desc() }}</p></div>
     {% call ds::split() %}
       <div class="ds-stack ds-gap-md">{% include "partials/idp/capabilities.html" %}</div>
-      <div class="idp-preview-pane ds-stack ds-gap-sm">
+      <div class="ds-idp-preview-pane ds-stack ds-gap-sm">
         <p class="ds-field__label">{{ i18n.t("idpc-smart-preview") }}</p>
         <p class="ds-field__hint">{{ i18n.t("idpc-smart-preview-hint") }}</p>
-        <div id="smart-preview" hx-post="/ui/idp/new/{{ realm }}/preview" hx-include="#caps-form" hx-trigger="change from:#caps-form delay:300ms" aria-live="polite"><pre class="json-preview"><code>{{ smart_preview }}</code></pre></div>
+        <div id="smart-preview" hx-post="/ui/idp/new/{{ realm }}/preview" hx-include="#caps-form" hx-trigger="change from:#caps-form delay:300ms" aria-live="polite"><pre class="ds-json-preview ds-idp-json-preview"><code>{{ smart_preview }}</code></pre></div>
       </div>
     {% endcall %}
   {% endcall %}
@@ -181,13 +181,13 @@
   {% call ds::card_body() %}
     <div class="ds-stack ds-gap-xs"><h2 class="ds-card__title">{{ self.step_label() }}</h2><p class="ds-card__sub">{{ self.step_desc() }}</p></div>
     {% if endpoints.is_empty() %}<p class="ds-page-meta__muted">{{ i18n.t("idpc-no-endpoints") }}</p>{% else %}
-    <div class="idp-eps">
+    <div class="ds-idp-eps">
     {% for e in endpoints %}
-      <label class="mcheck mcheck--card idp-ep" id="ep-{{ e.name }}">
+      <label class="ds-check ds-check--card ds-idp-ep" id="ep-{{ e.name }}">
         <input type="checkbox" class="ds-check__input" name="endpoint" value="{{ e.name }}"{% if e.chosen %} checked{% endif %}>
         <span class="ds-check__label"><strong>{{ e.name }}</strong> <code class="ds-mono">{{ e.base_url }}</code></span>
-        <span class="mcheck__hint">{{ i18n.t("idpc-ep-current") }}: {{ i18n.t(e.state_key) }}{% if !e.state_detail.is_empty() %} (<code class="ds-mono">{{ e.state_detail }}</code>){% endif %}&nbsp;·&nbsp;{{ i18n.t("idpc-ep-mode") }} {{ e.mode_before }}
-        {% if e.changes %}<br><span class="idp-warn">{% call ui::icon("alert") %}{% endcall %}{{ i18n.t("idpc-ep-switch-warning") }}</span>{% endif %}</span>
+        <span class="ds-check__hint">{{ i18n.t("idpc-ep-current") }}: {{ i18n.t(e.state_key) }}{% if !e.state_detail.is_empty() %} (<code class="ds-mono">{{ e.state_detail }}</code>){% endif %}&nbsp;·&nbsp;{{ i18n.t("idpc-ep-mode") }} {{ e.mode_before }}
+        {% if e.changes %}<br><span class="ds-idp-warn">{% call ui::icon("alert") %}{% endcall %}{{ i18n.t("idpc-ep-switch-warning") }}</span>{% endif %}</span>
       </label>
     {% endfor %}
     </div>
@@ -214,7 +214,7 @@
     {% endcall %}
     {% endif %}
     <p class="ds-field__label">{{ i18n.t("idpc-next-steps") }}</p>
-    <ol class="idp-next">
+    <ol class="ds-idp-next">
       <li>{{ i18n.t("idpc-next-register") }}</li>
       <li>{{ i18n.t("idpc-next-users") }}</li>
       <li>{{ i18n.t("idpc-next-inferno") }}</li>
@@ -222,10 +222,10 @@
   {% endcall %}
   {% call ds::card_foot() %}
     {% call ds::cluster() %}
-      <a class="btn ds-btn" href="/ui/idp/{{ realm }}/test">{{ i18n.t("idpc-test-again") }}</a>
-      {% if !f.not_bound.is_empty() %}<form method="post" action="/ui/idp/new/{{ realm }}/7"><button type="submit" class="btn ds-btn">{{ i18n.t("idpc-finish-retry") }}</button></form>{% endif %}
+      <a class="ds-btn" href="/ui/idp/{{ realm }}/test">{{ i18n.t("idpc-test-again") }}</a>
+      {% if !f.not_bound.is_empty() %}<form method="post" action="/ui/idp/new/{{ realm }}/7"><button type="submit" class="ds-btn">{{ i18n.t("idpc-finish-retry") }}</button></form>{% endif %}
     {% endcall %}
-    <a class="btn btn--primary ds-btn" href="/ui/idp/{{ realm }}">{{ i18n.t("idpc-finish-open") }}</a>
+    <a class="ds-btn ds-btn--primary" href="/ui/idp/{{ realm }}">{{ i18n.t("idpc-finish-open") }}</a>
   {% endcall %}
 {% endcall %}
 {% else %}
@@ -238,11 +238,11 @@
       {% call ds::dl_row(i18n.t(r.label_key)) %}<span class="ds-cluster ds-gap-sm ds-justify-between"><span>{{ r.value }}</span>{% if r.edit_step > 1 %}<a href="/ui/idp/new/{{ realm }}/{{ r.edit_step }}">{{ i18n.t("idpc-edit") }}</a>{% endif %}</span>{% endcall %}
       {% endfor %}
     {% endcall %}
-    <details class="disclosure"><summary class="disclosure__summary">{{ i18n.t("idpc-review-json") }}</summary><div class="disclosure__body"><pre class="json-preview"><code>{{ smart_preview }}</code></pre></div></details>
+    <details class="ds-disclosure"><summary class="ds-disclosure__summary">{{ i18n.t("idpc-review-json") }}</summary><div class="ds-disclosure__body"><pre class="ds-json-preview ds-idp-json-preview"><code>{{ smart_preview }}</code></pre></div></details>
   {% endcall %}
   {% call ds::card_foot() %}
-    <a class="btn ds-btn" href="/ui/idp/new/{{ realm }}/6">{% call ds::icon("chevron-left") %}{% endcall %}<span>{{ i18n.t("idpc-back") }}</span></a>
-    <button type="submit" class="btn btn--primary ds-btn" data-idp-busy="{{ i18n.t("idpc-finish-running") }}">{{ i18n.t("idpc-finish") }}</button>
+    <a class="ds-btn" href="/ui/idp/new/{{ realm }}/6">{% call ds::icon("chevron-left") %}{% endcall %}<span>{{ i18n.t("idpc-back") }}</span></a>
+    <button type="submit" class="ds-btn ds-btn--primary" data-idp-busy="{{ i18n.t("idpc-finish-running") }}">{{ i18n.t("idpc-finish") }}</button>
   {% endcall %}
 {% endcall %}
 </form>

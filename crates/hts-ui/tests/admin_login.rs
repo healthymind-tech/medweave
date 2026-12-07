@@ -356,14 +356,14 @@ async fn sign_in_page_uses_the_shared_standalone_frame_and_theme() {
         html.contains(r#"data-theme-pref="dark" data-theme="dark""#),
         "{html}"
     );
-    assert!(html.contains(r#"<body class="auth-page">"#));
+    assert!(html.contains(r#"<body class="ds-auth-page">"#));
     assert!(html.contains("/ui/hts/assets/app.css"));
     assert!(html.contains("/ui/hts/assets/auth.js"));
     assert!(html.contains("hfs_theme"), "theme boot script");
     assert!(html.contains("/ui/hts/assets/brand/medweave-logo@2x.png 2x"));
     assert!(html.contains("/ui/hts/assets/brand/medweave-logo-dark@2x.png 2x"));
     assert!(
-        html.contains(r#"<p class="auth-logo__name">MedWeave 術語伺服器</p>"#),
+        html.contains(r#"<p class="ds-auth-logo__name">MedWeave 術語伺服器</p>"#),
         "{html}"
     );
     assert!(!html.contains("auth-brand"), "no marketing panel");

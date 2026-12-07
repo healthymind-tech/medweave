@@ -272,7 +272,7 @@ fn assert_back_link(source: &str, page: &str, href: &str, key: &str) {
         .unwrap_or_else(|| panic!("{page} must name its list `{marker}` in head_context"));
     assert!(head < back, "{page}'s crumb belongs to its head_context");
     assert!(
-        !source.contains("class=\"row-link\"") && !source.contains("page-head__back"),
+        !source.contains("class=\"ds-link-stack\"") && !source.contains("page-head__back"),
         "{page} must not hand-write the old back link",
     );
 }
@@ -353,7 +353,7 @@ fn chart_geometry_matches_hfs() {
     // piece of work, so `crates/hts-ui/src/chart.rs` is a *copy* of HFS's
     // chart geometry rather than a shared dependency. That copy is only
     // safe while it stays identical: both charts render against the same
-    // `.chart` / `.grid-line` / `.axis-label` rules in the one shared
+    // `.ds-chart` / `.ds-grid-line` / `.ds-axis-label` rules in the one shared
     // `crates/ui/assets/app.css`, so a plot box that drifts on one side
     // would silently mis-render on the other.
     //
@@ -443,7 +443,8 @@ fn home_chart_uses_only_classes_that_exist_in_the_shared_stylesheet() {
     // The HTS UI adds no CSS of its own — it embeds `crates/ui/assets`
     // wholesale. A class with no rule there is dead markup, so every class
     // the chart partial emits must be greppable in app.css.
-    let css = std::fs::read_to_string("../ui/assets/app.css").expect("shared app.css");
+    let css = std::fs::read_to_string("../ui/assets/app.css").expect("shared app.css")
+        + &std::fs::read_to_string("../ui/assets/ds.css").expect("shared ds.css");
     // Strip `{# … #}` template comments first: this file documents *why* two
     // HFS classes are omitted, and naming them in prose must not read as
     // emitting them.
@@ -451,15 +452,22 @@ fn home_chart_uses_only_classes_that_exist_in_the_shared_stylesheet() {
     let template = template.as_str();
     // Phase B: the card, its head, the window picker and the series switch
     // are ds macros now (ds::card / card_head / segmented); the plot keeps
-    // the shared `.chart` rules.
-    for class in ["chart-scroll", "chart", "grid-line", "axis-label", "series"] {
+    // the shared `.ds-chart` rules.
+    // C7: the chart is a ds component (ds.css).
+    for class in [
+        "ds-chart-scroll",
+        "ds-chart",
+        "ds-grid-line",
+        "ds-axis-label",
+        "ds-series",
+    ] {
         assert!(
             template.contains(class),
             "the chart partial must still emit `{class}`",
         );
         assert!(
             css.contains(&format!(".{class}")),
-            "`{class}` has no rule in crates/ui/assets/app.css — no new CSS is allowed",
+            "`{class}` has no rule in crates/ui/assets/ds.css or app.css — no new CSS is allowed",
         );
     }
 
@@ -759,14 +767,14 @@ async fn favicon_link_resolves_under_the_hts_mount() {
 
 #[test]
 fn workbench_input_group_wrappers_all_carry_the_field_class() {
-    // `.field` (`display: block; margin-bottom: 14px` in the shared app.css)
+    // `.ds-field` (`display: block; margin-bottom: 14px` in the shared app.css)
     // is what gives a form group its trailing gap. A `role="group"` wrapper
     // without it contributes no margin of its own and inherits whatever its
     // last child happens to leave behind — in the case this pins (#807) that
-    // was a `.field` whose own bottom margin collapsed out through the
+    // was a `.ds-field` whose own bottom margin collapsed out through the
     // unstyled wrapper, so the rendered geometry happened to match. That is a
     // coincidence of margin collapsing, not a design: give such a group a
-    // non-`.field` last child (a `.facets--bare` row, say, as the Direction
+    // non-`.ds-field` last child (a `.facets--bare` row, say, as the Direction
     // group above it has) or put padding on the wrapper, and its spacing
     // silently drops to zero.
     //
@@ -804,7 +812,7 @@ fn workbench_input_group_wrappers_all_carry_the_field_class() {
             // direct child — group wrappers included — the field rhythm;
             // a group wrapper is a ds field or one of the validate halves.
             assert!(
-                tag.contains("ds-field") || tag.contains("validate-mode-panel"),
+                tag.contains("ds-field") || tag.contains("ds-validate-mode-panel"),
                 "a `role=\"group\"` wrapper in {path} is neither a `ds-field` nor a \
                  validate half, so it has no place in the form's rhythm:\n\n<{tag}>",
             );
@@ -910,6 +918,6 @@ async fn json_view_js_is_served_under_hts_assets() {
     let js = body_text(response).await;
     assert!(
         js.contains("[data-fold]"),
-        "json-view.js must bind the `.json-line__arrow[data-fold]` controls",
+        "json-view.js must bind the `.ds-json-line__arrow[data-fold]` controls",
     );
 }

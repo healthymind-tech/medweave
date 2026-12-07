@@ -214,7 +214,10 @@ async fn a_completed_submission_does_not_read_done_while_its_index_is_rebuilding
             "{path}: and what it means for search: {line:?}"
         );
         let notice = dom.one(REBUILD_LINE);
-        assert!(notice.has_class("notice--warn"), "{path}: it is a warning");
+        assert!(
+            notice.has_class("ds-alert--warn"),
+            "{path}: it is a warning"
+        );
         assert_eq!(notice.attr("data-rebuild-state"), Some("running"), "{path}");
 
         // The status card stops polling once the submission is terminal, so

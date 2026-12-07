@@ -2,7 +2,7 @@
     in scope ("All endpoints / <endpoint>"), else the sidebar section the
     page belongs to — so every page has the same head rows. -#}
 {%- if let Some(ep) = status.current_endpoint() -%}
-<nav class="crumbs ds-crumbs" aria-label="{{ i18n.t("mgr-breadcrumb") }}"><ol class="ds-crumbs__list"><li class="ds-crumbs__item"><a href="/ui">{{ i18n.t("mgr-all-endpoints") }}</a></li><li class="ds-crumbs__item"><a href="{{ ep.href }}">{{ ep.display }}</a></li></ol></nav>
+<nav class="ds-crumbs" aria-label="{{ i18n.t("mgr-breadcrumb") }}"><ol class="ds-crumbs__list"><li class="ds-crumbs__item"><a href="/ui">{{ i18n.t("mgr-all-endpoints") }}</a></li><li class="ds-crumbs__item"><a href="{{ ep.href }}">{{ ep.display }}</a></li></ol></nav>
 {%- else if let Some(key) = status.context_section(active_page) -%}
-<nav class="crumbs ds-crumbs" aria-label="{{ i18n.t("mgr-breadcrumb") }}"><ol class="ds-crumbs__list"><li class="ds-crumbs__item"><span>{{ i18n.t(key) }}</span></li></ol></nav>
+<nav class="ds-crumbs" aria-label="{{ i18n.t("mgr-breadcrumb") }}"><ol class="ds-crumbs__list"><li class="ds-crumbs__item"><span>{{ i18n.t(key) }}</span></li></ol></nav>
 {%- endif -%}

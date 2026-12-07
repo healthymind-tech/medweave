@@ -16,6 +16,8 @@ import { test, expect } from "../pages/fixtures";
 import { deleteResources } from "../pages/api";
 import { NdjsonProvider } from "../pages/ndjson-provider";
 
+
+
 // Not run in CI for now. This is the only spec in the suite that ingests in
 // bulk, and it is a heavy neighbour: it holds a connection open for ~20s and
 // pushes thousands of resources through the server every other spec shares.
@@ -97,9 +99,9 @@ test("Abort stops an ingest that is under way, and the data stops arriving", asy
 
   // --- The operator creates the submission through the dialog. ---
   await page.goto("/ui/bulk-import", { waitUntil: "domcontentloaded" });
-  await page.locator("summary.btn", { hasText: "New Submission" }).click();
+  await page.locator("a.ds-dialog-trigger", { hasText: "New Submission" }).click();
 
-  const dialog = page.locator("details.addbox--modal[open] .addbox__panel");
+  const dialog = page.locator("dialog#bulk-import-create-dialog[open]");
   await dialog.locator("input[name='name']").fill("e2e-968-abort");
   await dialog.locator("input[name='manifest_url']").fill(provider.manifestUrl);
   await dialog.getByRole("button", { name: "Submit" }).click();

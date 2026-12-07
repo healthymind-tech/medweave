@@ -11,6 +11,23 @@
 (function () {
   "use strict";
 
+  /* Lifecycle (persistent shell, shell.js): this script loads once per
+     document (`data-swap-safe`) and its page work runs in boot() for every
+     arrival of its page — on a full load and after each in-place swap —
+     with the listeners it puts on document / window and its timers removed
+     when the page leaves (the cleanup boot returns). */
+  function boot() {
+  var offs = [];
+  function on(target, type, fn, opts) {
+    target.addEventListener(type, fn, opts);
+    offs.push(function () { target.removeEventListener(type, fn, opts); });
+  }
+  function every(fn, ms) {
+    var id = setInterval(fn, ms);
+    offs.push(function () { clearInterval(id); });
+    return id;
+  }
+
   /* The effective tenant, stamped by the server (#344); FHIR calls carry it. */
   var TENANT = (document.querySelector('meta[name="hfs-tenant"]') || {}).content || "";
   /* The FHIR API's path prefix, stamped by the server from HFS_BASE_URL
@@ -55,7 +72,7 @@
    * while a new resource is being created `refreshSubject` swaps it for the
    * "will be saved as" notice when the document carries a valid id (#1751). */
   function setSubject(text) {
-    subject.classList.remove("subject--target");
+    subject.classList.remove("ds-subject--target");
     subject.textContent = text;
   }
 
@@ -71,7 +88,7 @@
     subject.appendChild(document.createTextNode(text.slice(0, at)));
     subject.appendChild(code);
     subject.appendChild(document.createTextNode(text.slice(at + code.textContent.length)));
-    subject.classList.add("subject--target");
+    subject.classList.add("ds-subject--target");
   }
 
   /* The body element is swapped on every render, so listen on the modal. */
@@ -118,7 +135,7 @@
    * user can no longer act on — `closeModal()` resets the baseline to this
    * same "" for exactly that reason. */
   function readWithPending() {
-    if (modal.hidden) return "";
+    if (!modal.open) return "";
     var pending = pendingEdits(editorBody);
     return currentDocText() + (pending ? "\n--pending--\n" + pending : "");
   }
@@ -130,25 +147,55 @@
     ? window.HfsUnsaved.track({
         root: modal,
         read: readWithPending,
-        cue: modal.querySelector(".modal__actions"),
+        cue: modal.querySelector(".ds-modal__actions"),
       })
     : null;
 
   /* ---- open / close ---------------------------------------------------- */
 
+  /* The shared dialog behaviour (ds.js HfsDialog, DESIGN.md § 4a): focus
+   * moves into the dialog and Tab stays there until it closes, then returns
+   * to whatever opened it (RWD-24). */
+  var modalBox = modal.querySelector(".ds-modal__box");
+  var opener = null;
+  var releaseTrap = null;
+
+  function syncDelete() {
+    // An unsaved resource has nothing to delete (RWD-24).
+    var del = document.getElementById("resource-delete");
+    if (del) del.hidden = !current.id;
+  }
+
+  /* Once the editor has rendered, the first field takes focus — unless the
+   * user already moved it somewhere inside the dialog. */
+  function focusFirstField() {
+    if (!modal.open || document.activeElement !== modalBox) return;
+    var field = editorBody.querySelector("input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])");
+    if (field) field.focus();
+  }
+
   function openModal() {
-    modal.hidden = false;
+    if (!modal.open) {
+      opener = document.activeElement;
+      modal.showModal();
+    }
     document.body.style.overflow = "hidden";
     showTab("edit");
+    syncDelete();
     status.textContent = "";
-    status.className = "modal__status";
+    status.className = "ds-modal__status";
+    if (window.HfsDialog && !releaseTrap) releaseTrap = window.HfsDialog.trap(modalBox);
+    modalBox.focus();
     // The clicked result id keeps focus and hover behind the modal; let the
     // shared tooltip (resource-filter.js) hide its full-id bubble (#1770).
     document.dispatchEvent(new CustomEvent("hfs:modal-open"));
   }
   function closeModal() {
-    modal.hidden = true;
+    if (modal.open) modal.close();
     document.body.style.overflow = "";
+    if (releaseTrap) { releaseTrap(); releaseTrap = null; }
+    if (opener && document.contains(opener) && typeof opener.focus === "function") opener.focus();
+    opener = null;
     // A hidden modal is never dirty (#1240): reset (not markClean) so the
     // baseline itself becomes "" — readWithPending() already reads "" while
     // hidden, so a check() already queued (or the late round trip of a blur
@@ -165,17 +212,24 @@
   function closeAskingFirst() {
     var asked = window.HfsUnsaved ? window.HfsUnsaved.confirmDiscard(modal) : Promise.resolve(true);
     asked.then(function (discard) {
-      if (discard && !modal.hidden) closeModal();
+      if (discard && modal.open) closeModal();
     });
   }
 
+  // Esc on a native modal dialog closes it outright; route it through the
+  // keydown handler below instead, which asks before discarding edits.
+  modal.addEventListener("cancel", function (event) {
+    event.preventDefault();
+  });
   modal.addEventListener("click", function (event) {
+    // A click on the ::backdrop lands on the <dialog> element itself.
+    if (event.target === modal) { closeAskingFirst(); return; }
     if (event.target.closest("[data-modal-close]")) closeAskingFirst();
     var tab = event.target.closest("[data-modal-tab]");
     if (tab) showTab(tab.dataset.modalTab);
   });
-  document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && !modal.hidden) {
+  on(document, "keydown", function (event) {
+    if (event.key === "Escape" && modal.open) {
       // preventDefault: a confirmation opened inside this keydown would
       // otherwise be dismissed by the very same Escape (the browser's own
       // <dialog> close handling runs after the listeners), answering "cancel"
@@ -191,7 +245,7 @@
     });
     modal.querySelectorAll("[data-modal-tab]").forEach(function (tab) {
       var on = tab.dataset.modalTab === name;
-      tab.classList.toggle("modal__tab--on", on);
+      tab.classList.toggle("ds-modal__tab--on", on);
       tab.setAttribute("aria-selected", on ? "true" : "false");
       tab.tabIndex = on ? 0 : -1;
     });
@@ -270,6 +324,7 @@
       .then(function (ok) {
         if (ok === false) say(messages.msgLoadError, "error");
         if (unsaved) unsaved.reset();
+        focusFirstField();
       })
       .catch(function () { say(messages.msgLoadError, "error"); });
   }
@@ -285,7 +340,7 @@
     openModal();
     if (window.HfsCombobox) window.HfsCombobox.destroy(editorBody);
     editorBody.innerHTML = "";
-    renderEditor({ resourceType: type }).then(function () { if (unsaved) unsaved.reset(); });
+    renderEditor({ resourceType: type }).then(function () { if (unsaved) unsaved.reset(); focusFirstField(); });
   }
 
   /* Clicking a result row opens it. The href remains the server-provided
@@ -296,10 +351,10 @@
    * row-navigation.js (#1106) turns a click anywhere in the row into a click
    * on this id link, so this capture-phase interceptor opens the modal for
    * whole-row clicks too. */
-  document.addEventListener(
+  on(document, 
     "click",
     function (event) {
-      var link = event.target.closest("#query-results-body a.result-id");
+      var link = event.target.closest("#query-results-body a.ds-result-id");
       if (!link) return;
       var type = link.dataset.resourceType || "";
       var id = link.dataset.resourceId || "";
@@ -405,6 +460,7 @@
                 if (!res.ok) { say(outcomeText(res.body), "error"); return; }
                 current.id = res.body.id || current.id;
                 setSubject(current.type + "/" + current.id);
+                syncDelete();
                 say("");
                 announce(messages.msgSaved);
                 // The results table behind the modal is now stale — let it catch up.
@@ -460,7 +516,7 @@
 
   function loadHistory() {
     if (!current.id) {
-      diffHost.innerHTML = "<p class=\"history__empty\">—</p>";
+      diffHost.innerHTML = "<p class=\"ds-history__empty\">—</p>";
       return;
     }
     document.getElementById("resource-history-subject").textContent =
@@ -492,16 +548,16 @@
     versions.forEach(function (v, i) {
       var row = document.createElement("button");
       row.type = "button";
-      row.className = "history-version" + (i === 0 ? " history-version--current" : "");
+      row.className = "ds-history-version" + (i === 0 ? " ds-history-version--current" : "");
       row.dataset.index = String(i);
       var idEl = document.createElement("span");
-      idEl.className = "history-version__id";
+      idEl.className = "ds-history-version__id";
       idEl.textContent = "v" + v.versionId;
       var whenEl = document.createElement("span");
-      whenEl.className = "history-version__when";
+      whenEl.className = "ds-history-version__when";
       whenEl.textContent = shortTime(v.lastUpdated);
       var kindEl = document.createElement("span");
-      kindEl.className = "history-version__kind history-version__kind--" + v.method;
+      kindEl.className = "ds-history-version__kind history-version__kind--" + v.method;
       kindEl.textContent = i === 0 ? historyEl.dataset.msgCurrent : opLabel(v.method);
       row.appendChild(idEl);
       row.appendChild(whenEl);
@@ -540,10 +596,10 @@
   function markSelected() {
     var from = Number(fromSel.value);
     var to = Number(toSel.value);
-    versionsHost.querySelectorAll(".history-version").forEach(function (row) {
+    versionsHost.querySelectorAll(".ds-history-version").forEach(function (row) {
       var index = Number(row.dataset.index);
-      row.classList.toggle("history-version--from", index === from);
-      row.classList.toggle("history-version--to", index === to);
+      row.classList.toggle("ds-history-version--from", index === from);
+      row.classList.toggle("ds-history-version--to", index === to);
     });
   }
 
@@ -577,7 +633,7 @@
 
   function say(text, kind) {
     status.textContent = text;
-    status.className = "modal__status modal__status--" + (kind || "");
+    status.className = "ds-modal__status ds-modal__status--" + (kind || "");
   }
   /* The saved confirmation for assistive technology only (#1649); see
    * editor.js's `announce`. */
@@ -595,5 +651,16 @@
         (body.issue[0].diagnostics || (body.issue[0].details && body.issue[0].details.text))) ||
       messages.msgLoadError
     );
+  }
+
+  return function () {
+    offs.forEach(function (off) { off(); });
+  };
+  }
+
+  if (window.HM && window.HM.page) {
+    window.HM.page("resources", { selector: "#resources", init: boot });
+  } else {
+    boot();
   }
 })();

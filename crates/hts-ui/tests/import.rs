@@ -392,18 +392,18 @@ async fn import_post_200_renders_success_summary() {
     // V3 stepped layout (#551): the old `hts-import-status--ok` modifier
     // had no CSS rule, so the marker moved to a styling-free data
     // attribute and the *visual* distinction is carried by shared
-    // primitives — `.notice` (no modifier) plus a green `.tag--matched`.
+    // primitives — `.ds-alert` (no modifier) plus a green `.ds-badge--matched`.
     assert!(
         html.contains(r#"data-import-status="success""#),
         "200 must render the success status marker; got: {}",
         &html[..html.len().min(400)],
     );
     assert!(
-        html.contains(r#"class="notice notice--ok ds-alert ds-alert--ok""#),
+        html.contains(r#"class="ds-alert ds-alert--ok""#),
         "success must render the ok alert",
     );
     assert!(
-        !html.contains("notice notice--warn"),
+        !(html.contains("ds-alert ds-alert--warn") || html.contains("notice ds-alert--warn")),
         "success must NOT render the amber warn notice",
     );
     assert!(
@@ -463,11 +463,11 @@ async fn import_post_207_renders_partial_success_with_issue_list() {
     // success — amber notice + a muted tag, not the plain notice + green
     // tag the 200 arm renders.
     assert!(
-        html.contains(r#"class="notice notice--warn ds-alert ds-alert--warn""#),
+        html.contains(r#"class="ds-alert ds-alert--warn""#),
         "207 must render the amber warn alert",
     );
     assert!(
-        !html.contains("notice--ok"),
+        !html.contains("ds-alert--ok"),
         "207 must NOT reuse the success (green) alert",
     );
     assert!(
@@ -517,7 +517,7 @@ async fn import_post_400_renders_outcome_partial() {
         "400 must render the rejected status marker",
     );
     assert!(
-        html.contains(r#"class="notice notice--danger ds-alert ds-alert--danger""#),
+        html.contains(r#"class="ds-alert ds-alert--danger""#),
         "400 must render the danger alert",
     );
     assert!(
@@ -559,7 +559,7 @@ async fn import_post_413_renders_too_large_guidance() {
         "413 must render the too-large status marker",
     );
     assert!(
-        html.contains(r#"class="notice notice--danger ds-alert ds-alert--danger""#),
+        html.contains(r#"class="ds-alert ds-alert--danger""#),
         "413 must render the danger alert",
     );
     assert!(
@@ -616,3 +616,31 @@ async fn import_pre_flight_empty_bundle_returns_outcome_without_calling_hts() {
 // paste-mode textarea id is present on the full-page cell. That
 // keeps the `import.rs` ring at the ≤ 6 `#[tokio::test]` budget
 // (matches the constraint from the Slice F task brief).
+
+/// C9: the success summary names the endpoint by path only, like the review
+/// step: the upstream origin (an in-process placeholder host, loopback or an
+/// internal service name) is not an address the operator can open.
+#[tokio::test]
+async fn import_success_shows_the_endpoint_path_not_the_upstream_origin() {
+    let (base, state) = start_mock().await;
+    state.set_canned(CannedResponse::import_ok()).await;
+    let response = app_pointing_at(&base)
+        .oneshot(
+            axum::http::Request::builder()
+                .method(Method::POST)
+                .uri("/ui/hts/import")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("HX-Request", "true")
+                .body(Body::from(encode_form(&[("bundle", VALID_BUNDLE)])))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let html = body_text(response).await;
+    assert!(html.contains("Import complete"));
+    assert!(html.contains("/import"), "the endpoint path is shown");
+    assert!(
+        !html.contains(&base),
+        "the upstream origin {base} leaked: {html}"
+    );
+}

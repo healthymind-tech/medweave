@@ -21,23 +21,23 @@
   Never rendered for View Definitions (`#842/04`'s own scope): the SQL
   Query/SQL View pages own the only `#lib-columns` id in the DOM.
 #}
-<section class="card ds-card" id="lib-columns"{% if oob %} hx-swap-oob="outerHTML"{% endif %}>
-  <div class="card-head ds-card__head">
+<section class="ds-card" id="lib-columns"{% if oob %} hx-swap-oob="outerHTML"{% endif %}>
+  <div class="ds-card__head">
     <h3 class="ds-card__title">
       <span class="icon">{% include "icons/grid.svg" %}</span>
       {{ i18n.t("lib-columns-heading") }}
-      <span class="toolbar__count">{{ i18n.num(rows.len()) }}</span>
+      <span class="ds-toolbar__count">{{ i18n.num(rows.len()) }}</span>
     </h3>
-    <div class="card-head__tools ds-card__actions">
-      <span id="lib-columns-meta" class="card-head__meta">{{ meta }}</span>
+    <div class="ds-card__tools ds-card__actions">
+      <span id="lib-columns-meta" class="ds-card-head__meta">{{ meta }}</span>
     </div>
   </div>
-  <div class="card__body ds-card__body">
+  <div class="ds-card__body">
     {% if rows.is_empty() %}
-    <p class="page-head__lede">{{ i18n.t(empty_key) }}</p>
+    <p class="ds-page-head__lede">{{ i18n.t(empty_key) }}</p>
     {% else %}
-    <div class="table-wrap ds-table-wrap" tabindex="0">
-      <table class="data-table ds-table">
+    <div class="ds-table-wrap" tabindex="0">
+      <table class="ds-table">
         <thead>
           <tr>
             <th>{{ i18n.t("lib-columns-col-name") }}</th>

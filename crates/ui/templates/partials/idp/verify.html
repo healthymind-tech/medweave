@@ -9,7 +9,7 @@
 <div class="idp-verify" id="idp-verify" aria-live="polite">
 {% if let Some(v) = verify %}
   {% call ds::alert(v.status, v.headline.clone(), v.detail.clone()) %}
-    <p class="ds-alert__text idp-verify__when">{{ i18n.t("idpc-verify-when") }} {{ v.when }}</p>
+    <p class="ds-alert__text ds-idp-verify__when">{{ i18n.t("idpc-verify-when") }} {{ v.when }}</p>
   {% endcall %}
   {% if let Some(p) = v.first_problem %}
   {% call ds::alert("danger", i18n.t("idpc-verify-fix-first"), p.message.clone()) %}
@@ -17,27 +17,27 @@
     {% if let Some(g) = p.goto %}<p class="ds-alert__text"><a href="{{ g }}" data-idp-goto-href>{{ i18n.t("idpc-verify-goto") }}</a></p>{% endif %}
   {% endcall %}
   {% endif %}
-  <ol class="idp-verify__steps">
+  <ol class="ds-idp-verify__steps">
   {% for s in v.steps %}
-    <li class="idp-verify__step idp-verify__step--{{ s.status }}">
+    <li class="ds-idp-verify__step ds-idp-verify__step--{{ s.status }}">
       <details{% if s.open %} open{% endif %}>
         <summary>
-          <span class="idp-verify__num">{{ s.n }}</span>
-          <span class="idp-verify__title">{{ s.title }}</span>
+          <span class="ds-idp-verify__num">{{ s.n }}</span>
+          <span class="ds-idp-verify__title">{{ s.title }}</span>
           {% call ds::badge(s.status, s.status_label.clone()) %}{% endcall %}
-          <span class="idp-verify__ms">{{ s.duration }}</span>
+          <span class="ds-idp-verify__ms">{{ s.duration }}</span>
         </summary>
-        <ul class="idp-verify__checks">
+        <ul class="ds-idp-verify__checks">
         {% for c in s.checks %}
-          <li class="idp-verify__check idp-verify__check--{{ c.status }}">
-            <span class="idp-verify__check-icon" aria-hidden="true">{% call ui::icon(c.icon) %}{% endcall %}</span>
+          <li class="ds-idp-verify__check ds-idp-verify__check--{{ c.status }}">
+            <span class="ds-idp-verify__check-icon" aria-hidden="true">{% call ui::icon(c.icon) %}{% endcall %}</span>
             <div class="idp-verify__check-body">
               <p><span class="visually-hidden">{{ c.status_label }}: </span>{{ c.message }}</p>
-              {% if !c.fix.is_empty() %}<p class="idp-verify__fix"><strong>{{ i18n.t("idpc-verify-how-to-fix") }}</strong> {{ c.fix }}</p>{% endif %}
+              {% if !c.fix.is_empty() %}<p class="ds-idp-verify__fix"><strong>{{ i18n.t("idpc-verify-how-to-fix") }}</strong> {{ c.fix }}</p>{% endif %}
               {% if c.goto.is_some() || !c.url.is_empty() || !c.spec.is_empty() %}
-              <p class="idp-verify__meta">
+              <p class="ds-idp-verify__meta">
                 {% if let Some(g) = c.goto %}<a href="{{ g }}" data-idp-goto-href>{{ i18n.t("idpc-verify-goto") }}</a>{% endif %}
-                {% if !c.url.is_empty() %}<code class="idp-verify__url">{{ c.url }}</code>{% endif %}
+                {% if !c.url.is_empty() %}<code class="ds-idp-verify__url">{{ c.url }}</code>{% endif %}
                 {% if !c.spec.is_empty() %}<span class="idp-verify__spec">{{ c.spec }}</span>{% endif %}
               </p>
               {% endif %}

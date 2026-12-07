@@ -1079,19 +1079,16 @@ pub const EXTRA_PAGES: &[ExtraPage] = &[
         NavRole::Admin,
         "create endpoint,add endpoint,new endpoint,新增端點,建立",
     ),
-    ExtraPage {
-        full_load: true,
-        ..extra(
-            "packages",
-            "nav-packages",
-            "/ui/e/{ep}/data/packages",
-            "package",
-            "",
-            PageScope::Endpoint,
-            NavRole::Admin,
-            "IG,implementation guide,package,npm,install,tw core,us core,套件,實作指引",
-        )
-    },
+    extra(
+        "packages",
+        "nav-packages",
+        "/ui/e/{ep}/data/packages",
+        "package",
+        "",
+        PageScope::Endpoint,
+        NavRole::Admin,
+        "IG,implementation guide,package,npm,install,tw core,us core,套件,實作指引",
+    ),
     extra(
         "sync-new",
         "sync-new",

@@ -83,14 +83,14 @@
   function pickChip(host, reference, label) {
     if (host.querySelector('[data-sv-pick="' + CSS.escape(reference) + '"]')) return;
     var chip = document.createElement("span");
-    chip.className = "chip fhir-chip";
+    chip.className = "ds-chip ds-fhir-chip";
     chip.dataset.svPick = reference;
     var text = document.createElement("span");
-    text.className = "fhir-chip__label";
+    text.className = "ds-fhir-chip__label";
     text.textContent = label && label !== reference ? label + " · " + reference : reference;
     var remove = document.createElement("button");
     remove.type = "button";
-    remove.className = "fhir-chip__remove";
+    remove.className = "ds-fhir-chip__remove";
     remove.setAttribute("aria-label", "× " + reference);
     remove.textContent = "×";
     remove.addEventListener("click", function () {

@@ -3,18 +3,18 @@
   {% call ds::settings_section("user-roles", i18n.t("idpc-user-roles-title"), i18n.t("idpc-user-roles-desc")) %}
     {% if !p1.any_roles %}<p class="ds-field__hint" id="idp-user-roles-none">{{ i18n.t("idpc-user-roles-none") }} <a href="{{ head.href("/roles") }}">{{ i18n.t("idpc-tab-roles") }}</a></p>{% endif %}
     {% if !p1.realm_roles.is_empty() %}
-    <fieldset class="checks" id="f-user_realm_roles"><legend class="ds-field__label">{{ i18n.t("idpc-user-realm-roles") }}</legend>
-      {% call ds::cluster("lg") %}{% for r in p1.realm_roles %}<div class="mcheck ds-check"><input type="checkbox" class="ds-check__input" id="idp-user-role-{{ r.value }}" name="user_realm_role" value="{{ r.value }}"{% if r.checked %} checked{% endif %}><label class="ds-check__label" for="idp-user-role-{{ r.value }}">{{ r.label }}</label></div>{% endfor %}{% endcall %}
+    <fieldset class="ds-idp-fieldset ds-checks" id="f-user_realm_roles"><legend class="ds-field__label">{{ i18n.t("idpc-user-realm-roles") }}</legend>
+      {% call ds::cluster("lg") %}{% for r in p1.realm_roles %}<div class="ds-check"><input type="checkbox" class="ds-check__input" id="idp-user-role-{{ r.value }}" name="user_realm_role" value="{{ r.value }}"{% if r.checked %} checked{% endif %}><label class="ds-check__label" for="idp-user-role-{{ r.value }}">{{ r.label }}</label></div>{% endfor %}{% endcall %}
     </fieldset>
     {% endif %}
     {% for (cid, roles) in p1.client_roles %}
-    <fieldset class="checks"><legend class="ds-field__label">{{ i18n.t_arg("idpc-user-client-roles", "client", cid.clone()) }}</legend>
-      {% call ds::cluster("lg") %}{% for r in roles %}<div class="mcheck ds-check"><input type="checkbox" class="ds-check__input" id="idp-user-crole-{{ r.value }}" name="user_client_role" value="{{ r.value }}"{% if r.checked %} checked{% endif %}><label class="ds-check__label" for="idp-user-crole-{{ r.value }}">{{ r.label }}</label></div>{% endfor %}{% endcall %}
+    <fieldset class="ds-idp-fieldset ds-checks"><legend class="ds-field__label">{{ i18n.t_arg("idpc-user-client-roles", "client", cid.clone()) }}</legend>
+      {% call ds::cluster("lg") %}{% for r in roles %}<div class="ds-check"><input type="checkbox" class="ds-check__input" id="idp-user-crole-{{ r.value }}" name="user_client_role" value="{{ r.value }}"{% if r.checked %} checked{% endif %}><label class="ds-check__label" for="idp-user-crole-{{ r.value }}">{{ r.label }}</label></div>{% endfor %}{% endcall %}
     </fieldset>
     {% endfor %}
     {% if !p1.groups.is_empty() %}
-    <fieldset class="checks" id="f-user_groups"><legend class="ds-field__label">{{ i18n.t("idpc-user-groups") }}</legend>
-      {% call ds::cluster("lg") %}{% for g in p1.groups %}<div class="mcheck ds-check"><input type="checkbox" class="ds-check__input" id="idp-user-group-{{ g.value }}" name="user_group" value="{{ g.value }}"{% if g.checked %} checked{% endif %}><label class="ds-check__label" for="idp-user-group-{{ g.value }}">{{ g.label }}</label></div>{% endfor %}{% endcall %}
+    <fieldset class="ds-idp-fieldset ds-checks" id="f-user_groups"><legend class="ds-field__label">{{ i18n.t("idpc-user-groups") }}</legend>
+      {% call ds::cluster("lg") %}{% for g in p1.groups %}<div class="ds-check"><input type="checkbox" class="ds-check__input" id="idp-user-group-{{ g.value }}" name="user_group" value="{{ g.value }}"{% if g.checked %} checked{% endif %}><label class="ds-check__label" for="idp-user-group-{{ g.value }}">{{ g.label }}</label></div>{% endfor %}{% endcall %}
     </fieldset>
     {% endif %}
     {% call ds::field_textarea(i18n.t("idpc-user-attributes"), "user_attributes", p1.attributes, rows=3, hint=i18n.t("idpc-user-attributes-hint"), error=self.err("user_attributes"), placeholder="department = icu, er", mono=true) %}{% endcall %}
@@ -24,7 +24,7 @@
 </form>
 {% call ds::card(id="factors", flush=true) %}
   {% call ds::card_head(i18n.t("idpc-factors-title"), i18n.t("idpc-factors-desc")) %}
-    <form method="post" action="{{ self.back() }}/reset-mfa"><button type="submit" class="btn btn--ghost ds-btn" id="idp-user-reset-mfa" data-confirm="{{ i18n.t_arg("idpc-reset-mfa-confirm", "user", user.username.clone()) }}"{% if p1.factors.is_empty() %} disabled{% endif %}>{{ i18n.t("idpc-reset-mfa") }}</button></form>
+    <form method="post" action="{{ self.back() }}/reset-mfa"><button type="submit" class="ds-btn ds-btn--ghost" id="idp-user-reset-mfa" data-confirm="{{ i18n.t_arg("idpc-reset-mfa-confirm", "user", user.username.clone()) }}"{% if p1.factors.is_empty() %} disabled{% endif %}>{{ i18n.t("idpc-reset-mfa") }}</button></form>
   {% endcall %}
   {% if p1.factors.is_empty() %}
   <div id="idp-factors-none">{% call ds::empty_state(i18n.t("idpc-factors-none"), "", "info", true) %}{% endcall %}</div>

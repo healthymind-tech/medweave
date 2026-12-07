@@ -180,15 +180,15 @@ mod tests {
         let html = auth_brand(&Lang("en"), brand()).unwrap();
         // The horizontal MedWeave logo, a light- and a dark-theme cut.
         assert!(html.contains(
-            r#"class="auth-logo__img theme-img--light" src="/ui/assets/brand/medweave-logo.png""#
+            r#"class="ds-auth-logo__img theme-img--light" src="/ui/assets/brand/medweave-logo.png""#
         ));
         assert!(html.contains("/ui/assets/brand/medweave-logo@2x.png 2x"));
         assert!(html.contains("/ui/assets/brand/medweave-logo@3x.png 3x"));
         assert!(html.contains(
-            r#"class="auth-logo__img theme-img--dark" src="/ui/assets/brand/medweave-logo-dark.png""#
+            r#"class="ds-auth-logo__img theme-img--dark" src="/ui/assets/brand/medweave-logo-dark.png""#
         ));
         assert!(html.contains("/ui/assets/brand/medweave-logo-dark@3x.png 3x"));
-        assert!(html.contains(r#"<p class="auth-logo__name">[console-product]</p>"#));
+        assert!(html.contains(r#"<p class="ds-auth-logo__name">[console-product]</p>"#));
         assert!(html.contains(r#"href="/ui""#));
         assert_eq!(
             html.matches(r#"alt="""#).count(),

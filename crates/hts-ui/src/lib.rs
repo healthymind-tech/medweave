@@ -315,8 +315,7 @@ pub fn register_nav(admin: bool) {
                 "import",
                 50,
             )
-            .min_role(NavRole::Admin)
-            .full_load(),
+            .min_role(NavRole::Admin),
         );
         register(
             item(
@@ -531,6 +530,13 @@ impl Chrome<'_> {
     /// The host console's shell, when this page is rendered embedded.
     pub(crate) fn host(&self) -> Option<Arc<helios_ui_chrome::shell::HostFrame>> {
         helios_ui_chrome::shell::host_frame()
+    }
+
+    /// The page head's back link (C8): the origin the host validated for
+    /// this request, embedded only (stand-alone pages have no origin).
+    pub(crate) fn back_href(&self) -> Option<String> {
+        self.host()
+            .and_then(|host| host.back_href().map(str::to_string))
     }
 
     /// The page title of a section's top-level page: embedded, the host

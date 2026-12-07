@@ -1,44 +1,44 @@
 {% extends "idp/layout.html" %}
 {% block title %}{{ shell.i18n.t("idp-register-title") }}{% endblock %}
 {% block card %}
-          <header class="auth-head">
-            <h1 class="auth-title" id="auth-title">{{ shell.i18n.t("idp-register-title") }}</h1>
-            <p class="auth-lede">{{ lede }}</p>
+          <header class="ds-auth-head">
+            <h1 class="ds-auth-title" id="auth-title">{{ shell.i18n.t("idp-register-title") }}</h1>
+            <p class="ds-auth-lede">{{ lede }}</p>
           </header>
           {%- if let Some(b) = error %}
           {% include "idp/banner.html" %}
           {%- endif %}
-          <form method="post" action="{{ action }}" id="idp-register-form" class="auth-form" data-auth-form>
+          <form method="post" action="{{ action }}" id="idp-register-form" class="ds-auth-form" data-auth-form>
             <input type="hidden" name="ix" value="{{ ix }}">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <div class="idp-acc-grid">
-              <div class="mfield ds-field">
-                <label class="mfield__label ds-field__label" for="idp-reg-given">{{ shell.i18n.t("idp-given-name") }}</label>
-                <input class="mfield__input ds-field__control" id="idp-reg-given" type="text" name="given_name" value="{{ given_name }}" autocomplete="given-name" maxlength="100">
+              <div class="ds-field">
+                <label class="ds-field__label" for="idp-reg-given">{{ shell.i18n.t("idp-given-name") }}</label>
+                <input class="ds-field__input ds-field__control" id="idp-reg-given" type="text" name="given_name" value="{{ given_name }}" autocomplete="given-name" maxlength="100">
               </div>
-              <div class="mfield ds-field">
-                <label class="mfield__label ds-field__label" for="idp-reg-family">{{ shell.i18n.t("idp-family-name") }}</label>
-                <input class="mfield__input ds-field__control" id="idp-reg-family" type="text" name="family_name" value="{{ family_name }}" autocomplete="family-name" maxlength="100">
+              <div class="ds-field">
+                <label class="ds-field__label" for="idp-reg-family">{{ shell.i18n.t("idp-family-name") }}</label>
+                <input class="ds-field__input ds-field__control" id="idp-reg-family" type="text" name="family_name" value="{{ family_name }}" autocomplete="family-name" maxlength="100">
               </div>
             </div>
-            <div class="mfield ds-field">
-              <label class="mfield__label ds-field__label" for="idp-reg-email">{{ shell.i18n.t("idp-email") }}</label>
-              <input class="mfield__input ds-field__control" id="idp-reg-email" type="email" name="email" value="{{ email }}" autocomplete="email" required maxlength="254" data-msg-required="{{ shell.i18n.t("idp-required-email") }}">
+            <div class="ds-field">
+              <label class="ds-field__label" for="idp-reg-email">{{ shell.i18n.t("idp-email") }}</label>
+              <input class="ds-field__input ds-field__control" id="idp-reg-email" type="email" name="email" value="{{ email }}" autocomplete="email" required maxlength="254" data-msg-required="{{ shell.i18n.t("idp-required-email") }}">
             </div>
-            <div class="mfield ds-field">
-              <label class="mfield__label ds-field__label" for="idp-reg-username">{{ shell.i18n.t("idp-username") }}</label>
-              <input class="mfield__input ds-field__control" id="idp-reg-username" type="text" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="128" data-msg-required="{{ shell.i18n.t("idp-required-username") }}">
+            <div class="ds-field">
+              <label class="ds-field__label" for="idp-reg-username">{{ shell.i18n.t("idp-username") }}</label>
+              <input class="ds-field__input ds-field__control" id="idp-reg-username" type="text" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="128" data-msg-required="{{ shell.i18n.t("idp-required-username") }}">
             </div>
-            <div class="mfield ds-field">
-              <label class="mfield__label ds-field__label" for="idp-reg-password">{{ shell.i18n.t("idp-password") }}</label>
-              <input class="mfield__input ds-field__control" id="idp-reg-password" type="password" name="password" autocomplete="new-password" required minlength="{{ min_length }}" maxlength="256" aria-describedby="idp-reg-rules" data-msg-required="{{ shell.i18n.t("idp-required-password") }}">
-              <p class="auth-msg" id="idp-reg-rules">{{ rules }}</p>
+            <div class="ds-field">
+              <label class="ds-field__label" for="idp-reg-password">{{ shell.i18n.t("idp-password") }}</label>
+              <input class="ds-field__input ds-field__control" id="idp-reg-password" type="password" name="password" autocomplete="new-password" required minlength="{{ min_length }}" maxlength="256" aria-describedby="idp-reg-rules" data-msg-required="{{ shell.i18n.t("idp-required-password") }}">
+              <p class="ds-auth-msg" id="idp-reg-rules">{{ rules }}</p>
             </div>
-            <div class="mfield ds-field">
-              <label class="mfield__label ds-field__label" for="idp-reg-confirm">{{ shell.i18n.t("idp-pw-confirm") }}</label>
-              <input class="mfield__input ds-field__control" id="idp-reg-confirm" type="password" name="confirm" autocomplete="new-password" required minlength="{{ min_length }}" maxlength="256" data-msg-required="{{ shell.i18n.t("idp-required-password") }}">
+            <div class="ds-field">
+              <label class="ds-field__label" for="idp-reg-confirm">{{ shell.i18n.t("idp-pw-confirm") }}</label>
+              <input class="ds-field__input ds-field__control" id="idp-reg-confirm" type="password" name="confirm" autocomplete="new-password" required minlength="{{ min_length }}" maxlength="256" data-msg-required="{{ shell.i18n.t("idp-required-password") }}">
             </div>
-            <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-register-submit">{{ shell.i18n.t("idp-register-submit") }}</button>
+            <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-register-submit">{{ shell.i18n.t("idp-register-submit") }}</button>
           </form>
-          <p class="auth-aside"><a href="{{ back_href }}" id="idp-back-login">{{ shell.i18n.t("idp-back-to-login") }}</a></p>
+          <p class="ds-auth-aside"><a href="{{ back_href }}" id="idp-back-login">{{ shell.i18n.t("idp-back-to-login") }}</a></p>
 {% endblock %}

@@ -12,7 +12,7 @@
   <input type="hidden" name="url" value="{{ m_url }}">
   <input type="hidden" name="version" value="{{ m_version }}">
   <input type="hidden" name="back" value="{{ crate::paths::ui() }}/code-systems?url={{ m_url|urlencode_strict }}">
-  <button class="btn btn--ghost ds-btn" type="submit" name="action" value="pin"><span>{{ chrome.i18n.t("hts-term-set-current") }}</span></button>
+  <button class="ds-btn ds-btn--ghost" type="submit" name="action" value="pin"><span>{{ chrome.i18n.t("hts-term-set-current") }}</span></button>
 </form>
 {% endif %}
 {% call ds::link_button(chrome.i18n.t_arg("hts-browser-delete-version-n", "version", m_version.clone()), format!("{}/delete?url={}&version={}", crate::paths::manage(), crate::ds_view::enc_path(m_url.as_str()), crate::ds_view::enc_path(m_version.as_str())), "ghost", "trash", true) %}{% endcall %}

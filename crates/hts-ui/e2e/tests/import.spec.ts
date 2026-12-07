@@ -217,17 +217,17 @@ test.describe("HTS Import result variants (§7.7 ImportResult enum)", () => {
     // refactor that drops it must land alongside a matched Rust-side
     // change. The V3 stepped layout (#551) replaced the styling-free
     // `hts-import-status--ok` class with a `data-` attribute; the
-    // *visual* success signal is `.notice` (no modifier) + a green
-    // `.tag--matched`.
+    // *visual* success signal is `.ds-alert` (no modifier) + a green
+    // `.ds-badge--matched`.
     await expect(
       page.locator('[data-import-status="success"]'),
     ).toBeVisible();
     await expect(
-      page.locator('[data-import-status="success"] .tag.tag--matched'),
+      page.locator('[data-import-status="success"] .ds-badge.tag--matched'),
     ).toBeVisible();
     // Success must NOT borrow the amber banner partial-success uses.
     await expect(
-      page.locator('[data-import-status="success"] .notice--warn'),
+      page.locator('[data-import-status="success"] .ds-alert--warn'),
     ).toHaveCount(0);
   });
 
@@ -240,7 +240,7 @@ test.describe("HTS Import result variants (§7.7 ImportResult enum)", () => {
       //   crates/hts-ui/tests/import.rs::
       //     import_post_207_renders_partial_success_with_issue_list
       // which asserts the `data-import-status="partial"` marker, the
-      // amber `.notice--warn` + `.tag--muted` pairing, the
+      // amber `.ds-alert--warn` + `.ds-badge--muted` pairing, the
       // Fluent "Import partially succeeded" title, the `<details>`
       // issue expander, and the plural-selected "2 issues" heading.
       // Reproducing that trigger through the real hts backend
@@ -273,10 +273,10 @@ test.describe("HTS Import result variants (§7.7 ImportResult enum)", () => {
       page.locator('[data-import-status="rejected"]'),
     ).toBeVisible();
     await expect(
-      page.locator('[data-import-status="rejected"] .notice.notice--warn'),
+      page.locator('[data-import-status="rejected"] .ds-alert.notice--warn'),
     ).toBeVisible();
     await expect(
-      page.locator('[data-import-status="rejected"] .tag.tag--excluded'),
+      page.locator('[data-import-status="rejected"] .ds-badge.tag--excluded'),
     ).toBeVisible();
     await expect(
       page.locator(".hts-outcome.hts-outcome--error"),
@@ -289,7 +289,7 @@ test.describe("HTS Import result variants (§7.7 ImportResult enum)", () => {
       // 13 MB pastes are impractical over Playwright's default
       // Chromium input path (browser process memory + WS frame
       // pressure + the fact that our webServer runs on the same box).
-      // The Rust ring exercises the 413 → `.notice--warn` +
+      // The Rust ring exercises the 413 → `.ds-alert--warn` +
       // `hts-import-too-large-hint` path via a canned response:
       //   crates/hts-ui/tests/import.rs::
       //     import_post_413_renders_too_large_guidance
@@ -312,7 +312,7 @@ test.describe("HTS Import a11y and dual-mode contract (§7.7)", () => {
     // Belt-and-braces: the DOM `<label for>` value must match the
     // textarea id so screen readers announce the accessible name.
     // Post form-polish (design doc §9), the label is a shared
-    // `.field__label`; we anchor on the semantic `for=` target instead
+    // `.ds-field__label`; we anchor on the semantic `for=` target instead
     // of the removed BEM class.
     const forAttr = await page
       .locator('label[for="hts-import-bundle"]')
@@ -325,8 +325,8 @@ test.describe("HTS Import a11y and dual-mode contract (§7.7)", () => {
     // V3 stepped layout (#551): the old `<section class="hts-import"
     // aria-labelledby="hts-import-heading">` wrapper is gone — it kept
     // the step cards from being direct children of `.content`, which is
-    // what `.content > .card ~ .card` needs to space them. Step 3 is now
-    // its own `.card` landmark, named by its own `<h3>`, and is still
+    // what `.content > .ds-card ~ .ds-card` needs to space them. Step 3 is now
+    // its own `.ds-card` landmark, named by its own `<h3>`, and is still
     // the polite live region htmx swaps into (§7.7 a11y note).
     const status = page.locator("#hts-import-status");
     await expect(status).toBeAttached();
@@ -351,7 +351,7 @@ test.describe("HTS Import a11y and dual-mode contract (§7.7)", () => {
     // `hx-post` + `hx-target` so the page works with or without JS.
     // Assert on regexes so a future refactor (e.g. absolute vs
     // relative URLs) does not cascade this test.
-    // The form IS step 1's `.card` in the V3 layout, hence `#`, not the
+    // The form IS step 1's `.ds-card` in the V3 layout, hence `#`, not the
     // former `.hts-import__form` class (which had no CSS rule).
     const form = page.locator("form#hts-import-form");
     await expect(form).toBeVisible();

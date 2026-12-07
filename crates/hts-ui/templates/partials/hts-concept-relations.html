@@ -15,7 +15,7 @@
   `concept_closure` while `concept_hierarchy` survives, so `$lookup` keeps
   reporting `parent=A` while `$subsumes` answers `not-subsumed`. That
   disagreement is surfaced explicitly — `.tag--conflict` on the row's outcome
-  plus one `.lint__item--warn` caveat above the table. A user-entered
+  plus one `.ds-lint__item--warn` caveat above the table. A user-entered
   comparator could never reveal it, which is exactly why the derived rows
   exist.
 
@@ -26,51 +26,52 @@
 -#}
 {% if view.relations_pending() %}
 <section id="hts-concept-relations"
-         class="card"
+         class="ds-card"
          hx-get="{{ view.relations_url() }}"
          hx-trigger="load"
          hx-swap="outerHTML">
-  <div class="card-head">
-    <h3>{{ chrome.i18n.t("hts-concept-relations-heading") }}</h3>
+  <div class="ds-card__head">
+    <h3 class="ds-card__title">{{ chrome.i18n.t("hts-concept-relations-heading") }}</h3>
   </div>
-  <p class="query-empty" aria-live="polite">{{ chrome.i18n.t("hts-concept-panel-loading") }}</p>
+  <p class="ds-query-empty" aria-live="polite">{{ chrome.i18n.t("hts-concept-panel-loading") }}</p>
   <noscript>
-    <p class="query-empty"><a href="{{ view.relations_url() }}">{{ chrome.i18n.t("hts-concept-panel-open") }}</a></p>
+    <p class="ds-query-empty"><a href="{{ view.relations_url() }}">{{ chrome.i18n.t("hts-concept-panel-open") }}</a></p>
   </noscript>
 </section>
 {% else %}
-<section id="hts-concept-relations" class="card table-card">
-  <div class="card-head">
-    <h3>{{ chrome.i18n.t("hts-concept-relations-heading") }}</h3>
+<section id="hts-concept-relations" class="ds-card">
+  <div class="ds-card__head">
+    <h3 class="ds-card__title">{{ chrome.i18n.t("hts-concept-relations-heading") }}</h3>
   </div>
+  <div class="ds-card__body">
 
-  <p class="query-empty">{{ chrome.i18n.t("hts-concept-relations-lede") }}</p>
+  <p class="ds-query-empty">{{ chrome.i18n.t("hts-concept-relations-lede") }}</p>
 
   {% if let Some(outcome) = view.compare_problem() %}
     {% include "partials/hts-outcome.html" %}
   {% endif %}
 
   {% if let Some(reason) = view.relations_degraded() %}
-  <p class="notice notice--warn">{{ chrome.i18n.t(format!("hts-degraded-reason-{}", reason).as_str()) }}</p>
+  <p class="ds-alert ds-alert--warn">{{ chrome.i18n.t(format!("hts-degraded-reason-{}", reason).as_str()) }}</p>
   {% else if let Some(outcome) = view.relations_outcome() %}
     {% include "partials/hts-outcome.html" %}
   {% else if let Some(report) = view.relations() %}
 
     {% if report.has_conflicts() %}
-    <div class="lint">
-      <p class="lint__item lint__item--warn">
-        <span class="lint__sev">!</span>
+    <div class="ds-lint">
+      <p class="ds-lint__item ds-lint__item--warn">
+        <span class="ds-lint__sev">!</span>
         {{ chrome.i18n.t("hts-concept-relations-conflict-caveat") }}
       </p>
     </div>
     {% endif %}
 
     {% if report.dropped > 0 %}
-    <p class="notice notice--warn">{{ chrome.i18n.t_arg("hts-concept-relations-dropped", "n", report.dropped_count()) }}</p>
+    <p class="ds-alert ds-alert--warn">{{ chrome.i18n.t_arg("hts-concept-relations-dropped", "n", report.dropped_count()) }}</p>
     {% endif %}
 
-    <div class="table-wrap" tabindex="0">
-      <table class="data-table">
+    <div class="ds-table-wrap" tabindex="0">
+      <table class="ds-table">
         <thead>
           <tr>
             <th>{{ chrome.i18n.t("hts-concept-relations-column-relation") }}</th>
@@ -83,7 +84,7 @@
           <tr>
             <td>
               {{ chrome.i18n.t(format!("hts-concept-relation-{}", row.kind_str).as_str()) }}
-              {%- if !row.display.is_empty() %} <span class="tag tag--muted">{{ row.display }}</span>{% endif -%}
+              {%- if !row.display.is_empty() %} <span class="ds-badge ds-badge--muted">{{ row.display }}</span>{% endif -%}
             </td>
             <td>
               <code>{{ row.code_a }}</code>
@@ -92,17 +93,17 @@
             </td>
             <td>
               {%- if let Some(reason) = row.degraded_reason -%}
-              <span class="tag tag--unknown">{{ chrome.i18n.t(format!("hts-degraded-reason-{}", reason).as_str()) }}</span>
+              <span class="ds-badge ds-badge--unknown">{{ chrome.i18n.t(format!("hts-degraded-reason-{}", reason).as_str()) }}</span>
               {%- else if let Some(err) = row.outcome_error.as_ref() -%}
-              <span class="tag tag--unknown">{{ chrome.i18n.t(format!("hts-outcome-code-{}", err.code).as_str()) }}</span>
+              <span class="ds-badge ds-badge--unknown">{{ chrome.i18n.t(format!("hts-outcome-code-{}", err.code).as_str()) }}</span>
               {%- else -%}
-              <span class="tag tag--{{ row.tag_modifier() }}">{{ chrome.i18n.t(format!("hts-concept-subsumes-outcome-{}", row.outcome).as_str()) }}</span>
+              <span class="ds-badge ds-badge--{{ row.tag_modifier() }}">{{ chrome.i18n.t(format!("hts-concept-subsumes-outcome-{}", row.outcome).as_str()) }}</span>
               {%- endif -%}
             </td>
           </tr>
           {% endfor %}
           {% if report.is_empty() %}
-          <tr class="data-table__empty"><td colspan="3">{{ chrome.i18n.t("hts-concept-relations-empty") }}</td></tr>
+          <tr class="ds-table__empty"><td colspan="3">{{ chrome.i18n.t("hts-concept-relations-empty") }}</td></tr>
           {% endif %}
         </tbody>
       </table>
@@ -125,18 +126,19 @@
     {% if let Some(v) = view.reference().display_language.as_ref() %}
     <input type="hidden" name="displayLanguage" value="{{ v }}">
     {% endif %}
-    <label class="field">
-      <span class="field__label">{{ chrome.i18n.t("hts-concept-relations-compare-label") }}</span>
-      <input class="field__input"
+    <label class="ds-field">
+      <span class="ds-field__label">{{ chrome.i18n.t("hts-concept-relations-compare-label") }}</span>
+      <input class="ds-field__input"
              type="text"
              name="compare"
              value="{{ view.compare() }}"
              placeholder="{{ chrome.i18n.t("hts-concept-relations-compare-placeholder") }}">
-      <span class="field__hint">{{ chrome.i18n.t("hts-concept-relations-compare-hint") }}</span>
+      <span class="ds-field__hint">{{ chrome.i18n.t("hts-concept-relations-compare-hint") }}</span>
     </label>
-    <div class="form-actions">
-      <button class="btn btn--primary" type="submit">{{ chrome.i18n.t("hts-concept-relations-compare-submit") }}</button>
+    <div class="ds-form-actions">
+      <button class="ds-btn ds-btn--primary" type="submit">{{ chrome.i18n.t("hts-concept-relations-compare-submit") }}</button>
     </div>
   </form>
+  </div>
 </section>
 {% endif %}

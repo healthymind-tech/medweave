@@ -74,7 +74,7 @@ IdPs); URLs from the environment are trusted.
 ```sh
 HFS_MANAGER=on
 HFS_CONSOLE_AUTH_MODE=oidc
-HFS_CONSOLE_OIDC_ISSUER=https://hfs.gugulu.tw/auth/realms/hfs-test
+HFS_CONSOLE_OIDC_ISSUER=https://medweave.gugulu.tw/auth/realms/hfs-test
 HFS_CONSOLE_OIDC_CLIENT_ID=hfs-web
 HFS_CONSOLE_OIDC_CLIENT_SECRET_FILE=/run/secrets/hfs-web
 HFS_CONSOLE_OIDC_ROLE_CLAIM=realm_access.roles
@@ -83,8 +83,8 @@ HFS_CONSOLE_OIDC_EDITOR_VALUES=hfs-editor
 HFS_CONSOLE_OIDC_DEFAULT_ROLE=viewer
 ```
 
-Register `https://hfs.gugulu.tw/ui/callback` as a valid redirect URI of the
-client and `https://hfs.gugulu.tw/ui/login?signed_out=1` as a valid
+Register `https://medweave.gugulu.tw/ui/callback` as a valid redirect URI of the
+client and `https://medweave.gugulu.tw/ui/login?signed_out=1` as a valid
 post-logout redirect URI.
 
 ## Accounts (mode `local`)

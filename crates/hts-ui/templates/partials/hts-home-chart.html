@@ -7,7 +7,7 @@
 
   What is plotted is a RATE (requests per minute), not the cumulative
   counter `/metrics` exposes; see `src/metrics_ring.rs`. The SVG keeps the
-  shared `.chart` rules HFS's own request chart uses.
+  shared `.ds-chart` rules HFS's own request chart uses.
 -#}
 {% call ds::card("", "", "hts-home-chart") %}
   {% call ds::card_head(chrome.i18n.t("hts-home-chart-title"), cards.head_sub(chrome.i18n), "hts-home-chart-heading") %}
@@ -17,25 +17,25 @@
     {#- The axis frame always renders, even with nothing to plot: an empty
         plot box plus the caption is honest, a flat zero line would not be.
         Scrolls sideways on a phone instead of shrinking the labels. -#}
-    <div class="chart-scroll" tabindex="0" role="region" aria-labelledby="hts-home-chart-heading">
-    <svg class="chart" viewBox="0 0 1060 {{ cards.chart.view.height }}" role="group"
+    <div class="ds-chart-scroll" tabindex="0" role="region" aria-labelledby="hts-home-chart-heading">
+    <svg class="ds-chart" viewBox="0 0 1060 {{ cards.chart.view.height }}" role="group"
          aria-labelledby="hts-home-chart-heading">
       {% for tick in cards.chart.view.y_ticks %}
-      <line class="grid-line" x1="40" y1="{{ tick.pos }}" x2="1060" y2="{{ tick.pos }}" />
-      <text class="axis-label" x="0" y="{{ tick.label_y }}">{{ tick.label }}</text>
+      <line class="ds-grid-line" x1="40" y1="{{ tick.pos }}" x2="1060" y2="{{ tick.pos }}" />
+      <text class="ds-axis-label" x="0" y="{{ tick.label_y }}">{{ tick.label }}</text>
       {% endfor %}
       {#- One <polyline> per continuously observed run; a gap is a stretch
           nobody was sampling and is never bridged. -#}
       {% for points in cards.chart.view.polylines %}
-      <polyline class="series series--{{ cards.chart.view.color }}" points="{{ points }}" />
+      <polyline class="ds-series series--{{ cards.chart.view.color }}" points="{{ points }}" />
       {% endfor %}
       {% for p in cards.chart.view.ends %}
-      <circle class="series-end series--{{ cards.chart.view.color }}" cx="{{ p.pos }}" cy="{{ p.label_y }}" r="3.5" />
+      <circle class="ds-series-end series--{{ cards.chart.view.color }}" cx="{{ p.pos }}" cy="{{ p.label_y }}" r="3.5" />
       {% endfor %}
       {#- The last label ("now") ends at the plot's right edge instead of
           running past the card (audit G4-18). -#}
       {% for tick in cards.chart.view.x_ticks %}
-      <text class="axis-label" x="{{ tick.pos }}" y="{{ tick.label_y }}"{% if loop.last %} text-anchor="end"{% endif %}>{{ tick.label }}</text>
+      <text class="ds-axis-label" x="{{ tick.pos }}" y="{{ tick.label_y }}"{% if loop.last %} text-anchor="end"{% endif %}>{{ tick.label }}</text>
       {% endfor %}
     </svg>
     </div>

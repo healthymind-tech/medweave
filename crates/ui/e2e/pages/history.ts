@@ -24,7 +24,7 @@ export class HistoryPage {
     return this.page.locator("#history-controls");
   }
   get versions(): Locator {
-    return this.page.locator("#history-versions .history-version");
+    return this.page.locator("#history-versions .ds-history-version");
   }
   get fromSelect(): Locator {
     return this.page.locator("#history-from");
@@ -44,10 +44,10 @@ export class HistoryPage {
   }
   // The field-level "what changed" layer, as opposed to the textual JSON layer.
   get semanticDiff(): Locator {
-    return this.page.locator("#history-diff .diff__semantic");
+    return this.page.locator("#history-diff .ds-diff__semantic");
   }
   get textualDetails(): Locator {
-    return this.page.locator("#history-diff details.diff__textual");
+    return this.page.locator("#history-diff details.ds-diff__textual");
   }
 
   tab(name: "instance" | "type" | "system"): Locator {

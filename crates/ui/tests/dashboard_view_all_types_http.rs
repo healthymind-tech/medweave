@@ -131,7 +131,7 @@ async fn get(uri: &str) -> Dom {
 
 /// The CSS selector of the picker option for `resource_type`.
 fn option(resource_type: &str) -> String {
-    format!(r#"#chart-pick a.chart-pick__option[data-pick-name="{resource_type}"]"#)
+    format!(r#"#chart-pick a.ds-chart-pick__option[data-pick-name="{resource_type}"]"#)
 }
 
 /// Without the flag, the picker only ever offers what the tenant stores —
@@ -143,7 +143,7 @@ async fn without_the_flag_the_picker_offers_only_stored_types() {
     dom.one(&option("Patient"));
     assert_eq!(dom.count(&option("Observation")), 0);
     // The toggle itself renders, off, and links to `?all=1`.
-    let toggle = dom.one("#chart-pick a.chart-pick__option--all");
+    let toggle = dom.one("#chart-pick a.ds-chart-pick__option--all");
     assert!(
         toggle
             .attr("href")
@@ -164,7 +164,7 @@ async fn the_flag_offers_every_type_of_the_version_with_zero_for_the_unstored_on
     // count renders as a real 0, not blank/omitted.
     let observation = dom.one(&option("Observation"));
     assert_eq!(
-        observation.one(".chart-pick__count").text(),
+        observation.one(".ds-chart-pick__count").text(),
         "0",
         "Observation's picker count should render 0: {observation:?}"
     );
@@ -177,7 +177,7 @@ async fn the_flag_offers_every_type_of_the_version_with_zero_for_the_unstored_on
 async fn selecting_an_unstored_type_with_the_flag_charts_a_flat_series() {
     let dom = get("/ui?types=Observation&all=1").await;
 
-    dom.one(r#"svg.chart polyline.series[data-series="Observation"]"#);
+    dom.one(r#"svg.ds-chart polyline.ds-series[data-series="Observation"]"#);
     // distinct_types is unaffected by the flag or the selection: still 1.
     // The second tile (after stored resources) is the resource types count.
     let resource_types = dom.one(".ds-kpi-row > .ds-kpi:nth-child(2) .ds-kpi__value");
@@ -195,7 +195,7 @@ async fn selecting_an_unstored_type_without_the_flag_is_dropped() {
     let dom = get("/ui?types=Observation").await;
 
     assert_eq!(
-        dom.count("polyline.series"),
+        dom.count("polyline.ds-series"),
         0,
         "an unstored type with no flag charts nothing"
     );

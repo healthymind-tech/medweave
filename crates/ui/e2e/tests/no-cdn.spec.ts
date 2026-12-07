@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test, expect } from "../pages/fixtures";
 import { ROUTES, seedBulkImportDetail } from "../pages/routes";
 import { VdEditor } from "../pages/vd-editor";
@@ -29,10 +30,15 @@ test("no route emits an uncaught page error", async ({ page, request }) => {
   expect(errors, errors.join("\n")).toEqual([]);
 });
 
-test("rendered HTML carries no inline executable <script>", async ({ page, request }) => {
+test("rendered HTML carries no inline executable <script> the CSP does not pin", async ({ page, request }) => {
   for (const route of [...ROUTES, await seedBulkImportDetail(request)]) {
-    await page.goto(route, { waitUntil: "domcontentloaded" });
-    const inline = await page.$$eval("script", (nodes) =>
+    const response = await page.goto(route, { waitUntil: "domcontentloaded" });
+    // The one deliberate inline script, the first-paint theme bootstrap
+    // (ui-chrome partials/theme-boot.html), is allowed by its sha256 in the
+    // page's CSP; any other inline script is a finding.
+    const csp = (await response?.headerValue("content-security-policy")) ?? "";
+    const pinned = new Set(Array.from(csp.matchAll(/'sha256-([^']+)'/g), (m) => m[1]));
+    const scripts = await page.$$eval("script", (nodes) =>
       nodes
         .filter((n) => {
           if (n.getAttribute("src")) return false;
@@ -42,8 +48,11 @@ test("rendered HTML carries no inline executable <script>", async ({ page, reque
           const type = (n.getAttribute("type") ?? "").toLowerCase();
           return type !== "application/json" && type !== "application/ld+json";
         })
-        .map((n) => (n.textContent ?? "").slice(0, 80)),
+        .map((n) => n.textContent ?? ""),
     );
+    const inline = scripts
+      .filter((text) => !pinned.has(createHash("sha256").update(text).digest("base64")))
+      .map((text) => text.slice(0, 80));
     expect(inline, `inline scripts on ${route}:\n${inline.join("\n")}`).toEqual([]);
   }
 });

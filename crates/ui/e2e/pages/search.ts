@@ -56,7 +56,7 @@ export class SearchPage {
     return this.page.locator(`[data-mode-btn='${mode}']`);
   }
   get layout(): Locator {
-    return this.page.locator(".search-page");
+    return this.page.locator(".ds-search-page");
   }
   get nlPane(): Locator {
     return this.page.locator("#nl-pane");

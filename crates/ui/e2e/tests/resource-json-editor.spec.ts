@@ -25,7 +25,7 @@ test("typing in the JSON updates the guided form after the pause", async ({ page
   await page.goto("/ui/editor?type=Patient", { waitUntil: "networkidle" });
   const ed = standalone(page);
   await ed.fillRaw({ resourceType: "Patient", gender: "female" });
-  await expect(ed.root.locator('[data-set="gender"]')).toHaveValue("female", { timeout: 5000 });
+  await expect(ed.root.locator('[data-set-select="gender"]')).toHaveValue("female", { timeout: 5000 });
 });
 
 test("editing a form field updates the JSON without moving the editor's caret", async ({ page }) => {
@@ -37,8 +37,8 @@ test("editing a form field updates the JSON without moving the editor's caret", 
   await ed.setCursor(before);
   expect(await caret(ed)).toBe(before);
 
-  const gender = ed.root.locator('[data-set="gender"]');
-  await gender.fill("female");
+  const gender = ed.root.locator('[data-set-select="gender"]');
+  await gender.selectOption("female", { force: true });
   await page.keyboard.press("Tab");
   await expect.poll(async () => (await ed.jsonText()).includes('"female"')).toBe(true);
   await expect(ed.cm).toContainText('"female"');
@@ -145,9 +145,9 @@ test("without the CodeMirror bundle the textarea is visible and stays in sync", 
   await expect(ed.codeEditor).toHaveCount(0);
 
   await ed.source.fill(JSON.stringify({ resourceType: "Patient", gender: "female" }, null, 2));
-  await expect(ed.root.locator('[data-set="gender"]')).toHaveValue("female", { timeout: 5000 });
+  await expect(ed.root.locator('[data-set-select="gender"]')).toHaveValue("female", { timeout: 5000 });
 
-  await ed.root.locator('[data-set="gender"]').fill("male");
+  await ed.root.locator('[data-set-select="gender"]').selectOption("male", { force: true });
   await page.keyboard.press("Tab");
   await expect.poll(async () => (await ed.source.inputValue()).includes('"male"')).toBe(true);
 });
@@ -164,10 +164,14 @@ test("loading a history version replaces the document, and Ctrl+Z restores the t
     const ed = standalone(page);
     await expect(ed.cm).toContainText('"VersionTwo"');
 
-    // The list is newest first: the second entry is the first version.
-    const rows = page.locator("#editor-versions-list .editor-version");
+    // The version switcher in the editor bar lists newest first: the second
+    // entry is the first version.
+    const rows = page.locator("#editor-versions-list .ds-editor-version");
     await expect(rows).toHaveCount(2);
-    await rows.nth(1).click();
+    await page.locator("#editor-versions > summary").click();
+    await rows.nth(1).locator(".ds-editor-version__open").click();
+    await expect(page.locator("#editor-versions")).not.toHaveAttribute("open", /.*/);
+    await expect(page.locator("#editor-versions-label")).toContainText("v1");
     await expect(ed.cm).toContainText('"VersionOne"');
     await ed.formCaughtUp();
     await expect(ed.root.locator('[data-set="name.0.family"]')).toHaveValue("VersionOne");
@@ -223,7 +227,7 @@ test("without the CodeMirror bundle the editor page raises no console errors", a
   await page.goto("/ui/editor?type=Patient", { waitUntil: "networkidle" });
   const ed = standalone(page);
   await ed.source.fill(JSON.stringify({ resourceType: "Patient", gender: "M" }, null, 2));
-  await expect(ed.root.locator('[data-set="gender"]')).toHaveValue("M", { timeout: 5000 });
+  await expect(ed.root.locator('[data-set-select="gender"]')).toHaveValue("M", { timeout: 5000 });
   expect(errors).toEqual([]);
 });
 
@@ -235,7 +239,7 @@ test.describe("in the Resources modal", () => {
     await resources.openCreate();
     const ed = resources.modal.editor;
     await ed.fillRaw({ resourceType: "Patient", gender: "female" });
-    await expect(ed.root.locator('[data-set="gender"]')).toHaveValue("female", { timeout: 5000 });
+    await expect(ed.root.locator('[data-set-select="gender"]')).toHaveValue("female", { timeout: 5000 });
   });
 
   test("editing a form field updates the JSON without moving the caret", async ({ resources, page }) => {
@@ -246,7 +250,7 @@ test.describe("in the Resources modal", () => {
 
     const before = (await ed.jsonText()).indexOf('"gender"');
     await ed.setCursor(before);
-    await ed.root.locator('[data-set="gender"]').fill("female");
+    await ed.root.locator('[data-set-select="gender"]').selectOption("female", { force: true });
     await page.keyboard.press("Tab");
     await expect.poll(async () => (await ed.jsonText()).includes('"female"')).toBe(true);
     expect(await caret(ed)).toBe(before);
@@ -277,7 +281,7 @@ test.describe("in the Resources modal", () => {
       await expect(ed.rowAt("name.0.given.2")).toHaveCount(0);
       await resources.modal.close({ discard: true });
     }
-    await expect(page.locator("#resource-editor-body .code-editor--resource")).toHaveCount(0);
+    await expect(page.locator("#resource-editor-body .ds-code-editor--resource")).toHaveCount(0);
   });
 
   test("closing and reopening the modal destroys the previous code editor", async ({ resources, page }) => {

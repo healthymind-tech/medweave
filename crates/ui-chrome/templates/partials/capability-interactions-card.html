@@ -20,20 +20,20 @@
 {% call ds::card(dense=true) %}
   {% call ds::card_head(i18n.t("cap-interactions-heading")) %}{% endcall %}
   {%- if let Some(notice) = notice %}
-  {% call ds::card_body() %}<p class="notice notice--warn">{{ notice }}</p>{% endcall %}
+  {% call ds::card_body() %}<p class="ds-alert ds-alert--warn">{{ notice }}</p>{% endcall %}
   {%- else %}
   {% call ds::card_body(true) %}
-    <div class="ds-cluster ds-gap-xs cap-interaction-tags">
+    <div class="ds-cluster ds-gap-xs ds-cap-interaction-tags">
       {% for i in interactions %}
       {% if !i.href.is_empty() %}
-      <a class="tag {{ i.tag_class }} ds-badge ds-badge--link" href="{{ i.href }}" target="_blank" rel="noopener">{{ i.code }}</a>
+      <a class="ds-badge {{ i.tag_class }} ds-badge--link" href="{{ i.href }}" target="_blank" rel="noopener">{{ i.code }}</a>
       {% else %}
-      <span class="tag {{ i.tag_class }} ds-badge">{{ i.code }}</span>
+      <span class="ds-badge {{ i.tag_class }}">{{ i.code }}</span>
       {% endif %}
       {% endfor %}
     </div>
     {% if let Some(href) = transaction_note_href %}
-    <p class="cap-transaction-note ds-field__hint">
+    <p class="ds-cap-transaction-note ds-field__hint">
       {{ i18n.t("cap-transaction-note") }}
       <a href="{{ href }}" target="_blank" rel="noopener">{{ i18n.t("cap-role-matrix") }}</a>
     </p>

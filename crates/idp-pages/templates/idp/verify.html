@@ -1,14 +1,14 @@
 {% extends "idp/layout.html" %}
 {% block title %}{{ shell.i18n.t("idp-verify-title") }}{% endblock %}
 {% block card %}
-          <header class="auth-head">
-            <h1 class="auth-title" id="auth-title">{{ shell.i18n.t("idp-verify-title") }}</h1>
-            <p class="auth-lede">{{ shell.i18n.t("idp-verify-confirm-lede") }}</p>
+          <header class="ds-auth-head">
+            <h1 class="ds-auth-title" id="auth-title">{{ shell.i18n.t("idp-verify-title") }}</h1>
+            <p class="ds-auth-lede">{{ shell.i18n.t("idp-verify-confirm-lede") }}</p>
           </header>
-          <form method="post" action="{{ action }}" id="idp-verify-form" class="auth-form">
+          <form method="post" action="{{ action }}" id="idp-verify-form" class="ds-auth-form">
             <input type="hidden" name="token" value="{{ token }}">
             <input type="hidden" name="ix" value="{{ ix }}">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-verify-submit">{{ shell.i18n.t("idp-verify-submit") }}</button>
+            <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-verify-submit">{{ shell.i18n.t("idp-verify-submit") }}</button>
           </form>
 {% endblock %}

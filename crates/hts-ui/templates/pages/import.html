@@ -51,6 +51,6 @@
   Paste/file toggle + FileReader sink, and the archive upload. Loaded once
   from the page so htmx re-renders of #hts-import-status don't re-run them.
 -#}
-<script src="{{ crate::paths::assets() }}/import.js" defer></script>
-<script src="{{ crate::paths::assets() }}/hts-admin.js" defer></script>
+<script src="{{ crate::paths::assets() }}/import.js" defer data-swap-safe></script>
+<script src="{{ crate::paths::assets() }}/hts-admin.js" defer data-swap-safe></script>
 {% endblock %}

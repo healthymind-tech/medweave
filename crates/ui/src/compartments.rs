@@ -42,6 +42,10 @@ pub(crate) struct CompartmentDef {
     pub code: String,
     pub search: bool,
     pub resource: Vec<CompartmentResource>,
+    /// A spec definition the endpoint does not store (listed so its
+    /// compartments are visible): read-only, no Edit or Delete.
+    #[serde(default, rename = "_hfsBuiltin")]
+    pub builtin: bool,
 }
 
 #[derive(Deserialize, Clone)]

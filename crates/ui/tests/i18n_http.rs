@@ -334,7 +334,7 @@ async fn export_pages_pluralize_zero_one_and_two_exports_and_files_in_all_locale
                 assert_eq!(summary.text(), format!("{} · 0 {running}", exports[count]));
                 assert!(!summary.has_attr("hx-swap-oob"));
                 if path == "/ui/bulk-export" && count > 0 {
-                    assert_eq!(dom.all(".job-card__meta")[0].text(), files[count]);
+                    assert_eq!(dom.all(".ds-job-card__meta")[0].text(), files[count]);
                 }
             }
         }

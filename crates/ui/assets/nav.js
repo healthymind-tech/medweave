@@ -3,7 +3,7 @@
  *
  * On a wide screen the sidebar is the hover-expanding icon rail `app.css`
  * has always drawn and this script does nothing. Below the drawer
- * breakpoint (`--nav-drawer-max`, 1024px, mirrored in the stylesheet's
+ * breakpoint (`--nav-drawer-max`, 900px, mirrored in the stylesheet's
  * media query) the rail has no resting state a finger can use — hovering
  * does not exist on a touch screen — so the sidebar becomes an off-canvas
  * drawer with its full labels, opened from the hamburger in the topbar.
@@ -23,7 +23,7 @@
   var scrim = document.querySelector("[data-nav-scrim]");
   if (!sidebar || !toggles.length) return;
 
-  var drawerQuery = window.matchMedia("(max-width: 1024px)");
+  var drawerQuery = window.matchMedia("(max-width: 900px)");
   var opener = null;
 
   function isOpen() {

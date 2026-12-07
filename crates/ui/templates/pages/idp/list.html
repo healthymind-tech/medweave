@@ -8,7 +8,6 @@
 {% block head_actions %}{%- if keys_available && !rows.is_empty() %}{% call ds::link_button(i18n.t("idpc-new"), "/ui/idp/new", variant="primary", icon_name="plus") %}{% endcall %}{% endif %}{% endblock %}
 {% block head_sub %}{{ i18n.t("idpc-lede") }}{% endblock %}
 {% block notices %}
-<link rel="stylesheet" href="/ui/assets/idp.css">
 {% include "partials/idp/flash.html" %}
 {% if !keys_available %}{% call ds::alert("warn", i18n.t("idpc-no-keyring"), i18n.t("idpc-no-keyring-detail")) %}{% endcall %}{% endif %}
 {% if let Some(e) = error %}{% call ds::alert("danger", "", e.clone()) %}{% endcall %}{% endif %}

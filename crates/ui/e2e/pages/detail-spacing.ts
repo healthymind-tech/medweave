@@ -2,11 +2,11 @@ import { expect, type Page } from "@playwright/test";
 
 /**
  * Assert the labelled-value spacing contract on every visible detail field:
- * the field owns exactly 5px between label and value, while its direct parent
+ * the field owns exactly 4px (--s1) between label and value, while its direct parent
  * owns a larger flex/grid row gap between sibling fields.
  */
 export async function expectDetailFieldSpacing(page: Page, surface: string): Promise<void> {
-  const result = await page.$$eval(".detail__field", (nodes) => {
+  const result = await page.$$eval(".ds-detail__field", (nodes) => {
     const visible = nodes.filter(
       (node): node is HTMLElement => node instanceof HTMLElement && node.offsetParent !== null,
     );
@@ -17,8 +17,8 @@ export async function expectDetailFieldSpacing(page: Page, surface: string): Pro
         "unnamed field";
       const fieldStyle = getComputedStyle(field);
       const issues: string[] = [];
-      // A design-system facts grid (ds-facts) uses the 4px token step.
-      const expectedGap = field.closest(".ds-facts") ? "4px" : "5px";
+      // The label/value gap is the 4px token step (--s1) everywhere.
+      const expectedGap = "4px";
       if (fieldStyle.rowGap !== expectedGap) {
         issues.push(`field row-gap=${fieldStyle.rowGap}`);
       }
@@ -46,7 +46,7 @@ export async function expectDetailFieldSpacing(page: Page, surface: string): Pro
   });
 
   // Phase B moves pages to ds::summary / ds-facts; a page that no longer
-  // renders the legacy `.detail__field` vocabulary has nothing to check here.
+  // renders the legacy `.ds-detail__field` vocabulary has nothing to check here.
   if (result.count === 0) return;
   expect(
     result.offenders,

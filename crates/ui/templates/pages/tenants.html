@@ -13,7 +13,8 @@
 {% block head_sub %}{{ i18n.t("tenants-lede") }}{% endblock %}
 {% block head_actions %}
   {% if available %}
-    {% call dialog::modal(i18n.t("tenants-add"), "tenants-add-dialog-title", i18n.t("tenants-add-title")) %}
+    {% call ds::dialog_trigger(i18n.t("tenants-add"), "tenants-add-dialog") %}{% endcall %}
+    {% call ds::dialog("tenants-add-dialog", i18n.t("tenants-add-title"), i18n.t("ui-close")) %}
         <form
           hx-post="/ui/tenants"
           hx-target="#tenant-rows"
@@ -22,14 +23,14 @@
           hx-sync="#tenants-card:queue all"
           hx-disabled-elt="find button[type=submit]"
         >
-          <div class="mfield ds-field">
+          <div class="ds-field">
             <label class="ds-field__label" for="tenant-add-name">{{ i18n.t("tenants-field-name") }}</label>
             <input class="ds-field__control" id="tenant-add-name" type="text" name="display_name" autocomplete="off"
                    placeholder="{{ i18n.t("tenants-field-name-placeholder") }}" data-tenant-name aria-describedby="tenant-add-name-hint">
             <p class="ds-field__hint" id="tenant-add-name-hint">{{ i18n.t("tenants-field-name-hint") }}</p>
           </div>
-          <div class="mfield ds-field">
-            <label class="ds-field__label" for="tenant-add-id">{{ i18n.t("tenants-field-id") }} <span class="mfield__req" aria-hidden="true">*</span></label>
+          <div class="ds-field">
+            <label class="ds-field__label" for="tenant-add-id">{{ i18n.t("tenants-field-id") }} <span class="ds-field__req" aria-hidden="true">*</span></label>
             <input class="ds-field__control ds-mono" id="tenant-add-id" type="text" name="id" required autocomplete="off"
                    placeholder="acme-health" data-tenant-id aria-describedby="tenant-add-id-hint">
             <p class="ds-field__hint" id="tenant-add-id-hint">{{ i18n.t("tenants-field-id-hint") }}</p>
@@ -38,9 +39,9 @@
                partials/tenant_add_error.html. Empty on first render, and kept
                above the action row so the buttons stay the panel's last row. -->
           <div id="tenant-add-error"></div>
-          <div class="addbox__actions">
-            <button type="button" class="btn btn--ghost ds-btn" data-addbox-close>{{ i18n.t("ui-cancel") }}</button>
-            <button type="submit" class="btn btn--primary ds-btn">{{ i18n.t("tenants-add-submit") }}</button>
+          <div class="ds-addbox__actions">
+            <button type="button" class="ds-btn ds-btn--ghost" data-ds-dialog-close>{{ i18n.t("ui-cancel") }}</button>
+            <button type="submit" class="ds-btn ds-btn--primary">{{ i18n.t("tenants-add-submit") }}</button>
           </div>
         </form>
     {% endcall %}
@@ -68,7 +69,7 @@
 #}
 {% block toolbar %}{% if available %}
   {% call ds::toolbar(i18n.t("tenants-search-placeholder")) %}
-    {% call ds::search_live("q", i18n.t("tenants-search-placeholder"), q, i18n.t("tenants-search-placeholder"), "tenants-q", "/ui/tenants/rows", "#tenant-rows", "innerHTML", "", "#tenants-card:queue all") %}{% endcall %}
+    {% call ds::search_live("q", i18n.t("tenants-search-placeholder"), q, i18n.t("tenants-search-placeholder"), "tenants-q", "/ui/tenants/rows", "#tenant-rows", "innerHTML", "", "#tenants-card:queue all", true) %}{% endcall %}
     {% call ds::toolbar_spacer() %}{% endcall %}
     {% include "partials/tenant_counts_status.html" %}
   {% endcall %}
@@ -96,5 +97,5 @@
 {% endblock %}
 
 {% block after %}
-<script src="/ui/assets/tenants.js" defer></script>
+<script src="/ui/assets/tenants.js" defer data-swap-safe></script>
 {% endblock %}

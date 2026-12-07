@@ -1,6 +1,6 @@
 {#- Error summary: links to every field with an error (field-anchored). Needs `errors: Errors` and `ds`. -#}
 {%- if !errors.is_empty() %}
-<div class="idp-errors" tabindex="-1" data-autofocus>
+<div class="ds-idp-errors" tabindex="-1" data-autofocus>
 {% call ds::alert("danger", i18n.t("idpc-errors-title")) %}
   {% if let Some(m) = errors.form %}{% if !m.is_empty() %}<p class="ds-alert__text">{{ m }}</p>{% endif %}{% endif %}
   {% if !errors.fields.is_empty() %}

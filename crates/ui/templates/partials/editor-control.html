@@ -11,25 +11,25 @@
   `data-fhir-field` wrapper as the input, and the input is described by both.
 #}
 {% import "partials/fhir-date-input.html" as fhir_date %}
-<span class="editor-control editor-control--{{ c.kind }}" data-fhir-field>
+<span class="ds-editor-control ds-editor-control--{{ c.kind }}" data-fhir-field>
 {% match c.kind %}
 {% when "switch" %}
-  <label class="editor-switch">
-    <input type="checkbox" role="switch" class="editor-switch__input"
+  <label class="ds-editor-switch">
+    <input type="checkbox" role="switch" class="ds-editor-switch__input"
            data-set-bool="{{ row.path }}" data-focus-key="{{ row.path }}"
            aria-label="{{ row.accessible_label }}"
            {% if row.value == "true" %}checked{% endif %}>
-    <span class="editor-switch__track" aria-hidden="true"></span>
-    <span class="editor-switch__text">{% if row.ghost %}{{ i18n.t("editor-switch-unset") }}{% else if row.value == "true" %}true{% else %}false{% endif %}</span>
+    <span class="ds-editor-switch__track" aria-hidden="true"></span>
+    <span class="ds-editor-switch__text">{% if row.ghost %}{{ i18n.t("editor-switch-unset") }}{% else if row.value == "true" %}true{% else %}false{% endif %}</span>
   </label>
 {% when "textarea" %}
-  <textarea class="editor-row__input editor-row__textarea" rows="3"
+  <textarea class="ds-editor-row__input ds-editor-row__textarea" rows="3"
             data-set="{{ row.path }}" data-fhir-check="text"
             {% if c.max_length > 0 %}data-maxlength="{{ c.max_length }}"{% endif %}
             aria-label="{{ row.accessible_label }}"{% if row.required %} aria-required="true"{% endif %}
             aria-describedby="msg-{{ row.path }}">{{ row.value }}</textarea>
 {% when "integer" %}
-  <input class="editor-row__input editor-row__input--number" type="text" inputmode="numeric"
+  <input class="ds-editor-row__input ds-editor-row__input--number" type="text" inputmode="numeric"
          value="{{ row.value }}" data-set="{{ row.path }}" data-fhir-check="{{ c.fhir_type }}"
          {% if !c.min.is_empty() %}data-min="{{ c.min }}"{% endif %}
          {% if !c.max.is_empty() %}data-max="{{ c.max }}"{% endif %}
@@ -38,7 +38,7 @@
          aria-label="{{ row.accessible_label }}"{% if row.required %} aria-required="true"{% endif %}
          aria-describedby="hint-{{ row.path }} msg-{{ row.path }}">
 {% when "decimal" %}
-  <input class="editor-row__input editor-row__input--number" type="text" inputmode="decimal"
+  <input class="ds-editor-row__input ds-editor-row__input--number" type="text" inputmode="decimal"
          value="{{ row.value }}" data-set="{{ row.path }}" data-fhir-check="decimal"
          {% if !c.min.is_empty() %}data-min="{{ c.min }}"{% endif %}
          {% if !c.max.is_empty() %}data-max="{{ c.max }}"{% endif %}
@@ -49,20 +49,20 @@
 {% when "date" | "datetime" | "instant" | "time" %}
   {% call fhir_date::date_input(c.kind, row.value, label=row.accessible_label, set_path=row.path, describedby=format!("msg-{}", row.path), required=row.required) %}{% endcall %}
 {% when "canonical" %}
-  <input class="editor-row__input fhir-input" type="text" value="{{ row.value }}" spellcheck="false"
+  <input class="ds-editor-row__input ds-fhir-input" type="text" value="{{ row.value }}" spellcheck="false"
          data-focus-key="{{ row.path }}"
          data-fhir-input="reference" data-mode="canonical" data-targets="{{ c.targets_csv }}"
          data-canonical-path="{{ row.path }}"
          aria-label="{{ row.accessible_label }}"{% if row.required %} aria-required="true"{% endif %}
          aria-describedby="msg-{{ row.path }}">
 {% when "uri" | "url" %}
-  <input class="editor-row__input" type="text" value="{{ row.value }}" spellcheck="false"
+  <input class="ds-editor-row__input" type="text" value="{{ row.value }}" spellcheck="false"
          data-set="{{ row.path }}" data-fhir-check="{{ c.kind }}"
          {% if c.kind == "url" %}placeholder="https://"{% endif %}
          aria-label="{{ row.accessible_label }}"{% if row.required %} aria-required="true"{% endif %}
          aria-describedby="msg-{{ row.path }}">
 {% when "code-select" %}
-  <select class="editor-row__select" data-combobox-select data-set-select="{{ row.path }}"
+  <select class="ds-editor-row__select" data-combobox-select data-set-select="{{ row.path }}"
           data-focus-key="{{ row.path }}"
           aria-label="{{ row.accessible_label }}"{% if row.required %} aria-required="true"{% endif %}>
     <option value="">{% if row.ghost %}{{ i18n.t("editor-choose-code") }}{% else %}—{% endif %}</option>
@@ -74,7 +74,7 @@
     {% endif %}
   </select>
 {% when "code-combo" | "coding" | "concept" %}
-  <input class="editor-row__input fhir-input" type="text"
+  <input class="ds-editor-row__input ds-fhir-input" type="text"
          value="{% if !c.display.is_empty() %}{{ c.display }}{% else if !c.code.is_empty() %}{{ c.code }}{% else %}{{ c.text }}{% endif %}"
          data-fhir-input="code" data-code-path="{{ row.path }}" data-code-kind="{{ c.kind }}"
          data-focus-key="{{ row.path }}"
@@ -85,10 +85,10 @@
          placeholder="{% if c.closed() %}{{ i18n.t("editor-choose-code") }}{% else %}{{ i18n.t("editor-search-or-type") }}{% endif %}"
          aria-label="{{ row.accessible_label }}"{% if row.required %} aria-required="true"{% endif %}
          aria-describedby="hint-{{ row.path }} msg-{{ row.path }}">
-  {% if !c.code.is_empty() %}<code class="fhir-field__hint" id="hint-{{ row.path }}" title="{{ c.system }}">{{ c.code }}</code>{% endif %}
+  {% if !c.code.is_empty() %}<code class="ds-fhir-field__hint" id="hint-{{ row.path }}" title="{{ c.system }}">{{ c.code }}</code>{% endif %}
 {% when "quantity" %}
-  <span class="editor-quantity" data-quantity-path="{{ row.path }}">
-    <input class="editor-row__input editor-row__input--number" type="text" inputmode="decimal"
+  <span class="ds-editor-quantity" data-quantity-path="{{ row.path }}">
+    <input class="ds-editor-row__input ds-editor-row__input--number" type="text" inputmode="decimal"
            value="{{ c.value }}" data-q-value data-focus-key="{{ row.path }}.value" data-fhir-check="decimal"
            {% if !c.min.is_empty() %}data-min="{{ c.min }}"{% endif %}
            {% if !c.max.is_empty() %}data-max="{{ c.max }}"{% endif %}
@@ -96,41 +96,41 @@
            {% if c.max_exclusive %}data-max-exclusive="true"{% endif %}
            aria-label="{{ row.label }} — {{ i18n.t("editor-quantity-value") }} — {{ row.path }}"
            aria-describedby="hint-{{ row.path }} msg-{{ row.path }}">
-    <input class="editor-row__input editor-quantity__unit" type="text" value="{{ c.unit }}"
+    <input class="ds-editor-row__input ds-editor-quantity__unit" type="text" value="{{ c.unit }}"
            data-fhir-input="unit" data-q-unit data-focus-key="{{ row.path }}.unit"
            data-system="{{ c.system }}" data-code="{{ c.code }}"
            placeholder="{{ i18n.t("editor-quantity-unit") }}"
            aria-label="{{ row.label }} — {{ i18n.t("editor-quantity-unit") }} — {{ row.path }}">
   </span>
 {% when "reference" %}
-  <input class="editor-row__input fhir-input" type="text" value="{{ c.reference }}" spellcheck="false"
+  <input class="ds-editor-row__input ds-fhir-input" type="text" value="{{ c.reference }}" spellcheck="false"
          data-fhir-input="reference" data-targets="{{ c.targets_csv }}" data-ref-path="{{ row.path }}"
          data-ref-display="{{ c.display }}" data-focus-key="{{ row.path }}"
          placeholder="{% if c.targets.is_empty() %}Type/id{% else %}{{ c.targets_csv }}/…{% endif %}"
          aria-label="{{ row.accessible_label }}"{% if row.required %} aria-required="true"{% endif %}
          aria-describedby="hint-{{ row.path }} msg-{{ row.path }}">
-  {% if !c.display.is_empty() %}<span class="fhir-field__hint editor-control__display" id="hint-{{ row.path }}">{{ c.display }}</span>{% endif %}
+  {% if !c.display.is_empty() %}<span class="ds-fhir-field__hint ds-editor-control__display" id="hint-{{ row.path }}">{{ c.display }}</span>{% endif %}
 {% when "multi" %}
-  <div class="fhir-multi" data-fhir-input="multi" data-codes-path="{{ row.path }}"
+  <div class="ds-fhir-multi" data-fhir-input="multi" data-codes-path="{{ row.path }}"
        data-vs-url="{{ c.vs_url }}" data-strength="{{ c.strength }}" data-max="{{ c.max_items }}"
        {% if c.has_options() %}data-options="{{ c.options_json }}"{% endif %}>
-    <div class="fhir-multi__chips" data-fhir-chips>
+    <div class="ds-fhir-multi__chips" data-fhir-chips>
       {%- for chip in c.chips -%}
-      <span class="chip fhir-chip" data-fhir-chip data-index="{{ chip.index }}" data-system="{{ chip.system }}" data-code="{{ chip.code }}" data-label="{{ chip.label }}" title="{{ chip.code }}">
-        <span class="fhir-chip__label">{{ chip.label }}</span>
-        <button type="button" class="fhir-chip__remove" data-fhir-chip-remove data-position="{{ loop.index0 }}" aria-label="{{ i18n.t_arg("fhir-input-remove-chip", "label", chip.label.clone()) }}">×</button>
+      <span class="ds-chip ds-fhir-chip" data-fhir-chip data-index="{{ chip.index }}" data-system="{{ chip.system }}" data-code="{{ chip.code }}" data-label="{{ chip.label }}" title="{{ chip.code }}">
+        <span class="ds-fhir-chip__label">{{ chip.label }}</span>
+        <button type="button" class="ds-fhir-chip__remove" data-fhir-chip-remove data-position="{{ loop.index0 }}" aria-label="{{ i18n.t_arg("fhir-input-remove-chip", "label", chip.label.clone()) }}">×</button>
       </span>
       {%- endfor -%}
     </div>
-    <input class="editor-row__input fhir-input" type="text" data-fhir-multi-search
+    <input class="ds-editor-row__input ds-fhir-input" type="text" data-fhir-multi-search
            data-focus-key="{{ row.path }}"
            placeholder="{% if c.can_add_item() %}{{ i18n.t("editor-multi-add") }}{% else %}{{ i18n.t_arg("fhir-input-max-items", "max", c.max_items.to_string()) }}{% endif %}"
            aria-label="{{ row.accessible_label }} — {{ i18n.t("editor-multi-add") }}"
            aria-describedby="hint-{{ row.path }}">
-    <span class="fhir-multi__status" data-fhir-multi-status role="status"></span>
+    <span class="ds-fhir-multi__status" data-fhir-multi-status role="status"></span>
   </div>
 {% else %}
-  <input class="editor-row__input" type="text" value="{{ row.value }}"
+  <input class="ds-editor-row__input" type="text" value="{{ row.value }}"
          data-set="{{ row.path }}" data-fhir-check="text"
          {% if c.max_length > 0 %}data-maxlength="{{ c.max_length }}"{% endif %}
          {% if !c.suggestions.is_empty() %}list="sugg-{{ row.path }}"{% endif %}
@@ -141,11 +141,11 @@
   {% endif %}
 {% endmatch %}
 {% if c.has_range() %}
-  <span class="fhir-field__hint" id="hint-{{ row.path }}">{% if !c.hint_min().is_empty() && !c.hint_max().is_empty() %}{{ c.hint_min() }}{% if c.min_exclusive %} &lt;{% else %} ≤{% endif %} x{% if c.max_exclusive %} &lt;{% else %} ≤{% endif %} {{ c.hint_max() }}{% else if !c.hint_min().is_empty() %}{% if c.min_exclusive %}&gt;{% else %}≥{% endif %} {{ c.hint_min() }}{% else %}{% if c.max_exclusive %}&lt;{% else %}≤{% endif %} {{ c.hint_max() }}{% endif %}</span>
+  <span class="ds-fhir-field__hint" id="hint-{{ row.path }}">{% if !c.hint_min().is_empty() && !c.hint_max().is_empty() %}{{ c.hint_min() }}{% if c.min_exclusive %} &lt;{% else %} ≤{% endif %} x{% if c.max_exclusive %} &lt;{% else %} ≤{% endif %} {{ c.hint_max() }}{% else if !c.hint_min().is_empty() %}{% if c.min_exclusive %}&gt;{% else %}≥{% endif %} {{ c.hint_min() }}{% else %}{% if c.max_exclusive %}&lt;{% else %}≤{% endif %} {{ c.hint_max() }}{% endif %}</span>
 {% else if c.max_length > 0 %}
-  <span class="fhir-field__hint" id="hint-{{ row.path }}">{{ i18n.t_arg("editor-max-chars", "max", c.max_length.to_string()) }}</span>
+  <span class="ds-fhir-field__hint" id="hint-{{ row.path }}">{{ i18n.t_arg("editor-max-chars", "max", c.max_length.to_string()) }}</span>
 {% else if c.kind == "multi" && (c.max_items > 0 || c.min_items > 0) %}
-  <span class="fhir-field__hint" id="hint-{{ row.path }}">{{ c.min_items }}..{% if c.max_items > 0 %}{{ c.max_items }}{% else %}*{% endif %}</span>
+  <span class="ds-fhir-field__hint" id="hint-{{ row.path }}">{{ c.min_items }}..{% if c.max_items > 0 %}{{ c.max_items }}{% else %}*{% endif %}</span>
 {% endif %}
-  <span class="fhir-field__msg" id="msg-{{ row.path }}" data-fhir-check-msg role="alert" hidden></span>
+  <span class="ds-fhir-field__msg" id="msg-{{ row.path }}" data-fhir-check-msg role="alert" hidden></span>
 </span>

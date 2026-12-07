@@ -6,16 +6,16 @@
   a single version nothing renders — the title already shows it.
 -#}
 {% if versions.len() > 1 %}
-<details class="menu version-switch">
-  <summary class="btn" aria-label="{{ chrome.i18n.t("hts-version-switch") }}: {{ summary.version }} ({{ chrome.i18n.t_arg("hts-version-switch-count", "count", versions.len().to_string()) }})">
+<details class="menu ds-version-switch">
+  <summary class="ds-btn" aria-label="{{ chrome.i18n.t("hts-version-switch") }}: {{ summary.version }} ({{ chrome.i18n.t_arg("hts-version-switch-count", "count", versions.len().to_string()) }})">
     {{ chrome.i18n.t("hts-detail-version-label") }} <span class="count">{{ summary.version }}</span>
-    <span class="version-switch__n muted">{{ chrome.i18n.t_arg("hts-version-switch-count", "count", versions.len().to_string()) }}</span>
+    <span class="ds-version-switch__n ds-muted">{{ chrome.i18n.t_arg("hts-version-switch-count", "count", versions.len().to_string()) }}</span>
     <span class="icon" aria-hidden="true">{% include "icons/chevron-down.svg" %}</span>
   </summary>
   <div class="menu__panel menu__panel--right" role="list">
     {% for v in versions %}
     <a role="listitem" class="menu__option" href="{{ kind.detail_href(v.id, v.version) }}"{% if v.version == summary.version %} aria-current="true"{% endif %}>
-      <span class="menu__option-text"><code>{{ v.version }}</code>{% if v.current %} <span class="status status--ok">{{ chrome.i18n.t("hts-version-switch-current") }}</span>{% endif %}</span>
+      <span class="menu__option-text"><code>{{ v.version }}</code>{% if v.current %} <span class="ds-state ds-state--ok">{{ chrome.i18n.t("hts-version-switch-current") }}</span>{% endif %}</span>
       <span class="menu__option-meta">{% if !v.status.is_empty() %}{{ v.status }}{% endif %}{% if !v.date.is_empty() %} · {{ v.date }}{% endif %}</span>
     </a>
     {% endfor %}

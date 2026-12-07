@@ -1,4 +1,4 @@
-{#- The IdP console's own stylesheet and script, inside #main so in-place
-    navigation brings them along (first in a page's notices slot). -#}
-<link rel="stylesheet" href="/ui/assets/idp.css">
-<script src="/ui/assets/idp.js" defer></script>
+{#- The IdP console's own script, inside #main so in-place navigation brings
+    it along (first in a page's notices slot). Its styles are ds components
+    (ds.css § C7 F3). -#}
+<script src="/ui/assets/idp.js" defer data-swap-safe></script>

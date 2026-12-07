@@ -1,9 +1,9 @@
 {% extends "idp/layout.html" %}
 {% block title %}{{ shell.i18n.t("idp-mfa-setup-title") }}{% endblock %}
 {% block card %}
-          <header class="auth-head">
-            <h1 class="auth-title" id="auth-title">{{ shell.i18n.t("idp-mfa-setup-title") }}</h1>
-            <p class="auth-lede">{{ lede }}</p>
+          <header class="ds-auth-head">
+            <h1 class="ds-auth-title" id="auth-title">{{ shell.i18n.t("idp-mfa-setup-title") }}</h1>
+            <p class="ds-auth-lede">{{ lede }}</p>
           </header>
           {%- if let Some(b) = error %}
           {% include "idp/banner.html" %}
@@ -15,17 +15,17 @@
           <div class="idp-qr" id="idp-mfa-qr" role="img" aria-label="{{ shell.i18n.t("idp-mfa-qr-label") }}">{{ qr|safe }}</div>
           <p class="idp-secret-label">{{ shell.i18n.t("idp-mfa-manual") }}</p>
           <p class="idp-secret"><code id="idp-mfa-secret" data-uri="{{ uri }}">{{ secret }}</code></p>
-          <form method="post" action="{{ action }}" id="idp-mfa-setup-form" class="auth-form" data-auth-form>
+          <form method="post" action="{{ action }}" id="idp-mfa-setup-form" class="ds-auth-form" data-auth-form>
             <input type="hidden" name="ix" value="{{ ix }}">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <div class="mfield ds-field">
-              <label class="mfield__label ds-field__label" for="idp-mfa-code">{{ shell.i18n.t("idp-mfa-setup-step3") }}</label>
-              <input class="mfield__input ds-field__control idp-code-input" id="idp-mfa-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="{{ digits + 2 }}" aria-describedby="idp-mfa-hint"{% if error.is_some() %} aria-invalid="true"{% endif %} data-msg-required="{{ shell.i18n.t("idp-mfa-required") }}">
-              <p class="auth-msg" id="idp-mfa-hint">{{ shell.i18n.t_arg("idp-mfa-hint-totp", "digits", digits.to_string()) }}</p>
+            <div class="ds-field">
+              <label class="ds-field__label" for="idp-mfa-code">{{ shell.i18n.t("idp-mfa-setup-step3") }}</label>
+              <input class="ds-field__input ds-field__control idp-code-input" id="idp-mfa-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="{{ digits + 2 }}" aria-describedby="idp-mfa-hint"{% if error.is_some() %} aria-invalid="true"{% endif %} data-msg-required="{{ shell.i18n.t("idp-mfa-required") }}">
+              <p class="ds-auth-msg" id="idp-mfa-hint">{{ shell.i18n.t_arg("idp-mfa-hint-totp", "digits", digits.to_string()) }}</p>
             </div>
-            <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-mfa-setup-submit">{{ shell.i18n.t("idp-mfa-setup-submit") }}</button>
+            <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-mfa-setup-submit">{{ shell.i18n.t("idp-mfa-setup-submit") }}</button>
           </form>
           {%- if let Some(h) = cancel_href %}
-          <p class="auth-aside"><a href="{{ h }}" id="idp-mfa-cancel">{{ shell.i18n.t("idp-cancel") }}</a></p>
+          <p class="ds-auth-aside"><a href="{{ h }}" id="idp-mfa-cancel">{{ shell.i18n.t("idp-cancel") }}</a></p>
           {%- endif %}
 {% endblock %}

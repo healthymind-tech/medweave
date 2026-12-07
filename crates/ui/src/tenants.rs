@@ -137,6 +137,24 @@ impl TenantRow {
         }
     }
 
+    /// The id of this row's Delete dialog (`ds::dialog`): `tenant-delete-`
+    /// plus the tenant id with anything outside `[A-Za-z0-9_-]` replaced by
+    /// `_`, so it is a plain fragment for the trigger's `#id` link.
+    fn delete_dialog_id(&self) -> String {
+        let safe: String = self
+            .id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        format!("tenant-delete-{safe}")
+    }
+
     /// Up-to-two-letter avatar initials from the display name or id.
     fn initials(&self) -> String {
         let source = self.display_name.as_deref().unwrap_or(&self.id);
@@ -197,7 +215,7 @@ impl TenantRow {
                 "—".to_string(),
                 "unavailable",
                 i18n.t("tenants-count-unavailable"),
-                "count-note count-note--error",
+                "ds-count-note ds-count-note--error",
             ),
         }
     }
@@ -239,8 +257,8 @@ struct CountView {
 }
 
 impl CountView {
-    const PLAIN: &'static str = "count-note";
-    const MUTED: &'static str = "count-note count-note--muted";
+    const PLAIN: &'static str = "ds-count-note";
+    const MUTED: &'static str = "ds-count-note ds-count-note--muted";
 
     fn figure(
         text: String,
@@ -1440,7 +1458,7 @@ mod table_tests {
     fn cell_state(html: &str, id: &str) -> String {
         let row = html
             .split("<tr>")
-            .find(|row| row.contains(&format!(r#"tenant-id__slug">{id}<"#)))
+            .find(|row| row.contains(&format!(r#"ds-tenant-id__slug">{id}<"#)))
             .unwrap_or_else(|| panic!("no row for {id}: {html}"));
         let start = row.find(r#"data-count-state=""#).expect("a count cell") + 18;
         row[start..].split('"').next().unwrap().to_string()
@@ -1550,7 +1568,10 @@ mod table_tests {
             "each says something different"
         );
         assert_eq!(by_id("pending").text, "…");
-        assert_eq!(by_id("unavailable").class, "count-note count-note--error");
+        assert_eq!(
+            by_id("unavailable").class,
+            "ds-count-note ds-count-note--error"
+        );
 
         // And in the markup: one data-count-state per row, never the
         // provisioning busy-status.
@@ -1573,7 +1594,7 @@ mod table_tests {
         for (id, cell) in &views {
             assert_eq!(cell_state(&html, id), cell.state, "{id}");
         }
-        assert!(!html.contains("busy-status"), "{html}");
+        assert!(!html.contains("ds-busy-status"), "{html}");
         assert!(html.contains(r#"data-count-stale="true""#));
     }
 
@@ -1798,7 +1819,7 @@ mod table_tests {
     fn a_fragment_carries_the_cards_and_status_out_of_band() {
         let html = render_rows(table(&["acme"], &view_pending(), "", 0));
         assert!(html.contains(r#"id="tenant-stats" hx-swap-oob="outerHTML""#));
-        assert!(html.contains(r#"id="tenant-counts-status" class="counts-status" role="status" hx-swap-oob="innerHTML""#));
+        assert!(html.contains(r#"id="tenant-counts-status" class="ds-counts-status" role="status" hx-swap-oob="innerHTML""#));
         assert!(html.contains(r#"data-counts-state="pending""#));
         assert!(html.contains(r#"hx-trigger="every 2s""#));
         assert!(html.contains(r##"hx-sync="#tenants-card:abort""##));
@@ -2203,7 +2224,7 @@ mod provisioning_snapshot_order_tests {
             .await
             .unwrap();
         let html = String::from_utf8(body.to_vec()).unwrap();
-        assert!(html.contains(r#"class="busy-status""#), "{html}");
+        assert!(html.contains(r#"class="ds-busy-status""#), "{html}");
         assert!(html.contains("newco"), "{html}");
     }
 }

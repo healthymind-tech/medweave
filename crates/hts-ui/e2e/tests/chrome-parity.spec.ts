@@ -10,9 +10,9 @@ import { expect, test } from "@playwright/test";
 //
 // The back-link ring also pins *geometry*, not just navigation (#801):
 // the detail pages once built their back link from the table-row
-// `.row-link` primitive (page-wide click target, body colour). They now
-// use the console's detail head (`header.page-head--row` with
-// `p.page-head__back`), and the specs below assert the rendered box.
+// `.ds-link-stack` primitive (page-wide click target, body colour). They now
+// use the console's detail head (`header.ds-page-head--row` with
+// `p.ds-page-head__back`), and the specs below assert the rendered box.
 //
 // Seed dependency: seed.ts already provisions ex-cs-1, ex-vs-1, ex-cm-1
 // through /import, so the detail pages actually render `summary =
@@ -104,7 +104,7 @@ const DETAIL_PAGES = [
 
 test.describe("HTS backlink on detail pages (§14.5 Cat C)", () => {
   // The detail pages use the console's detail-page head (CQL library,
-  // IG package): `header.page-head--row` with a `p.page-head__back` link
+  // IG package): `header.ds-page-head--row` with a `p.ds-page-head__back` link
   // above the title. Each link leads back to its browser.
   for (const { name, detail, browser, label } of DETAIL_PAGES) {
     test(`${name} backlink goes to ${browser}`, async ({ page }) => {
@@ -138,7 +138,7 @@ test.describe("HTS backlink on detail pages (§14.5 Cat C)", () => {
       expect(linkColor, `${name}: back link must not inherit the body colour`).not.toBe(bodyColor);
 
       const linkBox = await link.boundingBox();
-      const headBox = await page.locator("header.page-head").first().boundingBox();
+      const headBox = await page.locator("header.ds-page-head").first().boundingBox();
       expect(linkBox, `${name}: back link must have a layout box`).not.toBeNull();
       expect(headBox, `${name}: page head must have a layout box`).not.toBeNull();
       expect(
@@ -154,11 +154,11 @@ test.describe("HTS backlink on detail pages (§14.5 Cat C)", () => {
       ).toBeGreaterThanOrEqual(linkBox!.y + linkBox!.height);
 
       await expect(
-        page.locator(".row-link"),
-        `${name}: no .row-link may survive on a detail page`,
+        page.locator(".ds-link-stack"),
+        `${name}: no .ds-link-stack may survive on a detail page`,
       ).toHaveCount(0);
       await expect(
-        page.locator("header.page-head--row"),
+        page.locator("header.ds-page-head--row"),
         `${name}: the header must use the console detail head`,
       ).toHaveCount(1);
     }
@@ -191,7 +191,7 @@ test.describe("HTS Import file upload (§14.6 Batch-style)", () => {
     await expect(dropZone).toBeVisible();
     await expect(fileField).toBeVisible();
     // Paste field's .field wrapper is `hidden`.
-    await expect(page.locator(".field", { has: textarea })).toBeHidden();
+    await expect(page.locator(".ds-field", { has: textarea })).toBeHidden();
     // Switch back to paste.
     await page.getByRole("radio", { name: /paste/i }).check();
     await expect(textarea).toBeVisible();

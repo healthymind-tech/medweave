@@ -10,12 +10,22 @@
       [views]     optional ds::segmented / tabs_segmented switching the
                   workbench's views
       main        the workbench: a stack of cards (tables, editors, JSON)
+      [rail]      optional artifact rail (a `filter-rail ds-rail` aside) left
+                  of everything above, at the List template's rail position;
+                  list_attrs carries the row's attributes (the workspace's
+                  `data-ws` for workspace.js: collapsible rail, quick
+                  switcher). Without a rail the column is the whole width.
 -#}
 {% extends "ds/pages/page.html" %}
 {% block content_class %}{% block content_extra %}{% endblock %} ds-pg ds-pg--detail" data-page-type="detail{% endblock %}
 {% block body %}
 {% block notices %}{% endblock %}
-<section class="card ds-card ds-pg-card ds-pg-summary" id="page-summary"><div class="card__body ds-card__body">{% block summary %}{% endblock %}</div></section>
-<div class="ds-pg-views">{% block views %}{% endblock %}</div>
-<div class="ds-pg-main">{% block main %}{% endblock %}</div>
+<div class="ds-pg-list"{% block list_attrs %}{% endblock %}>
+  <div class="ds-pg-list__rail">{% block rail %}{% endblock %}</div>
+  <div class="ds-pg-col" data-ws-center>
+    <section class="ds-card ds-pg-card ds-pg-summary" id="page-summary"><div class="ds-card__body">{% block summary %}{% endblock %}</div></section>
+    <div class="ds-pg-views">{% block views %}{% endblock %}</div>
+    <div class="ds-pg-main">{% block main %}{% endblock %}</div>
+  </div>
+</div>
 {% endblock %}

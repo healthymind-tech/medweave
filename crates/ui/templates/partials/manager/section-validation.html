@@ -2,7 +2,7 @@
     no banner repeating the mode's own hint (G2-09, G6-19). -#}
 {% call ui::form_section("sec-validation", i18n.t("mgr-sec-validation"), i18n.t("mgr-sec-validation-desc")) %}
   {% call ui::inherit_toggle("val_inherit", v.val_inherit, "val-fields", i18n.t_arg("mgr-inherit-validation", "mode", i18n.t(env.validation_key))) %}{% endcall %}
-  <fieldset class="inherit-target ds-fieldset" id="val-fields"{% if v.val_inherit %} disabled{% endif %}>
+  <fieldset class="ds-inherit-target ds-fieldset" id="val-fields"{% if v.val_inherit %} disabled{% endif %}>
     <legend class="ds-visually-hidden">{{ i18n.t("mgr-field-validation-mode") }}</legend>
     <div id="f-val_mode">
     {% call ds::radio_cards("val_mode", i18n.t("mgr-field-validation-mode"), self.validation_mode_options()) %}{% endcall %}
@@ -10,7 +10,7 @@
     {#- Shown while Enforce is selected: what the newest validation scan of
         this endpoint found, loaded by htmx. -#}
     <div data-show-when="val_mode=enforce">
-    <div class="notice notice--info ds-alert ds-alert--info vscan-enforce-hint" id="vscan-enforce-hint" role="status"
+    <div class="ds-alert ds-alert--info ds-vscan-enforce-hint" id="vscan-enforce-hint" role="status"
          hx-get="/ui/validation-scan/hint" hx-trigger="load" hx-swap="outerHTML">{% call ui::icon("activity") %}{% endcall %}<div class="ds-alert__body"><p class="ds-alert__text">{{ i18n.t("vscan-hint-run") }} <a href="{{ data_href }}/validation-scan">{{ i18n.t("vscan-hint-open") }}</a></p></div></div>
     </div>
     {% call ds::grid(2) %}

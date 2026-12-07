@@ -83,7 +83,7 @@ try {
   await page.locator(`input[name="subject"][value="ViewDefinition/${ids[0]}"]`).check();
   await page.mouse.move(idle.x, idle.y);
   await page.waitForTimeout(500);
-  const filterInput = page.locator(".card-head__tools--subjects input[type='search']");
+  const filterInput = page.locator(".ds-card__tools--subjects input[type='search']");
   await filterInput.pressSequentially(filter, { delay: 90 });
   await page.waitForTimeout(700);
   await page.screenshot({ path: join(out, "filter-typed.png") });

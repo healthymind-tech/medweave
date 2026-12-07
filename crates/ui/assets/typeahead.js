@@ -91,7 +91,7 @@
     input.setAttribute("autocomplete", "off");
     input.removeAttribute("list");
 
-    listbox.className = "typeahead__listbox";
+    listbox.className = "ds-typeahead__listbox";
     listbox.setAttribute("role", "listbox");
     listbox.id = id;
     listbox.hidden = true;
@@ -106,11 +106,11 @@
     }
 
     function setActive(index) {
-      var nodes = listbox.querySelectorAll(".typeahead__option");
+      var nodes = listbox.querySelectorAll(".ds-typeahead__option");
       active = index;
       for (var i = 0; i < nodes.length; i++) {
         var on = i === index;
-        nodes[i].classList.toggle("typeahead__option--active", on);
+        nodes[i].classList.toggle("ds-typeahead__option--active", on);
         nodes[i].setAttribute("aria-selected", on ? "true" : "false");
       }
       if (index >= 0 && nodes[index]) {
@@ -158,7 +158,7 @@
       var label = doc.createElement("span");
       var value = String(option.value);
       var range = matchRange(value, input.value);
-      node.className = "typeahead__option";
+      node.className = "ds-typeahead__option";
       node.setAttribute("role", "option");
       node.id = id + "-opt-" + index;
       node.setAttribute("aria-selected", "false");
@@ -175,7 +175,7 @@
       node.appendChild(label);
       if (option.hint) {
         var hint = doc.createElement("span");
-        hint.className = "typeahead__hint";
+        hint.className = "ds-typeahead__hint";
         hint.textContent = option.hint;
         node.appendChild(hint);
       }
@@ -183,7 +183,7 @@
          full text also rides as the option's tooltip. */
       if (option.detail) {
         var detail = doc.createElement("span");
-        detail.className = "typeahead__detail";
+        detail.className = "ds-typeahead__detail";
         detail.textContent = option.detail;
         node.appendChild(detail);
         node.title = option.detail;
@@ -213,7 +213,7 @@
         status.textContent = "";
       } else {
         var empty = doc.createElement("div");
-        empty.className = "typeahead__empty";
+        empty.className = "ds-typeahead__empty";
         empty.setAttribute("role", "presentation");
         empty.textContent = cfg.emptyText || "";
         listbox.appendChild(empty);

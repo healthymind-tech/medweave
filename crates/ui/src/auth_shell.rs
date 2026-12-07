@@ -80,7 +80,7 @@ impl AuthShell {
 /// A message banner on a standalone page.
 #[derive(Debug, Clone)]
 pub(crate) struct Banner {
-    /// `ok`, `info`, `warn` or `danger` (the `.notice--*` modifier).
+    /// `ok`, `info`, `warn` or `danger` (the `.ds-alert--*` modifier).
     pub(crate) kind: &'static str,
     /// The text.
     pub(crate) text: String,

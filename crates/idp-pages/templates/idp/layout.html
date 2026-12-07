@@ -22,13 +22,13 @@
   <script src="/ui/assets/theme.js" defer></script>
   <script src="/ui/assets/auth.js" defer></script>
 </head>
-<body class="auth-page idp-page{% block body_class %}{% endblock %}">
+<body class="ds-auth-page idp-page{% block body_class %}{% endblock %}">
   <a class="skip-link" href="#auth-main">{{ shell.i18n.t("idp-skip") }}</a>
-  <div class="auth">
-    <main class="auth-main" id="auth-main" tabindex="-1" data-page-type="auth">
+  <div class="ds-auth">
+    <main class="ds-auth-main" id="auth-main" tabindex="-1" data-page-type="auth">
       {{ shell.toolbar|safe }}
-      <div class="auth-center">
-        <section class="auth-card" aria-labelledby="auth-title">
+      <div class="ds-auth-center">
+        <section class="ds-auth-card" aria-labelledby="auth-title">
           {{ shell.brand|safe }}
 {% block card %}{% endblock %}
         </section>

@@ -217,6 +217,17 @@ pub struct EditorPage {
     pub return_to: String,
 }
 
+impl EditorPage {
+    /// The resource's history page (every version, with diffs), linked from
+    /// the editor's version switcher.
+    pub fn history_href(&self) -> String {
+        format!(
+            "/ui/history?{}",
+            type_query(&self.resource_type, Some(&self.resource_id))
+        )
+    }
+}
+
 /// `?type=…` (and `&id=…`) as a query string, values form-encoded.
 fn type_query(resource_type: &str, id: Option<&str>) -> String {
     let mut query = form_urlencoded::Serializer::new(String::new());
@@ -348,7 +359,7 @@ pub struct EditorBody {
 /// only wants the form half re-rendered on every keystroke. Carries the same hidden-state
 /// contract as [`EditorBody`] (`partials/editor-hidden-form.html`, shared by
 /// both templates) plus the form card, minus the JSON pane and
-/// `.editor__grid`.
+/// `.ds-editor__grid`.
 #[derive(Template)]
 #[template(path = "partials/editor-form-fragment.html")]
 pub struct EditorFormPane {
@@ -374,8 +385,8 @@ pub struct EditorFormPane {
     /// crate's own `POST /ui/editor/render` (`pane=form`) hands back, so a
     /// consumer whose page does not run `theme.js`'s `<html class="js">`
     /// marker before rendering this card server-side — the Resources modal,
-    /// the standalone editor, today — never renders a card `.needs-js` can
-    /// leave permanently hidden. See `app.css`'s `.needs-js` for the reveal
+    /// the standalone editor, today — never renders a card `.ds-needs-js` can
+    /// leave permanently hidden. See `app.css`'s `.ds-needs-js` for the reveal
     /// rule this flag ultimately controls.
     pub needs_js: bool,
     /// See [`EditorBody::show_all`].

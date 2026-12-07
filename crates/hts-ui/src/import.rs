@@ -12,10 +12,10 @@
 //!
 //! # Layout
 //!
-//! Three numbered `.card` steps, all direct children of `.content` so the
-//! shared `.content > .card ~ .card` rule spaces them. The three result
-//! states are told apart by shared HFS primitives (`.notice` /
-//! `.notice--warn` plus `.tag--matched` / `.tag--muted` / `.tag--excluded`)
+//! Three numbered `.ds-card` steps, all direct children of `.content` so the
+//! shared `.content > .ds-card ~ .ds-card` rule spaces them. The three result
+//! states are told apart by shared HFS primitives (`.ds-alert` /
+//! `.ds-alert--warn` plus `.ds-badge--matched` / `.ds-badge--muted` / `.ds-badge--excluded`)
 //! rather than the old `hts-import-status--*` modifiers, which had no CSS
 //! rule at all and made success and partial-success identical.
 //!
@@ -207,7 +207,11 @@ impl StatusView {
             counts_concepts: cc,
             issues: result.issues,
             outcome: result.outcome,
-            request_url: result.request_url,
+            // The path only, as the review step shows it: the upstream
+            // origin is where this process reaches HTS (an in-process
+            // placeholder host, loopback or an internal service name), not
+            // an address the operator can open (C9).
+            request_url: crate::raw_fold::public_path(&result.request_url).to_string(),
             raw_body: result.raw_body,
             raw_body_json: String::new(),
             degraded_reason: None,
@@ -266,7 +270,7 @@ impl StatusView {
     }
 
     /// Non-fatal issues as one newline-joined block, for the
-    /// `<pre class="detail__code">` inside the issues disclosure.
+    /// `<pre class="ds-detail__code">` inside the issues disclosure.
     fn issues_text(&self) -> String {
         self.issues.join("\n")
     }
@@ -275,7 +279,7 @@ impl StatusView {
     /// step-3 panel. Replaces the old `hts-import-status--{ok,warn,error}`
     /// class markers, which carried no CSS rule and therefore made
     /// success and partial-success visually identical (#551). Tests key
-    /// off this attribute; styling comes from `.notice` / `.tag` only.
+    /// off this attribute; styling comes from `.ds-alert` / `.ds-badge` only.
     fn status_slug(&self) -> &'static str {
         if self.degraded_reason.is_some() {
             "degraded"

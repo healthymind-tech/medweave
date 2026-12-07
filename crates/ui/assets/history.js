@@ -12,6 +12,23 @@
 (function () {
   "use strict";
 
+  /* Lifecycle (persistent shell, shell.js): this script loads once per
+     document (`data-swap-safe`) and its page work runs in boot() for every
+     arrival of its page — on a full load and after each in-place swap —
+     with the listeners it puts on document / window and its timers removed
+     when the page leaves (the cleanup boot returns). */
+  function boot() {
+  var offs = [];
+  function on(target, type, fn, opts) {
+    target.addEventListener(type, fn, opts);
+    offs.push(function () { target.removeEventListener(type, fn, opts); });
+  }
+  function every(fn, ms) {
+    var id = setInterval(fn, ms);
+    offs.push(function () { clearInterval(id); });
+    return id;
+  }
+
   /* The effective tenant, stamped by the server (#344); FHIR calls carry it. */
   var TENANT = (document.querySelector('meta[name="hfs-tenant"]') || {}).content || "";
   /* The FHIR API's path prefix, stamped by the server from HFS_BASE_URL
@@ -55,6 +72,10 @@
 
   /* ---- load the history feed ------------------------------------------- */
 
+  // `&vid=N` on a deep link (the editor's version switcher, "view diff"):
+  // compare that version with the one before it instead of the newest pair.
+  var focusVersion = "";
+
   function load(type, id) {
     resourceType = type;
     resourceId = id;
@@ -77,7 +98,7 @@
         versionsEl.textContent = "";
         controls.hidden = true;
         diffEl.innerHTML =
-          '<div class="notice notice--danger ds-alert ds-alert--danger" role="alert"><p class="ds-alert__text">' +
+          '<div class="ds-alert ds-alert--danger" role="alert"><p class="ds-alert__text">' +
           (error.message === "not-found" ? messages.msgNotFound : messages.msgLoadError) +
           "</p></div>";
       });
@@ -140,17 +161,17 @@
     versions.forEach(function (version, index) {
       var row = document.createElement("button");
       row.type = "button";
-      row.className = "history-version" + (index === 0 ? " history-version--current" : "");
+      row.className = "ds-history-version" + (index === 0 ? " ds-history-version--current" : "");
       row.dataset.index = String(index);
 
       var id = document.createElement("span");
-      id.className = "history-version__id";
+      id.className = "ds-history-version__id";
       id.textContent = "v" + version.versionId;
       var when = document.createElement("span");
-      when.className = "history-version__when";
+      when.className = "ds-history-version__when";
       when.textContent = shortTime(version.lastUpdated);
       var kind = document.createElement("span");
-      kind.className = "history-version__kind history-version__kind--" + version.method;
+      kind.className = "ds-history-version__kind history-version__kind--" + version.method;
       kind.textContent = index === 0 ? messages.msgCurrent : opLabel(version.method);
 
       row.appendChild(id);
@@ -163,8 +184,16 @@
     });
 
     // Default: newest vs the one before it — the adjacent comparison the
-    // decision doc chose.
-    if (versions.length >= 2) {
+    // decision doc chose; a deep-linked version against its predecessor.
+    var focus = -1;
+    versions.forEach(function (version, index) {
+      if (focusVersion && version.versionId === focusVersion) focus = index;
+    });
+    focusVersion = "";
+    if (focus > 0) {
+      toSel.value = String(focus);
+      fromSel.value = String(Math.min(focus + 1, versions.length - 1));
+    } else if (versions.length >= 2) {
       fromSel.value = "1";
       toSel.value = "0";
     } else {
@@ -232,10 +261,10 @@
   }
 
   function markSelected(fromIndex, toIndex) {
-    versionsEl.querySelectorAll(".history-version").forEach(function (row) {
+    versionsEl.querySelectorAll(".ds-history-version").forEach(function (row) {
       var index = Number(row.dataset.index);
-      row.classList.toggle("history-version--from", index === fromIndex);
-      row.classList.toggle("history-version--to", index === toIndex);
+      row.classList.toggle("ds-history-version--from", index === fromIndex);
+      row.classList.toggle("ds-history-version--to", index === toIndex);
     });
   }
 
@@ -248,7 +277,7 @@
   // Clicking a version in the rail sets it as the "to" side and compares it
   // against the version before it.
   versionsEl.addEventListener("click", function (event) {
-    var row = event.target.closest(".history-version");
+    var row = event.target.closest(".ds-history-version");
     if (!row) return;
     var index = Number(row.dataset.index);
     toSel.value = String(index);
@@ -294,7 +323,7 @@
     tabs.forEach(function (other) {
       var on = other === tab;
       other.setAttribute("aria-selected", on ? "true" : "false");
-      other.classList.toggle("tab--on", on);
+      other.classList.toggle("ds-tab--on", on);
       other.tabIndex = on ? 0 : -1;
     });
     if (focus) tab.focus();
@@ -335,7 +364,10 @@
       feedPath.textContent = feedBase(scope);
       url = feedBase(scope) + "?_count=" + FEED_PAGE;
     }
-    feedStatus.hidden = true;
+    // While the first page loads the empty table says so (RWD-23); an empty
+    // table body hides its header row (ds.css), so nothing reads as broken.
+    feedStatus.hidden = !!feedRows.children.length;
+    feedStatus.textContent = messages.msgFeedLoading || "";
     feedMore.hidden = true;
     fetch(fhirUrl(url), { headers: fhirHeaders() })
       .then(function (response) {
@@ -349,6 +381,7 @@
         });
         feedNext = nextLink(bundle);
         feedMore.hidden = !feedNext;
+        feedStatus.hidden = true;
         if (!feedRows.children.length) {
           feedStatus.textContent = messages.msgFeedEmpty;
           feedStatus.hidden = false;
@@ -397,6 +430,11 @@
     row.appendChild(cell(version ? "v" + version : ""));
     row.appendChild(cell(labelFor((request.method || "").toUpperCase())));
     row.appendChild(cell(shortTime(meta.lastUpdated || response.lastModified || "")));
+    // Stacked on phones: each cell carries its column name.
+    var heads = feedRows.parentNode.querySelectorAll("thead th");
+    for (var i = 0; i < row.children.length && i < heads.length; i++) {
+      row.children[i].setAttribute("data-label", heads[i].textContent.trim());
+    }
     return row;
   }
 
@@ -432,8 +470,20 @@
   var linkType = params.get("type");
   var linkId = params.get("id");
   if (linkType && linkId) {
+    focusVersion = params.get("vid") || "";
     locateForm.elements.type.value = linkType;
     locateForm.elements.id.value = linkId;
     load(linkType, linkId);
+  }
+
+  return function () {
+    offs.forEach(function (off) { off(); });
+  };
+  }
+
+  if (window.HM && window.HM.page) {
+    window.HM.page("history", { selector: "#history", init: boot });
+  } else {
+    boot();
   }
 })();

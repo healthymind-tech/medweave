@@ -263,7 +263,7 @@ realm export that includes credentials.
 
 ## 5c. Moving an endpoint from Keycloak to a realm
 
-This is how `/fhir` on hfs.gugulu.tw moved from Keycloak `hfs-test` to realm `main` on 2026-12-01.
+This is how `/fhir` on medweave.gugulu.tw moved from Keycloak `hfs-test` to realm `main` on 2026-12-01.
 It was rehearsed first on the integration stack (copy of the production database). The record is
 `hfs-eval/eval/idp/CUTOVER.md`.
 

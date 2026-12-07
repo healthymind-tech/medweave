@@ -25,7 +25,7 @@ test.describe("HTS home (Phase 2 Slice A)", () => {
     // their own — each folds into the `.stat__sub` of the tile it
     // qualifies, which is what the approved mockup draws.
     const cards = page.locator(".hts-home");
-    await expect(cards.locator("article.card.stat")).toHaveCount(4);
+    await expect(cards.locator("article.ds-card.stat")).toHaveCount(4);
     for (const label of ["Status", "Uptime", "Loaded code systems", "Requests"]) {
       await expect(cards.getByText(label, { exact: true }).first()).toBeVisible();
     }

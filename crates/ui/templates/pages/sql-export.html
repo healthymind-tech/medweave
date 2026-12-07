@@ -31,7 +31,7 @@
        offer. Server-rendered hidden, like the same button on every card,
        and revealed only once JavaScript and the Clipboard API are both
        available (sql-export.js). -->
-  <button type="button" class="btn ds-btn" hidden
+  <button type="button" class="ds-btn" hidden
           data-copy-job-id="{{ job_id }}"
           data-copy-label="{{ i18n.t("sql-export-copy-job-id") }}"
           data-copied-label="{{ i18n.t("sql-export-copied") }}">{{ i18n.t("sql-export-copy-job-id") }}</button>
@@ -49,11 +49,16 @@
 
 {# Keep a single request slot across card replacements so an older summary
    cannot overtake a newer terminal response. Each dropped tick retries. #}
-<div id="sql-export-jobs" class="export-jobs ds-stack ds-pg-rows" hx-sync="#sql-export-jobs:drop">
+{% if !cards.is_empty() %}
+{% let cols = [helios_ui_chrome::ds::Col::new(i18n.t("bulk-export-col-name")), helios_ui_chrome::ds::Col::new(i18n.t("bulk-export-col-status")), helios_ui_chrome::ds::Col::new(i18n.t("bulk-export-col-progress")), helios_ui_chrome::ds::Col::actions(i18n.t("bulk-export-col-actions"))] %}
+<div id="sql-export-jobs" class="export-jobs" hx-sync="#sql-export-jobs:drop">
+{% call ds::table(cols, i18n.t("sql-export-active-title"), false, true) %}
 {% for card in cards %}
 {% include "partials/sql_export_card.html" %}
 {% endfor %}
+{% endcall %}
 </div>
 {% endif %}
-<script src="/ui/assets/sql-export.js" defer></script>
+{% endif %}
+<script src="/ui/assets/sql-export.js" defer data-swap-safe></script>
 {% endblock %}

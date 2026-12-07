@@ -4,135 +4,135 @@
     search-builder.js moves those into the row. The widgets are the shared
     `assets/fhir-inputs.js` ones, declared by `data-fhir-input`. -#}
 {%- import "partials/fhir-date-input.html" as fhir_date %}
-<form class="search-value" data-search-value data-kind="{{ c.kind.as_str() }}"
+<form class="ds-search-value" data-search-value data-kind="{{ c.kind.as_str() }}"
       action="/ui/resources/condition" method="get" autocomplete="off">
   <input type="hidden" name="param" value="{{ c.param }}">
   <input type="hidden" name="kind" value="{{ c.kind.as_str() }}">
-  <div class="search-value__head">
-    <span class="tag search-value__type">{{ c.param_type }}</span>
-    <code class="search-value__param">{{ c.param }}</code>
-    {%- if !c.description.is_empty() %}<span class="search-value__desc">{{ c.description }}</span>{% endif %}
+  <div class="ds-search-value__head">
+    <span class="ds-badge ds-search-value__type">{{ c.param_type }}</span>
+    <code class="ds-search-value__param">{{ c.param }}</code>
+    {%- if !c.description.is_empty() %}<span class="ds-search-value__desc">{{ c.description }}</span>{% endif %}
   </div>
 
-  <div class="search-value__body" data-search-value-body>
+  <div class="ds-search-value__body" data-search-value-body>
   {%- match c.kind %}
   {%- when crate::search_value::Kind::ValueSet %}
-    <div class="fhir-multi search-value__wide" data-fhir-input="multi"
+    <div class="ds-fhir-multi ds-search-value__wide" data-fhir-input="multi"
          data-vs-url="{{ c.vs_url }}" data-strength="{{ c.strength }}" data-max="0"
          {%- if !c.options_json.is_empty() %} data-options="{{ c.options_json }}"{% endif %}>
-      <div class="fhir-multi__chips" data-fhir-chips>
+      <div class="ds-fhir-multi__chips" data-fhir-chips>
         {%- for chip in c.chips %}
-        <span class="chip fhir-chip" data-fhir-chip data-index="{{ loop.index0 }}" data-system="{{ chip.system }}" data-code="{{ chip.code }}" data-label="{{ chip.label }}"><span class="fhir-chip__label">{{ chip.label }}</span><button type="button" class="fhir-chip__remove" data-fhir-chip-remove data-position="{{ loop.index0 }}" aria-label="{{ i18n.t_arg("fhir-input-remove-chip", "label", chip.label.clone()) }}">×</button></span>
+        <span class="ds-chip ds-fhir-chip" data-fhir-chip data-index="{{ loop.index0 }}" data-system="{{ chip.system }}" data-code="{{ chip.code }}" data-label="{{ chip.label }}"><span class="ds-fhir-chip__label">{{ chip.label }}</span><button type="button" class="ds-fhir-chip__remove" data-fhir-chip-remove data-position="{{ loop.index0 }}" aria-label="{{ i18n.t_arg("fhir-input-remove-chip", "label", chip.label.clone()) }}">×</button></span>
         {%- endfor %}
       </div>
-      <input type="text" class="search-value__input" data-fhir-multi-search
+      <input type="text" class="ds-search-value__input" data-fhir-multi-search
              aria-label="{{ i18n.t("sv-choose-codes") }}" placeholder="{{ i18n.t("sv-choose-codes") }}">
-      <span class="fhir-multi__status" data-fhir-multi-status role="status"></span>
+      <span class="ds-fhir-multi__status" data-fhir-multi-status role="status"></span>
     </div>
-    <p class="search-value__hint">{{ i18n.t("sv-or-hint") }}</p>
+    <p class="ds-search-value__hint">{{ i18n.t("sv-or-hint") }}</p>
   {%- when crate::search_value::Kind::Token %}
-    <label class="search-value__field">
-      <span class="search-value__label">{{ i18n.t("sv-system") }}</span>
-      <input type="text" class="search-value__input" name="system" value="{{ c.system }}" list="sv-systems-{{ c.param }}" spellcheck="false" placeholder="http://loinc.org">
+    <label class="ds-search-value__field">
+      <span class="ds-search-value__label">{{ i18n.t("sv-system") }}</span>
+      <input type="text" class="ds-search-value__input" name="system" value="{{ c.system }}" list="sv-systems-{{ c.param }}" spellcheck="false" placeholder="http://loinc.org">
       <datalist id="sv-systems-{{ c.param }}">
         {%- for s in c.systems %}<option value="{{ s }}"></option>{% endfor %}
       </datalist>
     </label>
-    <label class="search-value__field search-value__wide">
-      <span class="search-value__label">{{ i18n.t("sv-code") }}</span>
-      <input type="text" class="search-value__input" name="code" value="{{ c.code }}" spellcheck="false"
+    <label class="ds-search-value__field ds-search-value__wide">
+      <span class="ds-search-value__label">{{ i18n.t("sv-code") }}</span>
+      <input type="text" class="ds-search-value__input" name="code" value="{{ c.code }}" spellcheck="false"
              data-fhir-input="code" data-strength="{% if c.strength == "required" %}extensible{% else %}{{ c.strength }}{% endif %}"
              {%- if !c.vs_url.is_empty() %} data-vs-url="{{ c.vs_url }}"{% endif %}
              {%- if !c.options_json.is_empty() %} data-options="{{ c.options_json }}"{% endif %}
              placeholder="{{ i18n.t("sv-code-placeholder") }}">
     </label>
   {%- when crate::search_value::Kind::Date %}
-    <div class="search-value__line" data-sv-single>
+    <div class="ds-search-value__line" data-sv-single>
       {% call prefix_select() %}{% endcall %}
-      <span class="search-value__wide">{% call fhir_date::date_input("datetime", c.text, name="text", label=i18n.t("sv-date"), extra_class="search-value__input") %}{% endcall %}</span>
+      <span class="ds-search-value__wide">{% call fhir_date::date_input("datetime", c.text, name="text", label=i18n.t("sv-date"), extra_class="ds-search-value__input") %}{% endcall %}</span>
     </div>
-    <label class="search-value__check">
+    <label class="ds-search-value__check">
       <input type="checkbox" name="range" value="on" data-sv-range> {{ i18n.t("sv-range") }}
     </label>
-    <div class="search-value__line" data-sv-range-fields hidden>
-      <span class="search-value__label">{{ i18n.t("sv-from") }}</span>
-      {% call fhir_date::date_input("date", "", name="from", label=i18n.t("sv-from"), extra_class="search-value__input") %}{% endcall %}
-      <span class="search-value__label">{{ i18n.t("sv-to") }}</span>
-      {% call fhir_date::date_input("date", "", name="to", label=i18n.t("sv-to"), extra_class="search-value__input") %}{% endcall %}
+    <div class="ds-search-value__line" data-sv-range-fields hidden>
+      <span class="ds-search-value__label">{{ i18n.t("sv-from") }}</span>
+      {% call fhir_date::date_input("date", "", name="from", label=i18n.t("sv-from"), extra_class="ds-search-value__input") %}{% endcall %}
+      <span class="ds-search-value__label">{{ i18n.t("sv-to") }}</span>
+      {% call fhir_date::date_input("date", "", name="to", label=i18n.t("sv-to"), extra_class="ds-search-value__input") %}{% endcall %}
     </div>
   {%- when crate::search_value::Kind::Number %}
-    <div class="search-value__line">
+    <div class="ds-search-value__line">
       {% call prefix_select() %}{% endcall %}
-      <input type="text" inputmode="decimal" class="search-value__input" name="number" value="{{ c.number }}" data-fhir-check="decimal" aria-label="{{ i18n.t("sv-number") }}" placeholder="0">
+      <input type="text" inputmode="decimal" class="ds-search-value__input" name="number" value="{{ c.number }}" data-fhir-check="decimal" aria-label="{{ i18n.t("sv-number") }}" placeholder="0">
     </div>
   {%- when crate::search_value::Kind::Quantity %}
-    <div class="search-value__line">
+    <div class="ds-search-value__line">
       {% call prefix_select() %}{% endcall %}
-      <input type="text" inputmode="decimal" class="search-value__input search-value__number" name="number" value="{{ c.number }}" data-fhir-check="decimal" aria-label="{{ i18n.t("sv-number") }}" placeholder="0">
-      <input type="text" class="search-value__input" name="unit" value="{{ c.unit }}" data-fhir-input="unit" aria-label="{{ i18n.t("sv-unit") }}" placeholder="{{ i18n.t("sv-unit") }}">
+      <input type="text" inputmode="decimal" class="ds-search-value__input ds-search-value__number" name="number" value="{{ c.number }}" data-fhir-check="decimal" aria-label="{{ i18n.t("sv-number") }}" placeholder="0">
+      <input type="text" class="ds-search-value__input" name="unit" value="{{ c.unit }}" data-fhir-input="unit" aria-label="{{ i18n.t("sv-unit") }}" placeholder="{{ i18n.t("sv-unit") }}">
     </div>
   {%- when crate::search_value::Kind::Reference %}
-    <fieldset class="search-value__group" data-sv-ref-group>
-      <legend class="search-value__label">{{ i18n.t("sv-reference") }}</legend>
-      <div class="search-value__picks" data-sv-picks></div>
-      <input type="text" class="search-value__input search-value__wide" name="text" value="{{ c.text }}" spellcheck="false"
+    <fieldset class="ds-search-value__group" data-sv-ref-group>
+      <legend class="ds-search-value__label">{{ i18n.t("sv-reference") }}</legend>
+      <div class="ds-search-value__picks" data-sv-picks></div>
+      <input type="text" class="ds-search-value__input ds-search-value__wide" name="text" value="{{ c.text }}" spellcheck="false"
              data-fhir-input="reference" data-targets="{{ c.targets.join(",") }}"
              aria-label="{{ i18n.t("sv-reference") }}" placeholder="{{ i18n.t("sv-reference-placeholder") }}">
     </fieldset>
     {%- if !c.chain_targets.is_empty() %}
-    <fieldset class="search-value__group" data-sv-chain>
-      <legend class="search-value__label">{{ i18n.t("sv-chain") }}</legend>
-      <div class="search-value__line">
-        <select class="search-value__input" name="chain_type" aria-label="{{ i18n.t("sv-chain-type") }}" data-sv-chain-type>
+    <fieldset class="ds-search-value__group" data-sv-chain>
+      <legend class="ds-search-value__label">{{ i18n.t("sv-chain") }}</legend>
+      <div class="ds-search-value__line">
+        <select class="ds-search-value__input" name="chain_type" aria-label="{{ i18n.t("sv-chain-type") }}" data-sv-chain-type data-combobox-select>
           <option value="">{{ i18n.t("sv-chain-none") }}</option>
           {%- for t in c.chain_targets %}<option value="{{ t.resource_type }}">{{ t.resource_type }}</option>{% endfor %}
         </select>
-        <input type="text" class="search-value__input" name="chain_leaf" spellcheck="false" aria-label="{{ i18n.t("sv-chain-leaf") }}" placeholder="{{ i18n.t("sv-chain-leaf") }}" data-sv-chain-leaf>
-        <input type="text" class="search-value__input search-value__wide" name="chain_value" spellcheck="false" aria-label="{{ i18n.t("sv-text") }}" placeholder="{{ i18n.t("sv-text") }}" data-sv-chain-value>
+        <input type="text" class="ds-search-value__input" name="chain_leaf" spellcheck="false" aria-label="{{ i18n.t("sv-chain-leaf") }}" placeholder="{{ i18n.t("sv-chain-leaf") }}" data-sv-chain-leaf>
+        <input type="text" class="ds-search-value__input ds-search-value__wide" name="chain_value" spellcheck="false" aria-label="{{ i18n.t("sv-text") }}" placeholder="{{ i18n.t("sv-text") }}" data-sv-chain-value>
       </div>
       {%- for t in c.chain_targets %}
       <datalist data-sv-leaves="{{ t.resource_type }}">
         {%- for leaf in t.leaves %}<option value="{{ leaf.0 }}" label="{{ leaf.1 }}"></option>{% endfor %}
       </datalist>
       {%- endfor %}
-      <p class="search-value__hint">{{ i18n.t("sv-chain-hint") }}</p>
+      <p class="ds-search-value__hint">{{ i18n.t("sv-chain-hint") }}</p>
     </fieldset>
     {%- endif %}
   {%- when crate::search_value::Kind::String %}
-    <input type="text" class="search-value__input search-value__wide" name="text" value="{{ c.text }}" aria-label="{{ i18n.t("sv-text") }}" placeholder="{{ i18n.t("sv-text") }}">
+    <input type="text" class="ds-search-value__input ds-search-value__wide" name="text" value="{{ c.text }}" aria-label="{{ i18n.t("sv-text") }}" placeholder="{{ i18n.t("sv-text") }}">
     {% call modifier_radios() %}{% endcall %}
   {%- when crate::search_value::Kind::Uri %}
-    <input type="text" class="search-value__input search-value__wide" name="text" value="{{ c.text }}" data-fhir-check="uri" spellcheck="false" aria-label="{{ i18n.t("sv-text") }}" placeholder="https://">
+    <input type="text" class="ds-search-value__input ds-search-value__wide" name="text" value="{{ c.text }}" data-fhir-check="uri" spellcheck="false" aria-label="{{ i18n.t("sv-text") }}" placeholder="https://">
     {% call modifier_radios() %}{% endcall %}
   {%- when crate::search_value::Kind::Composite %}
     {%- for comp in c.components %}
-    <label class="search-value__field">
-      <span class="search-value__label"><code>{{ comp.code }}</code> <span class="search-value__desc">{{ comp.param_type }}</span></span>
-      <input type="text" class="search-value__input" name="comp" value="{{ comp.value }}" spellcheck="false"
+    <label class="ds-search-value__field">
+      <span class="ds-search-value__label"><code>{{ comp.code }}</code> <span class="ds-search-value__desc">{{ comp.param_type }}</span></span>
+      <input type="text" class="ds-search-value__input" name="comp" value="{{ comp.value }}" spellcheck="false"
              placeholder="{% if comp.param_type == "token" %}system|code{% else if comp.param_type == "quantity" %}gt100{% else %}{{ comp.param_type }}{% endif %}">
     </label>
     {%- endfor %}
-    <p class="search-value__hint">{{ i18n.t("sv-composite-hint") }}</p>
+    <p class="ds-search-value__hint">{{ i18n.t("sv-composite-hint") }}</p>
   {%- when crate::search_value::Kind::Text %}
-    <input type="text" class="search-value__input search-value__wide" name="text" value="{{ c.text }}" spellcheck="false" aria-label="{{ i18n.t("sv-text") }}" placeholder="{{ i18n.t("sv-text") }}">
+    <input type="text" class="ds-search-value__input ds-search-value__wide" name="text" value="{{ c.text }}" spellcheck="false" aria-label="{{ i18n.t("sv-text") }}" placeholder="{{ i18n.t("sv-text") }}">
   {%- endmatch %}
   </div>
 
-  <fieldset class="search-value__missing">
-    <legend class="search-value__label">{{ i18n.t("sv-missing") }}</legend>
+  <fieldset class="ds-search-value__missing">
+    <legend class="ds-search-value__label">{{ i18n.t("sv-missing") }}</legend>
     <label><input type="radio" name="missing" value=""{% if c.missing.is_empty() %} checked{% endif %}> {{ i18n.t("sv-missing-off") }}</label>
     <label><input type="radio" name="missing" value="true"{% if c.missing == "true" %} checked{% endif %}> {{ i18n.t("sv-missing-true") }}</label>
     <label><input type="radio" name="missing" value="false"{% if c.missing == "false" %} checked{% endif %}> {{ i18n.t("sv-missing-false") }}</label>
   </fieldset>
 
-  <div class="search-value__actions">
-    <output class="search-value__preview" data-sv-preview></output>
-    <button type="submit" class="btn btn--primary" data-sv-apply>{{ i18n.t("sv-apply") }}</button>
+  <div class="ds-search-value__actions">
+    <output class="ds-search-value__preview" data-sv-preview></output>
+    <button type="submit" class="ds-btn ds-btn--primary" data-sv-apply>{{ i18n.t("sv-apply") }}</button>
   </div>
 </form>
 
 {%- macro prefix_select() %}
-<select class="search-value__input search-value__prefix" name="prefix" aria-label="{{ i18n.t("sv-prefix") }}">
+<select class="ds-search-value__input ds-search-value__prefix" name="prefix" aria-label="{{ i18n.t("sv-prefix") }}" data-combobox-select>
   {%- for p in prefixes %}
   <option value="{{ p.0 }}"{% if p.0 == c.prefix || (c.prefix.is_empty() && p.0 == "eq") %} selected{% endif %}>{{ p.0 }} · {{ p.1 }}</option>
   {%- endfor %}
@@ -142,8 +142,8 @@
 
 
 {%- macro modifier_radios() %}
-<fieldset class="search-value__mods">
-  <legend class="search-value__label">{{ i18n.t("sv-match") }}</legend>
+<fieldset class="ds-search-value__mods">
+  <legend class="ds-search-value__label">{{ i18n.t("sv-match") }}</legend>
   <label><input type="radio" name="modifier" value=""{% if c.modifier.is_empty() %} checked{% endif %}> {{ i18n.t("sv-match-default") }}</label>
   {%- for m in mod_options %}
   <label><input type="radio" name="modifier" value="{{ m.0 }}"{% if m.1 %} checked{% endif %}> <code>:{{ m.0 }}</code></label>

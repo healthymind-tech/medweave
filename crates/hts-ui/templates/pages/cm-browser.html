@@ -28,8 +28,8 @@
     {% call ds::search("name", chrome.i18n.t("hts-cm-browser-filter-name"), view.filter_value("name"), chrome.i18n.t("hts-browser-search-name"), "filter-name") %}{% endcall %}
     {% call ds::filter_select("sort", chrome.i18n.t("hts-browser-sort"), view.sort_items(chrome.i18n), "hts-cm-sort") %}{% endcall %}
     {% call ds::more_filters(chrome.i18n.t("hts-browser-more-filters"), view.more_count()) %}
-      {% call ds::search("title", chrome.i18n.t("hts-cm-browser-filter-title"), view.filter_value("title"), chrome.i18n.t("hts-cm-browser-filter-title"), "filter-title") %}{% endcall %}
-      {% call ds::search("url", chrome.i18n.t("hts-cm-browser-filter-url"), view.filter_value("url"), chrome.i18n.t("hts-cm-browser-filter-url"), "filter-url") %}{% endcall %}
+      {% call ds::field_input(chrome.i18n.t("hts-cm-browser-filter-title"), "title", view.filter_value("title"), "search", id="filter-title") %}{% endcall %}
+      {% call ds::field_input(chrome.i18n.t("hts-cm-browser-filter-url"), "url", view.filter_value("url"), "search", id="filter-url") %}{% endcall %}
     {% endcall %}
     {% call ds::segmented(view.status_items(chrome.i18n), chrome.i18n.t("hts-cm-browser-filter-status")) %}{% endcall %}
     {% call ds::toolbar_spacer() %}{% endcall %}

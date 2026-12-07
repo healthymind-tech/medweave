@@ -1427,6 +1427,109 @@ fn severity_total(cs: &Value, codes: &[&str]) -> Option<u64> {
     None
 }
 
+/// Error files read per completed poll, bytes read from each, and distinct
+/// messages logged: enough to say why a submission failed without turning a
+/// large error file into the log.
+const ERROR_FILES_READ: usize = 3;
+const ERROR_FILE_BYTES: usize = 64 * 1024;
+const ERROR_MESSAGES_LOGGED: usize = 5;
+
+/// The URLs of a status manifest's error files: `outcome` entries whose
+/// countSeverity reports errors (or says nothing), then legacy `error` ones.
+fn error_file_urls(manifest: &Value) -> Vec<String> {
+    let outcome = manifest["outcome"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|file| {
+            file.get("countSeverity")
+                .and_then(|cs| severity_total(cs, &["error", "fatal"]))
+                .is_none_or(|count| count > 0)
+        });
+    let legacy = manifest["error"].as_array().into_iter().flatten();
+    outcome
+        .chain(legacy)
+        .filter_map(|file| file.get("url").and_then(Value::as_str))
+        .map(str::to_string)
+        .take(ERROR_FILES_READ)
+        .collect()
+}
+
+/// The error and fatal messages of an NDJSON file of OperationOutcomes
+/// (`diagnostics`, else `details.text`), distinct, at most
+/// [`ERROR_MESSAGES_LOGGED`], each cut to 300 characters.
+fn outcome_messages(ndjson: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in ndjson.lines().filter(|l| !l.trim().is_empty()) {
+        let Ok(outcome) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        for issue in outcome["issue"].as_array().into_iter().flatten() {
+            if !matches!(issue["severity"].as_str(), Some("error" | "fatal")) {
+                continue;
+            }
+            let text = issue["diagnostics"]
+                .as_str()
+                .or_else(|| issue["details"]["text"].as_str())
+                .unwrap_or_default()
+                .trim();
+            if text.is_empty() {
+                continue;
+            }
+            let text: String = text.chars().take(300).collect();
+            if !out.contains(&text) {
+                out.push(text);
+            }
+            if out.len() == ERROR_MESSAGES_LOGGED {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+/// Reads the first error files of a completed status manifest the way the
+/// poll itself authenticates, and returns their messages ([`outcome_messages`]).
+/// A file that cannot be read is skipped: the error count still says it exists.
+async fn error_file_messages(
+    state: &WebState,
+    submission: &mut Submission,
+    headers: &HeaderMap,
+    tenant: &str,
+    manifest: &Value,
+) -> Vec<String> {
+    let mut messages: Vec<String> = Vec::new();
+    for url in error_file_urls(manifest) {
+        let request = with_tenant(
+            http_client()
+                .get(&url)
+                .header("Accept", "application/fhir+ndjson")
+                .timeout(std::time::Duration::from_secs(STATUS_POLL_TIMEOUT_SECS)),
+            tenant,
+        );
+        let Ok(request) = authorize_self_call(state, submission, headers, request, &url).await
+        else {
+            continue;
+        };
+        let Ok(response) = request.send().await else {
+            continue;
+        };
+        if !response.status().is_success() {
+            continue;
+        }
+        let Ok(bytes) = response.bytes().await else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes[..bytes.len().min(ERROR_FILE_BYTES)]);
+        for m in outcome_messages(&text) {
+            if !messages.contains(&m) && messages.len() < ERROR_MESSAGES_LOGGED {
+                messages.push(m);
+            }
+        }
+    }
+    messages
+}
+
 /// One poll of the recipient's status URL: `202` records `X-Progress`, `200`
 /// records the status manifest as the submission's result, `401`/`403` keep
 /// polling with the failure backoff (the credential is the page's, not the
@@ -1518,6 +1621,17 @@ async fn poll_status(
                 })
                 .unwrap_or(0);
             let errors = manifest["error"].as_array().map(Vec::len).unwrap_or(0) + outcome_errors;
+            // What went wrong is in the error files themselves: read the
+            // first few and log their messages, so the submission page says
+            // why it failed (a refused manifest URL, an unreadable file)
+            // instead of only "1 error file".
+            if errors > 0 {
+                for message in
+                    error_file_messages(state, submission, headers, tenant, &manifest).await
+                {
+                    push_log(submission, format!("Error: {message}"));
+                }
+            }
             // Warnings are issues, not files: a recipient that stored a
             // resource but is still repairing it (HFS re-indexing what the
             // search index rejected during ingest, #1666) reports it as a
@@ -2143,6 +2257,43 @@ pub async fn test_auth(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn error_files_say_why_a_submission_failed() {
+        let manifest = json!({
+            "output": [],
+            "outcome": [
+                {"url": "http://r/f1", "countSeverity": [{"code": "error", "count": 1}]},
+                {"url": "http://r/clean", "countSeverity": [{"code": "warning", "count": 2}]},
+                {"url": "http://r/f2"}
+            ],
+            "error": [{"url": "http://r/legacy"}]
+        });
+        // Files with errors (or no count) first, then legacy entries; clean ones skipped.
+        assert_eq!(
+            error_file_urls(&manifest),
+            vec!["http://r/f1", "http://r/f2", "http://r/legacy"]
+        );
+
+        let ndjson = concat!(
+            r#"{"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"processing","diagnostics":"failed to fetch manifest: address 127.0.0.1 is internal (loopback)"}]}"#,
+            "\n",
+            r#"{"resourceType":"OperationOutcome","issue":[{"severity":"warning","diagnostics":"only a warning"},{"severity":"fatal","details":{"text":"unreadable line 3"}}]}"#,
+            "\n\nnot json\n",
+            r#"{"resourceType":"OperationOutcome","issue":[{"severity":"error","diagnostics":"failed to fetch manifest: address 127.0.0.1 is internal (loopback)"}]}"#,
+        );
+        assert_eq!(
+            outcome_messages(ndjson),
+            vec![
+                "failed to fetch manifest: address 127.0.0.1 is internal (loopback)".to_string(),
+                "unreadable line 3".to_string(),
+            ]
+        );
+        let many: String = (0..9)
+            .map(|i| format!(r#"{{"issue":[{{"severity":"error","diagnostics":"e{i}"}}]}}"#) + "\n")
+            .collect();
+        assert_eq!(outcome_messages(&many).len(), ERROR_MESSAGES_LOGGED);
+    }
 
     /// The test-auth token URL is operator-typed: an internal address is not
     /// requested unless allow-listed (`HFS_OUTBOUND_ALLOW`).

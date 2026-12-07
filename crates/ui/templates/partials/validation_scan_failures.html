@@ -3,7 +3,7 @@
     FailuresFragment, the "Failing resources" tab): filter by type and issue
     code, paged, each linking to the resource editor and listing its issues.
     Re-fetched every 2 s while the scan runs. -#}
-<div id="vscan-failures" class="vscan-panel"
+<div id="vscan-failures" class="ds-vscan-panel"
      {% if let Some(url) = poll %}hx-get="{{ url }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
 {% call ds::card(flush=true) %}
   {% call ds::card_head(i18n.t("vscan-failures"), id="vscan-failures-title") %}
@@ -30,29 +30,29 @@
       </select>
     </label>
     {% call ds::button(i18n.t("vscan-filter-apply"), "secondary", "submit", "search", false, false, "", "", "vscan-filter-apply") %}{% endcall %}
-    {% if let Some(h) = clear %}<a class="btn btn--ghost ds-btn" href="{{ h }}" id="vscan-filter-clear">{% call ds::icon("x") %}{% endcall %}<span>{{ i18n.t("vscan-filter-clear") }}</span></a>{% endif %}
+    {% if let Some(h) = clear %}<a class="ds-btn ds-btn--ghost" href="{{ h }}" id="vscan-filter-clear">{% call ds::icon("x") %}{% endcall %}<span>{{ i18n.t("vscan-filter-clear") }}</span></a>{% endif %}
   {% endcall %}
   {% endcall %}
-  <ul class="vscan-list" id="vscan-list">
+  <ul class="ds-vscan-list" id="vscan-list">
     {% for r in rows %}
-    <li class="vscan-item" data-ref="{{ r.reference }}">
-      <div class="vscan-item__head">
-        <a class="vscan-item__ref" href="{{ r.href }}">{{ r.reference }}</a>
-        {% if !r.version.is_empty() %}<span class="vscan-item__meta">v{{ r.version }}</span>{% endif %}
-        <span class="vscan-item__tags">
+    <li class="ds-vscan-item" data-ref="{{ r.reference }}">
+      <div class="ds-vscan-item__head">
+        <a class="ds-vscan-item__ref" href="{{ r.href }}">{{ r.reference }}</a>
+        {% if !r.version.is_empty() %}<span class="ds-vscan-item__meta">v{{ r.version }}</span>{% endif %}
+        <span class="ds-vscan-item__tags">
           {% call ds::badge("danger", i18n.t_arg2("vscan-errors", "n", r.error_n, "count", r.errors.clone())) %}{% endcall %}
           {% if r.warning_n > 0 %}{% call ds::badge("warn", i18n.t_arg2("vscan-warnings", "n", r.warning_n, "count", r.warnings.clone())) %}{% endcall %}{% endif %}
         </span>
       </div>
-      <ul class="vscan-item__issues">
+      <ul class="ds-vscan-item__issues">
         {% for i in r.issues %}
-        <li class="vscan-issue">{% call ds::badge(i.tone, i.severity) %}{% endcall %}<span class="vscan-item__code">{{ i.code }}</span><code class="vscan-path">{{ i.path }}</code><span class="vscan-item__msg ds-clamp" title="{{ i.message }}">{{ i.message }}</span></li>
+        <li class="ds-vscan-issue">{% call ds::badge(i.tone, i.severity) %}{% endcall %}<span class="ds-vscan-item__code">{{ i.code }}</span><code class="ds-vscan-path">{{ i.path }}</code><span class="ds-vscan-item__msg ds-clamp" title="{{ i.message }}">{{ i.message }}</span></li>
         {% endfor %}
-        {% if !r.more.is_empty() %}<li class="vscan-item__more">{{ r.more }}</li>{% endif %}
+        {% if !r.more.is_empty() %}<li class="ds-vscan-item__more">{{ r.more }}</li>{% endif %}
       </ul>
     </li>
     {% else %}
-    <li class="vscan-list__empty">{% call ds::empty_state(i18n.t("vscan-no-failures"), "", "check-circle", true) %}{% endcall %}</li>
+    <li class="ds-vscan-list__empty">{% call ds::empty_state(i18n.t("vscan-no-failures"), "", "check-circle", true) %}{% endcall %}</li>
     {% endfor %}
   </ul>
   {% if prev.is_some() || next.is_some() %}

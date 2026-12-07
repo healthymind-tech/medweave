@@ -75,9 +75,9 @@ export const SETTLE_MS =
 export interface FirstRender {
   /** `data-dash-notice` slugs, in document order. */
   notices: string[];
-  /** Plotted `polyline.series` in the chart. */
+  /** Plotted `polyline.ds-series` in the chart. */
   series: number;
-  /** Whether the chart area rendered `.chart-empty` instead of a chart. */
+  /** Whether the chart area rendered `.ds-chart-empty` instead of a chart. */
   chartEmpty: boolean;
   /** Whether `#dash-live` carried the bounded htmx auto-retry of a waiting
    * page (`hx-get` without `data-dash-refresh`). */
@@ -115,23 +115,23 @@ export class DashboardPage {
   }
 
   get statCards(): Locator {
-    return this.page.locator(".card.stat");
+    return this.page.locator(".ds-kpi");
   }
   /** The headline cards' values (the stat grid only — the chart card's own
    * total is not a headline card). */
   get statValues(): Locator {
-    return this.page.locator(".stat-grid .stat__value");
+    return this.page.locator(".ds-kpi__value");
   }
   /** Headline values rendered as "—": no figure is known for that card. */
   get unavailableStatValues(): Locator {
-    return this.page.locator(".stat-grid .stat__value--unavailable");
+    return this.page.locator(".ds-kpi__value--unknown");
   }
   /** Whether every headline card shows a figure rather than "—". */
   async cardsShowFigures(): Promise<boolean> {
     const values = await this.statValues.count();
     return values > 0 && (await this.unavailableStatValues.count()) === 0;
   }
-  /** Every notice line the dashboard renders (`p.notice[data-dash-notice]`). */
+  /** Every notice line the dashboard renders (`p.ds-alert[data-dash-notice]`). */
   get notices(): Locator {
     return this.page.locator("[data-dash-notice]");
   }
@@ -152,7 +152,7 @@ export class DashboardPage {
   /** The chart area's placeholder: waiting for this window's series, or no
    * data to chart at all. */
   get chartWaiting(): Locator {
-    return this.page.locator(".chart-card .chart-empty");
+    return this.page.locator(".ds-chart-card .ds-chart-empty");
   }
   /** The swappable region every snapshot-derived figure lives in (#956). */
   get live(): Locator {
@@ -212,18 +212,18 @@ export class DashboardPage {
   /** The "Stored Resources" headline value. Compact ("1.4k") past 999, so
    * compare exact counts through {@link legendTotal} or {@link chartTotal}. */
   get storedResourcesValue(): Locator {
-    return this.statCards.filter({ hasText: "Stored Resources" }).locator(".stat__value");
+    return this.statCards.filter({ hasText: "Stored Resources" }).locator(".ds-kpi__value");
   }
   /** The chart card's headline total, thousands-separated and exact. */
   get chartTotal(): Locator {
-    return this.page.locator(".chart-card__head .stat__value");
+    return this.page.locator(".ds-chart-card__head .ds-stat__value");
   }
   /** The legend entry's exact count for `type`, or `null` when `type` has no
    * legend entry (or no parsable count) right now. Reads once, no waiting. */
   async legendTotal(type: string): Promise<number | null> {
     const totals = await this.legendItems
       .filter({ has: this.page.locator("span", { hasText: new RegExp(`^${type}$`) }) })
-      .locator(".chart-legend__total")
+      .locator(".ds-chart-legend__total")
       .allTextContents();
     if (totals.length !== 1) return null;
     const value = Number(totals[0].replace(/,/g, "").trim());
@@ -237,34 +237,34 @@ export class DashboardPage {
     );
     return stamps[0] ?? null;
   }
-  /** The "Resource Types" card; its `.stat__sub` names the effective FHIR
+  /** The "Resource Types" card; its `.ds-stat__sub` names the effective FHIR
    * version ("used for R4", #553). */
   get resourceTypesCard(): Locator {
-    return this.page.locator(".card.stat", { hasText: "Resource Types" });
+    return this.page.locator(".ds-kpi", { hasText: "Resource Types" });
   }
   get exportJobsCard(): Locator {
-    return this.page.locator("a.card.stat", { hasText: "Export Jobs" });
+    return this.page.locator("a.ds-kpi", { hasText: "Export Jobs" });
   }
   get importJobsCard(): Locator {
-    return this.page.locator("a.card.stat", { hasText: "Import Jobs" });
+    return this.page.locator("a.ds-kpi", { hasText: "Import Jobs" });
   }
   get chart(): Locator {
-    return this.page.locator("svg.chart");
+    return this.page.locator("svg.ds-chart");
   }
   get seriesLines(): Locator {
-    return this.page.locator("svg.chart polyline.series");
+    return this.page.locator("svg.ds-chart polyline.ds-series");
   }
   windowOption(label: RegExp | string): Locator {
-    return this.page.locator(".window-picker__option", { hasText: label });
+    return this.page.locator(".ds-window-picker__option", { hasText: label });
   }
   get legendItems(): Locator {
-    return this.page.locator(".chart-legend__item");
+    return this.page.locator(".ds-chart-legend__item");
   }
-  /** The type picker, `<details class="menu chart-pick" id="chart-pick">`.
+  /** The type picker, `<details class="menu ds-chart-pick" id="chart-pick">`.
    * While it is open a refresh keeps this very node (#1078: the request says
    * `open=pick`, the server renders it `hx-preserve`). */
   get picker(): Locator {
-    return this.page.locator("details.chart-pick");
+    return this.page.locator("details.ds-chart-pick");
   }
   async openPicker(): Promise<void> {
     if ((await this.picker.getAttribute("open")) === null) {
@@ -280,18 +280,18 @@ export class DashboardPage {
   /** "View all resources" (#599): offers every type of the active FHIR
    * version, not just the ones the tenant stores. */
   get viewAllToggle(): Locator {
-    return this.page.locator(".chart-pick__option--all");
+    return this.page.locator(".ds-chart-pick__option--all");
   }
   get tooltip(): Locator {
     return this.page.locator("#chart-tip");
   }
-  /** The chart's tabular alternative, `<details class="chart-table"
+  /** The chart's tabular alternative, `<details class="ds-chart-table"
    * id="chart-table">`; an open one stays open across a refresh (#1078). */
   get dataTable(): Locator {
-    return this.page.locator("details.chart-table");
+    return this.page.locator("details.ds-chart-table");
   }
   get dataTableToggle(): Locator {
-    return this.page.locator(".chart-table > summary");
+    return this.page.locator(".ds-chart-table > summary");
   }
 
   /** Reloads until the chart shows at least one plotted series.
@@ -385,12 +385,12 @@ function readRender(html: string): FirstRender {
   const refreshSecs = refreshAttr == null || refreshAttr === "" ? null : Number(refreshAttr);
   return {
     notices: Array.from(doc.querySelectorAll("[data-dash-notice]"), (el) => el.getAttribute("data-dash-notice") ?? ""),
-    series: doc.querySelectorAll("svg polyline.series").length,
-    chartEmpty: doc.querySelector(".chart-empty") !== null,
+    series: doc.querySelectorAll("svg polyline.ds-series").length,
+    chartEmpty: doc.querySelector(".ds-chart-empty") !== null,
     autoRetry: polls && refreshSecs === null,
     refreshSecs,
     moving: refreshSecs !== null && !!live?.hasAttribute("data-dash-moving"),
     state: refreshSecs !== null ? (live?.getAttribute("data-dash-state") ?? null) : null,
-    unavailableCards: doc.querySelectorAll(".stat-grid .stat__value--unavailable").length,
+    unavailableCards: doc.querySelectorAll(".ds-kpi__value--unknown").length,
   };
 }

@@ -4,9 +4,9 @@
 {%- endif %}
 {% endblock %}
 {% block card %}
-          <header class="auth-head">
-            <h1 class="auth-title" id="auth-title">{{ shell.i18n.t("idp-mfa-title") }}</h1>
-            <p class="auth-lede">{{ lede }}</p>
+          <header class="ds-auth-head">
+            <h1 class="ds-auth-title" id="auth-title">{{ shell.i18n.t("idp-mfa-title") }}</h1>
+            <p class="ds-auth-lede">{{ lede }}</p>
           </header>
           {%- if let Some(b) = error %}
           {% include "idp/banner.html" %}
@@ -19,20 +19,20 @@
             <input type="hidden" name="client_data" value="">
             <input type="hidden" name="authenticator_data" value="">
             <input type="hidden" name="signature" value="">
-            <button class="btn btn--primary ds-btn" type="button" id="idp-wa-use" data-webauthn-start>{{ shell.i18n.t("idp-wa-use") }}</button>
-            <p class="auth-msg" id="idp-wa-msg" aria-live="polite"></p>
+            <button class="ds-btn ds-btn--primary" type="button" id="idp-wa-use" data-webauthn-start>{{ shell.i18n.t("idp-wa-use") }}</button>
+            <p class="ds-auth-msg" id="idp-wa-msg" aria-live="polite"></p>
           </form>
           <p class="idp-or">{{ shell.i18n.t("idp-wa-or-code") }}</p>
           {%- endif %}
-          <form method="post" action="{{ action }}" id="idp-mfa-form" class="auth-form" data-auth-form>
+          <form method="post" action="{{ action }}" id="idp-mfa-form" class="ds-auth-form" data-auth-form>
             <input type="hidden" name="ix" value="{{ ix }}">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <div class="mfield ds-field">
-              <label class="mfield__label ds-field__label" for="idp-mfa-code">{{ shell.i18n.t("idp-mfa-code") }}</label>
-              <input class="mfield__input ds-field__control idp-code-input" id="idp-mfa-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required maxlength="32" autofocus aria-describedby="idp-mfa-hint"{% if error.is_some() %} aria-invalid="true"{% endif %} data-msg-required="{{ shell.i18n.t("idp-mfa-required") }}">
-              <p class="auth-msg" id="idp-mfa-hint">{{ shell.i18n.t_arg("idp-mfa-hint", "digits", digits.to_string()) }}</p>
+            <div class="ds-field">
+              <label class="ds-field__label" for="idp-mfa-code">{{ shell.i18n.t("idp-mfa-code") }}</label>
+              <input class="ds-field__input ds-field__control idp-code-input" id="idp-mfa-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required maxlength="32" autofocus aria-describedby="idp-mfa-hint"{% if error.is_some() %} aria-invalid="true"{% endif %} data-msg-required="{{ shell.i18n.t("idp-mfa-required") }}">
+              <p class="ds-auth-msg" id="idp-mfa-hint">{{ shell.i18n.t_arg("idp-mfa-hint", "digits", digits.to_string()) }}</p>
             </div>
-            <button class="btn btn--primary ds-btn ds-btn--block" type="submit" id="idp-mfa-submit" data-busy-label="{{ shell.i18n.t("idp-signing-in") }}">{{ shell.i18n.t("idp-mfa-submit") }}</button>
+            <button class="ds-btn ds-btn--primary ds-btn--block" type="submit" id="idp-mfa-submit" data-busy-label="{{ shell.i18n.t("idp-signing-in") }}">{{ shell.i18n.t("idp-mfa-submit") }}</button>
           </form>
 {%- if webauthn.is_some() %}
           <script src="/idp/assets/webauthn.js" defer></script>

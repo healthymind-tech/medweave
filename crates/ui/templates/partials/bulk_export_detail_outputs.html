@@ -12,7 +12,7 @@
       <tr>
         <td data-label="{{ i18n.t("bulk-export-detail-col-type") }}">{% call ds::badge("muted", row.resource_type) %}{% endcall %}</td>
         <td data-label="{{ i18n.t("bulk-export-detail-col-files") }}">
-          <div class="job-card__files">
+          <div class="ds-job-card__files">
             {% for file in row.files %}
             <a href="{{ file.href }}" download="{{ file.label }}">
               <span class="icon">{% include "icons/import.svg" %}</span>{{ file.label }}

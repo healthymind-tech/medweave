@@ -15,11 +15,43 @@ them in the same change.
 |---|---|
 | Component macros | `crates/ui-chrome/templates/ds/macros.html` (symlinked as `templates/ds` into both consoles) |
 | Their view models | `helios_ui_chrome::ds` (`Tab`, `Crumb`, `Opt`, `Col`, `Sort`, `Row`, `Step`) |
-| Component CSS | `crates/ui/assets/ds.css` — `@layer ds`, tokens only |
+| Component CSS | `crates/ui/assets/ds.css` — `@layer ds`, tokens only (see *Cascade layers* below) |
+| Shell + base CSS | `crates/ui/assets/app.css` — tokens, element base, sidebar / topbar / pane / footer; no component or page rules |
 | Colour, type, spacing tokens | `crates/ui/assets/app.css` `@layer tokens` (light `:root`, dark `[data-theme="dark"]`), typed mirror + contrast proofs in `crates/ui-chrome/src/tokens.rs` |
 | Density / layout tokens | `ds.css` token block, mirrored as `tokens::DENSITY` |
 | Gallery | `crates/ui/src/design_gallery.rs`, `crates/ui/templates/pages/design-gallery.html` |
 | Enforcement | `scripts/ui-lint/` (lint + ratchets), `.github/workflows/hm-ui.yml` |
+
+**Cascade layers (transitional).** The component rules moved out of
+`app.css` in Phase C (C7) keep the precedence they had there, so nothing
+repaints. That precedence is expressed with sublayers of `ds` and two
+neighbours: `ds.legacy` (lowest: rules that sat in `app.css`'s own lower
+layers), `ds.f2-base` / `ds.f2` / `ds.f4` / `ds.workbench` / `ds.g1` /
+`ds.legacy` blocks inside `ds` (rules that used to lose or win against ds
+primitives), `ds-top` (after `ds`: rules that were unlayered in `app.css`
+and so beat every ds rule) and `ds-touch` (coarse pointers). They are a
+migration state, not a design. C7 round 4 removed only what a computed-style
+comparison of every route proves invisible (dead rules, duplicate selectors,
+declarations always overridden, unused tokens); folding a sublayer into
+plain `ds` changes which rule wins somewhere in each case, so the sublayers
+stay until their blocks are rebuilt. New CSS goes into the plain
+`@layer ds` component sections only, and the total CSS line count can only
+go down (`css-total-lines` ratchet, § 8).
+
+**Tracked follow-up: feature internals still to rebuild on primitives.**
+These `ds.css` blocks style feature pages with their own vocabulary instead
+of composing ds components; each is rebuilt on the primitives (and its
+sublayer deleted) as its pages are next reworked. Sizes after C7 round 4:
+
+| Block | Pages | Lines | Declarations |
+|---|---|---|---|
+| F1 workbench (`ds.workbench`) | resources, resource editor, history / diff, search builder, filter rail, typeahead | 3,213 | 1,716 |
+| F3 | IdP console (access, scope builder, verify, clients), terminology explorer / workbench, IG packages, capability cards | ~3,070 | ~2,550 |
+| F2 (`ds.f2-base`, `ds.f2`) | workspace split / rail, SQL on FHIR workbenches, CQL library / plan, charts | 2,265 | 1,055 |
+| G2 legacy (`ds.legacy`) + `ds-top` | shared-primitive restatements from the old `app.css` layers | ~1,950 | — |
+| F4 (`ds.f4`) | console and auth pages, data-tool residue (restates `ds-field`, `ds-check`, `ds-radio-card`) | 1,264 | 734 |
+| G1 (`ds.g1`) | batch, validate, validation scan, provisioning, endpoint delete, job cards | 1,214 | 734 |
+| H1 legacy | last moved app.css families | 399 | 205 |
 
 ## 1. Principles
 
@@ -82,6 +114,19 @@ Use tokens by name; never copy their values. Source of truth in the table above.
 | Chip / segmented item | 30 px (segmented track 32 px) | `--ds-control-h-compact` |
 | Button | 32 px, 13 px / 500 text, 6 px radius (`--r-sm`), 12 px side padding; icon-only 32 × 32. One size — the design-system guard enforces exactly these values | — |
 
+**Geometry: no fixed heights on text containers; a composite is the sum of
+its parts.** Heights live only on leaf controls (buttons, inputs, segments,
+badges, the bare progress bar), from the tokens above. Anything that holds
+text or other controls — a segmented track, a toolbar, a meter (label line
++ bar), a button group, a KPI tile — has no `height` of its own: it is its
+children plus its padding (`--ds-segment-h` = `--ds-control-h-compact` +
+2 × `--ds-border` − 2 × `--ds-track-pad`, so the track is 32 px and its items
+sit centred). Never `overflow: hidden` on a box whose text could exceed it,
+except a deliberate one-line ellipsis (`white-space: nowrap` +
+`text-overflow: ellipsis`, with the full value reachable). The geometry
+guard (`e2e/tests/geometry-guard.spec.ts`) checks clipping, centring and
+containment on every route at 1440 and 390.
+
 ## 4. Layout
 
 The shell (sidebar 248 px, topbar 52 px) is fixed; pages own only the content
@@ -89,14 +134,118 @@ column (24 / 32 px gutters from `.content`).
 
 | Width | Content | Grids |
 |---|---|---|
-| 1440 | ~1160 px between gutters. Tables, dashboards and lists use the full width. Forms and detail reading columns cap at 960 px (`--ds-content-narrow`); prose at 72 ch. | KPI row 4 · card grid 3–4 · `ds::split` main + 320 px aside |
-| 834 (tablet) | Drawer nav, full-width content. | KPI 2 · grids 2 · split stacks (below 1100) · settings sections stack (below 900) |
+| 1440 | ~1160 px between gutters. Every page type uses the full width (x 280 → 1408, § 6); inside a settings section the fields sit in a responsive grid (3 columns for short fields at 1440, 2 at 1024, 1 on phones); prose at 72 ch. | KPI row 4 · card grid 3–4 · `ds::split` main + 320 px aside |
+| 834 (tablet) | Drawer nav, full-width content. | KPI 2 · grids 2 · split stacks (below 1100) · settings sections: header row over the fields at every width |
 | 390 (phone) | 16 px gutters, no horizontal page scroll. Tables scroll inside their wrapper or become stacked cards (`stack=true`). | everything 1 column |
+
+Breakpoints are exactly **480 / 640 / 900 / 1100** (plus the shell's 1024 rail switch,
+the 1250 rail cap and the wide-desktop 1400 density step); § 4a says what each one does. Any
+other `max-width` in a stylesheet is drift.
 
 Layout macros: `ds::sections()` (the page body, once), `ds::stack(gap)`,
 `ds::cluster(gap, justify)`, `ds::grid(cols, gap)`, `ds::split(aside)`.
 Askama cannot call a macro inside its own slot, so stack-in-stack is not
 possible — use `sections` at page level and `stack` inside sections.
+
+## 4a. Mobile & touch
+
+Derived from the 2026-12 mobile audit (RWD-01…24, 156 pages × 6 devices).
+The gallery shows each rule at `/ui/_design#mobile`; the Playwright guard
+`tests/mobile-guard.spec.ts` holds every console route to the measurable ones
+at 360 × 780 with touch emulation.
+
+**Breakpoints.**
+
+| Width | What changes |
+|---|---|
+| ≤ 480 | Dialogs become full-screen sheets; KPI tiles and `ds-metrics` keep 2 columns with tighter padding; `dl` terms stack over values. |
+| ≤ 640 (phone) | One column, 16 px gutters, `stack=true` tables become cards, `steps` show numbers + the current label, breadcrumbs collapse to the parent crumb, the type rail becomes one scrolling row. |
+| ≤ 900 | The shell switches to the drawer (sidebar off-canvas, topbar menu button); settings sections keep their header row (title above fields); wide technical tables keep a 600 px minimum inside their scroller. |
+| 901–1024 (tablet landscape) | The shell shows the collapsed icon rail instead of the 248 px sidebar, and the topbar search field stays inline. |
+| ≤ 1100 | `split` stacks; 4- and 3-column grids and the KPI row drop to 2 columns. |
+| > 1100 | Desktop. |
+
+**Touch layer** (`@media (pointer: coarse)`, the one block at the end of
+`ds.css`; desktop density is unchanged):
+
+- every interactive control is ≥ 40 px tall (buttons, segments, route tabs,
+  chips, menu links, breadcrumbs, back link, pagination, table row links,
+  footer links) and ≥ 8 px from its neighbour;
+- icon-only buttons (copy, ×, ⋮, avatar, theme toggle) get a 40 × 40 hit area;
+- checkboxes and radios sit in a ≥ 40 px label row;
+- inputs, selects and textareas use 16 px text (iOS zooms into anything
+  smaller and never zooms back); the 36 px control height is kept;
+- nothing relies on hover or a `title` tooltip: truncated values wrap in
+  stacked rows, and anything else that shortens a value has a visible way to
+  read it in full.
+
+**Navigation.** `route_tabs` are one row that scrolls sideways; the current
+tab is scrolled into view on load and the edge fade shows only while there
+is more to scroll (`ds.js`, `data-ds-overflow`). A detail page uses a back
+link **or** breadcrumbs, never both; on phones breadcrumbs collapse to the
+parent crumb.
+
+**Page head.** Title; actions wrap below it; lede. Every `page_meta` item may
+shrink (`min-width: 0`) and long values (URLs, ids, canonicals) break
+anywhere — the page never scrolls sideways because of a fact row.
+
+**Tables.** `table(stack=true)` for any list with ≥ 4 columns. Stacked: 35 %
+label / 65 % value, badges and actions start in the value column, empty
+cells are hidden, values wrap (no ellipsis — `td_trunc`/`td_link` show the
+whole value). A technical table that keeps scrolling shows an edge shadow,
+gives its identifying column ≥ ~40 % and never pushes its actions off-screen
+(scrollers are `position: relative`).
+
+**Segmented.** Never breaks inside a word (CJK keeps whole words too); a track
+that overflows fades at the edge and scrolls the selected segment into view;
+with more than 4 options on a phone prefer a `field_select`.
+
+**Forms.** Label above, full width; no free-text field narrower than about
+half the row; placeholder-only fields only for a single search box.
+
+**Dialogs** (`ds::dialog`, the Resources editor, `HfsConfirm`): below 480 px a full-screen sheet, otherwise at most
+`100dvh − 32px` tall; the head (title + ×) and the action row stay fixed and
+only the body scrolls; scrim, Esc closes, focus moves into the dialog and is
+trapped there, and returns to the trigger. Popovers are capped to the
+viewport and scroll inside. Reference: the IdP user "Add resources" dialog.
+
+**Charts and graphs.** Fit the width, or scroll inside a card with a visible
+cue (edge fade + "scroll" hint); prefer a vertical layout on phones.
+
+**Text.** Nothing under 12 px; `hyphens: auto` in narrow label columns (terms,
+metric labels, checkbox labels — the `lang` attribute is set per locale);
+`word-break: keep-all` for CJK in pills, segments and buttons;
+`overflow-wrap: anywhere` for URLs and ids. The sticky topbar is accounted for
+by `scroll-padding-top`, so focused fields and `#anchors` never land under it.
+
+## 4b. No sparse columns, no empty regions
+
+Space on a console page is for content. At 1440 (and 1024) px:
+
+- **A column earns its width.** A column or side panel that shares its row
+  with another fills at least ~40 % of the row height with content.
+  Otherwise it moves into the page head bar (a compact control: a switcher,
+  a badge with a popover), a dropdown, or a collapsible panel — the resource
+  editor's version history is a head-bar version switcher, not a column.
+- **No empty region larger than ~240 × 240 px** inside main, from the page
+  head to the last content (the footer excluded). Deliberate empty states
+  (`ds::empty_state`) are content.
+- **Long rails scroll on their own.** A rail that lists more than fits (the
+  resource-type rail) is sticky with its own scroll, so the page is as tall
+  as its content column, not as tall as the rail.
+- **Settings sections are a header row over full-width fields** (§ 6): the
+  section title and description on top, a section-level control on the
+  right, the fields in the responsive grid below — never a fixed label
+  column beside a tall field area.
+- **No orphan rows.** In a form grid of two or more columns a row of fields
+  fills at least half its width: the settings grid has six tracks, a short
+  field spans two (three to a row), a textarea spans three (two textareas
+  pair as halves), and narrower sections go to two and then one column.
+
+Content is measured, not boxes: a stretched card or panel background is not
+content. Guarded by `tests/whitespace-guard.spec.ts` (manager leg, every
+route of the inventory, 1440 and 1024); exceptions live in its `ALLOW` list
+with a reason.
 
 ## 5. Component catalogue
 
@@ -122,7 +271,7 @@ macro in the file. All take already-localized strings.
 | The one submit of a standalone sign-in card | add `ds-btn--block` to the `.btn` (full width, centred label; same 32 px scale) |
 | Form fields | `field_input` (`short=true` → 16 ch for numbers, ports, minutes), `field_select`, `field_textarea`, `field_checkbox` (label, hint, error, required, disabled wired to ARIA); one outlined 36 px input style |
 | 2–4 explained choices | `radio_cards(name, legend, [Opt], hint)` |
-| Settings topic | `settings_section(id, title, desc)` + slot: fields, then the save button |
+| Settings topic | `settings_section(id, title, desc)` + slot: fields, then the save button; a section-level control (the inherit switch) carries `ds-settings__control` and sits on the right of the header row |
 | Wizard progress | `steps(items: [Step], label)` |
 | Wizard progress with links back to finished steps | `steps_links(items, label, summary)` — items with `label`, `state`, `href`; done steps link; below 640 px the labels give way to the `summary` line ("Step 4 of 7 · Apps") |
 | Standalone actions (danger zone, rotate keys, sign everyone out) | `action_row(title, desc, id)` + slot: the control (form + button, optional type-to-confirm `field_input`); rows stack with dividers, the control centred against the text |
@@ -141,7 +290,7 @@ macro in the file. All take already-localized strings.
 above where a macro would add nothing): `ds-align-end` (a cluster of labelled
 fields + its button, bottom-aligned), `ds-grow` (the one cluster item that
 takes the free width), `ds-nowrap` (codes such as `code-invalid` never break),
-`ds-facts` (key facts as a 4 / 2 / 1 column grid of `label + value` pairs,
+`ds-facts` (key facts as a 4 / 3 / 2 / 1 column grid of `label + value` pairs,
 `detail__field--wide` spans two), `ds-group-row` (a group header row inside a
 `table`, e.g. issues by severity), `ds-glyph` (a one- or two-letter badge with
 the full code in `title`), `ds-badge--link` (a badge that is a link),
@@ -151,7 +300,22 @@ across several tables), `ds-rail` (the resource-type rail as a card; capped
 and scrolling below 1250 px so the content comes first), `ds-form` (a form
 that embeds a shared combobox: its `.field__input` controls take the one
 outlined 36 px look), `ds-hint-disclosure` (a one-line collapsed operator
-note inside a card, no box of its own).
+note inside a card, no box of its own), `ds-dialog` (the one dialog
+surface, emitted by `dialog`; `ds-dialog--editor` sizes the Resources
+editor; head and action row fixed, body scrolls, full-screen sheet below
+480 px; § 4a),
+`ds-dialog__flat` (a list inside a dialog that must not become a second
+scroll box on phones), `ds-scroll-x--fit` (set by a drawing's script when it
+re-laid itself out to fit the width — the CQL graph on phones),
+`ds-touch-only` / `ds-hover-only` (wording that differs between touch and
+mouse, e.g. "Tap to choose a file" vs "Drop a file here").
+
+**Behaviours** (`assets/ds.js`, loaded by both consoles): scrolling strips
+(`route_tabs`, `segmented`, `ds-scroll-x`, the phone type rail) scroll the
+current item into view and set `data-ds-overflow` so only a continuing edge
+fades; `HfsDialog.trap(panel)` / `HfsDialog.focusFirst(panel)` give any
+dialog focus-in and a Tab trap (automatic for `dialog`); `HfsDialog.open/close`; empty
+stacked-table cells get `data-ds-empty`.
 
 **Admin-area additions** (appended for the console admin pages; gallery
 `/ui/_design#admin`):
@@ -168,9 +332,10 @@ note inside a card, no box of its own).
 | A JS stepper | `wizard_steps(items, label)` — `steps` whose steps are `data-wizard-go` buttons |
 | A form's save bar | `save_bar(label)` (the endpoint settings float it until something changed; the form carries `ds-save-form` so its room is reserved only then) |
 | A value to copy (base URL, password) | `copy_value(value, label)` |
+| A modal dialog (add, edit, confirm with a typed id) | `dialog_trigger(label, id, variant, icon_name, icon_only, trigger_id)` + `dialog(id, title, close_label, open, marker, wide)` — slot: one form ending in an `addbox__actions` row. A native `<dialog>` opened with `showModal()` (top layer, `::backdrop` scrim, page inert, Esc, focus moved in and trapped, back to the trigger on close, ask-before-discard for tracked forms); the trigger is a normal button that stays in place. Without JS the trigger links to `#id` and the dialog shows by `:target`; `open` renders it open (failed submit). Below 480 px a full-screen sheet with head and actions fixed. Never a `<details>` summary as the backdrop |
 
 The console's own `partials/components.html` macros emit the same markup:
-`form_section` is the `settings_section` layout (label column left, fields
+`form_section` is the `settings_section` layout (header row over the fields
 right), `inherit_toggle` a `ds-switch` with its inherited-value inset,
 `secret_field`, `job_progress`, `copy_field` and `verify_panel` the matching
 ds pieces.
@@ -227,14 +392,24 @@ route tab names the page.
   `empty_state`), `foot` (pagination or a count) · `after` (secondary cards).
 - **Detail** — `notices` · **the summary panel, emitted by the layout**:
   `summary` holds the key facts (`ds::summary`, `ds::dl` or `ds-facts`; all
-  render as one 4 / 2 / 1-column fact grid there) · `views` (optional
-  `ds::segmented`) · `main` (the workbench: a stack of cards).
+  render as one 4 / 3 / 2 / 1-column fact grid there) · `views` (optional
+  `ds::segmented`) · `main` (the workbench: a stack of cards). An optional
+  `rail` (260 px, left, at the List rail's x 280) sits beside that column —
+  the SQL on FHIR workbenches put their artifact rail there; the column
+  (`.ds-pg-col`, `data-ws-center`) holds the summary, views and main.
 - **Settings** — `notices` · `sections` (a stack of `ds::settings_section`:
-  a 280 px label column, then a field area that is a two-column grid on
-  wide screens — a short field (one input / select) takes a column,
-  textareas, radio cards, groups and notices the row; one column below
-  1100 px, label above fields below 900 px; dangerous actions last) ·
-  `after` (save bar).
+  a **header row** — title with its description under it on the left, an
+  optional section-level control on the right (`.ds-settings__control`,
+  e.g. the inherit switch, written as the slot's first content; back in
+  flow on phones) — over the **fields across the full card width** in a
+  responsive grid (`--ds-settings-field-min` 320 px columns: three at a
+  1440 px window, two at 1024, one on phones). A short field (one input /
+  select, a checkbox) takes a column; textareas, radio cards, groups,
+  tables, notices and action rows the row. A `ds::grid` of fields inside a
+  section joins the section's columns; a fieldset of fields uses them too
+  (subgrid); `ds-settings__pair` puts a switch in the first column and the
+  options it governs beside it. Dangerous actions last) · `after` (save
+  bar). Never a fixed label column beside a tall field area (§ 4b).
 - **Dashboard** — `notices` · `kpis` (one `ds::kpi_row`) · `cards` (a
   two-up grid; `ds-pg-span` spans the row) · `after` (full-width cards).
 - **Wizard** — `notices` · **the wizard card, emitted by
@@ -251,9 +426,53 @@ Every type uses the same content width: the whole column between the
 `.content` gutters (x 280 → 1408 at 1440). A page needing an extra class on
 `<main>` fills `content_extra`; a List page whose rail and card share a
 master-detail / workspace container puts its data hooks in `list_attrs`
-(attributes only) and the card's in `card_attrs`. Pages never
+(attributes only) and the card's in `card_attrs`; a Detail page with a
+rail does the same with `list_attrs`. **The workspace** (`data-ws`,
+workspace.js) is that container on either type: the rail collapses to a
+44 px strip and back (its `[data-rail-toggle]`; remembered as
+`hfs-ws-rail`, `data-rail-few` starts a short rail collapsed), an editor /
+form pairing gets a draggable, keyboard-operable split (`hfs-ws-split`)
+and a JSON / form / both view switch (`hfs-ws-view`); the page scrolls
+like any other — no full-height app shell. Asserted by
+`crates/ui/e2e/tests/workspace-split.spec.ts` (manager leg). Pages never
 add page CSS: a variant the slots cannot express is a change to the layout
 (and its guard), reviewed like any component.
+
+## 6b. Back goes to the origin; history
+
+**The origin travels with the link.** A link from a page's content to another
+console page (a row, a card, an editor link, a "New" button) carries that
+page's address — path, query (filters, sort, page, tab) and fragment — as
+`return_to` (shell.js adds it on click; boosted requests follow the link as
+it reads at click time). The server validates it
+(`navigation::origin_in_query`: a same-origin `/ui` path only — never an
+absolute URL, `//host`, a backslash, traversal out of `/ui`, or longer than
+2 KB) and the page head shows **a back link to exactly that origin, first on
+the context line** (`partials/page-back.html` via block `head_back` of
+`ds/pages/page.html`; the resource editor overrides it with its own, which
+also falls back to the resource's list). Without a valid origin there is no
+back link; the crumbs beside it are **structural** (the parent pages) and
+never take the origin. Links within a page (same path), the sidebar, route
+tabs, crumbs and the back link itself carry nothing; a link to the page the
+origin names lands on the origin itself. Opt a link out with
+`data-no-origin`.
+
+**Forms honour it.** A form posted from a page opened with an origin (Save,
+Delete) whose answer redirects to the origin's page lands on the origin
+itself, the redirect's own notice parameters (`done=`) added
+(`navigation::land_on_origin`, from the posting page's same-origin
+`Referer`); Cancel links point at the origin.
+
+**History.** A route tab, a view tab (`ds::segmented` links), a page link or
+an explicit submit **pushes** an entry. Typing in a live filter (the list
+toolbar's `hx_get`, `ds::search_live(push_url=true)`, rail filters)
+**replaces** the current entry with the filtered page address
+(`data-url-state`), so the address bar, a reload, Back and a detail page's
+back link all show the list as filtered — without an entry per keystroke.
+Back / Forward restore the in-place page from htmx's history cache (or
+reload it on a miss), with the URL-backed state.
+
+Guarded by `tests/navigation-matrix.spec.ts` (manager leg, 1440 and 390).
 
 ## 6a. Audit patterns → components
 
@@ -267,11 +486,11 @@ component each; a page that uses the component cannot reproduce the defect.
 | X3 double-gutter table cards | `table` inside `card` runs flush; first/last cell carry the card inset |
 | X4 4–6 badge styles | `badge` (one style; `.status-pill` and coloured text retire in Phase B) |
 | X5 two input styles | `field_*` and `toolbar` controls: one outlined 36 px style |
-| X6 tab / segmented variants | `route_tabs` (pages, fades on phone) and `segmented` (views; label-sized segments over a shared minimum, scroll inside the track when too long) — nothing else |
+| X6 tab / segmented variants | `route_tabs` (pages; one scrolling row, fades only an edge that continues) and `segmented` (views; label-sized segments over a shared minimum, scroll inside the track when too long) — nothing else |
 | X7 phone stacked tables | `table(stack=true)` + `label` on cells: 35 % label / 65 % value grid, badges start-aligned |
-| X8 dialog without scrim | not a macro: the shared `.addbox--modal` / `HfsConfirm` dialog fix (Phase B) |
+| X8 dialog without scrim | `dialog` + `dialog_trigger` (native `<dialog>`, `::backdrop`); the Resources editor uses the same surface (`ds-dialog--editor`) |
 | X9 page-head drift | `page_head` in `{% block page_head %}`: back link / breadcrumb, title + actions on one row, lede / `page_meta`, then the shell's route tabs (§ 6) |
-| X10 wasted space | `settings_section` (label left), `grid(2)` field rows, `field_input(short=true)`, `kpi` ≤ 96 px, `summary` 32 % term column |
+| X10 wasted space | `settings_section` (header row over full-width fields), `grid(2)` field rows, `field_input(short=true)`, `kpi` ≤ 96 px, `summary` 32 % term column |
 | X11 five empty states | `empty_state` (and `table(empty=true)` inside tables) |
 | X12 i18n gaps | macros take localized strings only; the gallery shows en / es / de / zh-Hant side by side |
 | X13 wrong active nav | shell: each route declares its nav item (Phase B, not a macro) |
@@ -302,6 +521,13 @@ Playwright guards; existing violations are baselined, new ones fail.
 | Check | Local command | CI (`hm-ui.yml`) |
 |---|---|---|
 | CSS + template lint (ratchet) | `python3 scripts/ui-lint/ds_lint.py` (`--summary`, `--update` after fixing) | job "design lint" |
+| Total CSS never grows: `css-total-lines` (lines of every non-vendor stylesheet under `crates/*/assets`) is a NO_GROWTH metric in `baseline.json`; a change that adds CSS consolidates elsewhere first, and `--update` refuses to record growth | `python3 scripts/ui-lint/ds_lint.py` (`--update` records a smaller total) | job "design lint" |
+| Page templates: every page template extends a page-type layout; page-specific CSS can never grow | `python3 scripts/ui-lint/ds_lint.py` (`tpl-page-layout`, zero baseline; `css-page-selector` refuses `--update` growth) | job "design lint" |
+| Page-type geometry on every route + "no route without a page type" | manager leg `HFS_E2E_PORT=8090 HFS_E2E_MANAGER=1 node boot.mjs`, then `HFS_E2E_MANAGER_BASE_URL=http://127.0.0.1:8090 npx playwright test tests/page-templates.spec.ts --project=chromium` | job "browser checks" (must pass) |
+| Phones and touch (§ 4a): 360 px coarse pointer on every route — no horizontal scroll, 16 px inputs, 40 px targets, 12 px text | manager leg, then `HFS_E2E_MANAGER_BASE_URL=http://127.0.0.1:8090 npx playwright test tests/mobile-guard.spec.ts --project=chromium` | job "browser checks" (must pass) |
+| Geometry: no clipped text, centred segmented / tab / badge / button children, progress inside its box (1440 / 768 / 390) | same, `tests/geometry-guard.spec.ts` | job "browser checks" (must pass) |
+| Whitespace (§ 4b): no sparse columns, no empty region ≥ 240 × 240 px inside main (1440 / 1024) | same, `tests/whitespace-guard.spec.ts` | job "browser checks" (must pass) |
+| Back goes to the origin (§ 6b): back link + Back / Forward return to the exact origin with its state; tabs push, live filters replace; hostile `return_to` refused (1440 / 390) | same, `tests/navigation-matrix.spec.ts` | job "browser checks" (must pass) |
 | Macro rendering, density tokens | `cargo test -p helios-ui-chrome` | HealthyMind CI |
 | Gallery route + locales | `cargo test -p helios-ui design_gallery` | HealthyMind CI |
 | Gallery structure + visual regression | `npx playwright test tests/design-gallery.spec.ts --project=chromium` (in the Playwright container, see docs/ops/ci.md) | job "browser checks" |

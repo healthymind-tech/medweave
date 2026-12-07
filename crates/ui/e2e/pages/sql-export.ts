@@ -20,12 +20,13 @@ export class SqlExportPage {
     return this.page.getByRole("link", { name: "New SQL Export" });
   }
 
+  /** The list's empty state (ds::empty_state) or a notice (ds::alert). */
   get notice(): Locator {
-    return this.page.locator(".notice");
+    return this.page.locator(".ds-empty, .ds-alert");
   }
 
   get lede(): Locator {
-    return this.page.locator(".page-head__lede");
+    return this.page.locator(".ds-page-head__lede");
   }
 
   /** One job card on the list, matched by its name (the subjects' names
@@ -34,7 +35,7 @@ export class SqlExportPage {
    * further with `.first()`/`.nth()`, which the list's most-recent-first
    * order makes deterministic. */
   card(name: string): Locator {
-    return this.page.locator(".job-card").filter({ hasText: name });
+    return this.page.locator(".ds-job-card").filter({ hasText: name });
   }
 
   // --- The builder (/ui/sql/export/new) ---
@@ -53,14 +54,14 @@ export class SqlExportPage {
 
   /** A subject row, by its `data-name` (#834's filterable subjects table). */
   subjectRow(name: string): Locator {
-    return this.page.locator(`.table-card tbody tr[data-name="${name}"]`);
+    return this.page.locator(`[data-subjects-card] tbody tr[data-name="${name}"]`);
   }
 
   /** A subject row, by its own reference — unlike `subjectRow`, keyed the
    * same way the values row below it is (`param:{reference}:...` fields,
-   * `.row--params[data-subject]`), which is what #837's own locators need. */
+   * `.ds-row--params[data-subject]`), which is what #837's own locators need. */
   private subjectRowByReference(reference: string): Locator {
-    return this.page.locator(".table-card tbody tr[data-kind]").filter({
+    return this.page.locator("[data-subjects-card] tbody tr[data-kind]").filter({
       has: this.page.locator(`input[name="subject"][value="${reference}"]`),
     });
   }
@@ -72,18 +73,18 @@ export class SqlExportPage {
    * hidden by the server, revealed by sql-export-form.js only once the
    * query is checked. */
   rowToggle(reference: string): Locator {
-    return this.subjectRowByReference(reference).locator(".row-toggle");
+    return this.subjectRowByReference(reference).locator(".ds-row-toggle");
   }
 
   /** The collapsed-summary chip strip next to the chevron, filled in only
    * while the values row is folded. */
   paramSummary(reference: string): Locator {
-    return this.subjectRowByReference(reference).locator(".param-summary");
+    return this.subjectRowByReference(reference).locator(".ds-param-summary");
   }
 
   /** The values row itself, right under the subject's own row. */
   paramsRow(reference: string): Locator {
-    return this.page.locator(`.table-card tbody tr.row--params[data-subject="${reference}"]`);
+    return this.page.locator(`[data-subjects-card] tbody tr.ds-row--params[data-subject="${reference}"]`);
   }
 
   /** One parameter's own input/select inside its subject's values row. */
@@ -107,7 +108,7 @@ export class SqlExportPage {
   // JavaScript-only enhancement (sql-export-form.js) over the plain table. ---
 
   get subjectTypeSwitch(): Locator {
-    return this.page.locator(".card-head__tools--subjects .seg");
+    return this.page.locator(".ds-card-head__tools--subjects .ds-seg");
   }
 
   subjectTypeButton(kind: "all" | "view-definition" | "sql-query" | "sql-view"): Locator {
@@ -115,15 +116,15 @@ export class SqlExportPage {
   }
 
   get subjectFilterInput(): Locator {
-    return this.page.locator(".card-head__tools--subjects input[type='search']");
+    return this.page.locator(".ds-card-head__tools--subjects input[type='search']");
   }
 
   get subjectSelectAll(): Locator {
-    return this.page.locator(".table-card thead .col-check input[type='checkbox']");
+    return this.page.locator("[data-subjects-card] thead .ds-col-check input[type='checkbox']");
   }
 
   get subjectsEmptyRow(): Locator {
-    return this.page.locator(".table-card tbody tr.data-table__empty");
+    return this.page.locator("[data-subjects-card] tbody tr.ds-table__empty");
   }
 
   get selectedCount(): Locator {
@@ -204,7 +205,7 @@ export class SqlExportPage {
   // --- "Advanced" (#836): the format-independent tracking id only (#1716). ---
 
   get advancedDetails(): Locator {
-    return this.page.locator("details.card").filter({
+    return this.page.locator("details.ds-disclosure").filter({
       has: this.page.locator("summary", { hasText: "Advanced" }),
     });
   }
@@ -238,38 +239,41 @@ export class SqlExportPage {
    * checkbox itself stays in the DOM (and enabled) throughout, only the
    * wrapper's visibility changes. */
   get headerLabel(): Locator {
-    return this.page.locator('label:has(input[name="header"])');
+    // ds-check: the label sits beside its input (for=), not around it.
+    return this.page.locator('label[for="sql-export-header"]');
   }
 
   // --- The job detail page (`/ui/sql/export/{id}`, #835/#836). ---
 
-  /** One `.detail__field` on the job detail page, matched by its exact
+  /** One `.ds-detail__field` on the job detail page, matched by its exact
    * `<span>` label — the same "one field, one row" shape every detail page
    * in this crate shares (compartments.html, search-parameters.html, ...). */
   private detailField(label: string): Locator {
+    // The facts panel is a ds::dl: one `.ds-dl__row` per fact, its term in
+    // <dt> and its value in <dd>.
     return this.page
-      .locator(".detail__field")
-      .filter({ has: this.page.locator("span", { hasText: label }) });
+      .locator(".ds-dl__row")
+      .filter({ has: this.page.locator("dt", { hasText: label }) });
   }
 
   get detailTrackingId(): Locator {
-    return this.detailField("Tracking id").locator("code");
+    return this.detailField("Tracking id").locator("dd");
   }
 
   get detailFormat(): Locator {
-    return this.detailField("Format").locator("div");
+    return this.detailField("Format").locator("dd");
   }
 
   get detailSince(): Locator {
-    return this.detailField("Since").locator("div");
+    return this.detailField("Since").locator("dd");
   }
 
   get detailPatients(): Locator {
-    return this.detailField("Patients").locator(".detail__tags .tag");
+    return this.detailField("Patients").locator("dd .ds-badge");
   }
 
   get detailGroups(): Locator {
-    return this.detailField("Groups").locator(".detail__tags .tag");
+    return this.detailField("Groups").locator("dd .ds-badge");
   }
 
   /** The Job card's Subjects field on the detail page: subject kind/name
@@ -279,6 +283,6 @@ export class SqlExportPage {
    * which is submission order, not necessarily the order a test happens to
    * list its expectations in. */
   get detailSubjects(): Locator {
-    return this.detailField("Subjects").locator(".job-detail__subjects");
+    return this.detailField("Subjects").locator(".ds-job-detail__subjects");
   }
 }

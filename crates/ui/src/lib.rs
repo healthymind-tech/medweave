@@ -359,6 +359,9 @@ pub(crate) struct RequestTenant {
     pub(crate) csrf: Option<String>,
     /// What the sidebar of this request shows (roles, endpoint).
     pub(crate) nav: NavCtx,
+    /// The page this one was opened from (`return_to`, validated by
+    /// [`navigation::origin_in_query`]): the page head's back link (C8).
+    pub(crate) return_to: Option<String>,
 }
 
 /// The sidebar context of a request: the roles that filter its entries and
@@ -406,6 +409,7 @@ where
                 role: helios_endpoints::ConsoleRole::Viewer,
                 csrf: None,
                 nav: NavCtx::default(),
+                return_to: navigation::origin_in_query(parts.uri.query()),
             }))
     }
 }
@@ -489,6 +493,7 @@ async fn resolve_prefs(
         endpoint: nav_endpoint,
         key_extra: terminology_console::nav_key_extra(),
     };
+    let return_to = navigation::origin_in_query(request.uri().query());
     let mut tenant = RequestTenant {
         id: state.default_tenant.clone(),
         display: None,
@@ -499,6 +504,7 @@ async fn resolve_prefs(
         role,
         csrf: csrf.clone(),
         nav: nav.clone(),
+        return_to: return_to.clone(),
     };
     // The single settings read every rail page's state (`rail_state::RequestSettings`,
     // stamped below) is built from too — reading it again per page would break
@@ -531,6 +537,7 @@ async fn resolve_prefs(
                 role,
                 csrf: csrf.clone(),
                 nav: nav.clone(),
+                return_to: return_to.clone(),
             };
         }
     }
@@ -625,6 +632,9 @@ pub(crate) struct Status {
     manager: Option<manager::ManagerChrome>,
     /// The console session's CSRF token, when one is in force.
     csrf: Option<String>,
+    /// Where the page head's back link returns: the validated origin the
+    /// page was opened from (C8). `None`: no back link; the crumbs lead up.
+    back_href: Option<String>,
 }
 
 /// The browser-facing FHIR API path prefix for `public_base_url`
@@ -1111,6 +1121,12 @@ impl Status {
     pub(crate) fn tenant_initials(&self) -> String {
         initials_of(self.tenant_label())
     }
+
+    /// The page head's back link (C8): the validated origin this page was
+    /// opened from, or `None` (the crumbs are the way up).
+    pub(crate) fn back_href(&self) -> Option<&str> {
+        self.back_href.as_deref()
+    }
 }
 
 /// Dashboard headline metrics rendered by `pages/index.html` (design: Figma
@@ -1179,8 +1195,8 @@ struct ChartSeriesView {
     color: usize,
     /// `"x,y x,y â€¦"` coordinate list for the `<polyline>`.
     polyline: String,
-    /// Class suffix under a legend focus (#602): `" series--focused"`,
-    /// `" series--receded"`, or empty when nothing is focused.
+    /// Class suffix under a legend focus (#602): `" ds-series--focused"`,
+    /// `" ds-series--receded"`, or empty when nothing is focused.
     emphasis: &'static str,
     /// The same focus/unfocus link the legend entry carries (#602): the line
     /// itself is clickable, as a native SVG `<a>`. `None` while only one
@@ -1334,7 +1350,7 @@ impl DashboardNotice {
         }
     }
 
-    /// Whether the line is a warning (`.notice--warn`) rather than a plain
+    /// Whether the line is a warning (`.ds-alert--warn`) rather than a plain
     /// label: something is missing or invented. Approximate and live figures
     /// are real readings, so they are labelled, not flagged; a backend that
     /// cannot count is a fact about the deployment, not a fault.
@@ -2705,6 +2721,9 @@ pub fn mount_with_conformance_source_and_runtime(
         // One negotiated locale per request, in request extensions; every
         // handler and template reads this same value.
         .layer(middleware::from_fn(i18n::negotiate_locale))
+        // A form posted from a page opened with an origin, redirected to
+        // the origin's page, lands on the origin itself (C8).
+        .layer(middleware::from_fn(navigation::land_on_origin))
         // The sidebar's endpoint outside endpoint pages (persistent shell).
         .layer(middleware::from_fn(remember_nav_endpoint))
         // CSP, `Vary: HX-Boosted`, stale-build refresh (persistent shell).
@@ -5695,7 +5714,7 @@ struct LibraryKind {
     /// the store holds no Library of this kind and none is being created.
     empty_title_key: &'static str,
     empty_lede_key: &'static str,
-    /// The title row's `.tag--type` chip text (#839) — its own key, distinct
+    /// The title row's `.ds-badge--type` chip text (#839) — its own key, distinct
     /// from `title_key`: the chip names one document's type ("SQL Query"),
     /// the page head above the rail names the collection ("SQL Queries").
     chip_key: &'static str,
@@ -5804,7 +5823,7 @@ fn export_href(kind: &LibraryKind, id: &str) -> Option<String> {
 
 /// The title row's status chip class (#839): `active`/`draft`/`retired` for
 /// those exact FHIR publication-status codes, `unknown` — one of the same
-/// four `.tag--*` classes `app.css` already defines — for anything else,
+/// four `.ds-badge--*` classes `app.css` already defines — for anything else,
 /// including an absent status. The chip's own text is always `status`
 /// verbatim (possibly empty), never replaced by this class.
 /// The design-system badge tone for a [`status_tag_class`] value (templates
@@ -6022,7 +6041,7 @@ fn build_params_card(
 }
 
 /// `partials/sql_parameters_card.html`'s render surface (#841): the live-run
-/// values row (`sql_parameter_fields.html`, one `.field` per declared
+/// values row (`sql_parameter_fields.html`, one `.ds-field` per declared
 /// `Library.parameter[use=in]`), the undeclared-placeholder hints, the
 /// `params_sig` signature, and the `Add parameter` panel — built once by
 /// [`build_params_card`] and shared by the page's own first paint, the
@@ -6412,8 +6431,8 @@ fn table_options_href(id: &str) -> String {
 struct TableRowView {
     label: String,
     chip: String,
-    /// `"type"` for a resolved target (`.tag--type`), `"failed"` for
-    /// `NotFound`/`NotATable` (`.tag--failed`) — the class suffix
+    /// `"type"` for a resolved target (`.ds-badge--type`), `"failed"` for
+    /// `NotFound`/`NotATable` (`.ds-badge--failed`) — the class suffix
     /// `sql_tables_card.html` appends to `tag--`.
     chip_class: &'static str,
     link_href: Option<String>,
@@ -6916,7 +6935,7 @@ struct SqlLibraryPage {
     /// (`kind.empty_title_key`/`kind.empty_lede_key`).
     empty_title_key: &'static str,
     empty_lede_key: &'static str,
-    /// The title row's `.tag--type` chip text key (`kind.chip_key`) and
+    /// The title row's `.ds-badge--type` chip text key (`kind.chip_key`) and
     /// embedded type icon (`kind.icon_svg`), both from #839.
     chip_key: &'static str,
     icon_svg: &'static str,
@@ -6983,7 +7002,7 @@ struct SelectedLib {
     /// The resource's own `status`, verbatim — the title row's status chip
     /// text (#839), possibly empty when the resource carries none.
     status: String,
-    /// The `.tag--{status_class}` chip class [`status_tag_class`] derives
+    /// The `.ds-badge--{status_class}` chip class [`status_tag_class`] derives
     /// from `status` — `unknown` for anything but `active`/`draft`/`retired`.
     status_class: &'static str,
 }
@@ -7674,7 +7693,7 @@ fn lib_details_and_params(
 /// undeclared table, the unknown-table lint's own notice in its place
 /// (#842/04 — free to compute, no I/O involved).
 ///
-/// `save_error` is the page-level `.notice--warn` banner: `Some` for Save's
+/// `save_error` is the page-level `.ds-alert--warn` banner: `Some` for Save's
 /// own rejections and the `document` endpoint's whole-document failures (an
 /// invalid JSON body, or the wrong `resourceType` — #841/#842), `None`
 /// otherwise, including the `document` endpoint's own success and its
@@ -8601,7 +8620,7 @@ fn parse_doc_mutation(form: &SqlLibDocumentForm) -> Option<DocMutation> {
 /// text, no mutation attempted — surfaced through whichever card's own
 /// *Add* error slot `mutation` belongs to on the `HX-Request` path (there is
 /// no other notice a card-only response can show it in) and the page-level
-/// `.notice--warn` banner on the no-JS path (matching Save's own shape for
+/// `.ds-alert--warn` banner on the no-JS path (matching Save's own shape for
 /// the same failure — both cards' own `add` state resets to
 /// [`AddParamFormState::default`]/[`AddTableFormState::default`] there,
 /// since the whole document failed to parse and there is nothing of either
@@ -10802,8 +10821,8 @@ fn build_chart(
                     .join(" "),
                 emphasis: match focus {
                     None => "",
-                    Some(f) if f == s.resource_type => " series--focused",
-                    Some(_) => " series--receded",
+                    Some(f) if f == s.resource_type => " ds-series--focused",
+                    Some(_) => " ds-series--receded",
                 },
                 // build_dashboard fills the focus link in; geometry stays the
                 // only concern here.
@@ -11113,6 +11132,7 @@ pub(crate) fn test_status(csrf: Option<&str>) -> Status {
         server_base: String::new(),
         manager: None,
         csrf: csrf.map(str::to_string),
+        back_href: None,
     }
 }
 
@@ -11150,6 +11170,7 @@ pub(crate) fn current_status(
             manager::ManagerChrome::new(rt, tenant.scope.as_deref(), tenant.role, &tenant.nav)
         }),
         csrf: tenant.csrf.clone(),
+        back_href: tenant.return_to.clone(),
     }
 }
 
@@ -11308,6 +11329,7 @@ mod tests {
                 server_base: String::new(),
                 manager: None,
                 csrf: None,
+                back_href: None,
             },
             metrics: dash.metrics,
             chart: dash.chart,
@@ -11350,9 +11372,9 @@ mod tests {
         assert_eq!(dash.chart.series.len(), unfocused.chart.series.len());
         for s in &dash.chart.series {
             if s.resource_type == "Patient" {
-                assert_eq!(s.emphasis, " series--focused");
+                assert_eq!(s.emphasis, " ds-series--focused");
             } else {
-                assert_eq!(s.emphasis, " series--receded");
+                assert_eq!(s.emphasis, " ds-series--receded");
             }
         }
         let top = |d: &DashboardView| d.chart.y_ticks.first().map(|t| t.label.clone()).unwrap();
@@ -11509,6 +11531,7 @@ mod tests {
                 server_base: String::new(),
                 manager: None,
                 csrf: None,
+                back_href: None,
             },
             i18n: i18n("en"),
         }
@@ -11722,6 +11745,7 @@ mod tests {
                 server_base: String::new(),
                 manager: None,
                 csrf: None,
+                back_href: None,
             },
             i18n: i18n(lang),
             active_page: "search",
@@ -12589,7 +12613,7 @@ mod tests {
 
         assert!(
             html.contains(
-                r#"<p class="notice" aria-live="polite" data-dash-notice="approximate">"#
+                r#"<p class="ds-alert" aria-live="polite" data-dash-notice="approximate">"#
             )
         );
         assert!(
@@ -12607,7 +12631,7 @@ mod tests {
         let html = page.render().expect("index renders");
 
         assert!(html.contains(
-            r#"<p class="notice notice--warn" aria-live="polite" data-dash-notice="pending">"#
+            r#"<p class="ds-alert ds-alert--warn" aria-live="polite" data-dash-notice="pending">"#
         ));
         assert!(
             !html.contains("<time "),
@@ -12615,7 +12639,7 @@ mod tests {
         );
         assert_eq!(html.matches("Retry now").count(), 1);
         assert!(html.contains("Waiting for the live figures"));
-        assert!(!html.contains(r#"<svg class="chart""#));
+        assert!(!html.contains(r#"<svg class="ds-chart""#));
     }
 
     #[test]
@@ -12907,6 +12931,7 @@ mod user_summary_tests {
             server_base: String::new(),
             manager: None,
             csrf: None,
+            back_href: None,
         }
     }
 

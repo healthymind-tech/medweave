@@ -1,5 +1,5 @@
 /*
- * The console sidebar's icon-rail mode (hm/vd-layout), from 1025px up.
+ * The console sidebar's icon-rail mode (hm/vd-layout), from 901px up.
  *
  * <html data-sb="collapsed|expanded"> is stamped before first paint by the
  * boot script (`helios_ui_chrome::theme_boot`): the stored choice
@@ -11,7 +11,7 @@
  * and sidebar width over --dur-3, nothing under prefers-reduced-motion), and
  * shows a tooltip with each entry's label on hover/focus while collapsed.
  *
- * Below 1025px the sidebar is nav.js's off-canvas drawer and none of this
+ * At 900px and below the sidebar is nav.js's off-canvas drawer and none of this
  * applies. The sidebar persists across in-place navigations (shell.js), so
  * this runs once per document.
  */
@@ -24,7 +24,7 @@
   var toggle = document.querySelector("[data-sb-toggle]");
   if (!sidebar || !toggle) return;
 
-  var wideQuery = window.matchMedia("(min-width: 1025px)");
+  var wideQuery = window.matchMedia("(min-width: 901px)");
   var autoQuery = window.matchMedia("(min-width: 1280px)");
   var reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   var animTimer = 0;

@@ -56,7 +56,7 @@
       {% call ds::dl_row(chrome.i18n.t("hts-vs-detail-immutable")) %}{%- match summary.immutable -%}{%- when Some(im) -%}{%- if im %}{{ chrome.i18n.t("hts-vs-detail-immutable-yes") }}{% else %}{{ chrome.i18n.t("hts-vs-detail-immutable-no") }}{% endif -%}{%- when None -%}&mdash;{%- endmatch -%}{% endcall %}
       {% if !summary.purpose.is_empty() %}{% call ds::dl_row(chrome.i18n.t("hts-vs-detail-purpose")) %}{{ summary.purpose }}{% endcall %}{% endif %}
       {% if !summary.copyright.is_empty() %}{% call ds::dl_row(chrome.i18n.t("hts-vs-detail-copyright")) %}{{ summary.copyright }}{% endcall %}{% endif %}
-    {% if !self.lede().is_empty() %}<div class="ds-dl__row detail__field--wide"><dt>{{ chrome.i18n.t("hts-detail-description") }}</dt><dd>{{ self.lede() }}</dd></div>{% endif %}
+    {% if !self.lede().is_empty() %}<div class="ds-dl__row ds-detail__field--wide"><dt>{{ chrome.i18n.t("hts-detail-description") }}</dt><dd>{{ self.lede() }}</dd></div>{% endif %}
   {% endcall %}
 {% endif %}
 {% endblock %}

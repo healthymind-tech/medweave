@@ -52,18 +52,18 @@
       <td data-label="{{ i18n.t("console-users-last-login") }}">{% if u.last_login.is_empty() %}—{% else %}<time class="ds-mono">{{ u.last_login }}</time>{% endif %}</td>
       {% call ds::td_actions(i18n.t("tenants-col-actions")) %}
         <details class="menu menu--end">
-          <summary class="btn btn--ghost ds-btn">{% call ui::icon("pencil") %}{% endcall %}<span>{{ i18n.t("mgr-cs-edit") }}</span></summary>
+          <summary class="ds-btn ds-btn--ghost">{% call ui::icon("pencil") %}{% endcall %}<span>{{ i18n.t("mgr-cs-edit") }}</span></summary>
           <div class="menu__panel ds-menu-form">
             <form method="post" action="/ui/settings/users/{{ u.id }}" class="ds-fieldset">
               {{ csrf_html|safe }}
               <input type="hidden" name="revision" value="{{ u.revision }}">
-              <div class="mfield ds-field">
+              <div class="ds-field">
                 <label class="ds-field__label" for="role-{{ u.id }}">{{ i18n.t("console-users-role") }}</label>
                 <select class="ds-field__control ds-field__select" id="role-{{ u.id }}" name="role">
                   {% for o in self.role_options(u.role.as_str()) %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
                 </select>
               </div>
-              <div class="mcheck ds-check"><input class="ds-check__input" type="checkbox" id="disabled-{{ u.id }}" name="disabled" value="true"{% if u.disabled %} checked{% endif %}><label class="ds-check__label" for="disabled-{{ u.id }}">{{ i18n.t("console-users-disabled") }}</label></div>
+              <div class="ds-check"><input class="ds-check__input" type="checkbox" id="disabled-{{ u.id }}" name="disabled" value="true"{% if u.disabled %} checked{% endif %}><label class="ds-check__label" for="disabled-{{ u.id }}">{{ i18n.t("console-users-disabled") }}</label></div>
               {% call ds::button(i18n.t("console-save"), "primary", "submit") %}{% endcall %}
             </form>
             <form method="post" action="/ui/settings/users/{{ u.id }}/reset-password">{{ csrf_html|safe }}<button class="menu__option" type="submit">{% call ui::icon("key") %}{% endcall %}<span class="menu__option-text">{{ i18n.t("console-users-reset") }}</span></button></form>

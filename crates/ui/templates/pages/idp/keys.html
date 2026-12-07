@@ -43,14 +43,14 @@
     <form method="post" action="{{ head.href("/keys/rotate") }}">{% call ds::button(i18n.t("idpc-keys-rotate-now"), "secondary", "submit") %}{% endcall %}</form>
   {% endcall %}
   {% call ds::action_row(i18n.t("idpc-keys-promote"), i18n.t("idpc-keys-promote-confirm")) %}
-    <form method="post" action="{{ head.href("/keys/promote") }}"><button type="submit" class="btn ds-btn" data-confirm="{{ i18n.t("idpc-keys-promote-confirm") }}">{{ i18n.t("idpc-keys-promote") }}</button></form>
+    <form method="post" action="{{ head.href("/keys/promote") }}"><button type="submit" class="ds-btn" data-confirm="{{ i18n.t("idpc-keys-promote-confirm") }}">{{ i18n.t("idpc-keys-promote") }}</button></form>
   {% endcall %}
 {% endcall %}
 {% call ds::settings_section("keys-emergency", i18n.t("idpc-danger")) %}
   {% call ds::action_row(i18n.t("idpc-keys-emergency"), i18n.t("idpc-keys-emergency-detail")) %}
     <form method="post" action="{{ head.href("/keys/emergency") }}" data-typed-confirm="{{ head.name }}">
       {% call ds::field_input(i18n.t_arg("idpc-type-name", "name", head.name.clone()), "confirm") %}{% endcall %}
-      <button type="submit" class="btn btn--danger ds-btn" data-typed-confirm-submit>{% call ds::icon("alert") %}{% endcall %}<span>{{ i18n.t("idpc-keys-emergency-now") }}</span></button>
+      <button type="submit" class="ds-btn ds-btn--danger" data-typed-confirm-submit>{% call ds::icon("alert") %}{% endcall %}<span>{{ i18n.t("idpc-keys-emergency-now") }}</span></button>
     </form>
   {% endcall %}
 {% endcall %}

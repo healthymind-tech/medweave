@@ -13,12 +13,33 @@ Rules
   css-page-selector    a selector in the `pages` layer or outside any layer:
                        page-specific CSS; new ones are not allowed
   ds-css-scope         ds.css `@layer ds` selectors must target a .ds-* class
+                       (exception: the touch layer — `@layer ds-touch`, whose
+                       rules must sit inside `@media (pointer: coarse)`; they
+                       size every control, so they may name base elements and
+                       the shared control classes)
   tpl-table            hand-written <table> outside the ds macros
   tpl-card             hand-written card markup (class token `card`)
   tpl-tabs             hand-written tab markup (role="tablist" or a *tabs class)
   tpl-inline-style     style="…" attribute
+  css-vendor-list      a vendor pseudo-element in a selector list with another
+                       engine's or a plain selector (the browser drops the whole
+                       rule) — zero baseline
+  tpl-script-swap      a page's <script src> without data-swap-safe: the
+                       persistent shell would drop the in-place swap and load
+                       the page as a full document (crates/ui/assets/shell.js).
+                       Layout templates (the document <head>) are exempt.
+                       Zero baseline: every page script is lifecycle-clean.
+  tpl-page-layout      a console page template (crates/ui/templates/pages,
+                       crates/hts-ui/templates/pages) that does not extend one
+                       of the page-type layouts (ds/pages/*.html) or an auth
+                       layout — zero baseline (DESIGN.md § 6)
 
 ds.css and ds/ templates have a zero baseline: any finding there fails.
+
+Metric (NO_GROWTH, baseline.json "metrics"):
+  css-total-lines      lines of every non-vendor stylesheet under
+                       crates/*/assets; fails when it grows, and --update
+                       refuses to record growth.
 
 Usage
   python3 scripts/ui-lint/ds_lint.py             # check against the baseline
@@ -61,7 +82,27 @@ RULES = {
     "tpl-card": "hand-written card markup — use ds::card",
     "tpl-tabs": "hand-written tabs — use ds::tabs / ds::route_tabs / ds::segmented",
     "tpl-inline-style": "inline style attribute — use a ds macro or class",
+    "tpl-script-swap": "page <script src> without data-swap-safe — make the script lifecycle-clean (HM.page) and mark it",
+    "tpl-page-layout": "page template must extend a page-type layout (ds/pages/*.html) or an auth layout (DESIGN.md § 6)",
+    "css-vendor-list": "a vendor pseudo (::-webkit-* / ::-moz-* / :-ms-*) shares a selector list with another engine's or a plain selector — browsers drop the whole rule; give each engine its own rule",
 }
+
+VENDOR_PSEUDO_RE = re.compile(r"::?-(moz|webkit|ms)-")
+
+SCRIPT_SRC_RE = re.compile(r"<script\b[^>]*\bsrc\s*=[^>]*>", re.I)
+
+# Page templates: every one extends exactly one page-type layout.
+PAGE_ROOTS = ("crates/ui/templates/pages/", "crates/hts-ui/templates/pages/")
+PAGE_LAYOUT_RE = re.compile(r'\{%-?\s*extends\s+"(ds/pages/(?:list|detail|settings|dashboard|wizard|message)\.html|layouts/auth\.html)"')
+# Not pages: the developer gallery (declares data-page-type="gallery"), the
+# embedded-terminology host frame and the copy-me scaffold (not compiled).
+PAGE_EXEMPT = {
+    "crates/ui/templates/pages/design-gallery.html",
+    "crates/ui/templates/pages/shell-frame.html",
+    "crates/ui/templates/pages/_scaffold.html",
+}
+# Rules that may never grow, not even through --update.
+NO_GROWTH = ("css-page-selector",)
 
 COLOR_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(")
 PX_RE = re.compile(r"(?<![\w.-])(?!0px)\d*\.?\d+px\b")
@@ -175,8 +216,17 @@ def scan_css(rel: str, text: str, out: list):
             in_keyframes = any(p.startswith("@keyframes") or p.startswith("@font-face") for p in ctx)
             if in_keyframes:
                 continue
+            parts = [p.strip() for p in item.split(",")]
+            engines = {m for p in parts for m in VENDOR_PSEUDO_RE.findall(p)}
+            if engines and len(parts) > 1 and (len(engines) > 1 or any(not VENDOR_PSEUDO_RE.search(p) for p in parts)):
+                out.append((rel, "css-vendor-list", f"{media_of(ctx)} :: {norm(item)}", line))
             if rel in ZERO_BASELINE_CSS:
-                if layer == "ds":
+                touch_layer = any("pointer: coarse" in p for p in ctx)
+                if layer == "ds-touch" and not touch_layer:
+                    out.append((rel, "ds-css-scope", f"ds-touch outside @media (pointer: coarse) :: {item}", line))
+                # ds, its sublayers (ds.f2, ds.legacy: rules moved in from app.css)
+                # and ds-top (the formerly unlayered app.css overrides, above ds)
+                if layer in ("ds", "ds-top") or layer.startswith("ds."):
                     for sel in item.split(","):
                         if ".ds-" not in sel:
                             out.append((rel, "ds-css-scope", f"{media_of(ctx)} :: {norm(sel)}", line))
@@ -219,6 +269,15 @@ def scan_template(rel: str, text: str, out: list):
     def line_at(pos: int) -> int:
         return text.count("\n", 0, pos) + 1
 
+    if "/layouts/" not in rel:
+        for m in SCRIPT_SRC_RE.finditer(text):
+            if not re.search(r"\sdata-swap-safe(?=[\s>=/])", m.group(0)):
+                src = re.search(r"src\s*=\s*\"([^\"]*)\"", m.group(0))
+                out.append((rel, "tpl-script-swap", src.group(1) if src else m.group(0), line_at(m.start())))
+
+    if rel.startswith(PAGE_ROOTS) and rel not in PAGE_EXEMPT and not PAGE_LAYOUT_RE.search(text):
+        out.append((rel, "tpl-page-layout", "extends", 1))
+
     for m in TABLE_RE.finditer(text):
         out.append((rel, "tpl-table", "<table>", line_at(m.start())))
     for m in TABLIST_RE.finditer(text):
@@ -257,6 +316,17 @@ def collect() -> list:
     return out
 
 
+def css_total_lines() -> int:
+    """Lines of every non-vendor stylesheet under crates/*/assets (the e2e
+    test CSS excluded): the NO_GROWTH `css-total-lines` metric."""
+    total = 0
+    for p in sorted(ROOT.glob("crates/*/assets/**/*.css")):
+        if "vendor" in p.parts:
+            continue
+        total += p.read_text(encoding="utf-8").count("\n")
+    return total
+
+
 def key(f) -> str:
     rel, rule, what, _line = f
     return f"{rule}\t{rel}\t{what}"
@@ -274,7 +344,7 @@ def main() -> int:
     for f in findings:
         by_key[key(f)].append(f)
 
-    zero = [f for f in findings if f[0] in ZERO_BASELINE_CSS or f[1] == "ds-css-scope"]
+    zero = [f for f in findings if f[0] in ZERO_BASELINE_CSS or f[1] in ("ds-css-scope", "tpl-page-layout", "tpl-script-swap", "css-vendor-list")]
 
     per_rule = Counter(f[1] for f in findings)
     if args.summary:
@@ -282,7 +352,18 @@ def main() -> int:
             print(f"{rule:22} {per_rule.get(rule, 0):6}")
         return 0
 
+    css_lines = css_total_lines()
+    old_metrics = json.loads(BASELINE.read_text(encoding="utf-8")).get("metrics", {}) if BASELINE.exists() else {}
     if args.update:
+        old_totals = json.loads(BASELINE.read_text(encoding="utf-8")).get("totals", {}) if BASELINE.exists() else {}
+        if css_lines > old_metrics.get("css-total-lines", css_lines):
+            print(f"refusing to grow css-total-lines ({old_metrics['css-total-lines']} -> {css_lines}): "
+                  "consolidate into the ds components instead of adding CSS (DESIGN.md § 8)")
+            return 1
+        grown = [r for r in NO_GROWTH if per_rule.get(r, 0) > old_totals.get(r, per_rule.get(r, 0))]
+        if grown:
+            print(f"refusing to grow {', '.join(grown)}: page-specific CSS is banned outright (DESIGN.md § 7)")
+            return 1
         if zero:
             for f in zero:
                 print(f"{f[0]}:{f[3]}: {f[1]}: {f[2]}")
@@ -292,6 +373,7 @@ def main() -> int:
             "_comment": "Generated by scripts/ui-lint/ds_lint.py --update. Existing design-system violations; "
             "CI fails on anything not listed here. Shrink it, never grow it without review.",
             "totals": {r: per_rule.get(r, 0) for r in RULES},
+            "metrics": {"css-total-lines": css_lines},
             "counts": dict(sorted(counts.items())),
         }
         BASELINE.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -320,7 +402,16 @@ def main() -> int:
         msg = (f"{total} baselined design-system violation(s) are fixed — run "
                f"`python3 scripts/ui-lint/ds_lint.py --update` and commit baseline.json to lock that in.")
         print(f"::notice title=ds-lint ratchet::{msg}" if gha else f"note: {msg}")
-    print("ds-lint: " + ", ".join(f"{r}={per_rule.get(r, 0)}" for r in RULES))
+    print("ds-lint: " + ", ".join(f"{r}={per_rule.get(r, 0)}" for r in RULES) + f", css-total-lines={css_lines}")
+    grew = "css-total-lines" in old_metrics and css_lines > old_metrics["css-total-lines"]
+    if grew:
+        print(f"ds-lint: FAILED — css-total-lines grew from {old_metrics['css-total-lines']} to {css_lines}: "
+              "consolidate into the ds components instead of adding CSS (DESIGN.md § 8).")
+        return 1
+    if "css-total-lines" in old_metrics and css_lines < old_metrics["css-total-lines"]:
+        msg = (f"css-total-lines shrank ({old_metrics['css-total-lines']} -> {css_lines}) — run "
+               "`python3 scripts/ui-lint/ds_lint.py --update` and commit baseline.json to lock that in.")
+        print(f"::notice title=ds-lint ratchet::{msg}" if gha else f"note: {msg}")
     if new:
         print(f"ds-lint: FAILED — {sum(n - a for _, n, a in new)} new violation(s). "
               "Use the ds macros / tokens (DESIGN.md); see /ui/_design.")

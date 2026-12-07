@@ -1,6 +1,6 @@
 <!--
   Shared parameter-value fields (#837): one `.field` per declared
-  `Library.parameter[use=in]` entry, laid out three to a row (`.param-grid`)
+  `Library.parameter[use=in]` entry, laid out three to a row (`.ds-param-grid`)
   in the form's own plain `.field` voice — a `:name&nbsp;·&nbsp;type` label (plus
   `· default {value}` when the
   declaration carries one) over an input picked by FHIR type. This is the
@@ -49,31 +49,31 @@
   reach the span through that attribute on a fresh page.
 -->
 {% macro fields(prefix, params, form="") %}
-<div class="param-grid">
+<div class="ds-param-grid">
   {% for p in params %}
-  <label class="field" data-param-name="{{ p.name }}"{% if let Some(default) = p.default %} data-default="{{ default }}"{% endif %}>
-    <span class="field__label"><code>:{{ p.name }}</code>&nbsp;·&nbsp;{{ p.type_code }}{% if let Some(default) = p.default %}&nbsp;·&nbsp;{{ i18n.t("sql-param-default") }} {{ default }}{% endif %}</span>
+  <label class="ds-field" data-param-name="{{ p.name }}"{% if let Some(default) = p.default %} data-default="{{ default }}"{% endif %}>
+    <span class="ds-field__label"><code>:{{ p.name }}</code>&nbsp;·&nbsp;{{ p.type_code }}{% if let Some(default) = p.default %}&nbsp;·&nbsp;{{ i18n.t("sql-param-default") }} {{ default }}{% endif %}</span>
     {% match p.type_code.as_str() %}
     {% when "integer" | "positiveInt" | "unsignedInt" | "integer64" %}
-    <input class="field__input field__input--number" type="number" step="1" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
+    <input class="ds-field__input ds-field__input--number" type="number" step="1" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
     {% when "decimal" %}
-    <input class="field__input field__input--number" type="number" step="any" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
+    <input class="ds-field__input ds-field__input--number" type="number" step="any" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
     {% when "date" %}
-    <input class="field__input" type="date" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
+    <input class="ds-field__input" type="date" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
     {% when "boolean" %}
-    <select class="field__input" name="{{ prefix }}:{{ p.name }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
+    <select class="ds-field__input" name="{{ prefix }}:{{ p.name }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
       {% if p.default.is_some() %}<option value=""{% if p.value.is_empty() %} selected{% endif %}></option>{% endif %}
       <option value="true"{% if p.value == "true" %} selected{% endif %}>true</option>
       <option value="false"{% if p.value == "false" %} selected{% endif %}>false</option>
     </select>
     {% when "dateTime" | "instant" %}
-    <input class="field__input" type="text" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}" placeholder="2026-08-01T00:00:00Z"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
+    <input class="ds-field__input" type="text" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}" placeholder="2026-08-01T00:00:00Z"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
     {% when "time" %}
-    <input class="field__input" type="text" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}" placeholder="13:45:00"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
+    <input class="ds-field__input" type="text" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}" placeholder="13:45:00"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
     {% else %}
-    <input class="field__input" type="text" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
+    <input class="ds-field__input" type="text" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
     {% endmatch %}
-    <span id="{{ prefix }}:{{ p.name }}-error" class="field__hint field__hint--error" role="alert"{% if p.error.is_none() %} hidden{% endif %}>{% if let Some(message) = p.error %}{{ message }}{% endif %}</span>
+    <span id="{{ prefix }}:{{ p.name }}-error" class="ds-field__hint ds-field__hint--error" role="alert"{% if p.error.is_none() %} hidden{% endif %}>{% if let Some(message) = p.error %}{{ message }}{% endif %}</span>
   </label>
   {% endfor %}
 </div>

@@ -92,25 +92,23 @@ for (const theme of THEMES) {
     await chrome.seedTheme(theme);
     await page.goto("/ui/bulk-import", { waitUntil: "networkidle" });
 
-    // The dialogs are `<details>` disclosures, so a click that lands but does
-    // not open one — a toggle arriving on an already-open panel, which the
-    // editor-controls specs were bitten by — would leave axe scanning the
-    // closed page and this test green. Assert the state the test is named for
-    // before every scan, as the targeted-state tests below and in
-    // bulk-export.spec.ts do.
-    await page.locator("summary.btn", { hasText: "New Submission" }).click();
-    await expect(page.locator('[aria-labelledby="bulk-import-create-dialog-title"]')).toBeVisible();
+    // A click that lands but does not open the dialog would leave axe
+    // scanning the closed page and this test green. Assert the state the
+    // test is named for before every scan, as the targeted-state tests below
+    // and in bulk-export.spec.ts do. (ds::dialog: a native modal <dialog>.)
+    await page.locator("a.ds-dialog-trigger", { hasText: "New Submission" }).click();
+    await expect(page.locator("dialog#bulk-import-create-dialog")).toBeVisible();
     await expectNoViolations(page, "the New Submission dialog open");
 
-    await page.locator(".disclosure__summary", { hasText: "Advanced options" }).click();
+    await page.locator(".ds-disclosure__summary", { hasText: "Advanced options" }).click();
     await expect(page.locator('textarea[name="file_request_headers"]')).toBeVisible();
     await expectNoViolations(page, "the New Submission dialog's Advanced options unfolded");
     await page.keyboard.press("Escape");
 
     const detail = await seedBulkImportDetail(request);
     await page.goto(detail, { waitUntil: "networkidle" });
-    await page.locator("summary.btn", { hasText: "Edit" }).click();
-    await expect(page.locator('[aria-labelledby="bulk-import-edit-title"]')).toBeVisible();
+    await page.locator("a.ds-dialog-trigger", { hasText: "Edit" }).click();
+    await expect(page.locator("dialog#bulk-import-edit-dialog")).toBeVisible();
     await expectNoViolations(page, "the Edit Submission dialog open");
   });
 
@@ -261,8 +259,8 @@ for (const theme of THEMES) {
     const builder = new SearchBuilder(page);
     await builder.run("Observation?subject:Patient.name=a&_count=5&_include=Observation:subject");
     const triggers = page.locator("#builder-sections [data-combobox-trigger]:visible");
-    await expect(fixedTrigger(page.locator("select.builder-row__key").first())).toBeVisible();
-    await expect(fixedTrigger(page.locator("select.builder-row__itarget").first())).toBeVisible();
+    await expect(fixedTrigger(page.locator("select.ds-builder-row__key").first())).toBeVisible();
+    await expect(fixedTrigger(page.locator("select.ds-builder-row__itarget").first())).toBeVisible();
     await expect(page.locator("#builder-sections select:visible")).toHaveCount(0);
     for (const trigger of await triggers.all()) await expect(trigger).toHaveAccessibleName(/.+/);
     await expectNoViolations(page, "the search builder showing chain, control and include rows");
@@ -286,7 +284,7 @@ for (const theme of THEMES) {
       await waitSearchable(request, "Patient", id);
       await page.goto(`/ui/resources?type=Patient&url=${encodeURIComponent(`/Patient?_id=${id}`)}`, { waitUntil: "networkidle" });
       await resources.results.waitDone();
-      await page.locator("#query-results-body a.result-id").first().click();
+      await page.locator("#query-results-body a.ds-result-id").first().click();
       await resources.modal.waitOpen();
       await resources.modal.showHistory();
       await expect(resources.modal.history.toTrigger).toHaveAccessibleName("To v2");
@@ -330,9 +328,11 @@ for (const theme of THEMES) {
       const { ed, cleanup } = await openEditorScenario(page, request, scenario);
       try {
         await addFromRoot(ed, scenario.primitive);
-        await expect(ed.rowAt(scenario.primitivePath).locator("[data-set]")).toBeFocused();
+        // Focus moves into the created field, whatever its control is (a
+        // text input, a canonical / reference input, a code select).
+        await expect(ed.rowAt(scenario.primitivePath).locator(":focus")).toHaveCount(1);
         await expect(ed.addUndo()).toBeVisible();
-        await expect(ed.root.locator(".editor-add__added")).toHaveCount(0);
+        await expect(ed.root.locator(".ds-editor-add__added")).toHaveCount(0);
         await expectNoViolations(page, `${scenario.name}: created primitive and Undo`);
         await addFromRoot(ed, scenario.complex);
         await expect(ed.rowAt(`${scenario.complex}.0`)).toBeFocused();
@@ -353,7 +353,7 @@ test("terminal export delete menu and shared dialog are accessible and viewport-
   await form.locator('input[name="name"]').fill(exportName);
   await form.locator('input[name="scope"][value="system"]').check();
   await form.getByRole("button", { name: "Start Export" }).click();
-  let card = page.locator(".job-card").filter({ hasText: exportName });
+  let card = page.locator(".ds-job-card").filter({ hasText: exportName });
   await card.getByRole("button", { name: "Cancel" }).click();
 
   for (const viewport of [
@@ -362,8 +362,8 @@ test("terminal export delete menu and shared dialog are accessible and viewport-
   ]) {
     await page.setViewportSize(viewport);
     await page.goto("/ui/bulk-export", { waitUntil: "networkidle" });
-    card = page.locator(".job-card").filter({ hasText: exportName });
-    const disclosure = card.locator("details.job-card__delete");
+    card = page.locator(".ds-job-card").filter({ hasText: exportName });
+    const disclosure = card.locator("details.ds-job-card__delete");
     expect((await new AxeBuilder({ page }).withTags(WCAG).analyze()).violations).toEqual([]);
 
     // Menu open: axe, then the shared dialog open: axe and viewport fit.
@@ -406,7 +406,7 @@ for (const theme of THEMES) {
     const builder = new SearchBuilder(page);
     await builder.run("Patient?_id=issue1577-axe");
     await expect(builder.status).toBeVisible();
-    await expect(fixedTrigger(page.locator(".builder-row__modifier"))).toHaveAccessibleName("Modifiers is");
+    await expect(fixedTrigger(page.locator(".ds-builder-row__modifier"))).toHaveAccessibleName("Modifiers is");
     await expect(builder.status).toBeInViewport();
     await page.clock.resume();
     await expectNoViolations(page, "pending search");
@@ -437,7 +437,7 @@ for (const theme of THEMES) {
       expect((await request.patch("/_user/settings", { data: { bulkExport: { jobs } } })).ok()).toBe(true);
       await chrome.seedTheme(theme);
       await page.goto("/ui/bulk-export/active/a11y-detail", { waitUntil: "networkidle" });
-      await expect(page.locator("table.data-table a[download]")).toHaveCount(2);
+      await expect(page.locator("table.ds-table a[download]")).toHaveCount(2);
       expect((await new AxeBuilder({ page }).withTags(WCAG).analyze()).violations).toEqual([]);
     } finally {
       await request.patch("/_user/settings", { data: { bulkExport: null } });
@@ -466,7 +466,7 @@ for (const theme of THEMES) {
     await page.keyboard.press("Escape");
     await expect(confirmDialog(page)).toHaveCount(0);
     await expect(trigger).toBeFocused();
-    await expect(page.locator("#vd-editor-form .tag--unsaved")).toBeVisible();
+    await expect(page.locator("#vd-editor-form .ds-badge--unsaved")).toBeVisible();
   });
 
   for (const kind of ["bulk-export", "sql-export"]) {

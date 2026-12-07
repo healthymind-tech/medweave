@@ -45,24 +45,24 @@ test.afterAll(async ({ request }) => {
 
 test("the content map lists the artifacts and draws their relationship", async ({ page }) => {
   await page.goto(`/ui/cql?q=${RUN}`);
-  await expect(page.locator("h1.page-head__title")).toHaveText(/CQL/);
-  const table = page.locator(".data-table");
+  await expect(page.locator("h1.ds-page-head__title")).toHaveText(/CQL/);
+  const table = page.locator(".ds-table");
   await expect(table.getByRole("link", { name: `EXM124${RUN}` })).toBeVisible();
   await expect(table.getByRole("link", { name: `Measure${RUN}` })).toBeVisible();
   // Measure → Library edge in the SVG graph.
-  await expect(page.locator("#cql-map-graph .cql-node")).toHaveCount(2);
-  await expect(page.locator("#cql-map-graph .cql-edge")).toHaveCount(1);
+  await expect(page.locator("#cql-map-graph .ds-cql-node")).toHaveCount(2);
+  await expect(page.locator("#cql-map-graph .ds-cql-edge")).toHaveCount(1);
 });
 
 test("the library page draws the define graph and the logic tree", async ({ page }) => {
   await page.goto(`/ui/cql/library/${libraryId}`);
-  await expect(page.locator("#cql-source .cql-k").first()).toBeVisible();
+  await expect(page.locator("#cql-source .ds-cql-k").first()).toBeVisible();
   const graph = page.locator("#cql-define-graph");
-  await expect(graph.locator(".cql-node--define").first()).toBeVisible();
-  await expect(graph.locator(".cql-node--retrieve").first()).toBeVisible();
+  await expect(graph.locator(".ds-cql-node--define").first()).toBeVisible();
+  await expect(graph.locator(".ds-cql-node--retrieve").first()).toBeVisible();
   await page.locator("#cql-define-select").selectOption({ label: "Initial Population" });
   const tree = page.locator("#cql-tree");
-  await expect(tree.locator(".cql-group--and").first()).toBeVisible();
+  await expect(tree.locator(".ds-cql-group--and").first()).toBeVisible();
   await expect(tree).toContainText("Patient.gender = 'female'");
   await expect(page.locator("#L45")).toHaveClass(/is-hl/);
   // A reference in the tree jumps to that define.
@@ -72,11 +72,12 @@ test("the library page draws the define graph and the logic tree", async ({ page
 
 test("a measure population links to its define", async ({ page }) => {
   await page.goto(`/ui/cql/measure/${measureId}`);
-  await expect(page.locator(".card.panel")).toContainText("Proportion");
+  // The scoring is one of the measure's summary facts (detail page template).
+  await expect(page.locator(".ds-detail__field").filter({ hasText: "Proportion" }).first()).toBeVisible();
   await page.getByRole("link", { name: "Numerator" }).first().click();
   await expect(page).toHaveURL(/define=Numerator/);
   await expect(page.locator("#cql-logic-title")).toHaveText("Numerator");
-  await expect(page.locator("#cql-tree .cql-group--or").first()).toBeVisible();
+  await expect(page.locator("#cql-tree .ds-cql-group--or").first()).toBeVisible();
 });
 
 // The populated pages are not on the shared route list (they need seeded
@@ -94,7 +95,7 @@ for (const theme of ["light", "dark"] as const) {
     for (const path of pages) {
       await page.goto(path, { waitUntil: "networkidle" });
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      if (path.includes("/library/")) await expect(page.locator("#cql-tree .cql-group").first()).toBeVisible();
+      if (path.includes("/library/")) await expect(page.locator("#cql-tree .ds-cql-group").first()).toBeVisible();
       const { violations } = await new AxeBuilder({ page })
         .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
         .analyze();

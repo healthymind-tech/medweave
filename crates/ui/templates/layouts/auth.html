@@ -22,13 +22,13 @@
   <script src="/ui/assets/theme.js" defer></script>
   <script src="/ui/assets/auth.js" defer></script>
 </head>
-<body class="auth-page">
+<body class="ds-auth-page">
   <a class="skip-link" href="#auth-main">{{ i18n.t("mgr-skip-to-content") }}</a>
-  <div class="auth">
-    <main class="auth-main" id="auth-main" tabindex="-1" data-page-type="auth">
+  <div class="ds-auth">
+    <main class="ds-auth-main" id="auth-main" tabindex="-1" data-page-type="auth">
       {{ auth.toolbar(i18n)?|safe }}
-      <div class="auth-center">
-        <section class="auth-card" aria-labelledby="auth-title">
+      <div class="ds-auth-center">
+        <section class="ds-auth-card" aria-labelledby="auth-title">
           {{ auth.brand(i18n)?|safe }}
 {% block card %}{% endblock %}
         </section>

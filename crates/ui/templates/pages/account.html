@@ -13,7 +13,7 @@
 
 {% block head_context %}{% include "partials/shell/context.html" %}{% endblock %}
 {% block head_title %}{{ i18n.t("console-account-title") }}{% endblock %}
-{% block head_actions %}<form method="post" action="/ui/logout">{{ csrf_html|safe }}<button class="btn ds-btn" type="submit" id="account-sign-out">{% call ui::icon("logout") %}{% endcall %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>{% endblock %}
+{% block head_actions %}<form method="post" action="/ui/logout">{{ csrf_html|safe }}<button class="ds-btn" type="submit" id="account-sign-out">{% call ui::icon("logout") %}{% endcall %}<span>{{ i18n.t("console-sign-out") }}</span></button></form>{% endblock %}
 {% block head_sub %}{{ i18n.t("mgr-account-lede") }}{% endblock %}
 
 {% block notices %}
@@ -39,16 +39,16 @@
 {% call ui::form_section("account-password", i18n.t("console-account-password"), i18n.t_arg("console-users-initial-password-hint", "min", min_password_length.clone())) %}
   <form method="post" action="/ui/account/password" id="password-form" class="ds-fieldset" data-auth-form>
     {{ csrf_html|safe }}
-    <div class="mfield ds-field"><label class="ds-field__label" for="acc-current">{{ i18n.t("console-account-current") }}</label>
-      <div class="auth-input-wrap"><input class="ds-field__control" id="acc-current" type="password" name="current" autocomplete="current-password" required aria-describedby="acc-current-msg" data-msg-required="{{ i18n.t("auth-required-password") }}" data-caps="{{ i18n.t("auth-caps-lock") }}">{{ reveal_html|safe }}</div>
-      <p class="auth-msg" id="acc-current-msg" aria-live="polite"></p></div>
+    <div class="ds-field"><label class="ds-field__label" for="acc-current">{{ i18n.t("console-account-current") }}</label>
+      <div class="ds-auth-input-wrap"><input class="ds-field__control" id="acc-current" type="password" name="current" autocomplete="current-password" required aria-describedby="acc-current-msg" data-msg-required="{{ i18n.t("auth-required-password") }}" data-caps="{{ i18n.t("auth-caps-lock") }}">{{ reveal_html|safe }}</div>
+      <p class="ds-auth-msg" id="acc-current-msg" aria-live="polite"></p></div>
     {% call ds::grid(2) %}
-    <div class="mfield ds-field"><label class="ds-field__label" for="acc-new">{{ i18n.t("console-account-new") }}</label>
-      <div class="auth-input-wrap"><input class="ds-field__control" id="acc-new" type="password" name="new" autocomplete="new-password" required minlength="{{ min_password_length }}" aria-describedby="acc-new-msg acc-new-hint" data-pw-new data-msg-required="{{ i18n.t("auth-required-password") }}" data-msg-short="{{ i18n.t_arg("console-password-too-short", "min", min_password_length) }}" data-caps="{{ i18n.t("auth-caps-lock") }}">{{ reveal_html|safe }}</div>
-      <p class="auth-msg" id="acc-new-msg" aria-live="polite"></p></div>
-    <div class="mfield ds-field"><label class="ds-field__label" for="acc-confirm">{{ i18n.t("console-account-confirm") }}</label>
-      <div class="auth-input-wrap"><input class="ds-field__control" id="acc-confirm" type="password" name="confirm" autocomplete="new-password" required aria-describedby="acc-confirm-msg" data-pw-confirm data-msg-required="{{ i18n.t("auth-required-password") }}" data-msg-mismatch="{{ i18n.t("console-account-mismatch") }}" data-caps="{{ i18n.t("auth-caps-lock") }}">{{ reveal_html|safe }}</div>
-      <p class="auth-msg" id="acc-confirm-msg" aria-live="polite"></p></div>
+    <div class="ds-field"><label class="ds-field__label" for="acc-new">{{ i18n.t("console-account-new") }}</label>
+      <div class="ds-auth-input-wrap"><input class="ds-field__control" id="acc-new" type="password" name="new" autocomplete="new-password" required minlength="{{ min_password_length }}" aria-describedby="acc-new-msg acc-new-hint" data-pw-new data-msg-required="{{ i18n.t("auth-required-password") }}" data-msg-short="{{ i18n.t_arg("console-password-too-short", "min", min_password_length) }}" data-caps="{{ i18n.t("auth-caps-lock") }}">{{ reveal_html|safe }}</div>
+      <p class="ds-auth-msg" id="acc-new-msg" aria-live="polite"></p></div>
+    <div class="ds-field"><label class="ds-field__label" for="acc-confirm">{{ i18n.t("console-account-confirm") }}</label>
+      <div class="ds-auth-input-wrap"><input class="ds-field__control" id="acc-confirm" type="password" name="confirm" autocomplete="new-password" required aria-describedby="acc-confirm-msg" data-pw-confirm data-msg-required="{{ i18n.t("auth-required-password") }}" data-msg-mismatch="{{ i18n.t("console-account-mismatch") }}" data-caps="{{ i18n.t("auth-caps-lock") }}">{{ reveal_html|safe }}</div>
+      <p class="ds-auth-msg" id="acc-confirm-msg" aria-live="polite"></p></div>
     {% endcall %}
     <p class="ds-field__hint" id="acc-new-hint">{{ i18n.t_arg("console-users-initial-password-hint", "min", min_password_length) }}</p>
     {% call ds::cluster("sm", "end") %}{% call ds::button(i18n.t("console-account-change"), "primary", "submit") %}{% endcall %}{% endcall %}
@@ -57,4 +57,4 @@
 {% endif %}
 {% endblock %}
 
-{% block after %}<script src="/ui/assets/auth.js" defer></script>{% endblock %}
+{% block after %}<script src="/ui/assets/auth.js" defer data-swap-safe></script>{% endblock %}

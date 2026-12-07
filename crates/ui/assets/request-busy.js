@@ -5,7 +5,7 @@
  * While such a request is in flight its swap target carries
  * `aria-busy="true"` (assistive tech hears that the region is updating). If
  * the request is still running after DELAY ms the target also gets
- * `.is-loading`, and the element that issued it (and its form) gets
+ * `.ds-is-loading`, and the element that issued it (and its form) gets
  * `.is-requesting`: app.css dims the target's content, draws a ring over it
  * and turns the filter field's magnifier into a ring. Everything is opacity
  * and absolutely positioned pseudo-elements, so nothing moves; a fast
@@ -70,7 +70,7 @@
     var form = elt.closest("form");
     if (form && form !== elt) sources.push(form);
 
-    var shows = [hold(target, true, block ? "is-loading" : null)];
+    var shows = [hold(target, true, block ? "ds-is-loading" : null)];
     sources.forEach(function (s) {
       shows.push(hold(s, false, "is-requesting"));
     });
@@ -85,7 +85,7 @@
       if (done) return;
       done = true;
       clearTimeout(timer);
-      release(target, true, block ? "is-loading" : null);
+      release(target, true, block ? "ds-is-loading" : null);
       sources.forEach(function (s) {
         release(s, false, "is-requesting");
       });

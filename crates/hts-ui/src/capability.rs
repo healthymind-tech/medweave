@@ -21,7 +21,7 @@
 //!
 //! Two upstream sources (`/metadata`, `/metadata?mode=terminology`) are
 //! fetched and each feeds its own cards. A failure on one is isolated to
-//! those cards, which render a `<p class="notice notice--warn">` carrying the
+//! those cards, which render a `<p class="ds-alert ds-alert--warn">` carrying the
 //! existing `hts-degraded-reason-*` sentence; the cards fed by the other
 //! source are unaffected. The shared cards take that sentence directly
 //! ([`CapabilityCards::notice`]), so the degraded state costs no duplicated
@@ -140,7 +140,7 @@ impl CapabilityPageTemplate<'_> {
 /// handler rather than from the page template because [`CapabilityCards`] is
 /// fallible and a template cannot decide what half a page should look like.
 /// A card fed by a failed fetch is not absent: it holds the shared card's
-/// heading over a `notice--warn` carrying the `hts-degraded-reason-*`
+/// heading over a `ds-alert--warn` carrying the `hts-degraded-reason-*`
 /// sentence produced by
 /// [`crate::upstream::UpstreamError::degraded_reason`], so the warning reuses
 /// catalog strings that already exist in all three locales rather than
@@ -199,7 +199,7 @@ async fn build_view(
         .map(|e| i18n.t(&format!("hts-degraded-reason-{}", e.degraded_reason())));
     let projection = statement.map(|s| s.cards.clone()).unwrap_or_default();
 
-    // HTS lists exactly three resource types, so HFS's `filter-rail__search`
+    // HTS lists exactly three resource types, so HFS's `ds-filter-rail__search`
     // form is deliberately not taken: a search box over three rows is noise,
     // not parity. Nor are HFS's `Includes` / `Revincludes` columns — HTS
     // emits no `searchInclude` / `searchRevInclude`, and a column of zeroes

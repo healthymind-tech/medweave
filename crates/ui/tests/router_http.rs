@@ -760,7 +760,7 @@ fn assert_recent_types_are_pinned_above_the_list(html: &str) {
         .find(r#"id="type-rail-recent""#)
         .expect("Recently used group");
     let divider = html
-        .find(r#"class="filter-rail__divider""#)
+        .find(r#"class="ds-filter-rail__divider""#)
         .expect("recent-types divider");
     let all_types = html.find(">All Types<").expect("All Types heading");
     let list = html
@@ -1106,10 +1106,9 @@ async fn layout_carries_the_floating_menu_helper() {
         .unwrap();
     let css = body_text(response).await;
     assert!(css.contains(":where([data-floating][popover])"));
-    // `.meta-line` separators sit in a clipped start gutter, never as a
-    // `* + *::before` that would lead a wrapped line.
+    // The retired `.meta-line` never comes back as a `* + *::before` that
+    // would lead a wrapped line (the facts row is ds::page_meta now).
     assert!(!css.contains(".meta-line > * + *::before"));
-    assert!(css.contains("clip-path: inset(-8px -8px -8px var(--sep-w))"));
 }
 
 /// #1667: the shared in-page confirmation loads from the layout ahead of
@@ -1511,7 +1510,7 @@ async fn capability_statement_page_renders_summary_and_degrades() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
-    assert!(html.contains("notice--warn"));
+    assert!(html.contains("ds-alert--warn"));
 
     // With a seeded statement the page renders the real content.
     let source = helios_ui::StaticConformanceSource::from_data_dir(std::path::Path::new(
@@ -1576,12 +1575,14 @@ async fn capability_statement_page_renders_summary_and_degrades() {
         .unwrap();
     let html = body_text(response).await;
     assert!(html.contains("4.0.1"));
-    assert!(html.contains(r#"<div class="kv-grid kv-grid--flush ds-facts">"#));
+    assert!(html.contains(r#"<div class="ds-kv-grid ds-kv-grid--flush ds-facts">"#));
+    assert!(html.contains(
+        r#"<div class="ds-detail__field ds-detail__field--wide"><span>Description</span>"#
+    ));
     assert!(
-        html.contains(r#"<div class="detail__field detail__field--wide"><span>Description</span>"#)
-    );
-    assert!(
-        html.contains(r#"<div class="detail__field detail__field--wide"><span>Base URL</span>"#)
+        html.contains(
+            r#"<div class="ds-detail__field ds-detail__field--wide"><span>Base URL</span>"#
+        )
     );
     assert!(html.contains(
         r#"href="https://hl7.org/fhir/R4/http.html#batch" target="_blank" rel="noopener">batch</a>"#
@@ -1591,11 +1592,11 @@ async fn capability_statement_page_renders_summary_and_degrades() {
     ));
     assert!(html.contains(r#"href="https://hl7.org/fhir/R4/http.html#search""#));
     assert!(html.contains(r#"href="https://hl7.org/fhir/R4/http.html#history""#));
-    assert!(html.contains(r#"class="tag tag--muted ds-badge">future-code</span>"#));
+    assert!(html.contains(r#"class="ds-badge ds-badge--muted">future-code</span>"#));
     // Duplicate transaction declarations still produce one subordinate note.
     assert_eq!(html.matches("atomic transactions").count(), 1);
-    assert!(html.contains(r#"<p class="cap-transaction-note ds-field__hint">"#));
-    assert!(!html.contains(r#"<p class="page-head__lede">atomic transactions"#));
+    assert!(html.contains(r#"<p class="ds-cap-transaction-note ds-field__hint">"#));
+    assert!(!html.contains(r#"<p class="ds-page-head__lede">atomic transactions"#));
     assert!(html.contains("#primarysecondary-role-matrix"));
     // Absolute HTTP(S) canonicals are clickable and their FHIR `|version`
     // qualifier is omitted from href while remaining visible as link text.
@@ -1622,10 +1623,10 @@ async fn capability_statement_page_renders_summary_and_degrades() {
     ));
     assert!(html.contains("<span>UnknownUnsafe</span>"));
     assert!(!html.contains(r#"href="javascript:alert(2)""#));
-    assert!(html.contains(r#"class="tag tag--member ds-badge ds-glyph" title="read">R</abbr>"#));
-    assert!(html.contains(r#"class="tag tag--config ds-badge ds-glyph" title="create">C</abbr>"#));
+    assert!(html.contains(r#"class="ds-badge ds-badge--member ds-glyph" title="read">R</abbr>"#));
+    assert!(html.contains(r#"class="ds-badge ds-badge--config ds-glyph" title="create">C</abbr>"#));
     assert!(
-        html.contains(r#"class="tag tag--excluded ds-badge ds-glyph" title="delete">D</abbr>"#)
+        html.contains(r#"class="ds-badge ds-badge--excluded ds-glyph" title="delete">D</abbr>"#)
     );
     // The ordinary page carries the bounded root outline immediately. It
     // does not pretty-print the entire CapabilityStatement or need a second
@@ -1642,8 +1643,8 @@ async fn capability_statement_page_renders_summary_and_degrades() {
     assert!(html.contains("Open plain JSON"));
     assert!(html.contains(r#"role="status""#));
     assert!(!html.contains(r#"id="capability-json""#));
-    assert!(!html.contains(r#"class="json-line"#));
-    assert!(!html.contains(r#"<pre class="detail__code">"#));
+    assert!(!html.contains(r#"class="ds-json-line"#));
+    assert!(!html.contains(r#"<pre class="ds-detail__code">"#));
     assert!(html.contains("RAW_ONLY_CAPABILITY_MARKER"));
 
     // An explicit raw request is the no-JavaScript fallback: plain JSON in an
@@ -1659,12 +1660,12 @@ async fn capability_statement_page_renders_summary_and_degrades() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let raw_html = body_text(response).await;
-    assert!(raw_html.contains(r#"<section class="card capability-raw-card""#));
-    assert!(raw_html.contains(r#"<pre class="detail__code">"#));
+    assert!(raw_html.contains(r#"<section class="ds-card ds-capability-raw-card""#));
+    assert!(raw_html.contains(r#"<pre class="ds-detail__code">"#));
     assert!(raw_html.contains("RAW_ONLY_CAPABILITY_MARKER"));
     assert!(raw_html.contains("Plain JSON fallback"));
-    assert!(!raw_html.contains(r#"class="json-view""#));
-    assert!(!raw_html.contains(r#"class="json-line"#));
+    assert!(!raw_html.contains(r#"class="ds-json-view""#));
+    assert!(!raw_html.contains(r#"class="ds-json-line"#));
     assert!(!raw_html.contains(r#"data-capability-json-body""#));
 
     // Root fragments always keep the same first-level outline contract.
@@ -1681,8 +1682,8 @@ async fn capability_statement_page_renders_summary_and_degrades() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let fragment = body_text(response).await;
-    assert!(fragment.contains(r#"class="capability-json-outline""#));
-    assert!(fragment.contains(r#"class="jt--key""#));
+    assert!(fragment.contains(r#"class="ds-capability-json-outline""#));
+    assert!(fragment.contains(r#"class="ds-jt--key""#));
     assert!(fragment.contains(r#"data-path="""#));
     // The real GET form remains the fallback while htmx enhances live input.
     assert!(html.contains(r#"method="get" action="/ui/capability-statement""#));
@@ -1691,8 +1692,8 @@ async fn capability_statement_page_renders_summary_and_degrades() {
     assert!(html.contains(r#"hx-get="/ui/capability-statement" hx-include="closest form""#));
     assert!(html.contains(r#"hx-trigger="input changed delay:300ms, search""#));
     assert!(html.contains(r##"hx-target="#cap-resource-table" hx-select="#cap-resource-table""##));
-    assert!(html.contains(r#"<div class="cap-resource-card">"#));
-    assert!(html.contains(r#"<form class="cap-resource-filter""#));
+    assert!(html.contains(r#"<div class="ds-cap-resource-card">"#));
+    assert!(html.contains(r#"<form class="ds-cap-resource-filter""#));
     // Both resource rows, then the server-side filter narrows to one.
     assert!(html.contains(">Patient<") && html.contains(">Observation<"));
     let response = app
@@ -1813,11 +1814,11 @@ async fn capability_statement_large_json_is_plain_without_js_and_paged_with_htmx
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
-    assert!(html.contains(r#"<pre class="detail__code">"#));
+    assert!(html.contains(r#"<pre class="ds-detail__code">"#));
     assert!(html.contains("CapabilityStatement"));
     assert!(html.contains("100000"));
-    assert!(!html.contains(r#"class="json-view""#));
-    assert!(!html.contains(r#"class="json-line"#));
+    assert!(!html.contains(r#"class="ds-json-view""#));
+    assert!(!html.contains(r#"class="ds-json-line"#));
 
     let response = app
         .clone()
@@ -1936,7 +1937,7 @@ async fn capability_statement_large_json_is_plain_without_js_and_paged_with_htmx
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let subtree = body_text(response).await;
-    assert!(subtree.contains(r#"class="json-view""#));
+    assert!(subtree.contains(r#"class="ds-json-view""#));
     assert!(!subtree.contains(r#"id="capability-json""#));
 
     let response = app
@@ -2025,7 +2026,7 @@ async fn search_parameters_page_serves_the_registry_view() {
     assert!(html.contains("<title>Search Parameters — MedWeave</title>"));
     assert!(html.contains(r#"<h1 class="page-head__title ds-page-head__title">Conformance</h1>"#));
     assert!(html.contains(
-        r#"<table class="data-table ds-table sp-table" data-row-navigation aria-label="Search Parameters">"#
+        r#"<table class="ds-table ds-table--stack ds-sp-table" data-row-navigation aria-label="Search Parameters">"#
     ));
     assert!(
         html.contains(
@@ -2047,7 +2048,7 @@ async fn search_parameters_page_serves_the_registry_view() {
     assert!(row_count > 0);
     assert_eq!(
         table_body
-            .matches(r#"class="row-link ds-row-link""#)
+            .matches(r#"class="ds-link-stack ds-row-link""#)
             .count(),
         row_count
     );
@@ -2056,9 +2057,9 @@ async fn search_parameters_page_serves_the_registry_view() {
     // The rail matches the flat Resources look (#603 follow-up): no bordered
     // card wrapper, and a divider + "All Types" heading separate the
     // Recently used group from the general list.
-    assert!(!html.contains(r#"class="card filter-rail""#));
-    assert!(html.contains(r#"class="filter-rail ds-rail""#));
-    assert!(html.contains(r#"class="filter-rail__divider""#));
+    assert!(!html.contains(r#"class="ds-card ds-filter-rail""#));
+    assert!(html.contains(r#"class="ds-filter-rail ds-rail""#));
+    assert!(html.contains(r#"class="ds-filter-rail__divider""#));
     // "All Types" now renders twice: the new section heading, and the
     // existing "clear filter" row it sits above.
     assert_eq!(html.matches(">All Types<").count(), 2);
@@ -2068,7 +2069,7 @@ async fn search_parameters_page_serves_the_registry_view() {
     )));
     assert!(html.contains(&format!(r#"title="{long_name}""#)));
     assert!(html.contains(&format!(
-        r#"<span class="filter-rail__label">{long_name}</span>"#
+        r#"<span class="ds-filter-rail__label">{long_name}</span>"#
     )));
 }
 
@@ -2096,7 +2097,7 @@ async fn search_parameters_selection_renders_the_detail_panel() {
     assert_eq!(html.matches("data-md-detail").count(), 1);
     // Page templates: the detail sits beside the table inside the list card
     // (no card in a card).
-    assert!(html.contains(r#"<aside class="detail ds-pg-md__detail" id="sp-detail""#));
+    assert!(html.contains(r#"<aside class="ds-detail ds-pg-md__detail" id="sp-detail""#));
     let close = html
         .split_once("data-md-close")
         .map(|(before, _)| before)
@@ -2133,11 +2134,11 @@ async fn search_parameters_without_a_selection_render_no_detail_column() {
         );
         assert!(!html.contains("data-md-open"), "{uri}");
         assert!(!html.contains("data-md-detail"), "{uri}");
-        assert!(!html.contains(r#"class="card detail""#), "{uri}");
+        assert!(!html.contains(r#"class="ds-card ds-detail""#), "{uri}");
         assert!(!html.contains("data-md-empty"), "{uri}");
         assert!(!html.contains("No parameter selected"), "{uri}");
         assert!(!html.contains(r#"aria-selected="true""#), "{uri}");
-        for col in ["md-col-type", "md-col-base", "md-col-expr"] {
+        for col in ["ds-md-col-type", "ds-md-col-base", "ds-md-col-expr"] {
             assert!(
                 html.contains(&format!(r#"<th class="{col}">"#)),
                 "{uri}: {col}"
@@ -2180,7 +2181,7 @@ async fn compartments_degrade_to_a_warning_when_the_fetch_is_empty() {
 
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
-    assert!(html.contains("notice--warn"));
+    assert!(html.contains("ds-alert--warn"));
     assert!(html.contains("<!doctype html>"));
 }
 
@@ -2579,7 +2580,7 @@ async fn nl_search_configured_renders_the_translator_over_an_editable_query() {
     assert!(html.contains(r#"data-mode-btn="builder""#), "both modes");
     // The generated query lands in a plain editable input, not a read-only
     // display — reviewing and correcting it before running is the contract.
-    assert!(html.contains(r#"class="query-builder__url""#));
+    assert!(html.contains(r#"class="ds-query-builder__url""#));
     assert!(!html.contains("readonly"));
     // The key itself never reaches the page.
     assert!(!html.contains("HFS_NL_SEARCH_API_KEY"));
@@ -2616,12 +2617,14 @@ async fn results_pages_enable_row_navigation() {
         let html = body_text(response).await;
         assert!(
             html.contains(
-                r#"<table class="data-table ds-table query-results__table" data-row-navigation>"#
+                r#"<table class="ds-table ds-query-results__table" data-row-navigation>"#
             ),
             "{path}: {html}"
         );
         assert!(
-            html.contains(r#"<script src="/ui/assets/row-navigation.js" defer></script>"#),
+            html.contains(
+                r#"<script src="/ui/assets/row-navigation.js" defer data-swap-safe></script>"#
+            ),
             "{path}: {html}"
         );
     }
@@ -2725,8 +2728,8 @@ async fn editor_choice_selects_keep_their_native_contract_in_both_response_shape
     }
 }
 
-/// Slices out one row's own markup — from its `<div class="editor-row...`
-/// opening tag, found by the unique `data-path="{path}"` attribute every row
+/// Slices out one row's own markup — from its `<div class="ds-editor-row...`
+/// opening ds-badge, found by the unique `data-path="{path}"` attribute every row
 /// carries, up to the next row (or the end of the fragment). `data-path` is
 /// only ever set on a row's own `<div>`, so the next occurrence reliably
 /// marks where this row's markup ends.
@@ -2736,7 +2739,7 @@ fn row_html<'a>(html: &'a str, path: &str) -> &'a str {
         .find(&needle)
         .unwrap_or_else(|| panic!("no row rendered for path {path:?} in: {html}"));
     let div_start = html[..attr_start]
-        .rfind(r#"<div class="editor-row"#)
+        .rfind(r#"<div class="ds-editor-row"#)
         .expect("data-path is only ever set on a row's own <div>");
     let next_row = html[attr_start + needle.len()..]
         .find(r#"data-path=""#)
@@ -2760,16 +2763,16 @@ async fn editor_collection_add_groups_the_created_primitive_in_both_response_sha
         ))
         .await;
         let dom = Dom::fragment(&response);
-        let group = dom.one(".editor-row[data-path='base'][data-collection]");
-        assert_eq!(group.one(".editor-row__label").text(), "base");
-        assert_eq!(group.one(".editor-row__type").text(), "code");
+        let group = dom.one(".ds-editor-row[data-path='base'][data-collection]");
+        assert_eq!(group.one(".ds-editor-row__label").text(), "base");
+        assert_eq!(group.one(".ds-editor-row__type").text(), "code");
         let add = group.one("[data-collection-add]");
         assert_eq!(add.attr("data-add"), Some(""));
         assert_eq!(add.attr("data-name"), Some("base"));
         assert_eq!(group.all("[data-remove]").len(), 0);
 
-        let item = dom.one(".editor-row[data-path='base.0']");
-        assert_eq!(item.one(".editor-row__label").text(), "[0]");
+        let item = dom.one(".ds-editor-row[data-path='base.0']");
+        assert_eq!(item.one(".ds-editor-row__label").text(), "[0]");
         assert_eq!(group.attr("style"), Some("padding-left: 18px"));
         assert_eq!(item.attr("style"), Some("padding-left: 36px"));
         // `base` is bound (required, resource-types): the value-set combobox.
@@ -2796,7 +2799,7 @@ async fn editor_collection_groups_nested_primitives_and_complex_items() {
     });
     let response = edit(&form_pane_body(&document, &[])).await;
     let dom = Dom::fragment(&response);
-    let given = dom.one(".editor-row[data-path='name.0.given'][data-collection]");
+    let given = dom.one(".ds-editor-row[data-path='name.0.given'][data-collection]");
     let append = given.one("[data-collection-add]");
     assert_eq!(append.attr("data-add"), Some("name.0"));
     assert_eq!(append.attr("data-name"), Some("given"));
@@ -2805,22 +2808,22 @@ async fn editor_collection_groups_nested_primitives_and_complex_items() {
         Some("Two")
     );
     assert_eq!(
-        dom.one(".editor-row[data-path='name.0.family'] .editor-row__label")
+        dom.one(".ds-editor-row[data-path='name.0.family'] .ds-editor-row__label")
             .text(),
         "family"
     );
     for field in ["name", "identifier", "contact"] {
         dom.one(&format!(
-            ".editor-row[data-path='{field}'][data-collection]"
+            ".ds-editor-row[data-path='{field}'][data-collection]"
         ));
-        let item = dom.one(&format!(".editor-row[data-path='{field}.0']"));
+        let item = dom.one(&format!(".ds-editor-row[data-path='{field}.0']"));
         assert_eq!(item.attr("role"), Some("group"));
         assert_eq!(item.attr("tabindex"), Some("-1"));
         assert_eq!(
             item.attr("aria-label"),
             Some(format!("{field}[0] — {field}.0").as_str())
         );
-        assert!(!item.all("summary.editor-add__toggle").is_empty());
+        assert!(!item.all("summary.ds-editor-add__toggle").is_empty());
     }
 }
 
@@ -2831,11 +2834,11 @@ async fn editor_collection_keeps_empty_unknown_and_malformed_arrays_without_inve
     });
     let response = edit(&form_pane_body(&document, &[])).await;
     let dom = Dom::fragment(&response);
-    dom.one(".editor-row[data-path='name'][data-collection] [data-collection-add]");
-    assert_eq!(dom.count(".editor-row[data-path='name.0']"), 0);
+    dom.one(".ds-editor-row[data-path='name'][data-collection] [data-collection-add]");
+    assert_eq!(dom.count(".ds-editor-row[data-path='name.0']"), 0);
     for field in ["mystery", "birthDate"] {
         let group = dom.one(&format!(
-            ".editor-row[data-path='{field}'][data-collection]"
+            ".ds-editor-row[data-path='{field}'][data-collection]"
         ));
         assert!(group.all("[data-collection-add]").is_empty());
         assert!(group.all("[data-remove]").is_empty());
@@ -2865,7 +2868,7 @@ async fn editor_collection_remove_reindexes_and_removes_the_last_group() {
         dom.one("[data-set='name.0.given.0']").attr("value"),
         Some("Two")
     );
-    assert_eq!(dom.count(".editor-row[data-path='name.0.given.1']"), 0);
+    assert_eq!(dom.count(".ds-editor-row[data-path='name.0.given.1']"), 0);
     let returned: Value =
         serde_json::from_str(dom.one("#editor-doc").attr("value").unwrap()).unwrap();
     let response = edit(&form_pane_body(
@@ -2874,7 +2877,7 @@ async fn editor_collection_remove_reindexes_and_removes_the_last_group() {
     ))
     .await;
     let dom = Dom::fragment(&response);
-    assert_eq!(dom.count(".editor-row[data-path='name.0.given']"), 0);
+    assert_eq!(dom.count(".ds-editor-row[data-path='name.0.given']"), 0);
     let returned: Value =
         serde_json::from_str(dom.one("#editor-doc").attr("value").unwrap()).unwrap();
     assert!(returned["name"][0].get("given").is_none());
@@ -2891,7 +2894,7 @@ async fn editor_collection_direct_append_retains_existing_target_and_focuses_the
     ))
     .await;
     let dom = Dom::fragment(&response);
-    dom.one(".editor-row[data-path='target'][data-collection]");
+    dom.one(".ds-editor-row[data-path='target'][data-collection]");
     // `target` is bound (required, resource-types): each item is the
     // value-set combobox, keyed by its path.
     assert_eq!(
@@ -2926,13 +2929,13 @@ async fn editor_collection_http_diagnostics_claim_the_group_and_keep_exact_item_
         });
         let response = edit(&form_pane_body(&document, &[])).await;
         let dom = Dom::fragment(&response);
-        let row = dom.one(&format!(".editor-row[data-path='{error_path}']"));
-        assert!(row.has_class("editor-row--error"));
-        let messages = row.all(".editor-row__error");
+        let row = dom.one(&format!(".ds-editor-row[data-path='{error_path}']"));
+        assert!(row.has_class("ds-editor-row--error"));
+        let messages = row.all(".ds-editor-row__error");
         assert!(!messages.is_empty());
         for message in messages {
             assert!(
-                !dom.all(".editor__orphans")
+                !dom.all(".ds-editor__orphans")
                     .iter()
                     .any(|orphan| orphan.text().contains(&message.text()))
             );
@@ -2953,7 +2956,7 @@ async fn editor_page_renders_the_shell() {
 
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
-    // Brett's three panels on one screen: JSON, guided form, version rail.
+    // JSON and guided form share the width; versions are the bar switcher.
     assert!(html.contains(r#"id="editor-body""#));
     assert!(html.contains(r#"id="editor-versions""#));
     // The resource is fetched by the browser from the FHIR API; the UI crate
@@ -3004,7 +3007,7 @@ async fn editor_navigation_uses_safe_origins_and_type_defaults() {
         assert!(dom.one("#editor-delete").has_attr("hidden"));
         assert!(
             dom.one("#editor-cancel + #editor-save")
-                .has_class("btn--primary")
+                .has_class("ds-btn--primary")
         );
     }
 }
@@ -3023,7 +3026,7 @@ async fn conformance_new_editor_links_preserve_the_opening_query() {
         let html = body_text(response).await;
         let dom = Dom::page(&html);
         let href = dom
-            .one("a.btn--primary[data-editor-link]")
+            .one("a.ds-btn--primary[data-editor-link]")
             .attr("href")
             .unwrap();
         let target = reqwest::Url::parse(&format!("https://hfs.invalid{href}")).unwrap();
@@ -3066,10 +3069,10 @@ async fn editor_body_renders_a_single_editable_json_pane() {
 
     // Both halves are present, side by side.
     assert!(html.contains("editor-tree"));
-    assert!(html.contains(r#"class="card editor-json""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-json""#));
     // The editable pane: the textarea is not wrapped in anything hidden.
     assert_eq!(html.matches(r#"id="editor-source""#).count(), 1);
-    assert!(!html.contains(r#"class="editor-json__raw""#));
+    assert!(!html.contains(r#"class="ds-editor-json__raw""#));
     assert!(html.contains("Duck"));
     // Format and the fold controls the script reveals on mount.
     assert!(html.contains("data-editor-format"));
@@ -3103,7 +3106,7 @@ async fn json_view_endpoint_renders_a_normal_bundle_without_editor_contracts() {
         "text/html; charset=utf-8"
     );
     let html = body_text(response).await;
-    assert!(html.contains(r#"class="json-view""#));
+    assert!(html.contains(r#"class="ds-json-view""#));
     assert!(!html.contains(r#"id="json-view""#));
     assert!(!html.contains("data-jpath"));
     assert!(html.contains("&#60;script&#62;alert(1)&#60;/script&#62;"));
@@ -3267,10 +3270,13 @@ async fn editor_validates_on_every_mutation_and_anchors_the_issue() {
     let html = edit(&format!("doc={doc}&op=")).await;
 
     assert!(
-        html.contains("editor-row--error"),
+        html.contains("ds-editor-row--error"),
         "the row knows it is wrong"
     );
-    assert!(html.contains("editor-row__error"), "and says why, in place");
+    assert!(
+        html.contains("ds-editor-row__error"),
+        "and says why, in place"
+    );
     // It is still rendered, and still in the document: we surface what we
     // cannot model, we do not delete it.
     assert!(html.contains(r#"data-path="notAnElement""#));
@@ -3280,7 +3286,7 @@ async fn editor_validates_on_every_mutation_and_anchors_the_issue() {
 async fn editor_keeps_the_users_text_when_the_json_is_broken() {
     let html = edit("doc=%7B%22resourceType%22%3A&op=").await;
 
-    assert!(html.contains("class=\"alert\""));
+    assert!(html.contains("class=\"ds-alert ds-alert--danger\""));
     // Their text is handed straight back, not discarded.
     assert!(html.contains("resourceType"));
 }
@@ -3301,11 +3307,11 @@ async fn editor_pane_form_renders_only_the_guided_form() {
     // - only the View Definitions page's inline server-side render
     // (crate::render_vd_form_pane, which calls build_form_pane directly)
     // passes true.
-    assert!(html.contains(r#"class="card editor-form""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-form""#));
     assert!(!html.contains(r#"editor-form needs-js"#));
     // Never the JSON pane's own markup - that stays in editor-body.html.
-    assert!(!html.contains(r#"class="editor__grid""#));
-    assert!(!html.contains(r#"class="card editor-json""#));
+    assert!(!html.contains(r#"class="ds-editor__grid""#));
+    assert!(!html.contains(r#"class="ds-card ds-editor-json""#));
     assert!(!html.contains(r#"id="json-view""#));
     assert!(!html.contains(r#"id="editor-json-raw""#));
 }
@@ -3315,12 +3321,12 @@ async fn editor_pane_form_renders_only_the_guided_form() {
 /// Guards the regression this ticket's own review caught: an earlier
 /// revision put `needs-js` on the shared partial unconditionally, which
 /// left the guided-form card permanently `display: none` on this page (its
-/// `.editor__grid` has no `.editor__grid--stretch` to reveal it under).
+/// `.ds-editor__grid` has no `.ds-editor__grid--stretch` to reveal it under).
 #[tokio::test]
 async fn editor_full_body_never_carries_needs_js() {
     let html = edit("doc=%7B%22resourceType%22%3A%22Patient%22%7D&op=").await;
 
-    assert!(html.contains(r#"class="card editor-form""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-form""#));
     assert!(!html.contains(r#"editor-form needs-js"#));
     assert!(!html.contains(r#"data-msg-invalid-json="#));
 }
@@ -3361,8 +3367,8 @@ async fn editor_pane_form_anchors_a_sof_lint_error_on_its_row() {
     let html = edit(&form_pane_body(&doc, &[])).await;
 
     let row = row_html(&html, "select.0.column.0.path");
-    assert!(row.contains("editor-row--error"), "row: {row}");
-    assert!(row.contains("editor-row__error"), "row: {row}");
+    assert!(row.contains("ds-editor-row--error"), "row: {row}");
+    assert!(row.contains("ds-editor-row__error"), "row: {row}");
 
     let count: usize = html
         .split("data-error-count=\"")
@@ -3388,14 +3394,14 @@ async fn editor_pane_form_does_not_duplicate_the_validators_own_binding_error() 
     let html = edit(&form_pane_body(&doc, &[])).await;
 
     let row = row_html(&html, "status");
-    assert!(row.contains("editor-row--error"), "row: {row}");
+    assert!(row.contains("ds-editor-row--error"), "row: {row}");
     assert_eq!(
-        row.matches("editor-row__error").count(),
+        row.matches("ds-editor-row__error").count(),
         1,
         "exactly one error message, no lint duplicate: {row}"
     );
 
-    // #843: the `.editor-validity` chip's count is Fluent's own plural
+    // #843: the `.ds-editor-validity` chip's count is Fluent's own plural
     // selector, not a formatted string — passing `usize` (not
     // `usize::to_string()`) into `i18n.t_arg` is what lets Fluent's
     // `{ $count -> [one] ... *[other] ... }` actually select `[one]` for
@@ -3405,7 +3411,7 @@ async fn editor_pane_form_does_not_duplicate_the_validators_own_binding_error() 
 }
 
 /// #1014: `vd-editor.js`'s Save guard reads `data-error-count` off the
-/// `.editor-validity` chip as a second source alongside the last completed
+/// `.ds-editor-validity` chip as a second source alongside the last completed
 /// lint pass — the chip carries the server's own analysis (FHIR schema,
 /// required bindings, lint), which catches findings the lint endpoint never
 /// reports (an unknown `resourceType`, here). Rendered unconditionally, both
@@ -3415,15 +3421,13 @@ async fn editor_pane_form_does_not_duplicate_the_validators_own_binding_error() 
 /// re-renders the card through after every settled edit — a gate on
 /// `needs_js` there would drop the attribute on the very first edit and
 /// leave the Save guard permanently blind (adenda, iter 1).
-/// Slices out the `.editor-validity` chip's own opening tag — from
-/// `<div class="editor-validity` up to its closing `>` — so an assertion on
-/// it cannot accidentally match the unrelated, always-present
-/// `data-error-count` on `#editor-form` (`editor-hidden-form.html`), which
-/// carries the same number for a different reason.
+/// Slices out the `.ds-editor-validity` chip's own opening tag — from
+/// `<div class="ds-editor-validity` up to its closing `>` — so an assertion on
+/// it cannot accidentally match the unrelated, always-present `data-error-count` `#ds-editor-form` (`editor-hidden-form.html`), which carries same number for a different reason.
 fn chip_html(html: &str) -> &str {
     let start = html
-        .find(r#"<div class="editor-validity"#)
-        .expect("no .editor-validity chip rendered");
+        .find(r#"<div class="ds-editor-validity"#)
+        .expect("no .ds-editor-validity chip rendered");
     let end = html[start..]
         .find('>')
         .expect("chip opening tag never closes");
@@ -3486,7 +3490,7 @@ async fn form_pane_chip_carries_the_error_count_for_the_editor_guard() {
     .await;
     let chip = chip_html(&html);
     assert!(chip.contains(r#"data-error-count="0""#), "chip: {chip}");
-    assert!(chip.contains("editor-validity--ok"), "chip: {chip}");
+    assert!(chip.contains("ds-editor-validity--ok"), "chip: {chip}");
 
     // The AJAX path is the one that matters live: `editor-form.js` re-renders
     // this exact chip through `POST /ui/editor/render` (`pane=form`) after
@@ -3547,15 +3551,15 @@ async fn editor_pane_form_view_definition_gets_its_own_legend() {
         "resource": "Patient"
     });
     let html = edit(&form_pane_body(&vd, &[])).await;
-    assert!(html.contains("editor-legend__live"));
-    assert!(!html.contains("editor-legend__save"));
+    assert!(html.contains("ds-editor-legend__live"));
+    assert!(!html.contains("ds-editor-legend__save"));
     // The ViewDefinition-specific key, not the Resource Editor's generic one.
     assert!(html.contains("FHIRPath syntax"));
 
     let patient = serde_json::json!({ "resourceType": "Patient" });
     let html = edit(&form_pane_body(&patient, &[])).await;
-    assert!(html.contains("editor-legend__live"));
-    assert!(html.contains("editor-legend__save"));
+    assert!(html.contains("ds-editor-legend__live"));
+    assert!(html.contains("ds-editor-legend__save"));
     assert!(!html.contains("FHIRPath syntax"));
 }
 
@@ -3567,10 +3571,10 @@ async fn editor_pane_form_keeps_the_users_text_when_the_json_is_broken() {
     let html = edit("doc=%7B%22resourceType%22%3A&pane=form").await;
 
     assert!(html.contains(r#"id="editor-form""#));
-    assert!(html.contains("class=\"alert\""));
+    assert!(html.contains("class=\"ds-alert ds-alert--danger\""));
     assert!(html.contains("resourceType"));
-    assert!(!html.contains("editor-row"));
-    assert!(!html.contains(r#"class="editor__grid""#));
+    assert!(!html.contains("ds-editor-row"));
+    assert!(!html.contains(r#"class="ds-editor__grid""#));
 }
 
 /* `hidden` and `legend` (#840): the engine two hosts (SQL Query and SQL
@@ -3619,8 +3623,8 @@ async fn editor_pane_form_sql_library_legend_shows_its_own_three_lines() {
     let doc = serde_json::json!({ "resourceType": "Library", "status": "draft" });
     let html = edit(&form_pane_body(&doc, &[("legend", "sql-library")])).await;
 
-    assert!(html.contains("editor-legend__live"));
-    assert!(html.contains("editor-legend__save"));
+    assert!(html.contains("ds-editor-legend__live"));
+    assert!(html.contains("ds-editor-legend__save"));
     assert!(html.contains("SQL on FHIR Library type"));
     assert!(html.contains(
         "The SQL attachment (content) is not listed here: edit it in the SQL card below"
@@ -3702,23 +3706,23 @@ async fn diff_shows_metadata_when_asked() {
 #[tokio::test]
 async fn a_deleted_version_is_a_banner_not_a_diff() {
     let html = diff("from=%7B%7D&to=%7B%7D&to_label=v5&deleted=true").await;
-    assert!(html.contains("history__banner--deleted"));
+    assert!(html.contains("ds-history__banner--deleted"));
     assert!(html.contains("v5"));
     // No diff table for a tombstone.
-    assert!(!html.contains("diff-table"));
+    assert!(!html.contains("ds-diff-table"));
 }
 
 #[tokio::test]
 async fn identical_versions_say_so() {
     let doc = "%7B%22name%22%3A%5B%7B%22family%22%3A%22Smith%22%7D%5D%7D";
     let html = diff(&format!("from={doc}&to={doc}&show_metadata=true")).await;
-    assert!(html.contains("history__banner--same"));
+    assert!(html.contains("ds-history__banner--same"));
 }
 
 #[tokio::test]
 async fn unparseable_versions_report_an_error_not_an_empty_diff() {
     let html = diff("from=%7Bnope&to=%7B%7D").await;
-    assert!(html.contains("history__banner--error"));
+    assert!(html.contains("ds-history__banner--error"));
 }
 
 /* Resources workspace (#282): the nav submenu + the page that ties the type
@@ -3738,7 +3742,7 @@ async fn resources_page_has_the_filter_search_and_create_button() {
     // The rail is handled in place by search-builder.js, never boosted by
     // the persistent shell (a boosted reload raced its settings write).
     let aside = html
-        .split(r#"<aside class="filter-rail ds-rail""#)
+        .split(r#"<aside class="ds-filter-rail ds-rail""#)
         .nth(1)
         .and_then(|rest| rest.split('>').next())
         .unwrap_or_default();
@@ -3813,7 +3817,7 @@ async fn resources_deep_links_focus_the_selected_type() {
         "rail entry mismatch; rendered around the anchor: {:?}",
         html.find(anchor).map(|i| &html[i..html.len().min(i + 220)]),
     );
-    assert!(html.contains(r#"class="filter-rail ds-rail" id="resources""#));
+    assert!(html.contains(r#"class="ds-filter-rail ds-rail" id="resources""#));
     // Create and the builder prefill both follow the deep-linked type.
     assert!(html.contains("Create new Observation"));
     assert!(html.contains(r#"value="GET /Observation?_summary=true""#));
@@ -4265,11 +4269,11 @@ async fn batch_page_carries_the_shared_busy_affordances() {
     // The status region ships in the shell with its full shape pinned:
     // hidden, empty, role="status", the shared region class, and the spinner
     // + label pair the helper drives.
-    assert!(
-        html.contains(r#"<p class="busy-status batch-busy" id="batch-busy" role="status" hidden>"#)
-    );
     assert!(html.contains(
-        r#"<span class="spinner" aria-hidden="true"></span><span data-busy-label></span>"#
+        r#"<p class="ds-busy-status ds-batch-busy" id="batch-busy" role="status" hidden>"#
+    ));
+    assert!(html.contains(
+        r#"<span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span>"#
     ));
     // The rendered copy, not just the attribute name: a missing Fluent key
     // falls back to the key itself and would still carry the attribute.
@@ -4302,7 +4306,7 @@ async fn editor_orphan_issues_are_deduped_and_titled() {
     // Each missing required element is a ghost row carrying its own issue
     // (hm/editor-smart-inputs) — anchored, not an orphan line.
     assert!(
-        html.contains(r#"data-path="priority""#) && html.contains("editor-row--ghost"),
+        html.contains(r#"data-path="priority""#) && html.contains("ds-editor-row--ghost"),
         "anchored on a ghost row"
     );
     // The old "priority: priority is required" duplication is gone.
@@ -4356,7 +4360,7 @@ async fn editor_marks_the_created_node_for_focus() {
 async fn editor_opens_the_root_picker_on_an_empty_document() {
     let html = edit("doc=%7B%22resourceType%22%3A%22Patient%22%7D&op=").await;
     assert!(
-        html.contains(r#"<details class="editor-add editor-add--picker" open>"#),
+        html.contains(r#"<details class="ds-editor-add ds-editor-add--picker" open>"#),
         "root picker auto-opens"
     );
 
@@ -4365,7 +4369,7 @@ async fn editor_opens_the_root_picker_on_an_empty_document() {
         "doc=%7B%22resourceType%22%3A%22Patient%22%2C%22birthDate%22%3A%222024-01-01%22%7D&op=",
     )
     .await;
-    assert!(!html.contains(r#"<details class="editor-add editor-add--picker" open>"#));
+    assert!(!html.contains(r#"<details class="ds-editor-add ds-editor-add--picker" open>"#));
 }
 
 /* #1239: the picker panel gained a header close control, an inline "added"
@@ -4377,7 +4381,7 @@ async fn editor_picker_renders_the_accordion_with_extensions_folded() {
     let html = edit("doc=%7B%22resourceType%22%3A%22Patient%22%7D&op=").await;
 
     assert!(
-        html.contains("editor-add__close") && html.contains(r#"aria-label="Close""#),
+        html.contains("ds-editor-add__close") && html.contains(r#"aria-label="Close""#),
         "close control present: {}",
         &html[..400]
     );
@@ -4392,13 +4396,13 @@ async fn editor_picker_renders_the_accordion_with_extensions_folded() {
     assert!(dom.one("[data-add-undo-note]").has_attr("hidden"));
     assert_eq!(dom.one("[data-add-undo]").text(), "Undo");
     assert_eq!(
-        dom.count(".editor-add__added"),
+        dom.count(".ds-editor-add__added"),
         0,
         "no visible success block"
     );
 
     let elements_group = html
-        .find(r#"<details class="editor-add__group" open>"#)
+        .find(r#"<details class="ds-editor-add__group" open>"#)
         .expect("Elements group present and open");
     let elements_summary_end = html[elements_group..].find("</summary>").unwrap() + elements_group;
     assert!(
@@ -4407,7 +4411,7 @@ async fn editor_picker_renders_the_accordion_with_extensions_folded() {
     );
 
     let extensions_group = html
-        .find(r#"<details class="editor-add__group" data-add-group="extensions">"#)
+        .find(r#"<details class="ds-editor-add__group" data-add-group="extensions">"#)
         .expect("Extensions group present and folded");
     assert!(
         !html[extensions_group..extensions_group + 80].contains(" open>"),
@@ -4421,7 +4425,7 @@ async fn editor_picker_renders_the_accordion_with_extensions_folded() {
     );
 
     let ext_url = html
-        .find(r#"class="editor-add__ext-url""#)
+        .find(r#"class="ds-editor-add__ext-url""#)
         .expect("extension URL input present");
     assert!(
         ext_url > extensions_group,
@@ -4436,15 +4440,15 @@ async fn editor_picker_counts_match_the_options() {
     let html = edit("doc=%7B%22resourceType%22%3A%22Patient%22%7D&op=").await;
 
     let extensions_group = html
-        .find(r#"<details class="editor-add__group" data-add-group="extensions">"#)
+        .find(r#"<details class="ds-editor-add__group" data-add-group="extensions">"#)
         .expect("Extensions group present");
     let elements_section = &html[..extensions_group];
     let option_count = elements_section.matches("data-add-name=").count();
 
     let count_start = elements_section
-        .find(r#"<span class="editor-add__count">"#)
+        .find(r#"<span class="ds-editor-add__count">"#)
         .expect("Elements count span present")
-        + r#"<span class="editor-add__count">"#.len();
+        + r#"<span class="ds-editor-add__count">"#.len();
     let count_end = elements_section[count_start..].find("</span>").unwrap() + count_start;
     let rendered_count: usize = elements_section[count_start..count_end]
         .trim()
@@ -4561,7 +4565,7 @@ async fn sql_export_new_offers_subjects_and_validates_submission() {
     assert!(html.contains(r#"value="ViewDefinition/vd1""#));
     assert!(html.contains(r#"value="Library/q1""#));
     assert!(
-        html.contains(r#"<form method="post" action="/ui/sql/export" class="bulk-export-form ds-sections ds-form">"#)
+        html.contains(r#"<form method="post" action="/ui/sql/export" class="ds-bulk-export-form ds-sections ds-form">"#)
     );
 
     // No subject selected: the page explains instead of submitting (settings
@@ -4706,22 +4710,24 @@ async fn sql_library_workspaces_split_kinds_and_roundtrip_sql() {
     assert!(html.contains("SELECT 3"));
 }
 
-/// The selected title row's `<h2 class="page-head__title page-head__title--
+/// The selected title row's `<h2 class="page-head__title ds-page-head__title page-head__title--
 /// kind">...</h2>` element, unescaped — so a test can inspect its chips and
 /// icon without also matching the rail entries or other page text that
 /// happen to repeat the same name or status.
 fn title_row_html(html: &str) -> String {
     html_unescape(
-        html.split(r#"<h2 class="page-head__title page-head__title--kind">"#)
-            .nth(1)
-            .and_then(|s| s.split("</h2>").next())
-            .expect("a title row h2"),
+        html.split(
+            r#"<h2 class="page-head__title ds-page-head__title ds-page-head__title--kind">"#,
+        )
+        .nth(1)
+        .and_then(|s| s.split("</h2>").next())
+        .expect("a title row h2"),
     )
 }
 
-/// #839: the title row's type icon and its two chips — `.tag--type` naming
+/// #839: the title row's type icon and its two chips — `.ds-badge--type` naming
 /// the kind ("SQL Query"/"SQL View", singular, distinct from the page
-/// head's own plural collection title) and `.tag--{status}` naming the
+/// head's own plural collection title) and `.ds-badge--{status}` naming the
 /// resource's own FHIR `status` verbatim — render for both a saved
 /// selection and the `?lib=new` starter, whose chips read the starter's own
 /// fixed `draft` status. There is exactly one `<h1>` per page. #840 retires
@@ -4757,8 +4763,8 @@ async fn sql_library_title_row_carries_kind_chips_and_no_edit_as_json_link() {
     let html = body_text(response).await;
     assert_eq!(html.matches("<h1").count(), 1);
     let title_row = title_row_html(&html);
-    assert!(title_row.contains(r#"class="tag tag--type">SQL Query<"#));
-    assert!(title_row.contains(r#"class="tag tag--active">active<"#));
+    assert!(title_row.contains(r#"class="ds-badge ds-badge--type">SQL Query<"#));
+    assert!(title_row.contains(r#"class="ds-badge ds-badge--active">active<"#));
     assert!(title_row.contains("patient_counts"));
     assert!(!html.contains("Edit as JSON"));
     assert!(!html.contains(r#"href="/ui/resources?url=Library%3F_id%3Dq1""#));
@@ -4774,8 +4780,8 @@ async fn sql_library_title_row_carries_kind_chips_and_no_edit_as_json_link() {
         .unwrap();
     let html = body_text(response).await;
     let title_row = title_row_html(&html);
-    assert!(title_row.contains(r#"class="tag tag--type">SQL View<"#));
-    assert!(title_row.contains(r#"class="tag tag--retired">retired<"#));
+    assert!(title_row.contains(r#"class="ds-badge ds-badge--type">SQL View<"#));
+    assert!(title_row.contains(r#"class="ds-badge ds-badge--retired">retired<"#));
     assert!(!html.contains("Edit as JSON"));
     assert!(!html.contains(r#"href="/ui/resources?url=Library%3F_id%3Dv1""#));
 
@@ -4791,8 +4797,8 @@ async fn sql_library_title_row_carries_kind_chips_and_no_edit_as_json_link() {
         .unwrap();
     let html = body_text(response).await;
     let title_row = title_row_html(&html);
-    assert!(title_row.contains(r#"class="tag tag--type">SQL Query<"#));
-    assert!(title_row.contains(r#"class="tag tag--draft">draft<"#));
+    assert!(title_row.contains(r#"class="ds-badge ds-badge--type">SQL Query<"#));
+    assert!(title_row.contains(r#"class="ds-badge ds-badge--draft">draft<"#));
     assert!(!html.contains("url=Library"));
     assert!(!html.contains("data-crud-delete"));
 }
@@ -4906,9 +4912,11 @@ async fn sql_library_page_offers_export_only_for_a_saved_query_and_drops_the_jso
     // The layout shell's own menus legitimately use `<details>` elsewhere
     // (the tenant/version selectors) — #839 only retires the JSON fold, so
     // this checks the fold's own class rather than every `<details>`.
-    assert!(!html.contains("json-fold"));
+    assert!(!html.contains("ds-json-fold"));
     assert!(!html.contains("run=1"));
-    assert!(html.contains(r#"<textarea class="json-editor" name="json" form="lib-editor-form""#));
+    assert!(
+        html.contains(r#"<textarea class="ds-json-editor" name="json" form="lib-editor-form""#)
+    );
     assert!(!html.contains(r#"<input type="hidden" name="json""#));
     assert!(html_unescape(&html).contains(r#""resourceType": "Library""#));
     // The SQL attachment is part of the full document shown here — the SQL
@@ -5028,7 +5036,7 @@ async fn sql_library_details_json_shows_the_full_library_while_the_form_hides_co
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
 
-    assert!(html.contains(r#"class="card editor-form needs-js""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-form ds-needs-js""#));
     assert!(html.contains(r#"id="lib-details-grid""#));
     let json_field = lib_json_textarea_value(&html);
     assert!(json_field.contains("text/plain"), "{json_field}");
@@ -5074,7 +5082,7 @@ async fn sql_library_details_legend_points_to_the_sql_card() {
         "The SQL attachment (content) is not listed here: edit it in the SQL card below"
     ));
     assert!(html.contains(r#"id="sql-attachment-state""#));
-    assert!(html.contains(r#"<span class="editor-validity" id="sql-attachment-state" hidden"#));
+    assert!(html.contains(r#"<span class="ds-editor-validity" id="sql-attachment-state" hidden"#));
     assert!(html.contains(
         r#"data-msg-unreadable="SQL attachment unreadable: the SQL card keeps its last readable text; typing here repairs it""#
     ));
@@ -5257,7 +5265,7 @@ async fn sql_library_save_rejects_the_other_kinds_coding() {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{route}");
         let html = body_text(response).await;
-        assert!(html.contains("notice--warn"), "{route}: {html}");
+        assert!(html.contains("ds-alert--warn"), "{route}: {html}");
         assert!(html.contains(expected_code), "{route}: {html}");
         assert!(source.saved_resources().is_empty(), "{route}");
     }
@@ -5328,9 +5336,9 @@ async fn sql_library_save_invalid_json_shows_the_invalid_form_card() {
     assert!(html.contains("invalid JSON"));
     // The guided-form card itself, in its own invalid-JSON state
     // (`partials/editor-form-fragment.html`'s `parse_error` branch) —
-    // distinct from the page-level `.notice--warn` the "invalid JSON"
+    // distinct from the page-level `.ds-alert--warn` the "invalid JSON"
     // assertion above already covers.
-    assert!(html.contains(r#"<div class="alert" role="alert">"#));
+    assert!(html.contains(r#"<div class="ds-alert ds-alert--danger" role="alert">"#));
     assert_eq!(lib_json_textarea_value(&html), "{nope");
     assert_eq!(sql_textarea_value(&html), "SELECT 3");
 }
@@ -5625,14 +5633,14 @@ async fn sql_queries_run_previews_posted_content_and_offers_export_with_an_id() 
 
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
-    assert!(html.contains(r#"<div id="run-notice"></div>"#));
+    assert!(html.contains(r#"<div id="run-notice" class="ds-run-notice"></div>"#));
     assert!(html.contains(r#"id="run-results""#));
     assert!(html.contains(r#"hx-swap-oob="outerHTML""#));
     assert!(html.contains("<th>n</th>"));
     assert!(html.contains("<td>3</td>"));
     let meta = text_between(
         &html,
-        r#"id="run-results-meta" class="card-head__meta">"#,
+        r#"id="run-results-meta" class="ds-card-head__meta">"#,
         "</span>",
     );
     assert!(meta.starts_with("1 rows"), "{meta}");
@@ -5701,10 +5709,13 @@ async fn library_run_reports_a_failed_run_without_a_results_card() {
         assert_eq!(response.status(), StatusCode::OK);
         let html = body_text(response).await;
         assert!(html.contains("boom"), "{route}: {html}");
-        assert!(html.contains(r#"<div id="run-notice">"#), "{route}");
+        assert!(
+            html.contains(r#"<div id="run-notice" class="ds-run-notice">"#),
+            "{route}"
+        );
         assert!(
             html.contains(
-                r#"id="run-results-meta" class="card-head__meta" hx-swap-oob="outerHTML">last successful run"#
+                r#"id="run-results-meta" class="ds-card-head__meta" hx-swap-oob="outerHTML">last successful run"#
             ),
             "{route}"
         );
@@ -5864,7 +5875,7 @@ async fn sql_queries_page_saved_redirect_runs_the_stored_library_others_stay_emp
         .unwrap();
     let html = body_text(response).await;
     // No results table has run yet: `#run-results` is still the classless
-    // placeholder (#842's own Columns skeleton also carries `.table-card`,
+    // placeholder (#842's own Columns skeleton also carries `.ds-table-card`,
     // so that class alone no longer distinguishes "a results table
     // rendered" — this element id/shape does).
     assert!(html.contains(r#"<div id="run-results">"#));
@@ -5913,7 +5924,7 @@ async fn sql_queries_page_drops_the_run_link_and_wires_the_textarea_to_htmx() {
         .unwrap();
     let html = body_text(response).await;
     // No results table has run yet: `#run-results` is still the classless
-    // placeholder (#842's own Columns skeleton also carries `.table-card`,
+    // placeholder (#842's own Columns skeleton also carries `.ds-table-card`,
     // so that class alone no longer distinguishes "a results table
     // rendered" — this element id/shape does).
     assert!(html.contains(r#"<div id="run-results">"#));
@@ -5975,8 +5986,8 @@ async fn view_definitions_workspace_lists_edits_and_previews() {
     // open with the "Runs as you type" legend, and the results region's own
     // empty notice is always present.
     assert!(!html.contains("run=1"));
-    assert!(!html.contains("json-fold"));
-    assert!(html.contains("editor-legend__live"));
+    assert!(!html.contains("ds-json-fold"));
+    assert!(html.contains("ds-editor-legend__live"));
     assert!(html.contains(r#"id="run-notice""#));
     assert!(html.contains(r#"hx-post="/ui/sql/view-definitions/run""#));
     // No server-side results yet, so the notice's own empty shell carries
@@ -6044,10 +6055,10 @@ async fn view_definitions_page_renders_the_stretch_grid_and_the_guided_form_inli
     let html = body_text(response).await;
 
     assert!(html.contains(r#"id="vd-editor-grid""#));
-    assert!(html.contains(r#"class="editor__grid editor__grid--stretch""#));
+    assert!(html.contains(r#"class="ds-editor__grid ds-editor__grid--stretch""#));
     // The guided-form card, hidden without JavaScript — built inline, never
     // fetched, so it is present on this very response.
-    assert!(html.contains(r#"class="card editor-form needs-js""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-form ds-needs-js""#));
     // The starter document's `resource: "Patient"` row, flattened by the
     // same engine the `pane=form` tests above exercise directly.
     let row = row_html(&html, "resource");
@@ -6055,7 +6066,7 @@ async fn view_definitions_page_renders_the_stretch_grid_and_the_guided_form_inli
     assert!(row.contains(r#"data-code-path="resource""#), "row: {row}");
     assert!(row.contains(r#"value="Patient""#), "row: {row}");
     // The JSON editor's own textarea, unchanged (same form, same name).
-    assert!(html.contains(r#"<textarea class="json-editor" name="json""#));
+    assert!(html.contains(r#"<textarea class="ds-json-editor" name="json""#));
 
     // The three scripts the guided-form loop needs, in the order it needs
     // them: the CodeMirror bundle and its mount helper (already asserted
@@ -6275,10 +6286,10 @@ async fn view_definitions_save_error_rerenders_the_guided_form_panel_from_the_su
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
     assert!(html.contains("invalid JSON"));
-    assert!(html.contains(r#"class="card editor-form needs-js""#));
-    assert!(html.contains("class=\"alert\""));
+    assert!(html.contains(r#"class="ds-card ds-editor-form ds-needs-js""#));
+    assert!(html.contains("class=\"ds-alert ds-alert--danger\""));
     assert!(html.contains("{nope"));
-    assert!(!html.contains("editor-row"));
+    assert!(!html.contains("ds-editor-row"));
 
     // Valid JSON, wrong resourceType: Save refuses it before this ever
     // reaches storage, but the panel still renders — built from exactly
@@ -6303,7 +6314,7 @@ async fn view_definitions_save_error_rerenders_the_guided_form_panel_from_the_su
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
     assert!(html.contains("must have resourceType"));
-    assert!(html.contains(r#"class="card editor-form needs-js""#));
+    assert!(html.contains(r#"class="ds-card ds-editor-form ds-needs-js""#));
 }
 
 /// #752: `?vd=<id>&saved=1` (Save's own redirect) renders the just-stored
@@ -6341,7 +6352,7 @@ async fn view_definitions_saved_redirect_renders_results_server_side() {
     assert!(html.contains("<td>p1</td>"));
     let meta = text_between(
         &html,
-        r#"id="run-results-meta" class="card-head__meta">"#,
+        r#"id="run-results-meta" class="ds-card-head__meta">"#,
         "</span>",
     );
     assert!(meta.starts_with("1 rows"), "{meta}");
@@ -6363,7 +6374,7 @@ async fn view_definitions_saved_redirect_renders_results_server_side() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
-    assert!(html.contains("notice--warn"));
+    assert!(html.contains("ds-alert--warn"));
     assert!(html.contains("boom"));
     // No real results card on a failed run — just the anchor placeholder a
     // later successful edit's OOB swap needs (see the partial's own header
@@ -6436,14 +6447,14 @@ async fn view_definitions_run_previews_the_posted_document_via_an_oob_fragment()
         "text/html; charset=utf-8"
     );
     let html = body_text(response).await;
-    assert!(html.contains(r#"<div id="run-notice"></div>"#));
+    assert!(html.contains(r#"<div id="run-notice" class="ds-run-notice"></div>"#));
     assert!(html.contains(r#"id="run-results""#));
     assert!(html.contains(r#"hx-swap-oob="outerHTML""#));
     assert!(html.contains("<th>id</th><th>family</th>"));
     assert!(html.contains("<td>p1</td><td>Doe</td>"));
     let meta = text_between(
         &html,
-        r#"id="run-results-meta" class="card-head__meta">"#,
+        r#"id="run-results-meta" class="ds-card-head__meta">"#,
         "</span>",
     );
     assert!(meta.starts_with("1 rows"), "{meta}");
@@ -6477,9 +6488,9 @@ async fn view_definitions_run_reports_a_failed_run_without_a_results_card() {
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
     assert!(html.contains("boom"));
-    assert!(html.contains(r#"<div id="run-notice">"#));
+    assert!(html.contains(r#"<div id="run-notice" class="ds-run-notice">"#));
     assert!(html.contains(
-        r#"id="run-results-meta" class="card-head__meta" hx-swap-oob="outerHTML">last successful run"#
+        r#"id="run-results-meta" class="ds-card-head__meta" hx-swap-oob="outerHTML">last successful run"#
     ));
     assert!(!html.contains(r#"id="run-results""#));
 }
@@ -6561,10 +6572,10 @@ async fn view_definitions_run_with_no_rows_renders_the_empty_state() {
 
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
-    assert!(html.contains(r#"class="data-table__empty""#));
+    assert!(html.contains(r#"class="ds-table__empty""#));
     let meta = text_between(
         &html,
-        r#"id="run-results-meta" class="card-head__meta">"#,
+        r#"id="run-results-meta" class="ds-card-head__meta">"#,
         "</span>",
     );
     assert!(meta.starts_with("0 rows"), "{meta}");
@@ -6599,13 +6610,17 @@ async fn sql_editor_and_vd_editor_scripts_load_only_on_their_own_pages() {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{route}");
         let html = body_text(response).await;
-        let own_script = format!(r#"<script src="/ui/assets/{own_editor}" defer></script>"#);
+        // Page scripts carry `data-swap-safe` once they are lifecycle-clean
+        // (shell.js); the prefix stays the same either way.
+        let own_script = format!(r#"<script src="/ui/assets/{own_editor}" defer"#);
+        assert!(html.contains(
+            r#"<script src="/ui/assets/vendor/codemirror.bundle.js" defer data-swap-safe></script>"#
+        ));
         assert!(
             html.contains(
-                r#"<script src="/ui/assets/vendor/codemirror.bundle.js" defer></script>"#
+                r#"<script src="/ui/assets/code-editor.js" defer data-swap-safe></script>"#
             )
         );
-        assert!(html.contains(r#"<script src="/ui/assets/code-editor.js" defer></script>"#));
         assert!(html.contains(&own_script), "{route} must load {own_editor}");
         assert!(
             !html.contains(other_editor),
@@ -7572,7 +7587,7 @@ async fn sql_query_numeric_fields_keep_native_steps_values_and_form_association(
         ("big", "1", "9007199254740993"),
     ] {
         let field = dom.one(&format!("input[name='param:{name}']"));
-        assert!(field.has_class("field__input--number"));
+        assert!(field.has_class("ds-field__input--number"));
         assert_eq!(field.attr("type"), Some("number"));
         assert_eq!(field.attr("step"), Some(step));
         assert_eq!(field.attr("value"), Some(value));
@@ -7714,7 +7729,7 @@ async fn sql_query_run_without_a_required_value_waits_instead_of_running() {
     let html = body_text(response).await;
     assert!(html.contains("Waiting for a value for :ward"));
     assert!(!html.contains(r#"id="run-results""#));
-    assert!(html.contains(r#"<p class="notice notice--info ds-alert ds-alert--info">"#));
+    assert!(html.contains(r#"<p class="ds-alert ds-alert--info">"#));
     assert!(source.sql_run_calls().is_empty());
 }
 
@@ -7846,7 +7861,7 @@ async fn sql_view_save_rejects_a_non_empty_parameter_array() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
-    assert!(html.contains("notice--warn"));
+    assert!(html.contains("ds-alert--warn"));
     assert!(html.contains("A SQL View cannot declare parameters"));
     assert!(source.saved_resources().is_empty());
 }
@@ -7971,7 +7986,7 @@ async fn document_add_parameter_rejects_a_duplicate_and_an_invalid_name() {
         assert!(!html.contains("data-document="), "{name}: {html}");
         assert!(html.contains(expected), "{name}: {html}");
         assert!(
-            html.contains("<details class=\"editor-add\" open>"),
+            html.contains("<details class=\"ds-editor-add\" open>"),
             "{name}: {html}"
         );
         assert!(source.saved_resources().is_empty(), "{name}");
@@ -8173,7 +8188,7 @@ async fn sql_view_page_resolves_reads_from_and_lists_used_by() {
     let reads_from = text_between(&html, r#"id="lib-tables""#, r#"id="lib-tables-add-table""#);
     assert!(!reads_from.contains("table-wrap"), "{reads_from}");
     assert!(
-        reads_from.contains(r#"<code class="lib-tables__alias">v</code>"#),
+        reads_from.contains(r#"<code class="ds-lib-tables__alias">v</code>"#),
         "{reads_from}"
     );
     assert!(
@@ -8185,7 +8200,7 @@ async fn sql_view_page_resolves_reads_from_and_lists_used_by() {
     assert!(reads_from.contains("patients_flat"), "{reads_from}");
     // Reads from: unresolved row, tinted with the shared failing-row class.
     assert!(
-        reads_from.contains(r#"class="lib-tables__row row--alert""#),
+        reads_from.contains(r#"class="ds-lib-tables__row row--alert""#),
         "{reads_from}"
     );
     assert!(reads_from.contains("Not found"), "{reads_from}");
@@ -8306,7 +8321,7 @@ async fn reads_from_resolves_value_set_and_concept_map_dependencies_on_the_termi
     let row = |alias: &str| {
         let start = reads_from
             .find(&format!(
-                r#"<code class="lib-tables__alias">{alias}</code>"#
+                r#"<code class="ds-lib-tables__alias">{alias}</code>"#
             ))
             .unwrap_or_else(|| panic!("no row for {alias}: {reads_from}"));
         let head = &reads_from[..start];
@@ -8317,7 +8332,7 @@ async fn reads_from_resolves_value_set_and_concept_map_dependencies_on_the_termi
 
     let cardio = row("cardio");
     assert!(
-        cardio.contains(r#"<span class="tag tag--type">ValueSet</span>"#),
+        cardio.contains(r#"<span class="ds-badge ds-badge--type">ValueSet</span>"#),
         "{cardio}"
     );
     assert!(cardio.contains("Cardiology codes"), "{cardio}");
@@ -8325,7 +8340,7 @@ async fn reads_from_resolves_value_set_and_concept_map_dependencies_on_the_termi
 
     let icd = row("icd");
     assert!(
-        icd.contains(r#"<span class="tag tag--type">ConceptMap</span>"#),
+        icd.contains(r#"<span class="ds-badge ds-badge--type">ConceptMap</span>"#),
         "{icd}"
     );
     assert!(icd.contains("IdsToIcd"), "{icd}");
@@ -8369,11 +8384,11 @@ async fn sql_views_page_tables_card_renders_the_add_row_without_a_disclosure() {
     let html = body_text(response).await;
     // Scoped to the Tables card itself — the page also loads an unrelated
     // `editor-add.js` script (#1239's own "+ Add Element" picker) whose own
-    // name would otherwise false-positive a page-wide `editor-add` search.
+    // name would otherwise false-positive a page-wide `ds-editor-add` search.
     let tables_card = text_between(&html, r#"id="lib-tables""#, r#"id="lib-columns""#);
 
     assert!(
-        tables_card.contains(r#"class="lib-tables__add""#),
+        tables_card.contains(r#"class="ds-lib-tables__add""#),
         "{tables_card}"
     );
     assert!(
@@ -8404,7 +8419,7 @@ async fn sql_views_page_tables_card_renders_the_add_row_without_a_disclosure() {
 
     assert!(!tables_card.contains("table-wrap"), "{tables_card}");
     assert!(!tables_card.contains("<table"), "{tables_card}");
-    assert!(!tables_card.contains("editor-add"), "{tables_card}");
+    assert!(!tables_card.contains("ds-editor-add"), "{tables_card}");
     assert!(
         !tables_card.contains("Every table the SQL reads"),
         "{tables_card}"
@@ -8412,7 +8427,7 @@ async fn sql_views_page_tables_card_renders_the_add_row_without_a_disclosure() {
 }
 
 /// #1238: *Used by* renders the same flat-list markup as *Reads from* —
-/// no `<table>`, one `li.lib-tables__row` per entry.
+/// no `<table>`, one `li.ds-lib-tables__row` per entry.
 #[tokio::test]
 async fn used_by_rows_are_a_flat_list() {
     let store = Arc::new(InMemorySettingsStore::new());
@@ -8447,7 +8462,10 @@ async fn used_by_rows_are_a_flat_list() {
     let html = body_text(response).await;
 
     let used_by = text_between(&html, "Used by", "</section>");
-    assert!(used_by.contains(r#"class="lib-tables__row""#), "{used_by}");
+    assert!(
+        used_by.contains(r#"class="ds-lib-tables__row""#),
+        "{used_by}"
+    );
     assert!(!used_by.contains("<table"), "{used_by}");
 }
 
@@ -8836,7 +8854,7 @@ fn diagnostics(html: &str) -> Vec<Value> {
 /// `data-error-line` at the table's own line, `data-diagnostics` locating
 /// it in the posted SQL by character offset, the results/Columns meta both
 /// relabel to "last successful run", and *Reads from* gains its own
-/// `.tag--failed` "Unknown table" row with a *Declare* button.
+/// `.ds-badge--failed` "Unknown table" row with a *Declare* button.
 #[tokio::test]
 async fn sql_query_run_unknown_table_never_calls_sql_run() {
     let source = helios_ui::StaticConformanceSource::empty().with_sql_run(Ok(Vec::new()));
@@ -8870,11 +8888,11 @@ async fn sql_query_run_unknown_table_never_calls_sql_run() {
     assert_eq!(found[0]["message"], "Unknown table vv — line 1.");
 
     assert!(
-        html.contains(r#"id="run-results-meta" class="card-head__meta" hx-swap-oob="outerHTML">last successful run"#),
+        html.contains(r#"id="run-results-meta" class="ds-card-head__meta" hx-swap-oob="outerHTML">last successful run"#),
         "{html}"
     );
     assert!(
-        html.contains(r#"id="lib-columns-meta" class="card-head__meta" hx-swap-oob="outerHTML">last successful run"#),
+        html.contains(r#"id="lib-columns-meta" class="ds-card-head__meta" hx-swap-oob="outerHTML">last successful run"#),
         "{html}"
     );
     assert!(!html.contains(r#"id="lib-columns" hx-swap-oob"#), "{html}");
@@ -8885,11 +8903,11 @@ async fn sql_query_run_unknown_table_never_calls_sql_run() {
     );
     let unknown_row = text_between(
         &html,
-        r#"<code class="lib-tables__alias">vv</code>"#,
+        r#"<code class="ds-lib-tables__alias">vv</code>"#,
         "</li>",
     );
     assert!(
-        unknown_row.contains(r#"tag tag--failed">Unknown table"#),
+        unknown_row.contains(r#"ds-badge ds-badge--failed">Unknown table"#),
         "{unknown_row}"
     );
     assert!(
@@ -8907,7 +8925,7 @@ async fn sql_query_run_unknown_table_never_calls_sql_run() {
     // only the JS *Declare* click does (`sql-library-panels.js`); a no-JS
     // page-level render is the one that pre-fills it (see the `document`
     // endpoint test below). The add row has no disclosure at all (#1238).
-    assert!(!html.contains("editor-add"), "{html}");
+    assert!(!html.contains("ds-editor-add"), "{html}");
 }
 
 /// *Declare*'s own no-JS affordance (#842/04): `?…&saved=1`'s own page-level render (Save's
@@ -8945,20 +8963,20 @@ async fn sql_queries_page_saved_redirect_prefills_the_alias_for_an_unknown_table
     assert!(html.contains("Unknown table vv"), "{html}");
     let unknown_row = text_between(
         &html,
-        r#"<code class="lib-tables__alias">vv</code>"#,
+        r#"<code class="ds-lib-tables__alias">vv</code>"#,
         "</li>",
     );
     assert!(
-        unknown_row.contains(r#"tag tag--failed">Unknown table"#),
+        unknown_row.contains(r#"ds-badge ds-badge--failed">Unknown table"#),
         "{unknown_row}"
     );
     // No disclosure at all (#1238) — the add row is always visible, its own
     // alias field already carries the prefill. Scoped to the Tables card
     // itself: the page also loads an unrelated `editor-add.js` script
     // (#1239's own "+ Add Element" picker) whose own name would otherwise
-    // false-positive a page-wide `editor-add` search.
+    // false-positive a page-wide `ds-editor-add` search.
     let tables_card = text_between(&html, r#"id="lib-tables""#, r#"id="lib-columns""#);
-    assert!(!tables_card.contains("editor-add"), "{tables_card}");
+    assert!(!tables_card.contains("ds-editor-add"), "{tables_card}");
     assert!(html.contains(r#"name="table_alias""#), "{html}");
     let alias_field = text_between(&html, r#"name="table_alias""#, ">");
     assert!(alias_field.contains(r#"value="vv""#), "{alias_field}");
@@ -9079,7 +9097,7 @@ async fn sql_query_run_good_run_fills_the_columns_card() {
         html.contains(r#"id="lib-columns" hx-swap-oob="outerHTML""#),
         "{html}"
     );
-    assert!(!html.contains(r#"id="lib-columns-meta" class="card-head__meta" hx-swap-oob"#));
+    assert!(!html.contains(r#"id="lib-columns-meta" class="ds-card-head__meta" hx-swap-oob"#));
 
     let id_row = column_row(&html, "id");
     assert!(id_row.contains("<td>string</td>"), "{id_row}");
@@ -9114,7 +9132,7 @@ async fn sql_query_run_failure_only_relabels_the_columns_meta() {
         .unwrap();
     let html = body_text(response).await;
     assert!(
-        html.contains(r#"id="lib-columns-meta" class="card-head__meta" hx-swap-oob="outerHTML">last successful run"#),
+        html.contains(r#"id="lib-columns-meta" class="ds-card-head__meta" hx-swap-oob="outerHTML">last successful run"#),
         "{html}"
     );
     assert!(!html.contains(r#"id="lib-columns" hx-swap-oob"#), "{html}");
@@ -9273,7 +9291,7 @@ async fn view_definitions_rail_paginates_across_pages_of_fifty() {
     // Page 1 is the implicit default, so the "previous" link omits `?page=`
     // entirely rather than spelling out `page=1`.
     assert!(
-        html.contains(r#"class="pagination""#)
+        html.contains(r#"class="ds-pagination__links""#)
             && html.contains(r#"href="/ui/sql/view-definitions""#),
         "a previous link back to the bare route (page 1)"
     );
@@ -9331,7 +9349,7 @@ async fn view_definitions_rail_filters_by_name_case_insensitively() {
         .await
         .unwrap();
     let html = body_text(response).await;
-    assert!(html.contains(r#"<p class="filter-rail__empty" id="sql-rail-empty">"#));
+    assert!(html.contains(r#"<p class="ds-filter-rail__empty" id="sql-rail-empty">"#));
     assert!(!html.contains(r#"data-type="vd1""#));
     assert!(!html.contains(r#"data-type="vd2""#));
 }
@@ -9700,7 +9718,7 @@ async fn batch_page_offers_paste_mode_checks_and_validation() {
     let html = body_text(response).await;
     assert!(html.contains(r#"id="batch-mode-file" role="tab" aria-selected="true""#));
     assert!(html.contains(r#"id="batch-mode-paste" role="tab" aria-selected="false""#));
-    assert!(html.contains(r#"<textarea class="json-editor batch-paste__source" id="batch-paste""#));
+    assert!(html.contains(r#"<textarea class="ds-json-editor" id="batch-paste""#));
     assert!(html.contains(r#"id="batch-format""#));
     assert!(html.contains(r#"id="batch-continue" disabled"#));
     assert!(html.contains(r#"id="batch-check" aria-live="polite" hidden"#));
@@ -9800,8 +9818,8 @@ async fn packages_page_serves_tabs_wizard_and_nav_entry() {
             "step {step}"
         );
     }
-    assert!(html.contains(r#"class="data-table ds-table data-table--stack pkg-table""#));
-    assert!(html.contains(r#"class="table-wrap ds-table-wrap" tabindex="0""#));
+    assert!(html.contains(r#"class="ds-table ds-table--stack ds-pkg-table""#));
+    assert!(html.contains(r#"class="ds-table-wrap" tabindex="0""#));
     assert!(html.contains(r#"accept=".tgz,.tar.gz,application/gzip,application/x-gzip""#));
     assert!(html.contains(r#"src="/ui/assets/packages.js""#));
     assert!(html.contains(r#"name="dependencyPolicy" value="newer" checked"#));
@@ -9849,7 +9867,7 @@ async fn package_detail_page_carries_the_package_and_rejects_odd_names() {
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
     assert!(html.contains(r#"data-name="tw.gov.mohw.twcore" data-version="1.0.0""#));
-    assert!(html.contains(r#"<dialog class="pkg-dialog" id="pkg-remove-dialog""#));
+    assert!(html.contains(r#"<dialog class="ds-pkg-dialog" id="pkg-remove-dialog""#));
     assert!(html.contains(r#"id="pkg-remove-submit" disabled"#));
     assert!(html.contains(r#"href="/ui/packages" aria-current="page""#));
     assert!(html.contains(r#"src="/ui/assets/packages.js""#));
@@ -9869,6 +9887,28 @@ async fn package_detail_page_carries_the_package_and_rejects_odd_names() {
 
 /// The page script is served from the embedded assets and only ever writes
 /// remote package metadata as text.
+#[tokio::test]
+async fn package_remove_blocked_message_reads_for_one_or_many_dependents() {
+    // C9: "It cannot be removed while hl7.fhir.fi.smart#2.0.0 depend on it"
+    // with a single dependent. The message now introduces the list.
+    helios_ui::set_package_admin(true);
+    let response = app()
+        .oneshot(
+            Request::builder()
+                .uri("/ui/packages")
+                .header("cookie", "hfs_lang=en")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let html = body_text(response).await;
+    assert!(
+        html.contains(r#"data-m-remove-blocked="It cannot be removed while these packages depend on it: %packages%.""#),
+        "remove-blocked message"
+    );
+}
+
 #[tokio::test]
 async fn packages_script_is_served_and_builds_dom_as_text() {
     let response = app()
@@ -10462,7 +10502,7 @@ async fn unknown_ui_paths_render_the_not_found_page() {
             "{path}"
         );
         assert!(
-            html.contains(r#"<a href="/ui" class="btn btn--primary ds-btn"><span>Home</span></a>"#),
+            html.contains(r#"<a href="/ui" class="ds-btn ds-btn--primary"><span>Home</span></a>"#),
             "{path}"
         );
         assert!(!html.contains("OperationOutcome"), "{path}");
@@ -10495,7 +10535,7 @@ async fn unknown_ui_paths_render_the_not_found_page() {
 }
 
 /// #1750: Save and Duplicate on the three SQL workspaces reserve room for the
-/// busy ring (`btn--busy-slot`) and keep their `name="action"` intents, which
+/// busy ring (`ds-btn--busy-slot`) and keep their `name="action"` intents, which
 /// the server routes on.
 #[tokio::test]
 async fn busy_slot_is_on_save_and_duplicate_of_the_sql_workspaces() {
@@ -10543,9 +10583,9 @@ async fn busy_slot_is_on_save_and_duplicate_of_the_sql_workspaces() {
                 .unwrap_or_else(|| panic!("{uri}: no {value} button"));
             let tag_start = html[..at].rfind("<button").expect("button tag");
             let tag = &html[tag_start..at];
-            assert!(tag.contains("btn--busy-slot"), "{uri} {value}: {tag}");
+            assert!(tag.contains("ds-btn--busy-slot"), "{uri} {value}: {tag}");
             assert_eq!(
-                tag.contains("btn--primary"),
+                tag.contains("ds-btn--primary"),
                 primary,
                 "{uri} {value}: {tag}"
             );
@@ -10564,10 +10604,10 @@ async fn busy_slot_class_is_on_the_resource_editor_and_modal_write_buttons() {
     for id in ["resource-save", "resource-delete"] {
         assert!(
             html.contains(&format!(r#"id="{id}""#))
-                && html
-                    .lines()
-                    .any(|l| l.contains(&format!(r#"id="{id}""#)) && l.contains("btn--busy-slot")),
-            "#{id} must carry btn--busy-slot"
+                && html.lines().any(
+                    |l| l.contains(&format!(r#"id="{id}""#)) && l.contains("ds-btn--busy-slot")
+                ),
+            "#{id} must carry ds-btn--busy-slot"
         );
     }
 
@@ -10584,8 +10624,8 @@ async fn busy_slot_class_is_on_the_resource_editor_and_modal_write_buttons() {
     for id in ["editor-save", "editor-delete"] {
         assert!(
             html.lines()
-                .any(|l| l.contains(&format!(r#"id="{id}""#)) && l.contains("btn--busy-slot")),
-            "#{id} must carry btn--busy-slot"
+                .any(|l| l.contains(&format!(r#"id="{id}""#)) && l.contains("ds-btn--busy-slot")),
+            "#{id} must carry ds-btn--busy-slot"
         );
     }
 }
@@ -10656,13 +10696,13 @@ async fn save_target_id_exists_messages_are_rendered() {
 
 /// Count the elements carrying the `run-busy` class in `html`.
 fn run_busy_count(html: &str) -> usize {
-    html.matches(r#"class="busy-status run-busy""#).count()
+    html.matches(r#"class="ds-busy-status ds-run-busy""#)
+        .count()
 }
 
-const RUN_BUSY_ELEMENT: &str =
-    r#"<p class="busy-status run-busy" role="status" hidden data-busy-text="Running query…">"#;
+const RUN_BUSY_ELEMENT: &str = r#"<p class="ds-busy-status ds-run-busy" role="status" hidden data-busy-text="Running query…">"#;
 
-/// #1750: each SQL playground page renders exactly one hidden `.run-busy`
+/// #1750: each SQL playground page renders exactly one hidden `.ds-run-busy`
 /// status line, and every preview trigger names it with `data-busy-region`.
 #[tokio::test]
 async fn run_busy_status_is_unique_and_every_preview_trigger_points_at_it() {
@@ -10683,15 +10723,19 @@ async fn run_busy_status_is_unique_and_every_preview_trigger_points_at_it() {
     let html = body_text(response).await;
     assert_eq!(run_busy_count(&html), 1, "view definitions");
     assert!(html.contains(RUN_BUSY_ELEMENT));
-    let textarea = text_between(&html, r#"<textarea class="json-editor" name="json""#, ">");
+    let textarea = text_between(
+        &html,
+        r#"<textarea class="ds-json-editor" name="json""#,
+        ">",
+    );
     assert!(
-        textarea.contains(r#"data-busy-region=".run-busy""#),
+        textarea.contains(r#"data-busy-region=".ds-run-busy""#),
         "{textarea}"
     );
     let notice = text_between(&html, r#"<div id="run-notice""#, ">");
     assert!(notice.contains(r#"hx-trigger="load""#));
     assert!(
-        notice.contains(r#"data-busy-region=".run-busy""#),
+        notice.contains(r#"data-busy-region=".ds-run-busy""#),
         "{notice}"
     );
 
@@ -10715,36 +10759,36 @@ async fn run_busy_status_is_unique_and_every_preview_trigger_points_at_it() {
         let html = body_text(response).await;
         assert_eq!(run_busy_count(&html), 1, "{route}");
         assert!(html.contains(RUN_BUSY_ELEMENT), "{route}");
-        let json = text_between(&html, r#"<textarea class="json-editor" name="json""#, ">");
+        let json = text_between(
+            &html,
+            r#"<textarea class="ds-json-editor" name="json""#,
+            ">",
+        );
         assert!(
-            json.contains(r#"data-busy-region=".run-busy""#),
+            json.contains(r#"data-busy-region=".ds-run-busy""#),
             "{route}: {json}"
         );
-        let sql = text_between(&html, r#"<textarea class="json-editor" name="sql""#, ">");
+        let sql = text_between(&html, r#"<textarea class="ds-json-editor" name="sql""#, ">");
         assert!(
-            sql.contains(r#"data-busy-region=".run-busy""#),
+            sql.contains(r#"data-busy-region=".ds-run-busy""#),
             "{route}: {sql}"
         );
         let notice = text_between(&html, r#"<div id="run-notice""#, ">");
         assert!(
-            notice.contains(r#"data-busy-region=".run-busy""#),
+            notice.contains(r#"data-busy-region=".ds-run-busy""#),
             "{route}: {notice}"
         );
         if has_params {
-            let params = text_between(
-                &html,
-                r#"<section class="card ds-card" id="lib-params""#,
-                ">",
-            );
+            let params = text_between(&html, r#"<section class="ds-card" id="lib-params""#, ">");
             assert!(
-                params.contains(r#"data-busy-region=".run-busy""#),
+                params.contains(r#"data-busy-region=".ds-run-busy""#),
                 "{params}"
             );
         }
     }
 }
 
-/// #1750: a successful `/run` fragment carries the hidden `.run-busy` inside
+/// #1750: a successful `/run` fragment carries the hidden `.ds-run-busy` inside
 /// the card's tools, ahead of the untouched `#run-results-meta`.
 #[tokio::test]
 async fn run_busy_status_rides_the_success_fragment_before_the_meta() {
@@ -10764,7 +10808,7 @@ async fn run_busy_status_rides_the_success_fragment_before_the_meta() {
     assert_eq!(run_busy_count(&html), 1);
     let tools = text_between(
         &html,
-        r#"<div class="card-head__tools ds-card__actions">"#,
+        r#"<div class="ds-card__tools ds-card__actions">"#,
         "</div>",
     );
     let busy = tools
@@ -10775,7 +10819,7 @@ async fn run_busy_status_rides_the_success_fragment_before_the_meta() {
 }
 
 /// #1750: the unknown-tables full page (`?…&saved=1`) also renders its
-/// `#run-results` placeholder with the one hidden `.run-busy` line.
+/// `#run-results` placeholder with the one hidden `.ds-run-busy` line.
 #[tokio::test]
 async fn run_busy_status_is_present_on_the_unknown_tables_page() {
     let system = "http://hl7.org/fhir/uv/sql-on-fhir/CodeSystem/LibraryTypesCodes";
@@ -10905,7 +10949,7 @@ async fn implicit_submit_guard_is_the_first_submit_button_of_the_sql_editor_form
 
 /// The exact Format button markup (#1757) every JSON editor card carries.
 const EDITOR_FORMAT_BUTTON: &str =
-    r#"<button type="button" class="btn btn--ghost ds-btn" data-editor-format hidden"#;
+    r#"<button type="button" class="ds-btn ds-btn--ghost" data-editor-format hidden"#;
 
 fn assert_editor_format_markup(html: &str, label: &str, invalid_msg: &str) {
     assert_eq!(
@@ -11084,7 +11128,7 @@ async fn run_notice_sits_between_the_sql_editor_and_the_save_row() {
         assert_eq!(html.matches(r#"id="run-results""#).count(), 1, "{route}");
         let sql = find_from(&html, r#"name="sql""#, 0);
         let notice = find_from(&html, r#"id="run-notice""#, 0);
-        let actions = find_from(&html, r#"class="form-actions"#, notice);
+        let actions = find_from(&html, r#"class="ds-form-actions"#, notice);
         let tables = find_from(&html, r#"id="lib-tables-panel""#, 0);
         let results = find_from(&html, r#"id="run-results""#, 0);
         assert!(sql < notice, "{route}: notice after the SQL textarea");
@@ -11124,9 +11168,9 @@ async fn run_notice_failure_renders_under_the_sql_editor_on_a_full_page() {
         .unwrap();
     let html = body_text(response).await;
     let sql = find_from(&html, r#"name="sql""#, 0);
-    let warn = find_from(&html, r#"<p class="notice notice--warn"#, 0);
+    let warn = find_from(&html, r#"<p class="ds-alert ds-alert--warn"#, 0);
     let text = find_from(&html, "Could not run the view.", warn);
-    let actions = find_from(&html, r#"class="form-actions"#, warn);
+    let actions = find_from(&html, r#"class="ds-form-actions"#, warn);
     let tables = find_from(&html, r#"id="lib-tables-panel""#, 0);
     assert!(sql < warn && text < actions, "warning under the SQL editor");
     assert!(actions < tables, "warning before the tables panel");
@@ -11159,7 +11203,7 @@ async fn run_notice_unknown_tables_render_under_the_sql_editor_on_a_full_page() 
     let sql = find_from(&html, r#"name="sql""#, 0);
     let notice = find_from(&html, r#"id="run-notice""#, 0);
     let diagnostics = find_from(&html, "data-diagnostics=", notice);
-    let actions = find_from(&html, r#"class="form-actions"#, notice);
+    let actions = find_from(&html, r#"class="ds-form-actions"#, notice);
     let tables = find_from(&html, r#"id="lib-tables-panel""#, 0);
     let results = find_from(&html, r#"id="run-results""#, 0);
     assert!(sql < notice && diagnostics < actions);
@@ -11223,7 +11267,7 @@ async fn run_notice_fragment_still_starts_with_the_notice_and_carries_the_stale_
     );
     assert!(html.contains("boom"));
     assert!(html.contains(
-        r#"id="run-results-meta" class="card-head__meta" hx-swap-oob="outerHTML">last successful run"#
+        r#"id="run-results-meta" class="ds-card-head__meta" hx-swap-oob="outerHTML">last successful run"#
     ));
     assert!(!html.contains(r#"id="run-results""#));
 }
@@ -11254,7 +11298,7 @@ async fn editor_render_publishes_issue_paths() {
 async fn editor_pane_form_publishes_issue_paths() {
     let doc = serde_json::json!({ "resourceType": "Patient", "gender": "M" });
     let html = edit(&form_pane_body(&doc, &[])).await;
-    assert!(!html.contains(r#"class="editor__grid""#));
+    assert!(!html.contains(r#"class="ds-editor__grid""#));
     let issues = published_issues(&html);
     assert!(
         issues.iter().any(|i| i["path"] == "gender"),
@@ -11314,17 +11358,18 @@ async fn sql_workspace_pages_render_the_collapsible_rail_switcher_and_view_switc
             .unwrap(),
     )
     .await;
-    assert!(html.contains(
-        r#"class="filter-layout filter-layout--two" hx-history="false" data-ws data-rail-few"#
-    ));
-    assert!(html.contains(r#"<aside class="filter-rail" id="ws-rail""#));
+    // C7: the rail sits in the Detail template's rail slot; the layout row
+    // carries the workspace hooks (`list_attrs`).
+    assert!(html.contains(r#"class="ds-pg-list" hx-history="false" data-ws data-rail-few"#));
+    assert!(html.contains(r#"<div class="ds-pg-col" data-ws-center>"#));
+    assert!(html.contains(r#"<aside class="ds-filter-rail ds-rail" id="ws-rail""#));
     assert!(html.contains(r#"data-rail-toggle aria-controls="ws-rail""#));
     assert!(html.contains(r#"data-ws-switch-for="ws-rail""#));
     assert!(html.contains(r#"data-ws-view-for="vd-editor-grid""#));
     assert!(html.contains(r#"id="vd-editor-grid" data-ws-pair="fill""#));
     assert!(html.contains("/ui/assets/workspace.js"));
     let title = html
-        .split(r#"<h2 class="page-head__title page-head__title--kind">"#)
+        .split(r#"<h2 class="page-head__title ds-page-head__title ds-page-head__title--kind">"#)
         .nth(1)
         .and_then(|s| s.split("</h2>").next())
         .unwrap();

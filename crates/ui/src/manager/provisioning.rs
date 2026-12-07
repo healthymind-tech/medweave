@@ -539,16 +539,16 @@ mod tests {
         assert!(h.contains("About 3 minutes left"));
         // The card offers no cancel (the endpoint page does); no breakdown.
         assert!(!h.contains("/provisioning/cancel"));
-        assert!(!h.contains("provision__phases"));
+        assert!(!h.contains("ds-provision__phases"));
     }
 
     #[test]
     fn renders_the_page_breakdown_with_cancel() {
         let h = html(&status(ProvisioningState::Running), "page", true, "en");
-        assert!(h.contains("provision--page"));
+        assert!(h.contains("ds-provision--page"));
         assert!(h.contains(r#"action="/ui/e/copy/provisioning/cancel""#));
         assert!(h.contains(r#"name="_csrf" value="tok""#));
-        assert!(h.contains("provision__phases"));
+        assert!(h.contains("ds-provision__phases"));
         assert!(h.contains("Patient"));
         assert!(h.contains("12,340 / 100,000 resources"), "{h}");
         assert!(h.contains("Started "));
@@ -588,7 +588,7 @@ mod tests {
         q.eta_seconds = None;
         let h = html(&q, "card", true, "en");
         assert!(h.contains("Waiting for a worker"));
-        assert!(h.contains("provision__bar--waiting"));
+        assert!(h.contains("ds-provision__bar--waiting"));
         assert!(h.contains("hx-trigger"));
     }
 
@@ -633,7 +633,7 @@ mod tests {
         ] {
             let h = html(&r, "page", true, lang);
             assert!(h.contains(phase), "{lang}: {h}");
-            assert!(h.contains("provision__resume"), "{lang}");
+            assert!(h.contains("ds-provision__resume"), "{lang}");
         }
     }
 }

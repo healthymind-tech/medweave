@@ -20,12 +20,28 @@
   }
   function motion() { return (window.HM && window.HM.motion) || null; }
 
+  /* "Automatic" in the add picker. A single pick of the user's own type
+     (Patient for a patient, Practitioner / PractitionerRole for a
+     practitioner, RelatedPerson for a caregiver: data-identity-types) on an
+     endpoint where they have no identity yet (data-identity-eps) becomes
+     their identity, the fhirUser claim. Otherwise a Patient is an
+     accessible patient and anything else a linked resource. Before, a
+     patient's own record always became "accessible patient", so apps never
+     got fhirUser for them (C9). */
+  function autoKind(ref, endpoint, count, identityTypes, identityEps) {
+    var type = ref.split("/")[0];
+    var types = String(identityTypes || "").split(/\s+/).filter(Boolean);
+    var eps = String(identityEps || "").split(/\s+/).filter(Boolean);
+    if (count === 1 && types.indexOf(type) !== -1 && eps.indexOf(endpoint) === -1) return "fhirUser";
+    return type === "Patient" ? "patient" : "link";
+  }
+
   /* ---- toast with an action ------------------------------------------- */
   function toast(message, action) {
-    var old = document.querySelector(".toast.access-toast");
+    var old = document.querySelector(".ds-toast.ds-access-toast");
     if (old) old.remove();
     var t = document.createElement("div");
-    t.className = "toast access-toast";
+    t.className = "ds-toast ds-access-toast";
     t.setAttribute("role", "status");
     var span = document.createElement("span");
     span.textContent = message;
@@ -39,7 +55,7 @@
     if (action) {
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "btn btn--ghost access-toast__btn";
+      b.className = "ds-btn ds-btn--ghost ds-access-toast__btn";
       b.textContent = action.label;
       b.addEventListener("click", function () { leave(); action.run(); });
       t.appendChild(b);
@@ -163,7 +179,7 @@
     var qs = this.query();
     var seq = ++this.seq;
     this.tableBox.setAttribute("aria-busy", "true");
-    this.tableBox.classList.add("is-loading");
+    this.tableBox.classList.add("ds-is-loading");
     return fetch(this.base + (qs ? "?" + qs : ""), { credentials: "same-origin", headers: { "HX-Request": "true" } })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
       .then(function (html) {
@@ -182,7 +198,7 @@
       .then(function () {
         if (seq !== self.seq) return;
         self.tableBox.removeAttribute("aria-busy");
-        self.tableBox.classList.remove("is-loading");
+        self.tableBox.classList.remove("ds-is-loading");
       });
   };
 
@@ -433,7 +449,7 @@
     if (!d) return;
     if (typeof d.showModal === "function") { if (!d.open) d.showModal(); } else d.setAttribute("open", "");
     var m = motion();
-    if (m) m.enter(d.querySelector(".access-dialog__form") || d, { dy: 8 });
+    if (m) m.enter(d.querySelector(".ds-access-dialog__form") || d, { dy: 8 });
   }
   function closeDialog(d) {
     if (!d) return;
@@ -524,8 +540,8 @@
     var q = $("[data-access-pick-q]", d).value.trim();
     var seq = (this.searchSeq = (this.searchSeq || 0) + 1);
     results.setAttribute("aria-busy", "true");
-    results.classList.add("is-loading");
-    if (!results.firstChild) results.innerHTML = '<p class="access-pick__msg">' + this.msg("searching") + "</p>";
+    results.classList.add("ds-is-loading");
+    if (!results.firstChild) results.innerHTML = '<p class="ds-access-pick__msg">' + this.msg("searching") + "</p>";
     fetch(this.base + "/search?" + new URLSearchParams({ ep: ep, type: type, q: q }).toString(), { credentials: "same-origin", headers: { "HX-Request": "true" } })
       .then(okText)
       .then(function (html) {
@@ -538,8 +554,8 @@
         if (first) self.activate(first); else $("[data-access-pick-q]", d).removeAttribute("aria-activedescendant");
         if (motion()) motion().stagger($$('[role="option"]', results), { max: 12, total: 200 });
       })
-      .catch(function () { if (seq === self.searchSeq) results.innerHTML = '<p class="access-pick__msg">' + self.msg("error") + "</p>"; })
-      .then(function () { results.removeAttribute("aria-busy"); results.classList.remove("is-loading"); });
+      .catch(function () { if (seq === self.searchSeq) results.innerHTML = '<p class="ds-access-pick__msg">' + self.msg("error") + "</p>"; })
+      .then(function () { results.removeAttribute("aria-busy"); results.classList.remove("ds-is-loading"); });
   };
 
   Card.prototype.openAdd = function () {
@@ -560,10 +576,13 @@
     if (!this.picked.size) return;
     var kind = $("[data-access-pick-kind]", d).value;
     var add = [];
+    var count = this.picked.size;
+    var types = this.el.getAttribute("data-identity-types");
+    var eps = this.el.getAttribute("data-identity-eps");
     this.picked.forEach(function (_, key) {
       var i = key.indexOf("|");
       var ref = key.slice(i + 1);
-      var k = kind === "auto" ? (ref.indexOf("Patient/") === 0 ? "patient" : "link") : kind;
+      var k = kind === "auto" ? autoKind(ref, key.slice(0, i), count, types, eps) : kind;
       if (k === "patient" && ref.indexOf("Patient/") !== 0) k = "link";
       add.push({ endpoint: key.slice(0, i), reference: ref, kind: k });
     });
@@ -749,7 +768,7 @@
       el.__access = new Card(el);
     });
   }
-  window.HfsAccess = { init: init };
+  window.HfsAccess = { init: init, autoKind: autoKind };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { init(document); });
   else init(document);
   document.addEventListener("htmx:afterSwap", function (e) { init(e.target); });
