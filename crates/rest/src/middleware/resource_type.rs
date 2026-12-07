@@ -66,16 +66,17 @@ where
         return next.run(request).await;
     };
 
-    // The request's endpoint release (FHIR server manager) is its default.
+    // The request's endpoint release (FHIR server manager) is its default,
+    // and the only release it serves (`pin_to_endpoint`).
+    let endpoint_release = request
+        .extensions()
+        .get::<helios_endpoints::ResolvedEndpoint>()
+        .and_then(|r| crate::endpoint::fhir_version_of(r.endpoint.spec.fhir_version));
     let version = effective_version(
         request.method(),
         request.headers(),
-        crate::endpoint::effective_fhir_version(
-            request
-                .extensions()
-                .get::<helios_endpoints::ResolvedEndpoint>(),
-            state.config().default_fhir_version,
-        ),
+        endpoint_release,
+        endpoint_release.unwrap_or(state.config().default_fhir_version),
     );
     if is_valid_resource_type_for_version(&resource_type, version) {
         return next.run(request).await;
@@ -139,12 +140,14 @@ fn percent_decode(segment: &str) -> String {
 fn effective_version(
     method: &Method,
     headers: &axum::http::HeaderMap,
+    endpoint_release: Option<FhirVersion>,
     default: FhirVersion,
 ) -> FhirVersion {
+    let pin = |v| crate::endpoint::pin_to_endpoint(v, endpoint_release);
     let negotiated = if matches!(*method, Method::POST | Method::PUT | Method::PATCH) {
-        get_content_type_fhir_version(headers).or_else(|| get_accept_fhir_version(headers))
+        pin(get_content_type_fhir_version(headers)).or_else(|| pin(get_accept_fhir_version(headers)))
     } else {
-        get_accept_fhir_version(headers)
+        pin(get_accept_fhir_version(headers))
     };
     negotiated.unwrap_or(default)
 }
@@ -198,8 +201,8 @@ mod tests {
     fn writes_negotiate_from_content_type_and_reads_from_accept() {
         let default = FhirVersion::default_enabled();
         let mut headers = HeaderMap::new();
-        assert_eq!(effective_version(&Method::GET, &headers, default), default);
-        assert_eq!(effective_version(&Method::POST, &headers, default), default);
+        assert_eq!(effective_version(&Method::GET, &headers, None, default), default);
+        assert_eq!(effective_version(&Method::POST, &headers, None, default), default);
 
         headers.insert(
             header::ACCEPT,
@@ -210,11 +213,11 @@ mod tests {
             HeaderValue::from_static("application/fhir+json; fhirVersion=4.0"),
         );
         assert_eq!(
-            effective_version(&Method::GET, &headers, default),
+            effective_version(&Method::GET, &headers, None, default),
             FhirVersion::R4
         );
         assert_eq!(
-            effective_version(&Method::PUT, &headers, default),
+            effective_version(&Method::PUT, &headers, None, default),
             FhirVersion::R4
         );
     }

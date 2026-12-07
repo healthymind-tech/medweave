@@ -1,0 +1,91 @@
+# Fallos explicados (HfsExplain, ds::explain): qué pasó, por qué y qué hacer,
+# por código de causa estable (crates/rest/src/explain.rs). assets/explain.js
+# rellena los marcadores %name%.
+
+explain-what-to-do = Qué hacer:
+explain-items = Elementos afectados y detalles técnicos (%count%)
+explain-more = …y %count% más
+explain-retry = Reintentar los elementos fallidos
+explain-retry-plan = Intentar de nuevo
+explain-retry-busy = Reintentando…
+explain-retry-failed = No se pudo iniciar el reintento: %detail%
+explain-without-examples = Instalar sin ejemplos
+explain-other-edition = la edición %near% de este paquete
+explain-list-separator = {" / "}
+
+explain-resource_type_not_in_version-title-example = Ejemplos de otra versión de FHIR omitidos (%count%)
+explain-resource_type_not_in_version-cause-example = %type% es un tipo de recurso de %available%; este endpoint es FHIR %version%. Es un ejemplo que el paquete incluye para otra versión: las definiciones del paquete no se ven afectadas.
+explain-resource_type_not_in_version-title = Recursos de un tipo que FHIR %version% no tiene omitidos (%count%)
+explain-resource_type_not_in_version-cause = %type% es un tipo de recurso de %available%, no de FHIR %version% (este endpoint). El paquete lo incluye para otra versión; sus definiciones para FHIR %version% no se ven afectadas.
+explain-resource_type_not_in_version-action = Para usarlo, instale %alt% en un endpoint FHIR %near%.
+explain-resource_type_not_in_version-title-rest = Este endpoint no puede guardar %type%
+explain-resource_type_not_in_version-cause-rest = %type% es un tipo de recurso de %available%; este endpoint es FHIR %version%, que no lo tiene.
+explain-resource_type_not_in_version-action-rest = Créelo en un endpoint FHIR %near% o use un tipo de recurso que tenga FHIR %version%.
+
+explain-unknown_resource_type-title = Tipo de recurso desconocido (%count%)
+explain-unknown_resource_type-cause = %type% no es un tipo de recurso de ninguna versión de FHIR. Los nombres distinguen mayúsculas y minúsculas.
+explain-unknown_resource_type-action = Revise la ortografía (Patient, no patient) con el CapabilityStatement del endpoint.
+
+explain-invalid_json-title = Archivos que no son JSON válido (%count%)
+explain-invalid_json-cause = El archivo no se pudo leer como JSON, así que no se escribió nada para él. El resto del paquete no se ve afectado.
+explain-invalid_json-action = Informe al editor del paquete o corrija el JSON e inténtelo de nuevo.
+
+explain-unreadable_entry-title = Archivos del paquete que no se pudieron leer (%count%)
+explain-unreadable_entry-cause = La entrada del archivo comprimido está dañada, es demasiado grande o no es un archivo normal.
+explain-unreadable_entry-action = Vuelva a descargar o subir el paquete; si persiste, informe al editor.
+
+explain-invalid_resource-title = Recursos rechazados por no válidos (%count%)
+explain-invalid_resource-cause = El servidor rechazó el recurso por ser estructuralmente no válido (resourceType ausente o distinto, id incorrecto, …).
+explain-invalid_resource-action = Corrija el recurso según los detalles técnicos y vuelva a guardarlo.
+
+explain-profile_validation_failed-title = Recursos que no superaron la validación (%count%)
+explain-profile_validation_failed-cause = El recurso no cumple su perfil o la especificación FHIR, y este endpoint exige la validación.
+explain-profile_validation_failed-action = Corrija los problemas indicados o cambie el modo de validación en la configuración del endpoint.
+
+explain-package_not_found-title = Paquete no encontrado
+explain-package_not_found-cause = %package% no está en el registro de paquetes, o no en esa versión.
+explain-package_not_found-action = Revise el nombre y la versión, o suba el .tgz del paquete.
+
+explain-dependency_not_found-title = Dependencias que no se encontraron (%count%)
+explain-dependency_not_found-cause = Un paquete que este necesita (%dependency%) no está en el registro y no se instaló; los perfiles que dependen de él podrían no validar.
+explain-dependency_not_found-action = Suba el .tgz de la dependencia u omítala en el plan si no la necesita.
+
+explain-package_fhir_version_mismatch-title = Paquete para FHIR %packageversions% en un endpoint FHIR %version%
+explain-package_fhir_version_mismatch-cause = Los recursos de conformidad de R4 y R4B son en gran parte intercambiables, así que el paquete se instala; se omiten los recursos de tipos que FHIR %version% no tiene.
+explain-package_fhir_version_mismatch-action = Prefiera la edición FHIR %version% del paquete cuando exista.
+
+explain-package_fhir_version_incompatible-title = Paquete para otra versión de FHIR
+explain-package_fhir_version_incompatible-cause = %package% está hecho para FHIR %packageversions%; este endpoint es FHIR %version%. Sus definiciones no se pueden usar aquí, por lo que no se instala.
+explain-package_fhir_version_incompatible-action = Instálelo en un endpoint FHIR %packageversions% o elija la edición del paquete para FHIR %version%.
+
+explain-registry_unreachable-title = No se pudo conectar con el registro de paquetes
+explain-registry_unreachable-cause = La descarga falló porque el registro no respondió (red, tiempo de espera o error del servidor). El paquete está bien.
+explain-registry_unreachable-action = Inténtelo de nuevo en un momento. Si sigue fallando, revise el acceso a internet de este servidor o su ajuste HFS_PACKAGE_REGISTRY.
+
+explain-registry_off-title = El registro de paquetes está desactivado
+explain-registry_off-cause = Este servidor no descarga paquetes (HFS_PACKAGE_REGISTRY=off) y %package% no está en su caché.
+explain-registry_off-action = Suba el .tgz del paquete en su lugar.
+
+explain-terminology_unreachable-title = Terminología no enviada: servidor de terminología inaccesible (%count%)
+explain-terminology_unreachable-cause = El servidor de terminología no respondió, así que estos CodeSystem, ValueSet o ConceptMap no se cargaron. Todo lo demás del paquete se instaló.
+explain-terminology_unreachable-action = Reintente los elementos fallidos cuando el servidor de terminología vuelva a estar disponible.
+
+explain-terminology_rejected-title = Terminología rechazada por el servidor de terminología (%count%)
+explain-terminology_rejected-cause = El servidor de terminología respondió pero no aceptó el recurso.
+explain-terminology_rejected-action = Vea los detalles técnicos; normalmente hay que corregir el paquete.
+
+explain-version_conflict-title = Modificado por otra persona
+explain-version_conflict-cause = El recurso se modificó después de cargarlo, así que guardar sobrescribiría ese cambio.
+explain-version_conflict-action = Vuelva a cargar el recurso y repita su cambio.
+
+explain-storage_error-title = No guardado: error de base de datos (%count%)
+explain-storage_error-cause = La base de datos falló al escribir. El contenido está bien.
+explain-storage_error-action = Reintente los elementos fallidos; si sigue fallando, revise la base de datos.
+
+explain-permission_denied-title = No permitido
+explain-permission_denied-cause = Su inicio de sesión no permite esta acción en este endpoint.
+explain-permission_denied-action = Pida acceso a un administrador o inicie sesión con otra cuenta.
+
+explain-unknown-title = Fallido (%count%)
+explain-unknown-cause = El servidor informó de un error que no clasificó.
+explain-unknown-action = Vea los detalles técnicos más abajo.

@@ -407,7 +407,7 @@ where
     // MIME parameter on `Accept`, else in the server default (#2254). Naming
     // one also restricts the matches to resources stored under it (set on the
     // query below); naming none keeps the version-blind search.
-    let fhir_version = requested_version.unwrap_or(state.config().default_fhir_version);
+    let fhir_version = requested_version.unwrap_or(state.request_fhir_version());
     // Direct requests were already judged by the router's resource-type gate
     // (`middleware::resource_type`); a `GET [type]?[params]` entry inside a
     // batch or transaction Bundle arrives here without passing through it, and
@@ -1268,7 +1268,7 @@ where
             "Resource",
             &search_params,
             &registry,
-            state.config().default_fhir_version,
+            state.request_fhir_version(),
         )?
     };
 
@@ -1322,8 +1322,8 @@ where
         "System-level search completed"
     );
 
-    // Get FHIR version from config for subsetting
-    let fhir_version = state.config().default_fhir_version;
+    // The request's release (its endpoint's) for subsetting
+    let fhir_version = state.request_fhir_version();
 
     // See the type-level search handler above for why this check matters
     // (#254, #1012).

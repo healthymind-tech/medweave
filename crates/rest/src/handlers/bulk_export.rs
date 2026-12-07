@@ -248,7 +248,7 @@ where
                 rt,
                 &filter_pairs,
                 &registry,
-                state.config().default_fhir_version,
+                state.request_fhir_version(),
             )
             .map_err(|e| bad_request(format!("_typeFilter '{raw}': {e}")))?
         };

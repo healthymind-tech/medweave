@@ -29,6 +29,9 @@
        second tag. -->
   <meta name="hfs-fhir-base" content="{{ status.fhir_base() }}">
   <meta name="hfs-server-base" content="{{ status.server_base() }}">
+  <!-- The FHIR release of the page's endpoint (R4, R4B, …): IG Packages
+       filters the marketplace to it. -->
+  <meta name="hfs-fhir-version" content="{{ status.fhir_version_label() }}">
   <meta name="hfs-user-settings" content="{{ status.settings_base() }}/_user/settings">
   <!-- Inline, ahead of everything else that can paint: stamps the stored
        theme (shared hfs_theme cookie; default "system") on <html> before

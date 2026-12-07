@@ -1087,16 +1087,32 @@ fn is_rearm(previous: SubscriptionStatusCode, incoming: SubscriptionStatusCode) 
 
 // --- Version-aware field extraction ---
 
+/// Whether a Subscription of `version` has R4's shape (`criteria`,
+/// `channel`, backport extensions): R4, and R4B — whose Subscription did not
+/// change from R4 even though it added SubscriptionTopic and
+/// SubscriptionStatus. R5 and later carry `topic`, `channelType`, `filterBy`.
+fn r4_shaped_subscription(version: FhirVersion) -> bool {
+    match version {
+        #[cfg(feature = "R4")]
+        FhirVersion::R4 => true,
+        #[cfg(feature = "R4B")]
+        FhirVersion::R4B => true,
+        #[allow(unreachable_patterns)]
+        _ => false,
+    }
+}
+
 /// Extract the topic canonical URL from a Subscription resource.
 pub fn extract_topic_url(
     resource: &serde_json::Value,
     fhir_version: FhirVersion,
 ) -> Result<String, SubscriptionError> {
     match fhir_version {
-        // R4: topic URL is in the `criteria` field (backport IG convention)
-        // or in the `backport-topic-canonical` extension.
-        #[cfg(feature = "R4")]
-        FhirVersion::R4 => {
+        // R4 and R4B: topic URL is in the `criteria` field (backport IG
+        // convention) or in the `backport-topic-canonical` extension. R4B
+        // has the native SubscriptionTopic and SubscriptionStatus, but its
+        // Subscription keeps R4's shape (no `topic`, a `channel` element).
+        v if r4_shaped_subscription(v) => {
             // First try backport extension.
             if let Some(url) = find_extension_value_url(
                 resource,
@@ -1114,7 +1130,7 @@ pub fn extract_topic_url(
                 })
         }
 
-        // R4B+: topic URL is in the `topic` field (canonical reference).
+        // R5+: topic URL is in the `topic` field (canonical reference).
         #[allow(unreachable_patterns)]
         _ => resource
             .get("topic")
@@ -1132,9 +1148,9 @@ fn extract_channel_config(
     fhir_version: FhirVersion,
 ) -> Result<ChannelConfig, SubscriptionError> {
     match fhir_version {
-        // R4: channel is a nested object with type, endpoint, payload, header.
-        #[cfg(feature = "R4")]
-        FhirVersion::R4 => {
+        // R4 and R4B: channel is a nested object with type, endpoint,
+        // payload, header.
+        v if r4_shaped_subscription(v) => {
             let channel =
                 resource
                     .get("channel")
@@ -1207,7 +1223,7 @@ fn extract_channel_config(
             })
         }
 
-        // R4B+: channel type is `channelType` coding, endpoint, content, etc.
+        // R5+: channel type is `channelType` coding, endpoint, content, etc.
         #[allow(unreachable_patterns)]
         _ => {
             let channel_type_str = resource
@@ -1278,14 +1294,13 @@ fn extract_channel_config(
 /// Extract filter criteria strings from a Subscription resource.
 fn extract_filter_criteria(resource: &serde_json::Value, fhir_version: FhirVersion) -> Vec<String> {
     match fhir_version {
-        // R4: filter criteria from backport extension.
-        #[cfg(feature = "R4")]
-        FhirVersion::R4 => find_all_extension_values_string(
+        // R4 and R4B: filter criteria from backport extension.
+        v if r4_shaped_subscription(v) => find_all_extension_values_string(
             resource,
             "http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-filter-criteria",
         ),
 
-        // R4B+: filterBy array with resourceType, filterParameter, comparator, value.
+        // R5+: filterBy array with resourceType, filterParameter, comparator, value.
         #[allow(unreachable_patterns)]
         _ => {
             let filter_by = match resource.get("filterBy").and_then(|v| v.as_array()) {
@@ -1508,14 +1523,29 @@ pub(crate) mod tests {
         FhirVersion::R5
     }
 
-    #[cfg(all(not(feature = "R5"), feature = "R4B"))]
-    fn non_r4_test_version() -> FhirVersion {
-        FhirVersion::R4B
-    }
-
-    #[cfg(all(not(feature = "R5"), not(feature = "R4B"), feature = "R6"))]
+    // An R5-shaped Subscription (`topic`, `channelType`): R5 or R6. R4B's
+    // Subscription has R4's shape (`r4_shaped_subscription`).
+    #[cfg(all(not(feature = "R5"), feature = "R6"))]
     fn non_r4_test_version() -> FhirVersion {
         FhirVersion::R6
+    }
+
+    #[cfg(feature = "R4B")]
+    #[test]
+    fn an_r4b_subscription_has_r4s_shape() {
+        let resource = json!({
+            "resourceType": "Subscription",
+            "status": "requested",
+            "criteria": "http://example.org/topic/patient-create",
+            "channel": {"type": "rest-hook", "endpoint": "https://example.com/hook", "payload": "application/fhir+json"}
+        });
+        assert_eq!(
+            extract_topic_url(&resource, FhirVersion::R4B).unwrap(),
+            "http://example.org/topic/patient-create"
+        );
+        let channel = extract_channel_config(&resource, FhirVersion::R4B).unwrap();
+        assert_eq!(channel.endpoint.as_deref(), Some("https://example.com/hook"));
+        assert_eq!(channel.payload_mime_type.as_deref(), Some("application/fhir+json"));
     }
 
     fn channel_with_secrets() -> ChannelConfig {
@@ -1582,7 +1612,7 @@ pub(crate) mod tests {
         assert_eq!(sub.events_since_start, 0);
     }
 
-    #[cfg(any(feature = "R4B", feature = "R5", feature = "R6"))]
+    #[cfg(any(feature = "R5", feature = "R6"))]
     #[test]
     fn test_register_native_subscription_topic_and_channeltype_parsing() {
         let registry = create_test_registry("tenant-1");
@@ -2008,7 +2038,7 @@ pub(crate) mod tests {
         );
         #[cfg(all(
             not(feature = "R4"),
-            any(feature = "R4B", feature = "R5", feature = "R6")
+            any(feature = "R5", feature = "R6")
         ))]
         let (resource, fhir_version) = (
             json!({
@@ -2037,7 +2067,7 @@ pub(crate) mod tests {
         assert_eq!(sub.channel.payload_content, PayloadContent::FullResource);
     }
 
-    #[cfg(any(feature = "R4B", feature = "R5", feature = "R6"))]
+    #[cfg(any(feature = "R5", feature = "R6"))]
     #[test]
     fn test_register_with_native_filter_by_comparator() {
         let registry = create_test_registry("t1");
@@ -2097,7 +2127,7 @@ pub(crate) mod tests {
         );
         #[cfg(all(
             not(feature = "R4"),
-            any(feature = "R4B", feature = "R5", feature = "R6")
+            any(feature = "R5", feature = "R6")
         ))]
         let (resource, fhir_version) = (
             json!({

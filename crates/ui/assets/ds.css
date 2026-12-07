@@ -16586,10 +16586,10 @@
       flex-wrap: wrap;
     }
   }
-  .ds-pkg-log {
+  .ds-details-log {
     margin-top: var(--s3);
   }
-  .ds-pkg-log pre {
+  .ds-details-log pre {
     max-height: 280px;
     margin: var(--s2) 0 0;
     padding: calc(var(--s2) + var(--ds-gap-2xs)) var(--s3);
@@ -16602,7 +16602,7 @@
   }
   .ds-verify__token > summary,
   .ds-verify-block__details > summary,
-  .ds-pkg-log > summary,
+  .ds-details-log > summary,
   .ds-auth-detail > summary,
   .ds-auth-notice__detail > summary,
   .ds-diff__textual > summary {
@@ -16627,7 +16627,7 @@
   }
   .ds-verify__token > summary::-webkit-details-marker,
   .ds-verify-block__details > summary::-webkit-details-marker,
-  .ds-pkg-log > summary::-webkit-details-marker,
+  .ds-details-log > summary::-webkit-details-marker,
   .ds-auth-detail > summary::-webkit-details-marker,
   .ds-auth-notice__detail > summary::-webkit-details-marker,
   .ds-diff__textual > summary::-webkit-details-marker {
@@ -16635,7 +16635,7 @@
   }
   .ds-verify__token > summary::before,
   .ds-verify-block__details > summary::before,
-  .ds-pkg-log > summary::before,
+  .ds-details-log > summary::before,
   .ds-auth-detail > summary::before,
   .ds-auth-notice__detail > summary::before,
   .ds-diff__textual > summary::before {
@@ -16651,7 +16651,7 @@
   }
   .ds-verify__token > summary:hover,
   .ds-verify-block__details > summary:hover,
-  .ds-pkg-log > summary:hover,
+  .ds-details-log > summary:hover,
   .ds-auth-detail > summary:hover,
   .ds-auth-notice__detail > summary:hover,
   .ds-diff__textual > summary:hover {
@@ -16660,7 +16660,7 @@
   }
   .ds-verify__token[open] > summary,
   .ds-verify-block__details[open] > summary,
-  .ds-pkg-log[open] > summary,
+  .ds-details-log[open] > summary,
   .ds-auth-detail[open] > summary,
   .ds-auth-notice__detail[open] > summary,
   .ds-diff__textual[open] > summary {

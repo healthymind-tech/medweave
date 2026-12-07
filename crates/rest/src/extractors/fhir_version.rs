@@ -99,12 +99,19 @@ where
     type Rejection = (StatusCode, &'static str);
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let content_version = get_content_type_fhir_version(&parts.headers);
-        let accept_version = get_accept_fhir_version(&parts.headers);
         let endpoint_default = parts
             .extensions
             .get::<helios_endpoints::ResolvedEndpoint>()
             .and_then(|r| crate::endpoint::fhir_version_of(r.endpoint.spec.fhir_version));
+        // An endpoint serves only its own release (see `pin_to_endpoint`).
+        let content_version = crate::endpoint::pin_to_endpoint(
+            get_content_type_fhir_version(&parts.headers),
+            endpoint_default,
+        );
+        let accept_version = crate::endpoint::pin_to_endpoint(
+            get_accept_fhir_version(&parts.headers),
+            endpoint_default,
+        );
 
         Ok(FhirVersionExtractor {
             content_version,

@@ -493,6 +493,14 @@ impl SqliteBackend {
                 }
             }
 
+            // 2b. The other enabled releases' types (an R4B endpoint's
+            // SubscriptionTopic next to the R4 default).
+            spec_count += crate::search::register_other_release_params(
+                &mut registry,
+                &data_dir,
+                config.fhir_version,
+            );
+
             // 3. Load custom SearchParameters from data directory (optional)
             match loader.load_custom_from_directory_with_files(&data_dir) {
                 Ok((params, files)) => {

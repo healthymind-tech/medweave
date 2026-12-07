@@ -31,6 +31,7 @@
   var SERVER_META = document.querySelector('meta[name="hfs-server-base"]');
   var SERVER_BASE = (SERVER_META ? SERVER_META.content : FHIR_BASE).replace(/\/+$/, "");
   var API = SERVER_BASE + "/admin/packages";
+  var ENDPOINT_FHIR = (document.querySelector('meta[name="hfs-fhir-version"]') || {}).content || "";
   var PAGE = 25;
 
   /* ---------------------------------------------------------- helpers */
@@ -601,13 +602,13 @@
       var enabled = !state.busy;
       if (current === "plan") {
         label = M("next-options");
-        enabled = enabled && !!(state.plan && state.plan.plan);
+        enabled = enabled && !!(state.plan && state.plan.plan) && !state.plan.blocked;
       } else if (current === "options") {
         label = M("next-confirm");
       } else if (current === "confirm") {
         var n = installCount();
         label = n === 1 ? M("confirm-install-one", { resources: num(resourceCount()) }) : M("confirm-install", { packages: num(n), resources: num(resourceCount()) });
-        enabled = enabled && n > 0 && state.planned === optionsKey();
+        enabled = enabled && n > 0 && state.planned === optionsKey() && !(state.plan && state.plan.blocked);
       } else if (current === "result") {
         label = state.uninstall ? M("close") : M("view-installed");
       }
@@ -646,7 +647,7 @@
       setTitle();
       clear($("pkg-wz-tree"));
       clear($("pkg-wz-counts"));
-      clear($("pkg-wz-errors-rows"));
+      clear($("pkg-wz-explain"));
       show($("pkg-wz-plan-error"), false);
       if (!dialog.open) {
         if (window.HfsDialog) window.HfsDialog.open(dialog, document.activeElement);
@@ -659,12 +660,25 @@
       title.textContent = M(key, { package: spec() || "" });
     }
 
-    function planError(text) {
+    function planError(text, job) {
       state.busy = false;
       show($("pkg-wz-plan-busy"), false);
       show($("pkg-wz-confirm-busy"), false);
       var box = clear($("pkg-wz-plan-error"));
-      box.appendChild(alertBox("danger", M("plan-failed", { detail: text }), ""));
+      var coded = job && (job.errors || []).filter(function (e) { return e.code; });
+      if (coded && coded.length && window.HfsExplain) {
+        // Explained: what failed, why, what to do — and "Try again" when the
+        // cause is an outage.
+        window.HfsExplain.render(box, coded, {
+          context: "package",
+          version: job.fhirVersion,
+          actions: function (g) {
+            return g.retryable ? [button(window.HfsExplain.message("retry-plan"), { icon: "arrow-right", onclick: function () { runPlan(); } })] : [];
+          },
+        });
+      } else {
+        box.appendChild(alertBox("danger", M("plan-failed", { detail: text }), ""));
+      }
       show(box, true);
       if (current === "confirm") step("plan");
       buttons();
@@ -738,13 +752,14 @@
       }
       var result = job.result || {};
       if (job.status === "failed" || !result.plan) {
-        planError(result.error || (job.errors && job.errors[0] && job.errors[0].message) || job.status);
+        planError(result.error || (job.errors && job.errors[0] && job.errors[0].message) || job.status, job);
         return;
       }
       state.busy = false;
       state.plan = result;
       state.planned = key || optionsKey();
       var rootKey = result.plan.root || "";
+      state.planJob = job;
       if (!state.version && rootKey.indexOf("#") > 0) {
         state.version = splitSpec(rootKey)[1];
         state.planned = optionsKey();
@@ -833,13 +848,36 @@
         hts: num(totals.hts || 0),
       });
       var warn = clear($("pkg-wz-plan-error"));
-      var warnings = (plan.warnings || []).map(function (w) {
+      var job = state.planJob || {};
+      var problems = (job.errors || []).filter(function (e) { return e.code; }).concat((job.warnings || []).filter(function (w) {
+        return w.code;
+      }).map(function (w) { return Object.assign({}, w, { warning: true }); }));
+      // Other-release resources the install will skip, named before it runs.
+      (result.packages || []).forEach(function (p) {
+        (p.otherVersionItems || []).forEach(function (d) {
+          if (d.example && !options().includeExamples) return;
+          problems.push({ code: "resource_type_not_in_version", details: d, package: p.package, resource: d.path, message: d.path, warning: true });
+        });
+      });
+      // Plan notes an explanation already covers (the same message, or the
+      // resolver's "<dependency>: <error>" line of a missing dependency).
+      var explained = problems.map(function (p) { return p.message; });
+      problems.forEach(function (p) {
+        var dep = p.details && p.details.dependency;
+        if (typeof dep === "string") explained.push(dep + ":");
+      });
+      var warnings = (plan.warnings || []).filter(function (w) {
+        return !explained.some(function (m) { return m && (m === w || w.indexOf(m) === 0 || m.indexOf(w) >= 0); });
+      }).map(function (w) {
         return M("plan-warning", { detail: w });
       });
+      if (problems.length && window.HfsExplain) {
+        window.HfsExplain.render(warn, problems, { context: "package", version: result.fhirVersion || job.fhirVersion });
+      }
       if (warnings.length) {
         warn.appendChild(alertBox("warn", "", warnings.join("\n")));
-        show(warn, true);
       }
+      show(warn, !!warn.firstChild);
     }
 
     function radioText(name) {
@@ -936,7 +974,11 @@
         tone = job.status === "failed" ? "danger" : "ok";
         text = job.status === "failed" ? M("result-failed", { detail: result.error || "" }) : M("removed", { deleted: num(sum(result.deleted)), kept: num((result.keptShared || 0) + (result.keptPreexisting || 0)) });
       } else if (job.status === "succeeded") {
-        text = M("result-ok", { count: num(installed.length) });
+        // Skipped items (another release's examples, a missing dependency)
+        // are warnings, explained below — never counted as errors.
+        text = warnings.length
+          ? M("result-ok-skipped", { count: num(installed.length), skipped: num(warnings.length) })
+          : M("result-ok", { count: num(installed.length) });
         tone = warnings.length ? "warn" : "ok";
       } else if (job.status === "cancelled") {
         text = M("result-cancelled");
@@ -959,9 +1001,9 @@
       verdict.appendChild(alertBox(tone, text, "", extra));
 
       var notes = clear($("pkg-wz-notes"));
-      warnings.slice(0, 50).forEach(function (w) {
-        notes.appendChild(h("p", { class: "ds-muted", text: M("plan-warning", { detail: w.package + " · " + w.resource + ": " + w.message }) }));
-      });
+      if (job.retryOf) {
+        notes.appendChild(h("p", { class: "ds-muted", text: M("result-retry", { job: job.retryOf, count: num(job.packagesTotal || 0) }) }));
+      }
       if (result.searchParameters) {
         var reindex = button(M("reindex"));
         var line = h("p", { text: M("reindex-hint", { count: num(result.searchParameters) }) });
@@ -977,17 +1019,73 @@
       }
       show(notes, !!notes.firstChild);
 
-      var tbody = clear($("pkg-wz-errors-rows"));
-      var L = labelsOf(tbody);
-      (job.errors || []).slice(0, 300).forEach(function (e) {
-        tbody.appendChild(h("tr", null, [
-          td(L[0], [h("code", { class: "ds-mono", text: e.package })], "ds-primary-cell"),
-          td(L[1], [h("span", { text: e.resource })]),
-          td(L[2], [h("span", { text: e.message })]),
-        ]));
-      });
-      show($("pkg-wz-errors"), (job.errors || []).length > 0);
+      renderProblems(job);
       buttons();
+    }
+
+    /* Errors and skipped items grouped by cause, each explained (HfsExplain),
+       with "Retry failed items" on an outage and "Install without examples"
+       when only examples failed. The raw messages stay in each group's
+       disclosure and in the downloaded report. */
+    function renderProblems(job) {
+      var box = clear($("pkg-wz-explain"));
+      var problems = (job.errors || []).map(function (e) { return Object.assign({}, e, { warning: false }); })
+        .concat((job.warnings || []).map(function (w) { return Object.assign({}, w, { warning: true }); }));
+      var retryShown = false;
+      if (problems.length && window.HfsExplain) {
+        window.HfsExplain.render(box, problems, {
+          context: "package",
+          version: job.fhirVersion,
+          actions: function (g) {
+            var out = [];
+            if (g.retryable && !retryShown && !state.uninstall && job.kind === "install") {
+              retryShown = true;
+              out.push(retryButton(job));
+            }
+            var examplesOnly = !g.warning && g.items.every(function (p) { return p.details && p.details.example === true; });
+            if (examplesOnly && !state.uninstall && job.kind === "install") {
+              out.push(button(window.HfsExplain.message("without-examples"), {
+                onclick: function () {
+                  var box2 = $("pkg-opt-examples");
+                  if (box2) box2.checked = false;
+                  var opts = (job.request && job.request.options) || {};
+                  opts.includeExamples = false;
+                  setOptions(opts);
+                  if (box2) box2.checked = false;
+                  goConfirm();
+                },
+              }));
+            }
+            return out;
+          },
+        });
+      } else {
+        problems.slice(0, 300).forEach(function (e) {
+          box.appendChild(h("p", { text: e.package + " · " + e.resource + ": " + e.message }));
+        });
+      }
+      show($("pkg-wz-errors"), problems.length > 0);
+    }
+
+    function retryButton(job) {
+      var b = button(window.HfsExplain.message("retry"), { icon: "arrow-right" });
+      b.addEventListener("click", function () {
+        b.disabled = true;
+        b.querySelector("span").textContent = window.HfsExplain.message("retry-busy");
+        api("/jobs/" + encodeURIComponent(job.id) + "/retry", { method: "POST" }).then(function (res) {
+          if (!res.body || !res.body.id) {
+            b.disabled = false;
+            b.querySelector("span").textContent = window.HfsExplain.message("retry");
+            var note = h("p", { class: "ds-alert__text", text: window.HfsExplain.message("retry-failed", { detail: failure(res) }) });
+            b.parentNode.appendChild(note);
+            return;
+          }
+          state.report = null;
+          if (hooks.onStarted) hooks.onStarted();
+          watch(res.body.id);
+        });
+      });
+      return b;
     }
 
     function watch(id) {
@@ -1714,10 +1812,12 @@
       };
     }
 
+    // The FHIR filter defaults to the endpoint's release (meta
+    // hfs-fhir-version), else the server default.
     function fhirOf(s, config) {
       if (s.fhir === "all") return "";
       if (s.fhir) return s.fhir;
-      var v = config && config.fhirVersion;
+      var v = ENDPOINT_FHIR || (config && config.fhirVersion);
       return v ? String(v).toUpperCase() : "R4";
     }
 

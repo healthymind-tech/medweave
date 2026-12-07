@@ -17,6 +17,8 @@ use helios_persistence::core::package_jobs::{PackageJobCoordinator, PackageJobRe
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::explain::{ErrorCode, Explained};
+
 /// Jobs remembered.
 pub const MAX_JOBS: usize = 50;
 /// Log lines kept per job.
@@ -72,15 +74,50 @@ pub struct TypeCount {
     pub skipped: u64,
 }
 
-/// One failure.
+/// One failure (or, in `warnings`, one non-fatal problem).
+///
+/// `code`, `details` and `retryable` explain it ([`crate::explain`]); they
+/// are absent on entries recorded before they existed and on the few
+/// problems nothing classifies, so readers treat them as optional.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct JobError {
     /// `name#version`.
     pub package: String,
     /// `Type/id` (or a description of the batch).
     pub resource: String,
-    /// Why.
+    /// Why (the raw message).
     pub message: String,
+    /// The stable cause code (`resource_type_not_in_version`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<ErrorCode>,
+    /// The facts an explanation needs: resource type, FHIR releases, the
+    /// file inside the package (`path`), whether it is an example, ….
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+    /// Trying again can succeed without changing anything (an outage).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retryable: bool,
+}
+
+impl JobError {
+    fn new(package: &str, resource: String, message: String, explained: Option<Explained>) -> Self {
+        let (code, details) = match explained {
+            Some(e) => {
+                let details = (!e.details.is_empty()).then(|| e.details_json());
+                (Some(e.code), details)
+            }
+            None => (None, None),
+        };
+        Self {
+            package: package.to_string(),
+            resource,
+            message,
+            retryable: code.is_some_and(ErrorCode::retryable),
+            code,
+            details,
+        }
+    }
 }
 
 /// The observable state of a job.
@@ -138,6 +175,13 @@ pub struct JobView {
     pub result: Option<Value>,
     /// The request that created the job.
     pub request: Value,
+    /// The FHIR release the job installs into (`R4`, `R4B`, …): the
+    /// release of the endpoint that owns the tenant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fhir_version: Option<String>,
+    /// The job this one retries (`POST /admin/packages/jobs/{id}/retry`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_of: Option<String>,
 }
 
 /// A job handle shared between the runner and readers.
@@ -196,14 +240,29 @@ impl Job {
 
     /// Records a failure.
     pub fn error(&self, package: &str, resource: impl Into<String>, message: impl Into<String>) {
-        let (resource, message) = (resource.into(), message.into());
+        self.push_error(JobError::new(package, resource.into(), message.into(), None));
+    }
+
+    /// Records a failure with its cause code and details.
+    pub fn error_explained(
+        &self,
+        package: &str,
+        resource: impl Into<String>,
+        message: impl Into<String>,
+        explained: Explained,
+    ) {
+        self.push_error(JobError::new(
+            package,
+            resource.into(),
+            message.into(),
+            Some(explained),
+        ));
+    }
+
+    fn push_error(&self, error: JobError) {
         self.update(|s| {
             if s.errors.len() < MAX_ERRORS {
-                s.errors.push(JobError {
-                    package: package.to_string(),
-                    resource,
-                    message,
-                });
+                s.errors.push(error);
             } else {
                 s.errors_dropped += 1;
             }
@@ -213,16 +272,33 @@ impl Job {
     /// Records a warning: kept in `warnings`, logged on the job and in the
     /// server log.
     pub fn warn(&self, package: &str, resource: impl Into<String>, message: impl Into<String>) {
-        let (resource, message) = (resource.into(), message.into());
-        tracing::warn!(package, resource = %resource, "package job warning: {message}");
+        self.push_warning(JobError::new(package, resource.into(), message.into(), None));
+    }
+
+    /// Records a warning with its cause code and details (a skipped item:
+    /// an example of another FHIR release, a dependency that is missing).
+    pub fn warn_explained(
+        &self,
+        package: &str,
+        resource: impl Into<String>,
+        message: impl Into<String>,
+        explained: Explained,
+    ) {
+        self.push_warning(JobError::new(
+            package,
+            resource.into(),
+            message.into(),
+            Some(explained),
+        ));
+    }
+
+    fn push_warning(&self, warning: JobError) {
+        let (package, resource, message) = (&warning.package, &warning.resource, &warning.message);
+        tracing::warn!(package = %package, resource = %resource, "package job warning: {message}");
         self.log(format!("warning: {package} {resource}: {message}"));
         self.update(|s| {
             if s.warnings.len() < MAX_ERRORS {
-                s.warnings.push(JobError {
-                    package: package.to_string(),
-                    resource,
-                    message,
-                });
+                s.warnings.push(warning);
             }
         });
     }
@@ -334,6 +410,8 @@ impl JobTable {
                 finished_at: None,
                 result: None,
                 request,
+                fhir_version: None,
+                retry_of: None,
             }),
             cancel: AtomicBool::new(false),
             version: AtomicU64::new(1),

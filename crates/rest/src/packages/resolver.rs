@@ -351,7 +351,9 @@ async fn traverse(
             request.name
         ));
     }
-    if !fhir_compatible(&root_manifest.fhir_versions, &request.fhir_release) {
+    if crate::explain::release_fit(&root_manifest.fhir_versions, &request.fhir_release)
+        != crate::explain::ReleaseFit::Same
+    {
         t.warnings.push(format!(
             "{}#{root_version} is for FHIR {}; this server is {}",
             request.name,
@@ -556,19 +558,19 @@ async fn traverse(
 /// Whether a package's `fhirVersions` include the server's release
 /// (`r4` ↔ 4.0.x, `r4b` ↔ 4.3.x, `r5` ↔ 5.0.x, `r6` ↔ 6.x). A package that
 /// declares none is assumed compatible.
+///
+/// R4 and R4B are compatible with each other (see
+/// [`crate::explain::release_fit`]): their conformance resources —
+/// StructureDefinitions, ValueSets, CodeSystems, SearchParameters — are
+/// largely interchangeable, and R4B guides routinely depend on R4-published
+/// packages (`hl7.terminology.r4`, `hl7.fhir.uv.extensions.r4`). A resource
+/// whose type the endpoint's release lacks is skipped at install with a
+/// warning. Any other mismatch (R5 package, R4 endpoint) is incompatible.
 pub fn fhir_compatible(fhir_versions: &[String], release: &str) -> bool {
-    let prefix = match release {
-        "r4" => "4.0",
-        "r4b" => "4.3",
-        "r5" => "5.0",
-        "r6" => "6.",
-        "r3" => "3.0",
-        _ => return true,
-    };
-    fhir_versions.is_empty()
-        || fhir_versions
-            .iter()
-            .any(|v| v.starts_with(prefix) || v.eq_ignore_ascii_case(release))
+    !matches!(
+        release,
+        "r4" | "r4b" | "r5" | "r6" | "r3"
+    ) || crate::explain::release_fit(fhir_versions, release) != crate::explain::ReleaseFit::Far
 }
 
 fn installed_versions(installed: &[(String, String)], name: &str) -> Vec<String> {

@@ -546,6 +546,15 @@ impl<S: ResourceStorage> AppState<S> {
         &self.config
     }
 
+    /// The FHIR release the request running on this task defaults to: its
+    /// endpoint's release (FHIR server manager), else
+    /// `HFS_DEFAULT_FHIR_VERSION`. Searches, Bundle entries and other paths
+    /// that have no `fhirVersion` MIME parameter of their own resolve in it,
+    /// so an R4B endpoint searches, batches and exports as R4B.
+    pub fn request_fhir_version(&self) -> helios_fhir::FhirVersion {
+        crate::endpoint::current_fhir_version(self.config.default_fhir_version)
+    }
+
     /// Returns the default tenant ID from configuration.
     pub fn default_tenant(&self) -> &str {
         &self.config.default_tenant

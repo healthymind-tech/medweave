@@ -188,6 +188,10 @@
   offs.push(function () { supersedeObserver.disconnect(); });
   updateActions();
 
+  function fhirVersion() {
+    return (document.querySelector('meta[name="hfs-fhir-version"]') || {}).content || "";
+  }
+
   function say(text, kind) {
     status.textContent = text || "";
     // An error is a design-system danger alert (G6-29), not plain text.
@@ -544,6 +548,9 @@
           expressionsOf(issue).forEach(function (expr) { anchor(rowFor(expr), text); });
         });
         var first = issues[0];
+        // A cause the console can explain (another release's resource type,
+        // a version conflict, validation) gets what / why / what to do.
+        if (window.HfsExplain && window.HfsExplain.intoStatus(status, payload, response.status, { version: fhirVersion() })) return;
         say((first && (first.diagnostics || (first.details && first.details.text))) || String(response.status), "error");
         return;
       }

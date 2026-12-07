@@ -267,6 +267,7 @@ macro in the file. All take already-localized strings.
 | Key → value details | `summary(rows: [Row], dense)`; rich values: `dl()` + `dl_row(term, mono)` |
 | Nothing here yet | `empty_state(title, text, icon_name, compact)` + slot: the one action |
 | Inline message | `alert(tone, title, text)` + slot (danger is `role="alert"`) |
+| An explained failure: what happened, why, what to do | `explain(tone, title, cause, what_label, action, raw_label, raw)` + slot: the actions (retry, install without examples) — warn for skipped items, danger for failures; the raw messages sit in a disclosure. Pages that render results in a script use `assets/explain.js` (`HfsExplain.render` / `intoStatus`, strings from `partials/explain-messages.html`, `locales/*/explain.ftl`), which groups coded problems by cause and builds the same markup |
 | Actions | `button(label, variant, kind, icon_name, icon_only, disabled, …)`, `link_button(label, href, variant, icon_name, icon_only, external)`; variants primary / secondary / ghost / danger |
 | The one submit of a standalone sign-in card | add `ds-btn--block` to the `.btn` (full width, centred label; same 32 px scale) |
 | Form fields | `field_input` (`short=true` → 16 ch for numbers, ports, minutes), `field_select`, `field_textarea`, `field_checkbox` (label, hint, error, required, disabled wired to ARIA); one outlined 36 px input style |

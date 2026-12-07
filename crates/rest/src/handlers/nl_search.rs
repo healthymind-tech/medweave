@@ -142,7 +142,7 @@ where
     )?;
 
     // Ground the prompt in the registry's actual vocabulary.
-    let fhir_version = config.default_fhir_version;
+    let fhir_version = state.request_fhir_version();
     let system = {
         let registry = state.storage().search_param_registry(tenant.context());
         let registry = registry.read();
