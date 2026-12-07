@@ -196,11 +196,21 @@ mod tests {
         let r4 = FhirVersion::default_enabled();
         assert_eq!(pin_to_endpoint(Some(r4), Some(r4)), Some(r4));
         assert_eq!(pin_to_endpoint(None, Some(r4)), None);
-        assert_eq!(pin_to_endpoint(Some(r4), None), Some(r4), "no endpoint: it stands");
+        assert_eq!(
+            pin_to_endpoint(Some(r4), None),
+            Some(r4),
+            "no endpoint: it stands"
+        );
         #[cfg(all(feature = "R4", feature = "R4B"))]
         {
-            assert_eq!(pin_to_endpoint(Some(FhirVersion::R4B), Some(FhirVersion::R4)), None);
-            assert_eq!(pin_to_endpoint(Some(FhirVersion::R4), Some(FhirVersion::R4B)), None);
+            assert_eq!(
+                pin_to_endpoint(Some(FhirVersion::R4B), Some(FhirVersion::R4)),
+                None
+            );
+            assert_eq!(
+                pin_to_endpoint(Some(FhirVersion::R4), Some(FhirVersion::R4B)),
+                None
+            );
         }
     }
     use helios_endpoints::{Endpoint, EndpointSpec};

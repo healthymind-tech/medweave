@@ -406,7 +406,9 @@ mod tests {
             ErrorCode::RegistryUnreachable
         );
         assert_eq!(
-            classify_registry_error("could not download a#1: https://x/a/1: HTTP 503 Service Unavailable"),
+            classify_registry_error(
+                "could not download a#1: https://x/a/1: HTTP 503 Service Unavailable"
+            ),
             ErrorCode::RegistryUnreachable
         );
         assert_eq!(
@@ -428,7 +430,9 @@ mod tests {
     #[test]
     fn terminology_messages_classify() {
         assert_eq!(
-            classify_terminology_error("error sending request for url (http://127.0.0.1:1/tx/import)"),
+            classify_terminology_error(
+                "error sending request for url (http://127.0.0.1:1/tx/import)"
+            ),
             ErrorCode::TerminologyUnreachable
         );
         assert_eq!(
@@ -448,7 +452,10 @@ mod tests {
         assert_eq!(release_fit(&v(&[]), "r4b"), ReleaseFit::Same);
         assert_eq!(release_fit(&v(&["4.0.1"]), "r4b"), ReleaseFit::Near);
         assert_eq!(release_fit(&v(&["4.3.0"]), "r4"), ReleaseFit::Near);
-        assert_eq!(release_fit(&v(&["4.0.1", "4.3.0"]), "r4b"), ReleaseFit::Same);
+        assert_eq!(
+            release_fit(&v(&["4.0.1", "4.3.0"]), "r4b"),
+            ReleaseFit::Same
+        );
         assert_eq!(release_fit(&v(&["5.0.0"]), "r4"), ReleaseFit::Far);
         assert_eq!(release_fit(&v(&["3.0.2"]), "r4b"), ReleaseFit::Far);
         assert_eq!(release_fit(&v(&["4.0.1"]), "r5"), ReleaseFit::Far);

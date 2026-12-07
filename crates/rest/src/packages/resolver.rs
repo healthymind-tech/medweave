@@ -567,10 +567,8 @@ async fn traverse(
 /// whose type the endpoint's release lacks is skipped at install with a
 /// warning. Any other mismatch (R5 package, R4 endpoint) is incompatible.
 pub fn fhir_compatible(fhir_versions: &[String], release: &str) -> bool {
-    !matches!(
-        release,
-        "r4" | "r4b" | "r5" | "r6" | "r3"
-    ) || crate::explain::release_fit(fhir_versions, release) != crate::explain::ReleaseFit::Far
+    !matches!(release, "r4" | "r4b" | "r5" | "r6" | "r3")
+        || crate::explain::release_fit(fhir_versions, release) != crate::explain::ReleaseFit::Far
 }
 
 fn installed_versions(installed: &[(String, String)], name: &str) -> Vec<String> {

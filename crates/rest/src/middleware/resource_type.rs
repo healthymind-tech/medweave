@@ -145,7 +145,8 @@ fn effective_version(
 ) -> FhirVersion {
     let pin = |v| crate::endpoint::pin_to_endpoint(v, endpoint_release);
     let negotiated = if matches!(*method, Method::POST | Method::PUT | Method::PATCH) {
-        pin(get_content_type_fhir_version(headers)).or_else(|| pin(get_accept_fhir_version(headers)))
+        pin(get_content_type_fhir_version(headers))
+            .or_else(|| pin(get_accept_fhir_version(headers)))
     } else {
         pin(get_accept_fhir_version(headers))
     };
@@ -201,8 +202,14 @@ mod tests {
     fn writes_negotiate_from_content_type_and_reads_from_accept() {
         let default = FhirVersion::default_enabled();
         let mut headers = HeaderMap::new();
-        assert_eq!(effective_version(&Method::GET, &headers, None, default), default);
-        assert_eq!(effective_version(&Method::POST, &headers, None, default), default);
+        assert_eq!(
+            effective_version(&Method::GET, &headers, None, default),
+            default
+        );
+        assert_eq!(
+            effective_version(&Method::POST, &headers, None, default),
+            default
+        );
 
         headers.insert(
             header::ACCEPT,

@@ -821,7 +821,12 @@ impl PackageManager {
         let owners = match self.owner_map(tenant).await {
             Ok(o) => o,
             Err(e) => {
-                job.error_explained(name, "plan", e.clone(), Explained::new(ErrorCode::StorageError));
+                job.error_explained(
+                    name,
+                    "plan",
+                    e.clone(),
+                    Explained::new(ErrorCode::StorageError),
+                );
                 job.finish(JobStatus::Failed, Some(json!({"error": e})));
                 return;
             }
@@ -878,14 +883,21 @@ impl PackageManager {
                                 "conflicts": conflicts,
                             })
                         }
-                        Ok(Err(e)) => json!({"package": key, "error": e.to_string(), "code": ErrorCode::UnreadableEntry}),
-                        Err(e) => json!({"package": key, "error": e.to_string(), "code": ErrorCode::Unknown}),
+                        Ok(Err(e)) => {
+                            json!({"package": key, "error": e.to_string(), "code": ErrorCode::UnreadableEntry})
+                        }
+                        Err(e) => {
+                            json!({"package": key, "error": e.to_string(), "code": ErrorCode::Unknown})
+                        }
                     }
                 }
-                Err(e) => json!({"package": key, "error": e, "code": crate::explain::classify_registry_error(&e)}),
+                Err(e) => {
+                    json!({"package": key, "error": e, "code": crate::explain::classify_registry_error(&e)})
+                }
             };
             if let Some(e) = report.get("error").and_then(Value::as_str) {
-                let code = serde_json::from_value(report["code"].clone()).unwrap_or(ErrorCode::Unknown);
+                let code =
+                    serde_json::from_value(report["code"].clone()).unwrap_or(ErrorCode::Unknown);
                 job.error_explained(
                     key,
                     "package",
@@ -1090,7 +1102,10 @@ impl PackageManager {
             surface_plan_warnings_for(job, &plan, fhir);
             if let Some((message, explained)) = blocking_fit(&plan, fhir) {
                 job.error_explained(&plan.root, "plan", message.clone(), explained);
-                job.finish(JobStatus::Failed, Some(json!({"error": message, "plan": plan})));
+                job.finish(
+                    JobStatus::Failed,
+                    Some(json!({"error": message, "plan": plan})),
+                );
                 return;
             }
         }
@@ -1411,7 +1426,12 @@ impl PackageManager {
                 Err(err) => {
                     job.count(&key, &e.resource_type, |c| c.failed += 1);
                     let code = crate::explain::classify_storage_error(&err);
-                    job.error_explained(&key, resource_label, err.to_string(), entry_facts(code, e, fhir));
+                    job.error_explained(
+                        &key,
+                        resource_label,
+                        err.to_string(),
+                        entry_facts(code, e, fhir),
+                    );
                     failures += 1;
                 }
             }
@@ -1492,7 +1512,11 @@ impl PackageManager {
             for (t, n) in &written {
                 *counts.entry(t.clone()).or_default() += n;
             }
-            let before = prior.document.get("failures").and_then(Value::as_u64).unwrap_or(0);
+            let before = prior
+                .document
+                .get("failures")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
             record.document["counts"] = json!(counts);
             record.document["failures"] =
                 json!(before.saturating_sub(only.len() as u64) + failures);
@@ -1912,7 +1936,9 @@ impl PackageManager {
                 terminology.push(r.clone());
                 continue;
             }
-            let result = self.delete_hfs(&ctx, tenant, fhir, r, &other_profiles).await;
+            let result = self
+                .delete_hfs(&ctx, tenant, fhir, r, &other_profiles)
+                .await;
             job.update(|s| s.resources_done += 1);
             record(r, result);
         }
@@ -2497,7 +2523,10 @@ fn retry_set(job: &JobView) -> BTreeMap<String, Vec<String>> {
         if let Some(p) = details.and_then(|d| d.get("path")).and_then(Value::as_str) {
             paths.push(p.to_string());
         }
-        if let Some(list) = details.and_then(|d| d.get("paths")).and_then(Value::as_array) {
+        if let Some(list) = details
+            .and_then(|d| d.get("paths"))
+            .and_then(Value::as_array)
+        {
             paths.extend(list.iter().filter_map(Value::as_str).map(str::to_string));
         }
         if paths.is_empty() {

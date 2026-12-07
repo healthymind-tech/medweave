@@ -1544,8 +1544,14 @@ pub(crate) mod tests {
             "http://example.org/topic/patient-create"
         );
         let channel = extract_channel_config(&resource, FhirVersion::R4B).unwrap();
-        assert_eq!(channel.endpoint.as_deref(), Some("https://example.com/hook"));
-        assert_eq!(channel.payload_mime_type.as_deref(), Some("application/fhir+json"));
+        assert_eq!(
+            channel.endpoint.as_deref(),
+            Some("https://example.com/hook")
+        );
+        assert_eq!(
+            channel.payload_mime_type.as_deref(),
+            Some("application/fhir+json")
+        );
     }
 
     fn channel_with_secrets() -> ChannelConfig {
@@ -2036,10 +2042,7 @@ pub(crate) mod tests {
             }),
             FhirVersion::R4,
         );
-        #[cfg(all(
-            not(feature = "R4"),
-            any(feature = "R5", feature = "R6")
-        ))]
+        #[cfg(all(not(feature = "R4"), any(feature = "R5", feature = "R6")))]
         let (resource, fhir_version) = (
             json!({
                 "resourceType": "Subscription",
@@ -2125,10 +2128,7 @@ pub(crate) mod tests {
             }),
             FhirVersion::R4,
         );
-        #[cfg(all(
-            not(feature = "R4"),
-            any(feature = "R5", feature = "R6")
-        ))]
+        #[cfg(all(not(feature = "R4"), any(feature = "R5", feature = "R6")))]
         let (resource, fhir_version) = (
             json!({
                 "resourceType": "Subscription",

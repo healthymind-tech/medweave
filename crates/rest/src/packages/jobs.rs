@@ -240,7 +240,12 @@ impl Job {
 
     /// Records a failure.
     pub fn error(&self, package: &str, resource: impl Into<String>, message: impl Into<String>) {
-        self.push_error(JobError::new(package, resource.into(), message.into(), None));
+        self.push_error(JobError::new(
+            package,
+            resource.into(),
+            message.into(),
+            None,
+        ));
     }
 
     /// Records a failure with its cause code and details.
@@ -272,7 +277,12 @@ impl Job {
     /// Records a warning: kept in `warnings`, logged on the job and in the
     /// server log.
     pub fn warn(&self, package: &str, resource: impl Into<String>, message: impl Into<String>) {
-        self.push_warning(JobError::new(package, resource.into(), message.into(), None));
+        self.push_warning(JobError::new(
+            package,
+            resource.into(),
+            message.into(),
+            None,
+        ));
     }
 
     /// Records a warning with its cause code and details (a skipped item:

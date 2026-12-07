@@ -3696,7 +3696,7 @@
 
     /* Controls: at least 40 px tall. */
     .ds-btn,
-    .ds-btn,
+    .ds-version-switch a,
     .ds-icon-button,
     button,
     summary,
@@ -9862,7 +9862,7 @@
   }
   .ds-version-switch { display: flex; gap: var(--s1); margin-top: calc(var(--s2) + var(--ds-gap-2xs)); }
   .ds-version-switch a {
-    padding: var(--s1) calc(var(--s2) + var(--ds-gap-2xs));
+    padding: var(--s1) var(--s4);
     border: 1px solid var(--outline);
     border-radius: 999px;
     font-size: var(--fs-xs);

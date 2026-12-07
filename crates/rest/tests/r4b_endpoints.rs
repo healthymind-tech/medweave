@@ -111,7 +111,10 @@ fn small_package(name: &str, fhir_version: &str) -> Vec<u8> {
     .to_string();
     tgz(&[
         ("package/package.json", manifest.as_bytes()),
-        ("package/StructureDefinition-acme-patient.json", sd.as_bytes()),
+        (
+            "package/StructureDefinition-acme-patient.json",
+            sd.as_bytes(),
+        ),
     ])
 }
 
@@ -259,7 +262,10 @@ async fn metadata_names_each_endpoints_release() {
         .filter_map(|r| r["type"].as_str())
         .collect();
     assert!(types.contains(&"SubscriptionStatus"), "{types:?}");
-    assert!(!types.contains(&"MedicinalProduct"), "an R4-only type: {types:?}");
+    assert!(
+        !types.contains(&"MedicinalProduct"),
+        "an R4-only type: {types:?}"
+    );
 }
 
 #[tokio::test]
@@ -287,7 +293,11 @@ async fn r4b_endpoint_crud_search_and_bundle_of_an_r4b_only_type() {
     let r = h.server.get("/r4b/SubscriptionStatus").await;
     assert_eq!(r.status_code(), StatusCode::OK, "{}", r.text());
     let bundle: Value = r.json();
-    assert_eq!(bundle["entry"].as_array().map(Vec::len), Some(1), "{bundle}");
+    assert_eq!(
+        bundle["entry"].as_array().map(Vec::len),
+        Some(1),
+        "{bundle}"
+    );
 
     // A transaction of the same type on the R4B endpoint.
     let tx = json!({
@@ -305,7 +315,10 @@ async fn r4b_endpoint_crud_search_and_bundle_of_an_r4b_only_type() {
         "{out}"
     );
 
-    let r = h.server.delete(&format!("/r4b/SubscriptionStatus/{id}")).await;
+    let r = h
+        .server
+        .delete(&format!("/r4b/SubscriptionStatus/{id}"))
+        .await;
     assert!(r.status_code().is_success(), "{}", r.text());
 
     // An R4 type R4B dropped is refused on the R4B endpoint.
@@ -316,7 +329,10 @@ async fn r4b_endpoint_crud_search_and_bundle_of_an_r4b_only_type() {
         .await;
     assert_eq!(r.status_code(), StatusCode::NOT_FOUND, "{}", r.text());
     let outcome: Value = r.json();
-    assert_eq!(coded(&outcome["issue"][0]), Some("resource_type_not_in_version"));
+    assert_eq!(
+        coded(&outcome["issue"][0]),
+        Some("resource_type_not_in_version")
+    );
     assert_eq!(facts(&outcome["issue"][0], "availableIn"), [json!("R4")]);
 }
 
@@ -339,7 +355,11 @@ async fn r4_endpoint_refuses_subscription_status_with_an_explanation() {
             .contains("SubscriptionStatus"),
         "{outcome}"
     );
-    assert_eq!(coded(issue), Some("resource_type_not_in_version"), "{outcome}");
+    assert_eq!(
+        coded(issue),
+        Some("resource_type_not_in_version"),
+        "{outcome}"
+    );
     assert_eq!(facts(issue, "resourceType"), [json!("SubscriptionStatus")]);
     assert_eq!(facts(issue, "fhirVersion"), [json!("R4")]);
     assert_eq!(
@@ -386,7 +406,10 @@ async fn backport_r4_examples_skip_the_r4b_example_with_a_warning() {
     assert_eq!(d["resourceType"], "SubscriptionStatus");
     assert_eq!(d["fhirVersion"], "R4");
     assert_eq!(d["availableIn"], json!(["R4B", "R5", "R6"]));
-    assert_eq!(d["path"], "example/SubscriptionStatus-r4b-notification-status.json");
+    assert_eq!(
+        d["path"],
+        "example/SubscriptionStatus-r4b-notification-status.json"
+    );
     assert_eq!(d["example"], true);
     assert_eq!(warnings[0]["retryable"], Value::Null, "not an outage");
     let counts = &job["counts"]["hl7.fhir.uv.subscriptions-backport.r4#1.1.0"];
@@ -400,13 +423,21 @@ async fn backport_r4_examples_skip_the_r4b_example_with_a_warning() {
         .server
         .post("/admin/packages?wait=30")
         .add_header(k, v)
-        .json(&json!({"package": "hl7.fhir.uv.subscriptions-backport.r4#1.1.0", "dryRun": true,
-                      "options": {"includeExamples": true}}))
+        .json(
+            &json!({"package": "hl7.fhir.uv.subscriptions-backport.r4#1.1.0", "dryRun": true,
+                      "options": {"includeExamples": true}}),
+        )
         .await
         .json();
     let report = &plan["result"]["packages"][0];
-    assert_eq!(report["counts"]["otherVersionSkipped"]["SubscriptionStatus"], 1, "{plan:#}");
-    assert_eq!(report["otherVersionItems"][0]["availableIn"], json!(["R4B", "R5", "R6"]));
+    assert_eq!(
+        report["counts"]["otherVersionSkipped"]["SubscriptionStatus"], 1,
+        "{plan:#}"
+    );
+    assert_eq!(
+        report["otherVersionItems"][0]["availableIn"],
+        json!(["R4B", "R5", "R6"])
+    );
 }
 
 /// The `.r4b` edition into the R4B endpoint: the package installs into the
@@ -468,7 +499,8 @@ async fn backport_r4b_installs_into_the_r4b_endpoint() {
 #[tokio::test]
 async fn a_package_of_a_far_release_is_blocked() {
     let h = harness(None).await;
-    h.upload("default", small_package("acme.r5only", "5.0.0")).await;
+    h.upload("default", small_package("acme.r5only", "5.0.0"))
+        .await;
     let job = h
         .install("default", json!({"package": "acme.r5only#1.0.0"}))
         .await;
@@ -477,10 +509,7 @@ async fn a_package_of_a_far_release_is_blocked() {
     assert_eq!(e["code"], "package_fhir_version_incompatible", "{job:#}");
     assert_eq!(e["details"]["packageFhirVersions"], json!(["5.0.0"]));
     assert_eq!(e["details"]["fhirVersion"], "R4");
-    let r = h
-        .server
-        .get("/StructureDefinition/acme-patient")
-        .await;
+    let r = h.server.get("/StructureDefinition/acme-patient").await;
     assert_eq!(r.status_code(), StatusCode::NOT_FOUND, "nothing written");
 }
 
@@ -515,7 +544,9 @@ async fn fake_terminology(down: Arc<AtomicBool>, imported: Arc<AtomicUsize>) -> 
         )
         .route(
             "/{resource_type}",
-            get(|| async { Json(json!({"resourceType": "Bundle", "type": "searchset", "entry": []})) }),
+            get(|| async {
+                Json(json!({"resourceType": "Bundle", "type": "searchset", "entry": []}))
+            }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -573,7 +604,10 @@ async fn terminology_outage_is_explained_and_retry_sends_only_the_failed_items()
     let retry: Value = r.json();
     assert_eq!(retry["status"], "succeeded", "{retry:#}");
     assert_eq!(retry["retryOf"], id);
-    assert_eq!(retry["resourcesTotal"], 2, "only the failed items: {retry:#}");
+    assert_eq!(
+        retry["resourcesTotal"], 2,
+        "only the failed items: {retry:#}"
+    );
     assert_eq!(imported.load(Ordering::SeqCst), 2);
 
     // The package record no longer counts them as failures.
