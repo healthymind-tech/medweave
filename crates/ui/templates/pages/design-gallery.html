@@ -125,7 +125,7 @@
     <p class="ds-gallery__label">ds::explain — an explained failure: what, why, what to do, actions, raw messages (assets/explain.js builds the same)</p>
     {% call ds::stack("sm") %}
       {% call ds::explain("warn", "Examples for another FHIR release skipped (1)", "SubscriptionStatus is a resource type of R4B / R5 / R6; this endpoint is FHIR R4. It is an example the package ships for another release — the package's own definitions are not affected.", "What to do:", "To use it, install hl7.fhir.uv.subscriptions-backport.r4b into a FHIR R4B endpoint.", "Affected items and technical details (1)", "example/SubscriptionStatus-r4b-notification-status.json — skipped") %}{% endcall %}
-      {% call ds::explain("danger", "Terminology not sent: terminology server unreachable (3)", "The terminology server did not answer, so these CodeSystems, ValueSets or ConceptMaps were not loaded. Everything else in the package installed.", "What to do:", "Retry the failed items once the terminology server is reachable again.", "Affected items and technical details (3)", "3 ValueSet (terminology server) — HTTP 502") %}
+      {% call ds::explain("danger", "Terminology not sent: terminology server unreachable (3)", "The terminology server did not answer, so these CodeSystems, ValueSets or ConceptMaps were not loaded. Everything else in the package installed.", "What to do:", "Retry the failed items once the terminology server is reachable again.") %}
         {% call ds::cluster() %}{% call ds::button("Retry failed items", "primary") %}{% endcall %}{% endcall %}
       {% endcall %}
     {% endcall %}
