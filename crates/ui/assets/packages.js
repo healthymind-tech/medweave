@@ -1,20 +1,24 @@
 /*
- * IG Packages (/ui/packages and /ui/packages/{name}/{version}).
+ * IG Packages (/ui/packages, the endpoint's data/packages, and
+ * /ui/packages/{name}/{version}): a package manager on the server's package
+ * admin API, `[base]/admin/packages` (crates/rest handlers/admin_packages.rs).
  *
- * Drives the server's package admin API, `[base]/admin/packages`
- * (crates/rest handlers/admin_packages.rs):
- *   - Installed: GET /admin/packages, GET /admin/packages/jobs
- *   - Browse marketplace: GET /admin/packages/registry/marketplace (the
- *     FHIR/ig-registry index, Taiwan first) and .../registry/search
- *   - Upload: POST /admin/packages with the .tgz as application/gzip
- *   - Install wizard: POST /admin/packages {package, dryRun: true, options}
- *     -> plan job -> dependency tree; POST without dryRun -> install job,
- *     polled through GET /admin/packages/jobs/{id}; DELETE cancels.
- *   - Detail: GET/DELETE /admin/packages/{name}/{version}
+ *   Views (?view=, links — in-place navigation pushes them):
+ *     installed  GET /admin/packages (+ registry/versions/{name} for updates)
+ *     market     GET /admin/packages/registry/marketplace (facets, paging)
+ *     jobs       GET /admin/packages/jobs (polled while one runs)
+ *   "Install package" dialog: registry search (registry/search), name +
+ *     version (registry/versions/{name}), .tgz upload (POST application/gzip).
+ *   Install wizard (one dialog, every path): POST {package, dryRun: true,
+ *     options} -> plan job -> dependency table (Preview, not installed) ->
+ *     options -> confirm ("Install N packages") -> POST without dryRun ->
+ *     install job polled through GET /admin/packages/jobs/{id} -> result.
+ *   Detail: GET/DELETE /admin/packages/{name}/{version}.
  *
  * Strings come from #pkg-messages (data-m-<key> = Fluent packages-<key>),
- * %name% placeholders filled here. Every DOM write uses textContent or
- * element construction: package metadata is remote, untrusted data.
+ * %name% placeholders filled here; icons from #pkg-icons. Every DOM write
+ * uses textContent or element construction: package metadata is remote,
+ * untrusted data.
  */
 (function () {
   "use strict";
@@ -27,13 +31,15 @@
   var SERVER_META = document.querySelector('meta[name="hfs-server-base"]');
   var SERVER_BASE = (SERVER_META ? SERVER_META.content : FHIR_BASE).replace(/\/+$/, "");
   var API = SERVER_BASE + "/admin/packages";
+  var PAGE = 25;
+
+  /* ---------------------------------------------------------- helpers */
+
   // The page's own message catalogue, read fresh: this file loads once per
   // document and serves the list and the detail page alike.
   function msgs() {
     return (document.getElementById("pkg-messages") || { dataset: {} }).dataset;
   }
-
-  /* ---------------------------------------------------------- helpers */
 
   function M(key, values) {
     var camel = "m" + key.replace(/(^|-)([a-z0-9])/g, function (_, __, c) {
@@ -72,6 +78,10 @@
     return node;
   }
 
+  function $(id) {
+    return document.getElementById(id);
+  }
+
   function clear(node) {
     while (node && node.firstChild) node.removeChild(node.firstChild);
     return node;
@@ -79,6 +89,14 @@
 
   function show(node, visible) {
     if (node) node.hidden = !visible;
+  }
+
+  // An icon of the design system (#pkg-icons holds one of each ds::icon).
+  function icon(name) {
+    var tpl = $("pkg-icons");
+    var src = tpl && tpl.content ? tpl.content.querySelector('[data-icon="' + name + '"]') : null;
+    var svg = src && src.querySelector("svg");
+    return svg ? svg.cloneNode(true) : null;
   }
 
   function api(path, options) {
@@ -102,6 +120,8 @@
         }
         return { status: response.status, ok: response.ok, body: body, text: text };
       });
+    }, function (e) {
+      return { status: 0, ok: false, body: null, text: String(e && e.message ? e.message : e) };
     });
   }
 
@@ -114,6 +134,7 @@
       return res.body.issue[0].diagnostics || ("HTTP " + res.status);
     }
     if (res.body && res.body.error) return res.body.error;
+    if (!res.status) return res.text || "network";
     return "HTTP " + res.status;
   }
 
@@ -134,31 +155,75 @@
     }
   }
 
-  // One badge vocabulary (DESIGN.md: ds::badge): the legacy kind names map
-  // onto the design-system tones; the kind stays readable as data-kind.
-  var TONES = { complete: "ok", "in-progress": "info", failed: "danger", cancelled: "muted", conflict: "warn", type: "muted", muted: "muted", ok: "ok", warn: "warn", danger: "danger", info: "info" };
-  function tag(text, kind) {
-    var tone = TONES[kind] || "muted";
+  function day(iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    try {
+      return d.toLocaleDateString(document.documentElement.lang || undefined, { year: "numeric", month: "2-digit", day: "2-digit" });
+    } catch (e) {
+      return iso.slice(0, 10);
+    }
+  }
+
+  function duration(from, to) {
+    var a = new Date(from).getTime();
+    var b = to ? new Date(to).getTime() : Date.now();
+    if (isNaN(a) || isNaN(b) || b < a) return "";
+    var s = Math.round((b - a) / 1000);
+    if (s < 60) return M("duration-s", { s: num(s) });
+    return M("duration-m", { m: num(Math.floor(s / 60)), s: num(s % 60) });
+  }
+
+  // THE badge (ds::badge): ok / warn / danger always carry their icon.
+  function badge(tone, text, kind) {
+    var glyph = tone === "ok" ? "check-circle" : tone === "warn" ? "alert" : tone === "danger" ? "x-circle" : null;
     var attrs = { class: "ds-badge ds-badge--" + tone };
     if (kind) attrs["data-kind"] = kind;
-    return h("span", attrs, [h("span", { class: "ds-badge__text", text: text })]);
+    return h("span", attrs, [glyph ? icon(glyph) : null, h("span", { class: "ds-badge__text", text: text })]);
   }
 
-  function stateTag(status, role) {
-    var kinds = { installed: "complete", installing: "in-progress", failed: "failed", cancelled: "cancelled" };
-    return tag(M("state-" + status) + (role ? "\u00a0·\u00a0" + role : ""), kinds[status] || "muted");
+  function stateBadge(status) {
+    var tones = { installed: "ok", installing: "info", failed: "danger", cancelled: "muted" };
+    return badge(tones[status] || "muted", M("state-" + status), status);
   }
 
-  function jobTag(status) {
-    var kinds = {
-      queued: "muted",
-      running: "in-progress",
-      succeeded: "complete",
-      "completed-with-errors": "conflict",
-      failed: "failed",
-      cancelled: "cancelled",
-    };
-    return tag(M("job-" + status), kinds[status] || "muted");
+  var JOB_TONES = { queued: "muted", running: "info", succeeded: "ok", "completed-with-errors": "warn", failed: "danger", cancelled: "muted" };
+  function jobBadge(status) {
+    return badge(JOB_TONES[status] || "muted", M("job-" + status), status);
+  }
+  function kindBadge(kind) {
+    return badge(kind === "plan" ? "warn" : kind === "uninstall" ? "muted" : "accent", M("job-" + kind), kind);
+  }
+
+  function alertBox(tone, title, text, extra) {
+    var glyph = tone === "ok" ? "check-circle" : tone === "warn" ? "alert" : tone === "danger" ? "x-circle" : "info";
+    return h("div", { class: "ds-alert ds-alert--" + tone, role: tone === "danger" ? "alert" : "status" }, [
+      icon(glyph),
+      h("div", { class: "ds-alert__body" }, [
+        title ? h("p", { class: "ds-alert__title", text: title }) : null,
+        text ? h("p", { class: "ds-alert__text", text: text }) : null,
+      ].concat(extra || [])),
+    ]);
+  }
+
+  function button(label, opts) {
+    opts = opts || {};
+    var cls = "ds-btn" + (opts.variant ? " ds-btn--" + opts.variant : "") + (opts.iconOnly ? " ds-btn--icon" : "");
+    var b = h("button", { type: "button", class: cls, onclick: opts.onclick, "aria-label": opts.iconOnly ? label : null, title: opts.iconOnly ? label : null }, [
+      opts.icon ? icon(opts.icon) : null,
+      opts.iconOnly ? null : h("span", { text: label }),
+    ]);
+    return b;
+  }
+
+  function linkButton(label, href, opts) {
+    opts = opts || {};
+    var cls = "ds-btn" + (opts.variant ? " ds-btn--" + opts.variant : "") + (opts.iconOnly ? " ds-btn--icon" : "");
+    return h("a", { class: cls, href: href, "aria-label": opts.iconOnly ? label : null, title: opts.iconOnly ? label : null }, [
+      opts.icon ? icon(opts.icon) : null,
+      opts.iconOnly ? null : h("span", { text: label }),
+    ]);
   }
 
   /* Numeric-aware version order; a pre-release sorts below its release. */
@@ -177,7 +242,7 @@
       }
       return 0;
     }
-    var sa = split(a), sb = split(b);
+    var sa = split(String(a)), sb = split(String(b));
     var c = dotted(sa[0], sb[0]);
     if (c) return c;
     if (sa[1] === null) return sb[1] === null ? 0 : 1;
@@ -189,7 +254,99 @@
     return "/ui/packages/" + encodeURIComponent(name) + "/" + encodeURIComponent(version);
   }
 
-  // Job polls of the page on screen; stopped when it leaves (in-place
+  function splitSpec(spec) {
+    var i = (spec || "").indexOf("#");
+    return i < 0 ? [spec || "", null] : [spec.slice(0, i), spec.slice(i + 1)];
+  }
+
+  // A one-line excerpt for list rows (the detail panel has the whole text).
+  function short(text) {
+    if (!text) return null;
+    var t = String(text).replace(/\s+/g, " ").trim();
+    return t.length > 110 ? t.slice(0, 108).replace(/\s+\S*$/, "") + "…" : t;
+  }
+
+  function countryName(code) {
+    if (!code) return "";
+    if (code.toLowerCase() === "uv") return M("country-uv");
+    try {
+      var names = new Intl.DisplayNames([document.documentElement.lang || "en"], { type: "region" });
+      var name = names.of(code.toUpperCase());
+      if (name && name !== code.toUpperCase()) return name;
+    } catch (e) {
+      /* fall through */
+    }
+    return code.toUpperCase();
+  }
+
+  function params() {
+    return new URLSearchParams(location.search);
+  }
+
+  // A link to this page with some query parameters changed (null drops one);
+  // same-path links carry no origin and navigate in place (they push).
+  function hrefWith(changes) {
+    var p = params();
+    Object.keys(changes).forEach(function (k) {
+      var v = changes[k];
+      if (v == null || v === "") p.delete(k);
+      else p.set(k, v);
+    });
+    var s = p.toString();
+    return location.pathname + (s ? "?" + s : "");
+  }
+
+  // A live filter REPLACES the history entry (DESIGN.md § 6b).
+  function replaceParams(changes) {
+    try {
+      history.replaceState(history.state, "", hrefWith(changes) + location.hash);
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function td(label, children, cls) {
+    return h("td", { class: cls || null, "data-label": label || null }, children || []);
+  }
+
+  function labelsOf(tbody) {
+    var table = tbody && tbody.closest("table");
+    return table ? Array.prototype.map.call(table.querySelectorAll("thead th"), function (th) { return th.textContent.trim(); }) : [];
+  }
+
+  function messageRow(tbody, text, busy) {
+    var cols = labelsOf(tbody).length || 1;
+    clear(tbody).appendChild(h("tr", { class: "ds-table__empty" }, [
+      h("td", { colspan: String(cols) }, [busy ? h("span", { class: "ds-spinner", "aria-hidden": "true" }) : null, busy ? " " : null, text]),
+    ]));
+  }
+
+  function primaryCell(label, link, subs) {
+    return td(label, [link].concat((subs || []).filter(Boolean).map(function (s) {
+      return typeof s === "string" ? h("span", { class: "ds-cell-sub ds-trunc", title: s, text: s }) : s;
+    })), "ds-primary-cell");
+  }
+
+  // The list card's foot: pagination (ds::pagination markup) or nothing.
+  function footOf(root) {
+    var card = root.closest(".ds-pg-list__card");
+    return card ? card.querySelector(".ds-pg-foot") : null;
+  }
+
+  function pager(summary, prev, next) {
+    function side(target, label, rel, glyphFirst) {
+      var parts = glyphFirst ? [icon("chevron-left"), h("span", { text: label })] : [h("span", { text: label }), icon("arrow-right")];
+      if (target == null) return h("span", { class: "ds-btn ds-btn--disabled", "aria-disabled": "true" }, parts);
+      if (typeof target === "string") return h("a", { class: "ds-btn", href: target, rel: rel }, parts);
+      return h("button", { type: "button", class: "ds-btn", onclick: target }, parts);
+    }
+    return h("nav", { class: "ds-pagination", "aria-label": M("pagination") }, [
+      h("span", { class: "ds-pagination__summary", text: summary }),
+      h("span", { class: "ds-pagination__links" }, [side(prev, M("page-prev"), "prev", true), side(next, M("page-next"), "next", false)]),
+    ]);
+  }
+
+  // Polls of the page on screen; stopped when it leaves (in-place
   // navigation), so nothing keeps polling for a page that is gone.
   var activeStops = [];
   function stopAllPolls() {
@@ -200,7 +357,8 @@
 
   function pollJob(id, onUpdate) {
     var stopped = false;
-    activeStops.push(function () { stopped = true; });
+    var stop = function () { stopped = true; };
+    activeStops.push(stop);
     function tick() {
       if (stopped) return;
       api("/jobs/" + encodeURIComponent(id)).then(function (res) {
@@ -212,66 +370,783 @@
         onUpdate(res.body, null);
         var s = res.body.status;
         if (s === "queued" || s === "running") setTimeout(tick, 1000);
-      }, function (e) {
-        if (!stopped) onUpdate(null, String(e && e.message ? e.message : e));
       });
     }
     tick();
-    return function () {
-      stopped = true;
-    };
+    return stop;
   }
 
   function finished(job) {
     return job && job.status !== "queued" && job.status !== "running";
   }
 
-  /* ------------------------------------------------------------- app */
+  function sum(obj) {
+    return Object.keys(obj || {}).reduce(function (a, k) {
+      return a + (obj[k] || 0);
+    }, 0);
+  }
 
-  function initApp() {
-    var config = null;
+  function installs(action) {
+    return action && (action.kind === "install" || action.kind === "reinstall" || action.kind === "upgrade");
+  }
 
-    // ---- status strip
-    api("/config").then(function (res) {
-      if (!res.ok || !res.body) return;
-      config = res.body;
-      var reg = document.getElementById("pkg-status-registry");
-      reg.textContent =
-        config.registry === "off"
-          ? M("registry-off")
-          : config.registry === "mirror"
-            ? M("registry-mirror", { urls: (config.registrySources || []).join(", ") })
-            : M("registry-public");
-      var tx = document.getElementById("pkg-status-terminology");
-      tx.textContent = config.terminologyServer || M("terminology-none");
-      var cache = document.querySelector("#pkg-status-cache code");
-      cache.textContent = config.cacheDir || "";
+  function fillFacts(dl, rows) {
+    clear(dl);
+    rows.forEach(function (r) {
+      if (r[1] == null || r[1] === "") return;
+      dl.appendChild(h("div", { class: "ds-detail__field" }, [h("dt", { text: r[0] }), h("dd", null, [r[1]])]));
+    });
+  }
+
+  function setMeter(meter, done, total, text) {
+    if (!meter) return;
+    var bar = meter.querySelector("progress");
+    var pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    if (bar) {
+      bar.value = pct;
+      bar.setAttribute("aria-valuenow", String(pct));
+    }
+    var value = meter.querySelector(".ds-meter__value");
+    if (value) value.textContent = text;
+  }
+
+  /* --------------------------------------------------------- remove */
+
+  // The shared remove dialog (partials/packages-remove-dialog.html): names
+  // the dependents (removal is refused while any exist), a typed-name
+  // confirmation, then the uninstall job's progress.
+  function makeRemove(hooks) {
+    var dialog = $("pkg-remove-dialog");
+    if (!dialog) return { open: function () {} };
+    var title = $("pkg-remove-dialog-title");
+    var input = $("pkg-remove-input");
+    var label = $("pkg-remove-label");
+    var submit = $("pkg-remove-submit");
+    var blocked = $("pkg-remove-blocked");
+    var status = $("pkg-remove-status");
+    var error = $("pkg-remove-error");
+    var form = $("pkg-remove-form");
+    var target = null;
+
+    function busy(text, spinning) {
+      status.querySelector("[data-busy-label]").textContent = text;
+      status.querySelector(".ds-spinner").hidden = !spinning;
+      show(status, true);
+    }
+
+    function open(pkg, trigger) {
+      target = pkg;
+      title.textContent = M("remove-title", { package: pkg.name + "#" + pkg.version });
+      label.textContent = M("remove-confirm", { name: pkg.name });
+      input.setAttribute("placeholder", pkg.name);
+      input.value = "";
+      submit.disabled = true;
+      show(error, false);
+      show(status, false);
+      var deps = pkg.dependents || [];
+      clear(blocked);
+      if (deps.length) blocked.appendChild(alertBox("warn", M("remove-blocked", { packages: deps.join(", ") }), ""));
+      show(blocked, deps.length > 0);
+      input.disabled = deps.length > 0;
+      if (window.HfsDialog) window.HfsDialog.open(dialog, trigger);
+      else if (dialog.showModal) dialog.showModal();
+      if (!deps.length) setTimeout(function () { input.focus(); }, 0);
+    }
+
+    input.addEventListener("input", function () {
+      submit.disabled = !target || input.value.trim() !== target.name;
+    });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (!target || input.value.trim() !== target.name) return;
+      var pkg = target;
+      submit.disabled = true;
+      input.disabled = true;
+      show(error, false);
+      busy(M("removing"), true);
+      api("/" + encodeURIComponent(pkg.name) + "/" + encodeURIComponent(pkg.version) + "?wait=20", { method: "DELETE" }).then(function (res) {
+        if (!res.body || !res.body.id) {
+          show(status, false);
+          clear(error).appendChild(alertBox("danger", M("request-failed", { detail: failure(res) }), ""));
+          show(error, true);
+          input.disabled = false;
+          return;
+        }
+        pollJob(res.body.id, function (job, err) {
+          if (err) {
+            show(status, false);
+            clear(error).appendChild(alertBox("danger", M("request-failed", { detail: err }), ""));
+            show(error, true);
+            return;
+          }
+          if (!finished(job)) {
+            // Package jobs run one at a time: say so while this one waits.
+            busy(job.status === "queued" ? M("removing") + " " + M("job-queued") : M("removing") + " " + M("progress-resources", { done: num(job.resourcesDone), total: num(job.resourcesTotal) }), true);
+            return;
+          }
+          var r = job.result || {};
+          if (job.status === "failed") {
+            show(status, false);
+            clear(error).appendChild(alertBox("danger", M("result-failed", { detail: r.error || "" }), ""));
+            show(error, true);
+            return;
+          }
+          busy(M("removed", { deleted: num(sum(r.deleted)), kept: num((r.keptShared || 0) + (r.keptPreexisting || 0)) }), false);
+          setTimeout(function () {
+            if (window.HfsDialog) window.HfsDialog.close(dialog, { force: true });
+            else dialog.close();
+            if (hooks.onRemoved) hooks.onRemoved(pkg);
+          }, 900);
+        });
+      });
+    });
+    return { open: open };
+  }
+
+  /* ---------------------------------------------------------- wizard */
+
+  var STEPS = ["plan", "options", "confirm", "progress", "result"];
+
+  function makeWizard(hooks) {
+    var dialog = $("pkg-wizard");
+    if (!dialog) return null;
+    var title = $("pkg-wizard-title");
+    var form = $("pkg-wizard-form");
+    var stepsNav = dialog.querySelector("[data-wizard-steps]");
+    var btn = {
+      cancel: $("pkg-wz-cancel"),
+      back: $("pkg-wz-back"),
+      stop: $("pkg-wz-stop"),
+      report: $("pkg-wz-report"),
+      next: $("pkg-wz-next"),
+    };
+    var versionSelect = $("pkg-wz-version");
+    var planCounter = 0;
+    var state = fresh();
+    var current = "plan";
+
+    function fresh() {
+      return { name: null, version: null, plan: null, planned: null, skip: {}, job: null, stop: null, report: null, mode: "install", busy: false, uninstall: false, planSeq: 0 };
+    }
+
+    function spec() {
+      return state.version ? state.name + "#" + state.version : state.name;
+    }
+
+    function options() {
+      var data = new FormData(form);
+      return {
+        includeDependencies: !!data.get("includeDependencies"),
+        includeExamples: !!data.get("includeExamples"),
+        mode: data.get("mode") || "upgrade",
+        dependencyPolicy: data.get("dependencyPolicy") || "newer",
+        terminology: data.get("terminology") || "auto",
+        skip: Object.keys(state.skip).filter(function (k) {
+          return state.skip[k];
+        }).sort(),
+      };
+    }
+
+    function setOptions(o) {
+      if (!o) return;
+      function radio(name, value) {
+        var el = form.querySelector('input[name="' + name + '"][value="' + value + '"]');
+        if (el) el.checked = true;
+      }
+      var deps = form.querySelector('input[name="includeDependencies"]');
+      var ex = form.querySelector('input[name="includeExamples"]');
+      if (deps && o.includeDependencies != null) deps.checked = !!o.includeDependencies;
+      if (ex && o.includeExamples != null) ex.checked = !!o.includeExamples;
+      if (o.mode) radio("mode", o.mode);
+      if (o.dependencyPolicy) radio("dependencyPolicy", o.dependencyPolicy);
+      if (o.terminology) radio("terminology", o.terminology);
+      state.skip = {};
+      (o.skip || []).forEach(function (s) { state.skip[s] = true; });
+    }
+
+    function optionsKey() {
+      var o = options();
+      return JSON.stringify([spec(), o.includeDependencies, o.includeExamples, o.mode, o.dependencyPolicy, o.terminology, o.skip]);
+    }
+
+    function step(name) {
+      current = name;
+      var cur = STEPS.indexOf(name);
+      STEPS.forEach(function (s, idx) {
+        show($("pkg-wz-" + s), s === name);
+      });
+      if (stepsNav) {
+        show(stepsNav, !state.uninstall);
+        Array.prototype.forEach.call(stepsNav.querySelectorAll(".ds-steps__step"), function (li, idx) {
+          var st = idx < cur ? "done" : idx === cur ? "current" : "todo";
+          li.className = "ds-steps__step ds-steps__step--" + st;
+          var b = li.querySelector("[data-wizard-go]");
+          if (b) {
+            if (idx === cur) b.setAttribute("aria-current", "step");
+            else b.removeAttribute("aria-current");
+            b.disabled = !(idx < cur && cur <= 2 && !state.busy);
+          }
+        });
+      }
+      buttons();
+    }
+
+    function buttons() {
+      var running = state.job && !finished(state.job);
+      show(btn.back, current === "options" || current === "confirm");
+      show(btn.stop, current === "progress" && !!running && !state.uninstall);
+      show(btn.report, current === "result" && !!state.report);
+      btn.cancel.querySelector("span").textContent = current === "progress" || current === "result" ? M("close") : M("cancel");
+      var label = "";
+      var enabled = !state.busy;
+      if (current === "plan") {
+        label = M("next-options");
+        enabled = enabled && !!(state.plan && state.plan.plan);
+      } else if (current === "options") {
+        label = M("next-confirm");
+      } else if (current === "confirm") {
+        var n = installCount();
+        label = n === 1 ? M("confirm-install-one", { resources: num(resourceCount()) }) : M("confirm-install", { packages: num(n), resources: num(resourceCount()) });
+        enabled = enabled && n > 0 && state.planned === optionsKey();
+      } else if (current === "result") {
+        label = state.uninstall ? M("close") : M("view-installed");
+      }
+      show(btn.next, !!label);
+      btn.next.querySelector("span").textContent = label;
+      btn.next.disabled = !enabled;
+    }
+
+    function installOrder() {
+      var plan = state.plan && state.plan.plan;
+      if (!plan) return [];
+      var byKey = {};
+      (plan.nodes || []).forEach(function (n) {
+        byKey[n.version ? n.name + "#" + n.version : n.name] = n;
+      });
+      return (plan.installOrder || []).map(function (k) { return byKey[k]; }).filter(function (n) {
+        return n && installs(n.action);
+      });
+    }
+
+    function installCount() {
+      return installOrder().length;
+    }
+
+    function resourceCount() {
+      var t = (state.plan && state.plan.totals) || {};
+      return (t.hfs || 0) + (t.hts || 0);
+    }
+
+    function openShell(name, version) {
+      if (state.stop) state.stop();
+      state = fresh();
+      state.name = name;
+      state.version = version;
+      form.reset();
+      setTitle();
+      clear($("pkg-wz-tree"));
+      clear($("pkg-wz-counts"));
+      clear($("pkg-wz-errors-rows"));
+      show($("pkg-wz-plan-error"), false);
+      if (!dialog.open) {
+        if (window.HfsDialog) window.HfsDialog.open(dialog, document.activeElement);
+        else if (dialog.showModal) dialog.showModal();
+      }
+    }
+
+    function setTitle() {
+      var key = state.uninstall ? "wizard-removing" : current === "progress" || current === "result" ? "wizard-installing" : "wizard-heading";
+      title.textContent = M(key, { package: spec() || "" });
+    }
+
+    function planError(text) {
+      state.busy = false;
+      show($("pkg-wz-plan-busy"), false);
+      show($("pkg-wz-confirm-busy"), false);
+      var box = clear($("pkg-wz-plan-error"));
+      box.appendChild(alertBox("danger", M("plan-failed", { detail: text }), ""));
+      show(box, true);
+      if (current === "confirm") step("plan");
+      buttons();
+    }
+
+    function loadVersions() {
+      clear(versionSelect);
+      var mine = state.version;
+      versionSelect.appendChild(h("option", { value: mine || "", text: mine || M("install-version-latest") }));
+      versionSelect.disabled = true;
+      if (!state.name) return;
+      api("/registry/versions/" + encodeURIComponent(state.name)).then(function (res) {
+        var versions = (res.body && res.body.versions) || [];
+        if (!versions.length) return;
+        clear(versionSelect);
+        var latest = res.body.latest || versions[0].version;
+        var seen = {};
+        versions.forEach(function (v) {
+          if (seen[v.version]) return;
+          seen[v.version] = true;
+          var text = v.version + (v.version === latest ? " · " + M("latest-tag") : "") + (v.date ? " · " + day(v.date) : "");
+          versionSelect.appendChild(h("option", { value: v.version, text: text }));
+        });
+        if (state.version && !seen[state.version]) versionSelect.insertBefore(h("option", { value: state.version, text: state.version }), versionSelect.firstChild);
+        versionSelect.value = state.version || latest;
+        versionSelect.disabled = false;
+      });
+    }
+
+    function runPlan(then) {
+      // A newer plan (another version, other options) replaces one still
+      // running: stop following it and ignore its answer.
+      if (state.stop) state.stop();
+      state.stop = null;
+      var token = state.planSeq = ++planCounter;
+      state.busy = true;
+      state.plan = null;
+      state.planned = null;
+      var key = optionsKey();
+      if (current === "plan") {
+        show($("pkg-wz-plan-busy"), true);
+        clear($("pkg-wz-tree"));
+        $("pkg-wz-totals").textContent = "";
+      }
+      show($("pkg-wz-plan-error"), false);
+      buttons();
+      api("?wait=50", { method: "POST", json: { package: spec(), dryRun: true, options: options() } }).then(function (res) {
+        if (token !== state.planSeq) return;
+        if (!res.body || !res.body.id) {
+          planError(failure(res));
+          return;
+        }
+        planInto(res.body, key, then, token);
+      });
+    }
+
+    function planInto(job, key, then, token) {
+      if (token == null) token = state.planSeq;
+      if (token !== state.planSeq) return;
+      state.busy = true;
+      if (!finished(job)) {
+        state.stop = pollJob(job.id, function (j, err) {
+          if (token !== state.planSeq) return;
+          if (err) {
+            planError(err);
+            return;
+          }
+          if (finished(j)) planInto(j, key, then, token);
+        });
+        return;
+      }
+      var result = job.result || {};
+      if (job.status === "failed" || !result.plan) {
+        planError(result.error || (job.errors && job.errors[0] && job.errors[0].message) || job.status);
+        return;
+      }
+      state.busy = false;
+      state.plan = result;
+      state.planned = key || optionsKey();
+      var rootKey = result.plan.root || "";
+      if (!state.version && rootKey.indexOf("#") > 0) {
+        state.version = splitSpec(rootKey)[1];
+        state.planned = optionsKey();
+        setTitle();
+        if (versionSelect.disabled && versionSelect.options[0]) {
+          versionSelect.options[0].value = state.version;
+          versionSelect.options[0].textContent = state.version;
+        }
+      }
+      show($("pkg-wz-plan-busy"), false);
+      renderTree(result);
+      if (then) then();
+      else buttons();
+    }
+
+    function actionBadge(action) {
+      switch (action && action.kind) {
+        case "install":
+          return badge("accent", M("action-install"), "install");
+        case "reinstall":
+          return badge("info", M("action-reinstall"), "reinstall");
+        case "upgrade":
+          return badge("info", M("action-upgrade", { from: (action.from || []).join(", ") }), "upgrade");
+        case "satisfied":
+          return badge("ok", M("action-satisfied", { by: action.by }), "satisfied");
+        case "embedded":
+          return badge("muted", M("action-embedded"), "embedded");
+        case "skipped":
+          return badge("muted", M("action-skipped"), "skipped");
+        default:
+          return badge("danger", M("action-missing"), "missing");
+      }
+    }
+
+    function reportLines(report) {
+      var lines = [];
+      if (!report) return lines;
+      var c = report.counts || {};
+      if (sum(c.hfs)) lines.push(M("counts-hfs", { count: num(sum(c.hfs)) }));
+      if (sum(c.hts)) lines.push(M("counts-hts", { count: num(sum(c.hts)) }));
+      if (sum(c.examplesSkipped)) lines.push(M("counts-examples", { count: num(sum(c.examplesSkipped)) }));
+      var conflicts = (report.conflicts && report.conflicts.counts) || {};
+      Object.keys(conflicts).forEach(function (k) {
+        if (conflicts[k]) lines.push(M("conflict-" + k, { count: num(conflicts[k]) }));
+      });
+      if (report.error) lines.push(M("plan-package-error", { package: report.package, detail: report.error }));
+      return lines;
+    }
+
+    function renderTree(result) {
+      var plan = result.plan;
+      var reports = {};
+      (result.packages || []).forEach(function (p) {
+        reports[p.package] = p;
+      });
+      var tbody = clear($("pkg-wz-tree"));
+      var L = labelsOf(tbody);
+      (plan.nodes || []).forEach(function (n) {
+        var key = n.version ? n.name + "#" + n.version : n.name;
+        var lines = reportLines(reports[key]);
+        var isRoot = key === plan.root;
+        var parents = (n.required || []).map(function (r) { return r.parent + (r.range ? " (" + r.range + ")" : ""); });
+        var skipCell = td(L[4], [], "ds-actions-cell");
+        if (!isRoot && (installs(n.action) || state.skip[n.name])) {
+          var id = "pkg-skip-" + n.name.replace(/[^A-Za-z0-9_-]/g, "_");
+          var box = h("input", { type: "checkbox", class: "ds-check__input", id: id });
+          box.checked = !!state.skip[n.name];
+          box.addEventListener("change", function () {
+            state.skip[n.name] = box.checked;
+            buttons();
+          });
+          skipCell.appendChild(h("div", { class: "ds-check" }, [box, h("label", { class: "ds-check__label", for: id, text: M("skip-dependency") })]));
+        }
+        tbody.appendChild(h("tr", null, [
+          primaryCell(L[0], h("code", { class: "ds-mono", text: key }), [n.title || null]),
+          td(L[1], [actionBadge(n.action)]),
+          td(L[2], lines.length ? lines.map(function (l, i) { return h(i ? "span" : "span", { class: i ? "ds-cell-sub" : null, text: l }); }) : [h("span", { class: "ds-muted", text: "—" })]),
+          td(L[3], [h("span", { text: isRoot ? M("explicit") : parents.join(", ") || "—" })]),
+          skipCell,
+        ]));
+      });
+      var totals = result.totals || {};
+      $("pkg-wz-totals").textContent = M("plan-totals", {
+        packages: num(installCount()),
+        hfs: num(totals.hfs || 0),
+        hts: num(totals.hts || 0),
+      });
+      var warn = clear($("pkg-wz-plan-error"));
+      var warnings = (plan.warnings || []).map(function (w) {
+        return M("plan-warning", { detail: w });
+      });
+      if (warnings.length) {
+        warn.appendChild(alertBox("warn", "", warnings.join("\n")));
+        show(warn, true);
+      }
+    }
+
+    function radioText(name) {
+      var el = form.querySelector('input[name="' + name + '"]:checked');
+      var t = el && el.closest("label") && el.closest("label").querySelector(".ds-radio-card__title");
+      return t ? t.textContent.trim() : "";
+    }
+
+    function renderConfirm() {
+      var o = options();
+      var totals = (state.plan && state.plan.totals) || {};
+      var n = installCount();
+      fillFacts($("pkg-wz-facts"), [
+        [M("fact-package"), h("code", { class: "ds-mono", text: (state.plan && state.plan.plan && state.plan.plan.root) || spec() })],
+        [M("fact-packages"), num(n)],
+        [M("fact-hfs"), num(totals.hfs || 0)],
+        [M("fact-hts"), num(totals.hts || 0)],
+        [M("opt-examples"), o.includeExamples ? M("yes") : M("no")],
+        [M("opt-dependencies"), o.includeDependencies ? M("yes") : M("no")],
+        [M("opt-mode"), radioText("mode")],
+        [M("opt-policy"), radioText("dependencyPolicy")],
+        [M("opt-terminology"), radioText("terminology")],
+      ]);
+      var tbody = clear($("pkg-wz-confirm-rows"));
+      var L = labelsOf(tbody);
+      var reports = {};
+      ((state.plan && state.plan.packages) || []).forEach(function (p) { reports[p.package] = p; });
+      installOrder().forEach(function (node) {
+        var key = node.version ? node.name + "#" + node.version : node.name;
+        var c = (reports[key] && reports[key].counts) || {};
+        tbody.appendChild(h("tr", null, [
+          primaryCell(L[0], h("code", { class: "ds-mono", text: key }), [node.title || null]),
+          td(L[1], [actionBadge(node.action)]),
+          td(L[2], [h("span", { text: num(sum(c.hfs) + sum(c.hts)) })], "num ds-num"),
+        ]));
+      });
+      if (!n) messageRow(tbody, M("nothing-to-install"));
+      buttons();
+    }
+
+    function goConfirm() {
+      step("confirm");
+      if (state.planned === optionsKey() && state.plan) {
+        show($("pkg-wz-confirm-busy"), false);
+        renderConfirm();
+        return;
+      }
+      // Options (or skips) changed since the plan: plan again so the
+      // figures the confirmation shows are the ones that will be written.
+      show($("pkg-wz-confirm-busy"), true);
+      clear($("pkg-wz-confirm-rows"));
+      clear($("pkg-wz-facts"));
+      runPlan(function () {
+        show($("pkg-wz-confirm-busy"), false);
+        renderConfirm();
+      });
+    }
+
+    function renderProgress(job) {
+      $("pkg-wz-phase").textContent = (job.current ? job.current + " — " : "") + (job.phase || "");
+      var pkgDone = Math.min(job.packagesDone + (finished(job) ? 0 : 1), job.packagesTotal || 0);
+      setMeter($("pkg-wz-meter-packages"), job.packagesDone, job.packagesTotal, M("progress-packages", { done: num(pkgDone), total: num(job.packagesTotal || 0) }));
+      setMeter($("pkg-wz-meter-resources"), job.resourcesDone, job.resourcesTotal, M("progress-resources", { done: num(job.resourcesDone || 0), total: num(job.resourcesTotal || 0) }));
+      var tbody = clear($("pkg-wz-counts"));
+      var L = labelsOf(tbody);
+      Object.keys(job.counts || {}).forEach(function (pkg) {
+        var types = job.counts[pkg];
+        Object.keys(types).forEach(function (t) {
+          var c = types[t];
+          tbody.appendChild(h("tr", null, [
+            td(L[0], [h("code", { class: "ds-mono", text: pkg })], "ds-primary-cell"),
+            td(L[1], [h("span", { text: t })]),
+            td(L[2], [h("span", { text: num(c.written) })], "num ds-num"),
+            td(L[3], [h("span", { text: num(c.failed) })], "num ds-num"),
+            td(L[4], [h("span", { text: num(c.skipped) })], "num ds-num"),
+          ]));
+        });
+      });
+      if (!tbody.firstChild) messageRow(tbody, M("wizard-waiting"), !finished(job));
+      $("pkg-wz-log").textContent = (job.log || []).join("\n");
+    }
+
+    function renderResult(job) {
+      if (state.report !== job && hooks.onFinished) hooks.onFinished(job);
+      state.report = job;
+      step("result");
+      setTitle();
+      var verdict = clear($("pkg-wz-verdict"));
+      var result = job.result || {};
+      var installed = result.installed || [];
+      var warnings = job.warnings || [];
+      var tone, text;
+      if (state.uninstall) {
+        tone = job.status === "failed" ? "danger" : "ok";
+        text = job.status === "failed" ? M("result-failed", { detail: result.error || "" }) : M("removed", { deleted: num(sum(result.deleted)), kept: num((result.keptShared || 0) + (result.keptPreexisting || 0)) });
+      } else if (job.status === "succeeded") {
+        text = M("result-ok", { count: num(installed.length) });
+        tone = warnings.length ? "warn" : "ok";
+      } else if (job.status === "cancelled") {
+        text = M("result-cancelled");
+        tone = "warn";
+      } else if (job.status === "failed") {
+        text = M("result-failed", { detail: result.error || (job.errors && job.errors[0] && job.errors[0].message) || "" });
+        tone = "danger";
+      } else {
+        text = M("result-errors", { count: num(installed.length), errors: num((job.errors || []).length + (job.errorsDropped || 0)) });
+        tone = "warn";
+      }
+      var extra = [];
+      if (installed.length) {
+        extra.push(h("p", { class: "ds-alert__text" }, installed.map(function (k, i) {
+          var p = splitSpec(k);
+          var a = p[1] ? h("a", { href: packageHref(p[0], p[1]), class: "ds-mono", text: k }) : h("code", { text: k });
+          return i ? h("span", null, [", ", a]) : a;
+        })));
+      }
+      verdict.appendChild(alertBox(tone, text, "", extra));
+
+      var notes = clear($("pkg-wz-notes"));
+      warnings.slice(0, 50).forEach(function (w) {
+        notes.appendChild(h("p", { class: "ds-muted", text: M("plan-warning", { detail: w.package + " · " + w.resource + ": " + w.message }) }));
+      });
+      if (result.searchParameters) {
+        var reindex = button(M("reindex"));
+        var line = h("p", { text: M("reindex-hint", { count: num(result.searchParameters) }) });
+        reindex.addEventListener("click", function () {
+          reindex.disabled = true;
+          var headers = { Accept: "application/fhir+json", Prefer: "respond-async" };
+          if (TENANT) headers["X-Tenant-ID"] = TENANT;
+          fetch(FHIR_BASE + "/$reindex", { method: "POST", headers: headers, credentials: "same-origin" }).then(function (r) {
+            notes.appendChild(h("p", { class: "ds-muted", text: r.ok ? M("reindex-started") : M("request-failed", { detail: "HTTP " + r.status }) }));
+          });
+        });
+        notes.appendChild(alertBox("info", "", "", [line, h("div", { class: "ds-cluster ds-gap-sm" }, [reindex])]));
+      }
+      show(notes, !!notes.firstChild);
+
+      var tbody = clear($("pkg-wz-errors-rows"));
+      var L = labelsOf(tbody);
+      (job.errors || []).slice(0, 300).forEach(function (e) {
+        tbody.appendChild(h("tr", null, [
+          td(L[0], [h("code", { class: "ds-mono", text: e.package })], "ds-primary-cell"),
+          td(L[1], [h("span", { text: e.resource })]),
+          td(L[2], [h("span", { text: e.message })]),
+        ]));
+      });
+      show($("pkg-wz-errors"), (job.errors || []).length > 0);
+      buttons();
+    }
+
+    function watch(id) {
+      step("progress");
+      setTitle();
+      if (state.stop) state.stop();
+      state.stop = pollJob(id, function (job, err) {
+        if (err) {
+          $("pkg-wz-phase").textContent = M("request-failed", { detail: err });
+          return;
+        }
+        state.job = job;
+        renderProgress(job);
+        if (finished(job)) renderResult(job);
+        else buttons();
+      });
+    }
+
+    function startInstall() {
+      btn.next.disabled = true;
+      state.busy = true;
+      api("", { method: "POST", json: { package: spec(), options: options() } }).then(function (res) {
+        state.busy = false;
+        if (!res.body || !res.body.id) {
+          planError(failure(res));
+          return;
+        }
+        if (hooks.onStarted) hooks.onStarted();
+        watch(res.body.id);
+      });
+    }
+
+    btn.next.addEventListener("click", function () {
+      if (current === "plan") step("options");
+      else if (current === "options") goConfirm();
+      else if (current === "confirm") startInstall();
+      else if (current === "result") {
+        if (window.HfsDialog) window.HfsDialog.close(dialog, { force: true });
+        else dialog.close();
+        if (!state.uninstall && hooks.onViewInstalled) hooks.onViewInstalled();
+      }
+    });
+    btn.back.addEventListener("click", function () {
+      if (current === "options") step("plan");
+      else if (current === "confirm") step("options");
+    });
+    btn.stop.addEventListener("click", function () {
+      if (!state.job) return;
+      btn.stop.disabled = true;
+      api("/jobs/" + encodeURIComponent(state.job.id), { method: "DELETE" }).then(function () {
+        btn.stop.disabled = false;
+      });
+    });
+    btn.report.addEventListener("click", function () {
+      if (!state.report) return;
+      var blob = new Blob([JSON.stringify(state.report, null, 2)], { type: "application/json" });
+      var a = h("a", { href: URL.createObjectURL(blob), download: "package-job-" + (state.report.package || "report").replace(/[^A-Za-z0-9._-]+/g, "_") + ".json" });
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        URL.revokeObjectURL(a.href);
+        a.remove();
+      }, 0);
+    });
+    if (stepsNav) {
+      stepsNav.addEventListener("click", function (e) {
+        var b = e.target.closest && e.target.closest("[data-wizard-go]");
+        if (!b || b.disabled) return;
+        var idx = Number(b.getAttribute("data-wizard-go"));
+        if (idx === 0) step("plan");
+        else if (idx === 1) step("options");
+        else if (idx === 2) goConfirm();
+      });
+    }
+    versionSelect.addEventListener("change", function () {
+      if (!versionSelect.value || versionSelect.value === state.version) return;
+      state.version = versionSelect.value;
+      setTitle();
+      runPlan();
+    });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+    });
+    form.addEventListener("change", function (e) {
+      if (e.target === versionSelect) return;
+      buttons();
+    });
+    dialog.addEventListener("close", function () {
+      if (state.stop) state.stop();
+      state.stop = null;
+      if (hooks.onClose) hooks.onClose();
     });
 
-    // ---- tabs
-    var tabs = Array.prototype.slice.call(document.querySelectorAll("[data-pkg-tab]"));
-    var loaded = {};
+    return {
+      open: function (name, version) {
+        openShell(name, version);
+        step("plan");
+        loadVersions();
+        runPlan();
+      },
+      fromPlanJob: function (job, name, version) {
+        openShell(name, version);
+        step("plan");
+        loadVersions();
+        show($("pkg-wz-plan-busy"), true);
+        planInto(job);
+      },
+      fromJob: function (id) {
+        api("/jobs/" + encodeURIComponent(id)).then(function (res) {
+          if (!res.ok || !res.body) return;
+          var job = res.body;
+          var p = splitSpec(job.package);
+          openShell(p[0], p[1]);
+          if (job.kind === "plan") {
+            var opts = (job.result && job.result.options) || (job.request && job.request.options);
+            setOptions(opts);
+            step("plan");
+            loadVersions();
+            show($("pkg-wz-plan-busy"), !finished(job));
+            planInto(job, null, finished(job) && job.status !== "failed" ? function () { goConfirm(); } : null);
+            return;
+          }
+          state.uninstall = job.kind === "uninstall";
+          state.job = job;
+          renderProgress(job);
+          if (finished(job)) renderResult(job);
+          else watch(job.id);
+        });
+      },
+    };
+  }
+
+  /* ------------------------------------------------- install dialog */
+
+  // "Install package": three ways in, all leading into the wizard.
+  function makeInstallDialog(wizard) {
+    var dialog = $("pkg-install-dialog");
+    if (!dialog || !wizard) return;
+    var form = $("pkg-install-form");
+    var tabs = Array.prototype.slice.call(dialog.querySelectorAll("[data-pkg-way]"));
+    var submit = $("pkg-install-submit");
+    var way = "search";
+
     function select(name, focus) {
+      way = name;
       tabs.forEach(function (t) {
-        var on = t.getAttribute("data-pkg-tab") === name;
+        var on = t.getAttribute("data-pkg-way") === name;
         t.setAttribute("aria-selected", on ? "true" : "false");
         t.tabIndex = on ? 0 : -1;
-        show(document.getElementById(t.getAttribute("aria-controls")), on);
+        show($(t.getAttribute("aria-controls")), on);
         if (on && focus) t.focus();
       });
-      try {
-        history.replaceState(null, "", "#" + name);
-      } catch (e) {
-        /* ignore */
-      }
-      if (!loaded[name]) {
-        loaded[name] = true;
-        if (name === "market") loadMarket(true);
-      }
+      show(submit, name === "name");
+      var field = name === "search" ? $("pkg-search-q") : name === "name" ? $("pkg-byname-name") : $("pkg-drop");
+      if (field && !focus) setTimeout(function () { field.focus(); }, 0);
     }
     tabs.forEach(function (t, i) {
       t.addEventListener("click", function () {
-        select(t.getAttribute("data-pkg-tab"));
+        select(t.getAttribute("data-pkg-way"));
       });
       t.addEventListener("keydown", function (e) {
         var next = null;
@@ -281,365 +1156,135 @@
         else if (e.key === "End") next = tabs[tabs.length - 1];
         if (next) {
           e.preventDefault();
-          select(next.getAttribute("data-pkg-tab"), true);
+          select(next.getAttribute("data-pkg-way"), true);
         }
       });
     });
 
-    // ---- installed
-    var installed = [];
-    var rows = document.getElementById("pkg-installed-rows");
-    var filter = document.getElementById("pkg-installed-filter");
-    // The Installed table pages at 25 rows (G3-34); the filter resets it.
-    var PAGE = 25;
-    var installedPage = 0;
-    var foot = document.getElementById("pkg-installed-foot");
-    var prevBtn = document.getElementById("pkg-installed-prev");
-    var nextBtn = document.getElementById("pkg-installed-next");
-    if (prevBtn) prevBtn.addEventListener("click", function () { installedPage -= 1; renderInstalled(); });
-    if (nextBtn) nextBtn.addEventListener("click", function () { installedPage += 1; renderInstalled(); });
-    function renderInstalled() {
-      clear(rows);
-      var q = (filter.value || "").trim().toLowerCase();
-      var list = installed.filter(function (p) {
-        return !q || (p.name + " " + (p.title || "")).toLowerCase().indexOf(q) >= 0;
-      });
-      document.getElementById("pkg-installed-count").textContent = M("installed-count", { count: num(installed.length) });
-      if (!list.length) {
-        if (foot) foot.hidden = true;
-        rows.appendChild(h("tr", { class: "ds-table__empty" }, [h("td", { colspan: "7", text: installed.length ? M("market-empty") : M("installed-empty") })]));
+    function toWizard(fn) {
+      if (window.HfsDialog) window.HfsDialog.close(dialog, { force: true, keep: true });
+      else dialog.close();
+      setTimeout(fn, 160);
+    }
+
+    // ---- search the registry
+    var q = $("pkg-search-q");
+    var rows = $("pkg-search-rows");
+    var timer = null;
+    var seq = 0;
+    function search() {
+      var text = q.value.trim();
+      var mine = ++seq;
+      if (text.length < 2) {
+        messageRow(rows, M("search-start"));
         return;
       }
-      var pages = Math.ceil(list.length / PAGE);
-      installedPage = Math.max(0, Math.min(installedPage, pages - 1));
-      var start = installedPage * PAGE;
-      var end = Math.min(start + PAGE, list.length);
-      if (foot) {
-        foot.hidden = pages < 2;
-        document.getElementById("pkg-installed-summary").textContent = M("page-summary", { from: num(start + 1), to: num(end), total: num(list.length) });
-        prevBtn.disabled = installedPage === 0;
-        nextBtn.disabled = installedPage >= pages - 1;
-      }
-      list.slice(start, end).forEach(function (p) {
-        var deps = Object.keys(p.resolved || p.dependencies || {}).filter(function (d) {
-          var v = (p.resolved || {})[d];
-          return v !== "embedded" && v !== "skipped";
-        });
-        rows.appendChild(
-          h("tr", null, [
-            h("td", { class: "col-name", "data-label": M("col-name") }, [
-              h("a", { href: packageHref(p.name, p.version), title: p.name, text: p.name }),
-              p.title ? h("div", { class: "ds-muted ds-pkg-subtitle", title: p.title, text: p.title }) : null,
-            ]),
-            h("td", { "data-label": M("col-version") }, [h("code", { text: p.version })]),
-            h("td", { "data-label": M("col-fhir"), text: (p.fhirVersions || []).join(", ") }),
-            h("td", { class: "ds-nowrap", "data-label": M("col-installed"), text: when(p.installedAt) }),
-            h("td", { class: "num", "data-label": M("col-resources"), text: num(p.resourceCount || 0) }),
-            h("td", { "data-label": M("col-dependencies") }, [
-              h("span", { title: deps.join("\n"), text: num(deps.length) }),
-              p.dependents && p.dependents.length ? h("div", { class: "ds-cell-sub", title: p.dependents.join("\n"), text: M("required-by", { count: num(p.dependents.length) }) }) : null,
-            ]),
-            h("td", { "data-label": M("col-status") }, [stateTag(p.status, p.explicit ? "" : M("dependency-of"))]),
-          ])
-        );
-      });
-    }
-    function loadInstalled() {
-      return api("").then(function (res) {
-        if (!res.ok || !res.body) {
-          clear(rows).appendChild(h("tr", null, [h("td", { colspan: "7", class: "ds-table__empty", text: M("request-failed", { detail: failure(res) }) })]));
+      messageRow(rows, M("detail-loading"), true);
+      api("/registry/search?" + new URLSearchParams({ q: text }).toString()).then(function (res) {
+        if (mine !== seq) return;
+        var results = (res.body && res.body.results) || [];
+        clear(rows);
+        if (!res.ok) {
+          messageRow(rows, M("request-failed", { detail: failure(res) }));
           return;
         }
-        installed = res.body.packages || [];
-        renderInstalled();
-      });
-    }
-    filter.addEventListener("input", function () { installedPage = 0; renderInstalled(); });
-
-    // ---- jobs
-    var jobsList = document.getElementById("pkg-jobs");
-    var jobsTimer = null;
-    function loadJobs() {
-      clearTimeout(jobsTimer);
-      // The page may have been swapped away in place: stop polling.
-      if (!jobsList.isConnected) return Promise.resolve();
-      return api("/jobs").then(function (res) {
-        clear(jobsList);
-        var jobs = (res.body && res.body.jobs) || [];
-        // While a listed job is still queued or running, the list follows it
-        // to its end; it used to stay "running" until the page was reloaded.
-        if (jobs.some(function (j) { return j.status === "queued" || j.status === "running"; })) {
-          jobsTimer = setTimeout(loadJobs, 2000);
-        }
-        if (!jobs.length) {
-          jobsList.appendChild(h("tr", { class: "ds-table__empty" }, [h("td", { colspan: "5", text: M("jobs-empty") })]));
-          return;
-        }
-        // Rows of the Recent jobs table (ds::table_live): package · kind ·
-        // status · when (+ progress, errors) · action.
-        var cols = jobsList.closest("table").querySelectorAll("thead th");
-        function label(i) { return cols[i] ? cols[i].textContent.trim() : ""; }
-        jobs.slice(0, 15).forEach(function (j) {
-          var progress = j.resourcesTotal ? "\u00a0·\u00a0" + M("progress-resources", { done: num(j.resourcesDone), total: num(j.resourcesTotal) }) : "";
-          var action = h("td", { class: "ds-actions-cell", "data-label": label(4) }, [h("div", { class: "ds-row-actions" })]);
-          if (j.kind === "install" && (j.status === "running" || j.status === "queued")) {
-            action.firstChild.appendChild(
-              h("button", {
-                type: "button",
-                class: "ds-btn ds-btn--ghost",
-                text: M("step-progress"),
-                onclick: function () {
-                  wizard.watch(j.id, j.package);
-                },
-              })
-            );
-          }
-          var item = h("tr", { class: "ds-pkg-job" }, [
-            h("td", { class: "ds-primary-cell", "data-label": label(0) }, [h("code", { class: "ds-mono", text: j.package })]),
-            h("td", { "data-label": label(1) }, [tag(M("job-" + j.kind), "type")]),
-            h("td", { "data-label": label(2) }, [jobTag(j.status)]),
-            h("td", { class: "ds-meta-cell", "data-label": label(3) }, [h("span", { class: "ds-meta", text: when(j.createdAt) + progress + (j.errors ? "\u00a0·\u00a0" + M("errors-heading") + " " + num(j.errors) : "") })]),
-            action,
-          ]);
-          jobsList.appendChild(item);
-        });
-      });
-    }
-
-    // ---- marketplace
-    var marketForm = document.getElementById("pkg-market-form");
-    var marketResults = document.getElementById("pkg-market-results");
-    var marketCount = document.getElementById("pkg-market-count");
-    var marketError = document.getElementById("pkg-market-error");
-    var moreButton = document.getElementById("pkg-market-more");
-    var registryBox = document.getElementById("pkg-registry");
-    var registryList = document.getElementById("pkg-registry-results");
-    var facetsFilled = false;
-    var marketOffset = 0;
-    var marketNames = {};
-    var searchTimer = null;
-
-    function marketQuery(offset) {
-      var data = new FormData(marketForm);
-      var params = new URLSearchParams();
-      data.forEach(function (v, k) {
-        if (v) params.set(k, v);
-      });
-      params.set("offset", String(offset));
-      params.set("limit", "24");
-      return params;
-    }
-
-    function fillFacets(facets) {
-      if (facetsFilled || !facets) return;
-      facetsFilled = true;
-      [
-        ["pkg-market-country", facets.countries],
-        ["pkg-market-category", facets.categories],
-        ["pkg-market-authority", facets.authorities],
-      ].forEach(function (pair) {
-        var select = document.getElementById(pair[0]);
-        var entries = Object.keys(pair[1] || {})
-          .filter(function (k) {
-            return k;
-          })
-          .sort(function (a, b) {
-            return (pair[1][b] - pair[1][a]) || a.localeCompare(b);
-          });
-        entries.forEach(function (k) {
-          select.appendChild(h("option", { value: k, text: (pair[0] === "pkg-market-country" ? k.toUpperCase() : k) + " (" + pair[1][k] + ")" }));
-        });
-      });
-    }
-
-    function card(entry) {
-      var versions = (entry.editions || [])
-        .map(function (e) {
-          return e.version;
-        })
-        .filter(function (v, i, a) {
-          return v && a.indexOf(v) === i;
-        })
-        .sort(compareVersions)
-        .reverse();
-      var select = h("select", { class: "ds-field__input ds-pkg-card__version", "aria-label": M("install-version") },
-        versions.map(function (v) {
-          return h("option", { value: v, text: v });
-        }));
-      var meta = [entry.authority, entry.country ? entry.country.toUpperCase() : null].filter(Boolean).join("\u00a0·\u00a0");
-      return h("li", { class: "ds-pkg-card" }, [
-        h("div", { class: "ds-pkg-card__head" }, [
-          h("h4", { class: "ds-pkg-card__title", text: entry.title || entry.name }),
-          entry.category ? tag(entry.category, "type") : null,
-        ]),
-        h("code", { class: "ds-pkg-card__name", text: entry.name }),
-        meta ? h("p", { class: "ds-muted ds-pkg-card__meta", text: meta }) : null,
-        entry.description ? h("p", { class: "ds-pkg-card__desc", text: entry.description }) : null,
-        entry.canonical ? h("p", { class: "ds-pkg-card__canonical ds-muted" }, [h("code", { text: entry.canonical })]) : null,
-        h("p", { class: "ds-pkg-card__versions" }, [
-          entry.latest ? h("span", { text: M("latest", { version: entry.latest }) }) : null,
-          entry.installed && entry.installed.length ? tag(M("installed-versions", { versions: entry.installed.join(", ") }), "complete") : null,
-        ]),
-        h("div", { class: "ds-pkg-card__actions" }, [
-          versions.length ? select : null,
-          h("button", {
-            type: "button",
-            class: "ds-btn ds-btn--primary",
-            text: M("install"),
-            onclick: function () {
-              wizard.open(entry.name, select.value || entry.latest || null);
-            },
-          }),
-        ]),
-      ]);
-    }
-
-    function loadMarket(reset) {
-      if (reset) marketOffset = 0;
-      var params = marketQuery(marketOffset);
-      return api("/registry/marketplace?" + params.toString()).then(function (res) {
-        if (reset) {
-          clear(marketResults);
-          marketNames = {};
-        }
-        var body = res.body || {};
-        if (!res.ok || body.available === false) {
-          marketError.textContent = M("market-unavailable", { detail: body.error || failure(res) });
-          show(marketError, true);
-        } else {
-          show(marketError, false);
-        }
-        fillFacets(body.facets);
-        (body.results || []).forEach(function (e) {
-          marketNames[e.name] = true;
-          marketResults.appendChild(card(e));
-        });
-        marketOffset += (body.results || []).length;
-        marketCount.textContent = body.total ? M("market-count", { count: num(body.total) }) : body.available === false ? "" : M("market-empty");
-        show(moreButton, marketOffset < (body.total || 0));
-        var q = document.getElementById("pkg-market-q").value.trim();
-        if (reset) loadRegistry(q);
-      });
-    }
-
-    function loadRegistry(q) {
-      clear(registryList);
-      if (q.length < 2) {
-        show(registryBox, false);
-        return;
-      }
-      var params = new URLSearchParams({ q: q });
-      var fhir = document.getElementById("pkg-market-fhir").value;
-      if (fhir) params.set("fhirversion", fhir);
-      api("/registry/search?" + params.toString()).then(function (res) {
-        var results = ((res.body && res.body.results) || []).filter(function (r) {
-          return !marketNames[r.name];
-        });
-        show(registryBox, true);
         if (!results.length) {
-          registryList.appendChild(h("li", { class: "ds-muted", text: M("registry-results-empty") }));
+          messageRow(rows, M("search-empty"));
           return;
         }
-        results.slice(0, 40).forEach(function (r) {
-          registryList.appendChild(
-            h("li", { class: "ds-pkg-registry__item" }, [
-              h("div", null, [
-                h("code", { text: r.name }),
-                r.fhirVersion ? " " : null,
-                r.fhirVersion ? tag(r.fhirVersion, "muted") : null,
-                r.installed && r.installed.length ? tag(M("installed-versions", { versions: r.installed.join(", ") }), "complete") : null,
-                r.description ? h("div", { class: "ds-muted ds-pkg-subtitle", text: r.description }) : null,
-              ]),
-              h("button", {
-                type: "button",
-                class: "ds-btn",
-                text: M("install"),
-                onclick: function () {
-                  wizard.open(r.name, null);
-                },
-              }),
-            ])
-          );
+        var L = labelsOf(rows);
+        results.slice(0, 50).forEach(function (r) {
+          var choose = button(M("choose"), { onclick: function () {
+            toWizard(function () { wizard.open(r.name, null); });
+          } });
+          rows.appendChild(h("tr", null, [
+            primaryCell(L[0], h("code", { class: "ds-mono", text: r.name }), [r.title || r.description || null]),
+            td(L[1], [h("span", { class: "ds-meta", text: [r.version, r.fhirVersion].filter(Boolean).join(" · ") || "—" })], "ds-meta-cell"),
+            td(L[2], [r.installed && r.installed.length ? badge("ok", M("installed-versions", { versions: r.installed.join(", ") }), "installed") : null]),
+            td(L[3], [h("div", { class: "ds-row-actions" }, [choose])], "ds-actions-cell"),
+          ]));
         });
       });
     }
-
-    marketForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      loadMarket(true);
+    q.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(search, 300);
     });
-    marketForm.addEventListener("change", function () {
-      loadMarket(true);
-    });
-    document.getElementById("pkg-market-q").addEventListener("input", function () {
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(function () {
-        loadMarket(true);
-      }, 300);
-    });
-    moreButton.addEventListener("click", function () {
-      loadMarket(false);
+    q.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        clearTimeout(timer);
+        search();
+      }
     });
 
-    // ---- install by name
-    var byName = document.getElementById("pkg-byname");
-    var byNameName = document.getElementById("pkg-byname-name");
-    var byNameVersion = document.getElementById("pkg-byname-version");
-    var versionsList = document.getElementById("pkg-byname-versions");
-    byNameName.addEventListener("change", function () {
-      clear(versionsList);
-      var name = byNameName.value.trim();
+    // ---- by name + version (versions from the registry)
+    var byName = $("pkg-byname-name");
+    var byVersion = $("pkg-byname-version");
+    var versionList = $("pkg-byname-versions");
+    var vTimer = null;
+    function versions() {
+      clear(versionList);
+      var name = byName.value.trim();
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) return;
       api("/registry/versions/" + encodeURIComponent(name)).then(function (res) {
+        if (byName.value.trim() !== name) return;
         ((res.body && res.body.versions) || []).forEach(function (v) {
-          versionsList.appendChild(h("option", { value: v.version }));
+          versionList.appendChild(h("option", { value: v.version, label: v.version + (v.date ? " · " + day(v.date) : "") }));
         });
       });
+    }
+    byName.addEventListener("input", function () {
+      clearTimeout(vTimer);
+      vTimer = setTimeout(versions, 400);
     });
-    byName.addEventListener("submit", function (e) {
+    byName.addEventListener("change", versions);
+
+    form.addEventListener("submit", function (e) {
       e.preventDefault();
-      var name = byNameName.value.trim();
-      if (!byNameName.checkValidity() || !name) {
-        byNameName.reportValidity();
+      if (way !== "name") return;
+      var name = byName.value.trim();
+      if (!byName.checkValidity() || !name) {
+        byName.reportValidity();
         return;
       }
-      wizard.open(name, byNameVersion.value.trim() || null);
+      var version = byVersion.value.trim() || null;
+      toWizard(function () { wizard.open(name, version); });
     });
 
-    // ---- upload
-    var drop = document.getElementById("pkg-drop");
-    var fileInput = document.getElementById("pkg-file");
-    var uploadStatus = document.getElementById("pkg-upload-status");
-    var uploadError = document.getElementById("pkg-upload-error");
-    function upload(file) {
-      if (!file) return;
-      show(uploadError, false);
-      uploadStatus.querySelector("[data-busy-label]").textContent = M("upload-reading", { name: file.name });
-      show(uploadStatus, true);
-      file.arrayBuffer().then(function (buffer) {
+    // ---- upload a .tgz
+    var drop = $("pkg-drop");
+    var file = $("pkg-file");
+    var status = $("pkg-upload-status");
+    var error = $("pkg-upload-error");
+    function upload(f) {
+      if (!f) return;
+      show(error, false);
+      status.querySelector("[data-busy-label]").textContent = M("upload-reading", { name: f.name });
+      show(status, true);
+      f.arrayBuffer().then(function (buffer) {
         return api("?wait=55", { method: "POST", contentType: "application/gzip", body: buffer });
       }).then(function (res) {
-        show(uploadStatus, false);
-        fileInput.value = "";
+        show(status, false);
+        file.value = "";
         if (!res.ok || !res.body || !res.body.id) {
-          uploadError.textContent = M("upload-failed", { detail: failure(res) });
-          show(uploadError, true);
+          clear(error).appendChild(alertBox("danger", M("upload-failed", { detail: failure(res) }), ""));
+          show(error, true);
           return;
         }
-        var spec = res.body.package || "";
-        var parts = spec.split("#");
-        wizard.fromPlanJob(res.body, parts[0], parts[1] || null);
+        var p = splitSpec(res.body.package || "");
+        toWizard(function () { wizard.fromPlanJob(res.body, p[0], p[1]); });
       }, function (e) {
-        show(uploadStatus, false);
-        uploadError.textContent = M("upload-failed", { detail: String(e && e.message ? e.message : e) });
-        show(uploadError, true);
+        show(status, false);
+        clear(error).appendChild(alertBox("danger", M("upload-failed", { detail: String(e && e.message ? e.message : e) }), ""));
+        show(error, true);
       });
     }
     drop.addEventListener("click", function () {
-      fileInput.click();
+      file.click();
     });
-    fileInput.addEventListener("change", function () {
-      upload(fileInput.files && fileInput.files[0]);
+    file.addEventListener("change", function () {
+      upload(file.files && file.files[0]);
     });
     ["dragenter", "dragover"].forEach(function (type) {
       drop.addEventListener(type, function (e) {
@@ -657,463 +1302,664 @@
       upload(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
     });
 
-    // ---- wizard
-    var wizard = makeWizard({
-      onClose: function () {
-        loadInstalled();
-        loadJobs();
-      },
+    // Every opening starts on the registry search, empty.
+    dialog.addEventListener("close", function () {
+      clearTimeout(timer);
+      show(status, false);
+      show(error, false);
     });
-
-    // ---- boot
-    var initial = (location.hash || "").replace("#", "");
-    select(["installed", "market", "upload"].indexOf(initial) >= 0 ? initial : "installed");
-    loadInstalled();
-    loadJobs();
-    var params = new URLSearchParams(location.search);
-    if (params.get("install")) wizard.open(params.get("install"), params.get("version") || null);
+    var observer = new MutationObserver(function () {
+      if (dialog.open) {
+        select(way || "search");
+        if (!rows.firstChild) messageRow(rows, M("search-start"));
+      }
+    });
+    observer.observe(dialog, { attributes: true, attributeFilter: ["open"] });
+    activeStops.push(function () { observer.disconnect(); });
+    select("search", true);
+    messageRow(rows, M("search-start"));
+    return { select: select };
   }
 
-  /* ---------------------------------------------------------- wizard */
+  /* ------------------------------------------------------------- app */
 
-  function makeWizard(hooks) {
-    var root = document.getElementById("pkg-wizard");
-    // The views live in the List page template's card (with its toolbar
-    // of view tabs): the wizard takes that card's place.
-    var views = document.getElementById("pkg-views");
-    views = (views && views.closest(".ds-pg-list__card")) || views;
-    var title = document.getElementById("pkg-wizard-title");
-    var steps = ["tree", "options", "progress", "result"];
-    var state = { name: null, version: null, plan: null, job: null, skip: {}, stop: null, report: null };
-    var optionsForm = document.getElementById("pkg-options");
+  function initApp(root) {
+    var view = root.getAttribute("data-view") || "installed";
+    var config = null;
+    var installed = null;
+    var jobs = null;
 
-    function step(name) {
-      steps.forEach(function (s) {
-        show(document.getElementById("pkg-step-" + s), s === name);
-        var li = root.querySelector('.ds-pkg-steps [data-step="' + s + '"]');
-        if (!li) return;
-        var idx = steps.indexOf(s);
-        var cur = steps.indexOf(name);
-        li.className = idx < cur ? "is-done" : idx === cur ? "is-current" : "";
-        if (idx === cur) li.setAttribute("aria-current", "step");
-        else li.removeAttribute("aria-current");
+    // ---- facts row
+    var configReady = api("/config").then(function (res) {
+      if (!res.ok || !res.body) return null;
+      config = res.body;
+      var reg = $("pkg-status-registry");
+      if (reg) {
+        reg.textContent =
+          config.registry === "off"
+            ? M("registry-off")
+            : config.registry === "mirror"
+              ? M("registry-mirror", { urls: (config.registrySources || []).join(", ") })
+              : M("registry-public");
+      }
+      var tx = $("pkg-status-terminology");
+      if (tx) tx.textContent = config.terminologyServer || M("terminology-none");
+      var cache = document.querySelector("#pkg-status-cache code");
+      if (cache) cache.textContent = config.cacheDir || "";
+      return config;
+    });
+
+    var installedView = null;
+    var jobsView = null;
+    var marketView = null;
+
+    function refresh() {
+      loadInstalled();
+      loadJobs();
+    }
+
+    var wizard = makeWizard({
+      onClose: refresh,
+      onStarted: refresh,
+      onFinished: refresh,
+      onViewInstalled: function () {
+        if (view !== "installed") {
+          var a = h("a", { href: hrefWith({ view: null, q: null, page: null, pkg: null, fhir: null, country: null, category: null, publisher: null, status: null, kind: null, install: null, version: null }), hidden: true });
+          root.appendChild(a);
+          a.click();
+          a.remove();
+        } else refresh();
+      },
+    });
+    var remover = makeRemove({ onRemoved: refresh });
+    makeInstallDialog(wizard);
+
+    // ---- data shared by the views and the preview notice
+    function loadInstalled() {
+      return api("").then(function (res) {
+        if (!res.ok || !res.body) {
+          if (installedView) installedView.fail(failure(res));
+          return;
+        }
+        installed = res.body.packages || [];
+        if (installedView) installedView.render(installed);
+        notice();
       });
     }
 
-    function options() {
-      var data = new FormData(optionsForm);
+    var jobsTimer = null;
+    function loadJobs() {
+      clearTimeout(jobsTimer);
+      if (!root.isConnected) return Promise.resolve();
+      return api("/jobs").then(function (res) {
+        if (!root.isConnected) return;
+        var list = (res.body && res.body.jobs) || [];
+        if (TENANT) list = list.filter(function (j) { return !j.tenant || j.tenant === TENANT; });
+        list.sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+        jobs = list;
+        if (list.some(function (j) { return !finished(j); })) jobsTimer = setTimeout(loadJobs, 2000);
+        if (jobsView) jobsView.render(list, res.ok ? null : failure(res));
+        notice();
+      });
+    }
+    activeStops.push(function () { clearTimeout(jobsTimer); });
+
+    function isInstalled(spec) {
+      var p = splitSpec(spec);
+      return (installed || []).some(function (i) {
+        return i.name === p[0] && (!p[1] || i.version === p[1]) && i.status === "installed";
+      });
+    }
+
+    // A plan (preview) that was never followed by an install: the owner
+    // previewed and thought it was installed. Offer to continue.
+    function continuable(job) {
+      if (!job || job.kind !== "plan" || job.status !== "succeeded" || !installed || !jobs) return false;
+      if (isInstalled(job.package)) return false;
+      var name = splitSpec(job.package)[0];
+      return !jobs.some(function (j) {
+        return j.kind === "install" && splitSpec(j.package)[0] === name && String(j.createdAt) > String(job.createdAt);
+      });
+    }
+
+    function dismissed(id) {
+      try {
+        return sessionStorage.getItem("hfs-pkg-preview-dismissed") === id;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function notice() {
+      var box = $("pkg-preview-notice");
+      if (!box || !installed || !jobs) return;
+      var job = jobs.filter(continuable)[0];
+      if (!job || dismissed(job.id)) {
+        show(box, false);
+        return;
+      }
+      $("pkg-preview-notice-text").textContent = M("preview-notice", { package: job.package });
+      $("pkg-preview-continue").onclick = function () {
+        wizard.fromJob(job.id);
+      };
+      $("pkg-preview-dismiss").onclick = function () {
+        try {
+          sessionStorage.setItem("hfs-pkg-preview-dismissed", job.id);
+        } catch (e) {
+          /* ignore */
+        }
+        show(box, false);
+      };
+      show(box, true);
+    }
+
+    var count = $("pkg-count");
+    var toolbar = $("pkg-toolbar");
+    if (toolbar) {
+      toolbar.addEventListener("submit", function (e) {
+        e.preventDefault();
+      });
+    }
+
+    /* ---- Installed */
+    if (view === "installed") {
+      var rows = $("pkg-installed-rows");
+      var q = $("pkg-installed-q");
+      var statusSel = $("pkg-installed-status");
+      var empty = $("pkg-installed-empty");
+      var table = rows.closest(".ds-table-wrap");
+      var page = 0;
+      var latest = {};
+      var asked = {};
+      var renderTimer = null;
+      messageRow(rows, M("detail-loading"), true);
+
+      var newest = function (p) {
+        var l = latest[p.name];
+        if (!l) return null;
+        var top = (installed || []).filter(function (i) { return i.name === p.name; }).map(function (i) { return i.version; }).sort(compareVersions).pop();
+        return compareVersions(l, top) > 0 && p.version === top ? l : null;
+      };
+      var kindOf = function (p) {
+        if (p.status !== "installed") return "problem";
+        if (newest(p)) return "update";
+        return p.explicit === false ? "dependency" : "requested";
+      };
+
+      var lookUpdates = function (list) {
+        var names = list.map(function (p) { return p.name; }).filter(function (n, i, a) { return a.indexOf(n) === i && !asked[n]; });
+        var queue = names.slice();
+        var worker = function () {
+          var name = queue.shift();
+          if (!name || !root.isConnected) return Promise.resolve();
+          asked[name] = true;
+          return api("/registry/versions/" + encodeURIComponent(name)).then(function (res) {
+            var v = res.body && (res.body.latest || (res.body.versions && res.body.versions[0] && res.body.versions[0].version));
+            if (v) {
+              latest[name] = v;
+              clearTimeout(renderTimer);
+              renderTimer = setTimeout(function () { installedView.render(installed); }, 150);
+            }
+            return worker();
+          });
+        };
+        for (var i = 0; i < 4; i++) worker();
+      };
+
+      installedView = {
+        fail: function (text) {
+          show(table, true);
+          show(empty, false);
+          messageRow(rows, M("request-failed", { detail: text }));
+        },
+        render: function (list) {
+          var text = (q.value || "").trim().toLowerCase();
+          var want = statusSel.value;
+          var shown = list.filter(function (p) {
+            if (text && (p.name + " " + (p.title || "") + " " + (p.canonical || "")).toLowerCase().indexOf(text) < 0) return false;
+            return !want || kindOf(p) === want;
+          });
+          if (count) count.textContent = M("installed-count", { count: num(list.length) });
+          var foot = footOf(root);
+          clear(foot);
+          // Nothing installed at all: the empty state with the one action.
+          show(empty, list.length === 0);
+          show(table, list.length > 0);
+          if (!list.length) return;
+          if (!shown.length) {
+            messageRow(rows, M("installed-none-match"));
+            return;
+          }
+          var pages = Math.ceil(shown.length / PAGE);
+          page = Math.max(0, Math.min(page, pages - 1));
+          var start = page * PAGE;
+          var end = Math.min(start + PAGE, shown.length);
+          if (pages > 1 && foot) {
+            foot.appendChild(pager(M("page-summary", { from: num(start + 1), to: num(end), total: num(shown.length) }),
+              page > 0 ? function () { page -= 1; installedView.render(installed); } : null,
+              page < pages - 1 ? function () { page += 1; installedView.render(installed); } : null));
+          }
+          clear(rows);
+          var L = labelsOf(rows);
+          shown.slice(start, end).forEach(function (p) {
+            var deps = Object.keys(p.resolved || p.dependencies || {}).filter(function (d) {
+              var v = (p.resolved || {})[d];
+              return v !== "embedded" && v !== "skipped";
+            });
+            var up = newest(p);
+            var badges = [stateBadge(p.status)];
+            if (p.status === "installed" && p.explicit === false) badges.push(badge("muted", M("dependency-of"), "dependency"));
+            if (up) badges.push(badge("accent", M("state-update", { version: up }), "update"));
+            var actions = [];
+            if (up) actions.push(button(M("upgrade-to", { version: up }), { variant: "ghost", onclick: function () { wizard.open(p.name, up); } }));
+            actions.push(linkButton(M("detail"), packageHref(p.name, p.version), { variant: "ghost", icon: "arrow-right", iconOnly: true }));
+            actions.push(button(M("remove"), { variant: "ghost", icon: "trash", iconOnly: true, onclick: function (e) { remover.open(p, e.currentTarget); } }));
+            rows.appendChild(h("tr", null, [
+              primaryCell(L[0], h("a", { class: "ds-row-link", href: packageHref(p.name, p.version) }, [h("span", { class: "ds-trunc", title: p.name, text: p.name })]), [p.title || null]),
+              td(L[1], [h("code", { class: "ds-mono", text: p.version })]),
+              td(L[2], [h("span", { text: (p.fhirVersions || []).join(", ") || "—" })]),
+              td(L[3], [h("span", { text: when(p.installedAt) })], "ds-nowrap"),
+              td(L[4], [h("a", { href: packageHref(p.name, p.version) + "#pkg-resources", text: num(p.resourceCount || 0) })], "num ds-num"),
+              td(L[5], [
+                h("span", { text: num(deps.length) }),
+                p.dependents && p.dependents.length ? h("span", { class: "ds-cell-sub", text: M("required-by", { count: num(p.dependents.length) }) }) : null,
+              ]),
+              td(L[6], [h("span", { class: "ds-cluster ds-gap-xs" }, badges)]),
+              td(L[7], [h("div", { class: "ds-row-actions" }, actions)], "ds-actions-cell"),
+            ]));
+          });
+          lookUpdates(list);
+        },
+      };
+      q.addEventListener("input", function () {
+        page = 0;
+        replaceParams({ q: q.value.trim() || null });
+        if (installed) installedView.render(installed);
+      });
+      statusSel.addEventListener("change", function () {
+        page = 0;
+        replaceParams({ status: statusSel.value || null });
+        if (installed) installedView.render(installed);
+      });
+    }
+
+    /* ---- Marketplace */
+    if (view === "market") {
+      marketView = initMarket(root, { configReady: configReady, wizard: wizard, count: count });
+    }
+
+    /* ---- Jobs */
+    if (view === "jobs") {
+      var jrows = $("pkg-jobs-rows");
+      var kindSel = $("pkg-jobs-kind");
+      var jpage = 0;
+      messageRow(jrows, M("detail-loading"), true);
+      jobsView = {
+        render: function (list, err) {
+          var want = kindSel.value;
+          var shown = list.filter(function (j) { return !want || j.kind === want; });
+          if (count) count.textContent = M("jobs-count", { count: num(list.length) });
+          var foot = footOf(root);
+          clear(foot);
+          if (err && !list.length) {
+            messageRow(jrows, M("request-failed", { detail: err }));
+            return;
+          }
+          if (!shown.length) {
+            messageRow(jrows, list.length ? M("jobs-none-match") : M("jobs-empty"));
+            return;
+          }
+          var pages = Math.ceil(shown.length / PAGE);
+          jpage = Math.max(0, Math.min(jpage, pages - 1));
+          var start = jpage * PAGE;
+          var end = Math.min(start + PAGE, shown.length);
+          if (pages > 1 && foot) {
+            foot.appendChild(pager(M("page-summary", { from: num(start + 1), to: num(end), total: num(shown.length) }),
+              jpage > 0 ? function () { jpage -= 1; jobsView.render(jobs); } : null,
+              jpage < pages - 1 ? function () { jpage += 1; jobsView.render(jobs); } : null));
+          }
+          clear(jrows);
+          var L = labelsOf(jrows);
+          shown.slice(start, end).forEach(function (j) {
+            var running = !finished(j);
+            var pct = j.resourcesTotal ? Math.round((j.resourcesDone / j.resourcesTotal) * 100) : finished(j) && j.status === "succeeded" ? 100 : 0;
+            var progressCell = j.kind === "plan"
+              ? [h("span", { class: "ds-muted", text: "—" })]
+              : [
+                  h("progress", { class: "ds-progress" + (j.status === "failed" ? " ds-progress--danger" : j.status === "succeeded" ? " ds-progress--ok" : ""), max: "100", value: String(pct), "aria-label": M("jobs-col-progress") }),
+                  h("span", { class: "ds-cell-sub", text: running ? M("progress-packages", { done: num(Math.min(j.packagesDone + 1, j.packagesTotal || 0)), total: num(j.packagesTotal || 0) }) : num(pct) + "%" }),
+                ];
+            var open = h("a", { class: "ds-row-link", href: hrefWith({ job: j.id }), "data-no-origin": "" }, [h("span", { class: "ds-trunc ds-mono", title: j.package, text: j.package })]);
+            open.addEventListener("click", function (e) {
+              e.preventDefault();
+              wizard.fromJob(j.id);
+            });
+            var actions = [];
+            if (continuable(j)) actions.push(button(M("continue-install"), { variant: "primary", onclick: function () { wizard.fromJob(j.id); } }));
+            else actions.push(button(running ? M("step-progress") : M("job-view"), { variant: "ghost", onclick: function () { wizard.fromJob(j.id); } }));
+            jrows.appendChild(h("tr", null, [
+              primaryCell(L[0], open, []),
+              td(L[1], [kindBadge(j.kind)]),
+              td(L[2], [jobBadge(j.status)]),
+              td(L[3], progressCell),
+              td(L[4], [h("span", { text: j.kind === "plan" ? "—" : num(j.resourcesDone || 0) + " / " + num(j.resourcesTotal || 0) })], "num ds-num"),
+              td(L[5], [h("span", { text: when(j.createdAt) })], "ds-nowrap"),
+              td(L[6], [h("span", { text: duration(j.createdAt, j.finishedAt) })], "ds-nowrap"),
+              td(L[7], [j.errors ? badge("danger", num(j.errors), "errors") : h("span", { class: "ds-muted", text: "0" })]),
+              td(L[8], [h("div", { class: "ds-row-actions" }, actions)], "ds-actions-cell"),
+            ]));
+          });
+        },
+      };
+      kindSel.addEventListener("change", function () {
+        jpage = 0;
+        replaceParams({ kind: kindSel.value || null });
+        if (jobs) jobsView.render(jobs);
+      });
+    }
+
+    // ---- boot
+    loadInstalled();
+    loadJobs();
+    var p = params();
+    if (p.get("install")) {
+      wizard.open(p.get("install"), p.get("version") || null);
+      replaceParams({ install: null, version: null });
+    } else if (p.get("job")) {
+      wizard.fromJob(p.get("job"));
+      replaceParams({ job: null });
+    }
+  }
+
+  /* ------------------------------------------------------ marketplace */
+
+  function initMarket(root, ctx) {
+    var rows = $("pkg-market-rows");
+    var q = $("pkg-market-q");
+    var errorBox = $("pkg-market-error");
+    var facetList = $("pkg-facet-list");
+    var toggle = $("pkg-facets-toggle");
+    var cache = {};
+    var lastFacets = null;
+    var expanded = {};
+    var seq = 0;
+    var timer = null;
+    messageRow(rows, M("detail-loading"), true);
+
+    // Phones and tablets: the facets start folded under their heading.
+    if (toggle && facetList) {
+      var narrow = window.matchMedia && window.matchMedia("(max-width: 1100px)").matches;
+      var setOpen = function (open) {
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        toggle.setAttribute("aria-label", open ? M("facets-hide") : M("facets-show"));
+        toggle.setAttribute("title", open ? M("facets-hide") : M("facets-show"));
+        show(facetList, open);
+      };
+      setOpen(!narrow);
+      toggle.addEventListener("click", function () {
+        setOpen(toggle.getAttribute("aria-expanded") !== "true");
+      });
+    }
+
+    function state() {
+      var p = params();
       return {
-        includeDependencies: !!data.get("includeDependencies"),
-        includeExamples: !!data.get("includeExamples"),
-        mode: data.get("mode") || "upgrade",
-        dependencyPolicy: data.get("dependencyPolicy") || "newer",
-        terminology: data.get("terminology") || "auto",
-        skip: Object.keys(state.skip).filter(function (k) {
-          return state.skip[k];
-        }),
+        q: p.get("q") || "",
+        fhir: p.get("fhir"),
+        country: p.get("country") || "",
+        category: p.get("category") || "",
+        publisher: p.get("publisher") || "",
+        page: Math.max(1, parseInt(p.get("page") || "1", 10) || 1),
+        pkg: p.get("pkg"),
       };
     }
 
-    function spec() {
-      return state.version ? state.name + "#" + state.version : state.name;
+    function fhirOf(s, config) {
+      if (s.fhir === "all") return "";
+      if (s.fhir) return s.fhir;
+      var v = config && config.fhirVersion;
+      return v ? String(v).toUpperCase() : "R4";
     }
 
-    function openShell(name, version) {
-      if (state.stop) state.stop();
-      state = { name: name, version: version, plan: null, job: null, skip: {}, stop: null, report: null };
-      title.textContent = M("wizard-heading", { package: spec() });
-      show(views, false);
-      show(root, true);
-      root.focus();
-    }
-
-    function close() {
-      if (state.stop) state.stop();
-      state.stop = null;
-      show(root, false);
-      show(views, true);
-      try {
-        var url = new URL(location.href);
-        url.searchParams.delete("install");
-        url.searchParams.delete("version");
-        history.replaceState(null, "", url.pathname + url.search + url.hash);
-      } catch (e) {
-        /* ignore */
+    function facetGroup(title, key, entries, currentValue, fmt) {
+      var nodes = [h("div", { class: "ds-filter-rail__heading ds-filter-rail__heading--group", text: title })];
+      var limit = expanded[key] ? entries.length : 6;
+      // The selected value always shows, even beyond the first few.
+      var visible = entries.slice(0, limit);
+      if (currentValue && !visible.some(function (e) { return e[0] === currentValue; })) {
+        var cur = entries.filter(function (e) { return e[0] === currentValue; })[0] || [currentValue, null];
+        visible.push(cur);
       }
-      if (hooks.onClose) hooks.onClose();
+      visible.forEach(function (e) {
+        var on = e[0] === currentValue;
+        var change = {};
+        change[key] = on ? null : e[0];
+        change.page = null;
+        change.pkg = null;
+        nodes.push(h("a", { class: "ds-filter-rail__item", href: hrefWith(change), "aria-current": on ? "true" : null, title: fmt(e[0]) }, [
+          h("span", { class: "ds-filter-rail__label", text: fmt(e[0]) }),
+          e[1] != null ? h("span", { class: "count", text: num(e[1]) }) : null,
+        ]));
+      });
+      if (entries.length > 6) {
+        nodes.push(h("button", { type: "button", class: "ds-btn ds-btn--ghost", onclick: function () {
+          expanded[key] = !expanded[key];
+          renderFacets(lastFacets, state());
+        } }, [h("span", { text: expanded[key] ? M("facet-less") : M("facet-more", { count: num(entries.length) }) })]));
+      }
+      return nodes;
     }
 
-    function planInto(job) {
-      var busy = document.getElementById("pkg-plan-busy");
-      var error = document.getElementById("pkg-plan-error");
-      if (!finished(job)) {
-        state.stop = pollJob(job.id, function (j, err) {
-          if (err) {
-            show(busy, false);
-            error.textContent = M("plan-failed", { detail: err });
-            show(error, true);
+    function sorted(obj) {
+      return Object.keys(obj || {}).filter(Boolean).map(function (k) { return [k, obj[k]]; }).sort(function (a, b) {
+        return (b[1] - a[1]) || a[0].localeCompare(b[0]);
+      });
+    }
+
+    function renderFacets(facets, s, config) {
+      if (!facetList) return;
+      lastFacets = facets || lastFacets || {};
+      var f = lastFacets;
+      var fhir = fhirOf(s, config || ctx.config);
+      var nodes = [];
+      var fhirNodes = [h("div", { class: "ds-filter-rail__heading ds-filter-rail__heading--group", text: M("filter-fhir") })];
+      [["R4", "R4"], ["R4B", "R4B"], ["R5", "R5"], ["all", M("facet-all")]].forEach(function (e) {
+        var on = e[0] === "all" ? !fhir : fhir === e[0];
+        fhirNodes.push(h("a", { class: "ds-filter-rail__item", href: hrefWith({ fhir: e[0], page: null, pkg: null }), "aria-current": on ? "true" : null }, [
+          h("span", { class: "ds-filter-rail__label", text: e[1] }),
+        ]));
+      });
+      nodes = nodes.concat(fhirNodes);
+      nodes = nodes.concat(facetGroup(M("filter-country"), "country", sorted(f.countries), s.country, countryName));
+      nodes = nodes.concat(facetGroup(M("filter-category"), "category", sorted(f.categories), s.category, function (v) { return v; }));
+      nodes = nodes.concat(facetGroup(M("filter-authority"), "publisher", sorted(f.authorities), s.publisher, function (v) { return v; }));
+      if (s.country || s.category || s.publisher || s.q || s.fhir) {
+        nodes.push(h("a", { class: "ds-btn ds-btn--ghost", href: hrefWith({ q: null, fhir: null, country: null, category: null, publisher: null, page: null, pkg: null }) }, [icon("x"), h("span", { text: M("filter-clear") })]));
+      }
+      clear(facetList);
+      nodes.forEach(function (n) { facetList.appendChild(n); });
+    }
+
+    function load() {
+      var s = state();
+      var mine = ++seq;
+      return ctx.configReady.then(function (config) {
+        ctx.config = config;
+        var query = new URLSearchParams();
+        if (s.q) query.set("q", s.q);
+        var fhir = fhirOf(s, config);
+        if (fhir) query.set("fhirversion", fhir);
+        if (s.country) query.set("country", s.country);
+        if (s.category) query.set("category", s.category);
+        if (s.publisher) query.set("authority", s.publisher);
+        query.set("offset", String((s.page - 1) * PAGE));
+        query.set("limit", String(PAGE));
+        return api("/registry/marketplace?" + query.toString()).then(function (res) {
+          if (mine !== seq || !root.isConnected) return;
+          var body = res.body || {};
+          clear(errorBox);
+          if (!res.ok || body.available === false) {
+            errorBox.appendChild(alertBox("warn", M("market-unavailable", { detail: body.error || failure(res) }), ""));
+            show(errorBox, true);
+          } else show(errorBox, false);
+          renderFacets(body.facets, s, config);
+          var results = body.results || [];
+          var total = body.total || 0;
+          if (ctx.count) ctx.count.textContent = body.available === false ? "" : M("market-count", { count: num(total) });
+          var foot = footOf(root);
+          clear(foot);
+          if (!results.length) {
+            messageRow(rows, body.available === false ? M("market-unavailable", { detail: body.error || failure(res) }) : M("market-empty"));
             return;
           }
-          if (finished(j)) planInto(j);
+          var pages = Math.ceil(total / PAGE);
+          if (pages > 1 && foot) {
+            var from = (s.page - 1) * PAGE + 1;
+            foot.appendChild(pager(M("page-summary", { from: num(from), to: num(from + results.length - 1), total: num(total) }),
+              s.page > 1 ? hrefWith({ page: s.page - 1 === 1 ? null : String(s.page - 1), pkg: null }) : null,
+              s.page < pages ? hrefWith({ page: String(s.page + 1), pkg: null }) : null));
+          }
+          clear(rows);
+          var L = labelsOf(rows);
+          results.forEach(function (e) {
+            cache[e.name] = e;
+            var latest = e.latest || "";
+            var lastEdition = (e.editions || []).filter(function (ed) { return ed.version === latest; })[0] || (e.editions || [])[(e.editions || []).length - 1] || {};
+            var open = h("a", { class: "ds-row-link", href: hrefWith({ pkg: e.name }), "data-no-origin": "" }, [h("span", { class: "ds-trunc", title: e.title || e.name, text: e.title || e.name })]);
+            open.addEventListener("click", function (ev) {
+              ev.preventDefault();
+              detail(e.name, ev.currentTarget);
+            });
+            var installedBadge = e.installed && e.installed.length ? badge("ok", M("installed-versions", { versions: e.installed.join(", ") }), "installed") : h("span", { class: "ds-muted", text: "—" });
+            rows.appendChild(h("tr", null, [
+              primaryCell(L[0], open, [h("span", { class: "ds-cell-sub ds-trunc ds-mono", title: e.name, text: e.name }), short(e.description)]),
+              td(L[1], [h("span", { text: e.authority || "—" }), h("span", { class: "ds-cell-sub", text: [countryName(e.country), e.category].filter(Boolean).join(" · ") })]),
+              td(L[2], [h("code", { class: "ds-mono", text: latest || "—" }), (lastEdition.fhirVersions || []).length ? h("span", { class: "ds-cell-sub", text: "FHIR " + lastEdition.fhirVersions.join(", ") }) : null]),
+              td(L[3], [installedBadge]),
+              td(L[4], [h("div", { class: "ds-row-actions" }, [button(M("install"), { onclick: function () { ctx.wizard.open(e.name, latest || null); } })])], "ds-actions-cell"),
+            ]));
+          });
+          if (s.pkg && cache[s.pkg]) detail(s.pkg, null, true);
         });
-        return;
-      }
-      show(busy, false);
-      var result = job.result || {};
-      if (job.status === "failed" || !result.plan) {
-        error.textContent = M("plan-failed", { detail: result.error || (job.errors[0] && job.errors[0].message) || job.status });
-        show(error, true);
-        return;
-      }
-      state.plan = result;
-      var rootKey = result.plan.root || "";
-      if (!state.version && rootKey.indexOf("#") > 0) {
-        state.version = rootKey.split("#")[1];
-        title.textContent = M("wizard-heading", { package: spec() });
-      }
-      renderTree(result);
-      document.getElementById("pkg-to-options").disabled = !(result.plan.installOrder || []).length;
+      });
     }
 
-    function runPlan() {
-      step("tree");
-      show(document.getElementById("pkg-plan-busy"), true);
-      show(document.getElementById("pkg-plan-error"), false);
-      clear(document.getElementById("pkg-tree"));
-      document.getElementById("pkg-plan-totals").textContent = "";
-      document.getElementById("pkg-to-options").disabled = true;
-      api("?wait=50", { method: "POST", json: { package: spec(), dryRun: true, options: options() } }).then(function (res) {
-        if (!res.body || !res.body.id) {
-          show(document.getElementById("pkg-plan-busy"), false);
-          var error = document.getElementById("pkg-plan-error");
-          error.textContent = M("plan-failed", { detail: failure(res) });
-          show(error, true);
+    // ---- the guide's detail panel (versions with dates, links, install)
+    var dlg = $("pkg-market-detail");
+    var installLatest = $("pkg-md-install");
+    var shownEntry = null;
+    function detail(name, trigger, quiet) {
+      var e = cache[name];
+      if (!e || !dlg) return;
+      shownEntry = e;
+      $("pkg-market-detail-title").textContent = e.title || e.name;
+      $("pkg-md-id").textContent = e.name;
+      $("pkg-md-desc").textContent = e.description || "";
+      fillFacts($("pkg-md-facts"), [
+        [M("filter-authority"), e.authority || ""],
+        [M("filter-country"), countryName(e.country)],
+        [M("filter-category"), e.category || ""],
+        [M("col-latest"), e.latest ? h("code", { class: "ds-mono", text: e.latest }) : ""],
+        [M("meta-status"), e.installed && e.installed.length ? badge("ok", M("installed-versions", { versions: e.installed.join(", ") }), "installed") : M("not-installed")],
+        [M("meta-canonical"), e.canonical ? h("a", { href: e.canonical, target: "_blank", rel: "noopener noreferrer", class: "ds-mono" }, [e.canonical, " ", icon("external")]) : ""],
+      ]);
+      installLatest.querySelector("span").textContent = e.latest ? M("install-latest", { version: e.latest }) : M("install");
+      var tbody = $("pkg-md-versions");
+      messageRow(tbody, M("detail-loading"), true);
+      var editions = {};
+      (e.editions || []).forEach(function (ed) { editions[ed.version] = ed; });
+      api("/registry/versions/" + encodeURIComponent(e.name)).then(function (res) {
+        if (shownEntry !== e) return;
+        var list = (res.body && res.body.versions) || [];
+        if (!list.length) {
+          list = Object.keys(editions).sort(compareVersions).reverse().map(function (v) { return { version: v, fhirVersion: (editions[v].fhirVersions || [])[0] }; });
+        }
+        clear(tbody);
+        if (!list.length) {
+          messageRow(tbody, res.ok ? M("market-empty") : M("request-failed", { detail: failure(res) }));
           return;
         }
-        planInto(res.body);
-      });
-    }
-
-    function actionText(action) {
-      switch (action.kind) {
-        case "install":
-          return [M("action-install"), "complete"];
-        case "reinstall":
-          return [M("action-reinstall"), "in-progress"];
-        case "upgrade":
-          return [M("action-upgrade", { from: (action.from || []).join(", ") }), "in-progress"];
-        case "satisfied":
-          return [M("action-satisfied", { by: action.by }), "muted"];
-        case "embedded":
-          return [M("action-embedded"), "embedded"];
-        case "skipped":
-          return [M("action-skipped"), "excluded"];
-        default:
-          return [M("action-missing"), "failed"];
-      }
-    }
-
-    function sum(obj) {
-      return Object.keys(obj || {}).reduce(function (a, k) {
-        return a + obj[k];
-      }, 0);
-    }
-
-    function renderTree(result) {
-      var plan = result.plan;
-      var reports = {};
-      (result.packages || []).forEach(function (p) {
-        reports[p.package] = p;
-      });
-      var byKey = {};
-      plan.nodes.forEach(function (n) {
-        byKey[n.version ? n.name + "#" + n.version : n.name] = n;
-      });
-      var children = {};
-      plan.nodes.forEach(function (n) {
-        var key = n.version ? n.name + "#" + n.version : n.name;
-        (n.required || []).forEach(function (r) {
-          (children[r.parent] = children[r.parent] || []).push(key);
+        var L = labelsOf(tbody);
+        list.slice(0, 40).forEach(function (v) {
+          var have = (e.installed || []).indexOf(v.version) >= 0;
+          var ed = editions[v.version];
+          tbody.appendChild(h("tr", null, [
+            td(L[0], [h("code", { class: "ds-mono", text: v.version }), ed && ed.name ? h("span", { class: "ds-cell-sub", text: ed.name }) : null], "ds-primary-cell"),
+            td(L[1], [h("span", { text: v.fhirVersion || (ed && (ed.fhirVersions || []).join(", ")) || "—" })]),
+            td(L[2], [h("span", { text: v.date ? day(v.date) : "—" })], "ds-nowrap"),
+            td(L[3], [h("div", { class: "ds-row-actions" }, [have ? badge("ok", M("state-installed"), "installed") : button(M("install"), { variant: "ghost", onclick: function () { closeDetail(); ctx.wizard.open(e.name, v.version); } })])], "ds-actions-cell"),
+          ]));
         });
       });
-      var seen = {};
-      function item(key, depth) {
-        var n = byKey[key];
-        if (!n) return null;
-        var a = actionText(n.action);
-        var report = reports[key];
-        var again = seen[key];
-        seen[key] = true;
-        var lines = [];
-        if (report && !again) {
-          var c = report.counts || {};
-          if (sum(c.hfs)) lines.push(M("counts-hfs", { count: num(sum(c.hfs)) }));
-          if (sum(c.hts)) lines.push(M("counts-hts", { count: num(sum(c.hts)) }));
-          if (sum(c.examplesSkipped)) lines.push(M("counts-examples", { count: num(sum(c.examplesSkipped)) }));
-          var conflicts = (report.conflicts && report.conflicts.counts) || {};
-          Object.keys(conflicts).forEach(function (k) {
-            lines.push(M("conflict-" + k, { count: num(conflicts[k]) }));
-          });
-          if (report.error) lines.push(M("plan-package-error", { package: key, detail: report.error }));
-        }
-        var skippable = depth > 0 && n.action && (n.action.kind === "install" || n.action.kind === "upgrade" || n.action.kind === "reinstall");
-        var head = h("div", { class: "ds-pkg-node__head" }, [
-          h("code", { class: "ds-pkg-node__name", text: n.name + (n.version ? "#" + n.version : "") }),
-          tag(a[0], a[1]),
-          n.title && !again ? h("span", { class: "ds-muted ds-pkg-node__title", text: n.title }) : null,
-        ]);
-        if (skippable && !again) {
-          var box = h("input", { type: "checkbox" });
-          box.checked = !!state.skip[n.name];
-          box.addEventListener("change", function () {
-            state.skip[n.name] = box.checked;
-          });
-          head.appendChild(h("label", { class: "ds-pkg-check ds-pkg-node__skip" }, [box, " " + M("skip-dependency")]));
-        }
-        var li = h("li", { class: "ds-pkg-node" + (again ? " ds-pkg-node--repeat" : "") }, [head]);
-        if (lines.length) li.appendChild(h("p", { class: "ds-muted ds-pkg-node__counts", text: lines.join("\u00a0·\u00a0") }));
-        if (!again && children[key] && children[key].length) {
-          var ul = h("ul", { class: "ds-pkg-tree__children" });
-          children[key].forEach(function (child) {
-            var c = item(child, depth + 1);
-            if (c) ul.appendChild(c);
-          });
-          li.appendChild(ul);
-        }
-        return li;
-      }
-      var tree = clear(document.getElementById("pkg-tree"));
-      var top = item(plan.root, 0);
-      if (top) tree.appendChild(top);
-      var totals = result.totals || {};
-      document.getElementById("pkg-plan-totals").textContent = M("plan-totals", {
-        packages: num((plan.installOrder || []).length),
-        hfs: num(totals.hfs || 0),
-        hts: num(totals.hts || 0),
-      });
-      var error = document.getElementById("pkg-plan-error");
-      var warnings = (plan.warnings || []).map(function (w) {
-        return M("plan-warning", { detail: w });
-      });
-      if (warnings.length) {
-        error.textContent = warnings.join("\n");
-        show(error, true);
+      replaceParams({ pkg: e.name });
+      if (!dlg.open) {
+        if (window.HfsDialog) window.HfsDialog.open(dlg, trigger || null);
+        else if (dlg.showModal) dlg.showModal();
       }
     }
-
-    function renderProgress(job) {
-      document.getElementById("pkg-phase").textContent = (job.current ? job.current + " — " : "") + job.phase;
-      function bar(id, labelId, done, total, label) {
-        var el = document.getElementById(id);
-        var pct = total ? Math.round((done / total) * 100) : 0;
-        el.querySelector(".ds-progress-fill").style.width = pct + "%";
-        el.setAttribute("aria-valuenow", String(pct));
-        el.setAttribute("aria-valuemin", "0");
-        el.setAttribute("aria-valuemax", "100");
-        document.getElementById(labelId).textContent = label;
-      }
-      bar("pkg-progress-packages", "pkg-progress-packages-label", job.packagesDone, job.packagesTotal,
-        M("progress-packages", { done: num(Math.min(job.packagesDone + (finished(job) ? 0 : 1), job.packagesTotal || 0)), total: num(job.packagesTotal || 0) }));
-      bar("pkg-progress-resources", "pkg-progress-resources-label", job.resourcesDone, job.resourcesTotal,
-        M("progress-resources", { done: num(job.resourcesDone), total: num(job.resourcesTotal) }));
-      var tbody = clear(document.getElementById("pkg-counts"));
-      Object.keys(job.counts || {}).forEach(function (pkg) {
-        var types = job.counts[pkg];
-        Object.keys(types).forEach(function (t) {
-          var c = types[t];
-          tbody.appendChild(
-            h("tr", null, [
-              h("td", { class: "col-name", "data-label": M("col-package") }, [h("code", { text: pkg })]),
-              h("td", { "data-label": M("col-type"), text: t }),
-              h("td", { class: "num", "data-label": M("col-written"), text: num(c.written) }),
-              h("td", { class: "num", "data-label": M("col-failed"), text: num(c.failed) }),
-              h("td", { class: "num", "data-label": M("col-skipped"), text: num(c.skipped) }),
-            ])
-          );
-        });
-      });
-      document.getElementById("pkg-log").textContent = (job.log || []).join("\n");
+    function closeDetail() {
+      if (!dlg) return;
+      if (window.HfsDialog) window.HfsDialog.close(dlg, { force: true });
+      else dlg.close();
     }
-
-    function renderResult(job) {
-      step("result");
-      state.report = job;
-      var verdict = clear(document.getElementById("pkg-verdict"));
-      var result = job.result || {};
-      var installed = (result.installed || []).length;
-      var text;
-      var kind;
-      if (job.status === "succeeded") {
-        text = M("result-ok", { count: num(installed) });
-        kind = "ok";
-      } else if (job.status === "cancelled") {
-        text = M("result-cancelled");
-        kind = "warn";
-      } else if (job.status === "failed") {
-        text = M("result-failed", { detail: result.error || (job.errors[0] && job.errors[0].message) || "" });
-        kind = "error";
-      } else {
-        text = M("result-errors", { count: num(installed), errors: num(job.errors.length + (job.errorsDropped || 0)) });
-        kind = "warn";
-      }
-      verdict.className = "ds-pkg-verdict ds-pkg-verdict--" + kind;
-      verdict.appendChild(h("strong", { text: text }));
-      if (installed) verdict.appendChild(h("p", { class: "ds-muted", text: result.installed.join(", ") }));
-
-      var notes = clear(document.getElementById("pkg-notes"));
-      // Non-fatal problems (a dependency the registry no longer serves, a
-      // terminology resource the terminology server kept its own copy of).
-      var warnings = job.warnings || [];
-      if (warnings.length && kind === "ok") verdict.className = "ds-pkg-verdict ds-pkg-verdict--warn";
-      warnings.slice(0, 50).forEach(function (w) {
-        notes.appendChild(h("p", { class: "pkg-warning", text: M("plan-warning", { detail: w.package + "\u00a0·\u00a0" + w.resource + ": " + w.message }) }));
+    if (dlg) {
+      dlg.addEventListener("close", function () {
+        shownEntry = null;
+        replaceParams({ pkg: null });
       });
-      if (result.searchParameters) {
-        notes.appendChild(h("p", { text: M("reindex-hint", { count: num(result.searchParameters) }) }));
-        var reindex = h("button", { type: "button", class: "ds-btn", text: M("reindex") });
-        reindex.addEventListener("click", function () {
-          reindex.disabled = true;
-          var headers = { Accept: "application/fhir+json", Prefer: "respond-async" };
-          if (TENANT) headers["X-Tenant-ID"] = TENANT;
-          fetch(FHIR_BASE + "/$reindex", { method: "POST", headers: headers, credentials: "same-origin" }).then(function (r) {
-            notes.appendChild(h("p", { class: "ds-muted", text: r.ok ? M("reindex-started") : M("request-failed", { detail: "HTTP " + r.status }) }));
-          });
-        });
-        notes.appendChild(reindex);
-        show(notes, true);
-      } else {
-        show(notes, warnings.length > 0);
-      }
-
-      var tbody = clear(document.getElementById("pkg-error-rows"));
-      (job.errors || []).slice(0, 300).forEach(function (e) {
-        tbody.appendChild(
-          h("tr", null, [
-            h("td", { class: "col-name", "data-label": M("col-package") }, [h("code", { text: e.package })]),
-            h("td", { "data-label": M("col-resource"), text: e.resource }),
-            h("td", { "data-label": M("col-message"), text: e.message }),
-          ])
-        );
-      });
-      show(document.getElementById("pkg-errors"), (job.errors || []).length > 0);
-    }
-
-    function watch(id, label) {
-      if (label && !state.name) {
-        var parts = label.split("#");
-        openShell(parts[0], parts[1] || null);
-      }
-      step("progress");
-      if (state.stop) state.stop();
-      state.stop = pollJob(id, function (job, err) {
-        if (err) {
-          document.getElementById("pkg-phase").textContent = M("request-failed", { detail: err });
-          return;
-        }
-        state.job = job;
-        renderProgress(job);
-        if (finished(job)) renderResult(job);
+      installLatest.addEventListener("click", function () {
+        var e = shownEntry;
+        if (!e) return;
+        closeDetail();
+        setTimeout(function () { ctx.wizard.open(e.name, e.latest || null); }, 160);
       });
     }
 
-    document.getElementById("pkg-wizard-close").addEventListener("click", close);
-    Array.prototype.forEach.call(root.querySelectorAll("[data-pkg-close]"), function (b) {
-      b.addEventListener("click", close);
+    q.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        replaceParams({ q: q.value.trim() || null, page: null, pkg: null });
+        load();
+      }, 300);
     });
-    document.getElementById("pkg-to-options").addEventListener("click", function () {
-      step("options");
-    });
-    document.getElementById("pkg-back-tree").addEventListener("click", function () {
-      step("tree");
-    });
-    document.getElementById("pkg-replan").addEventListener("click", runPlan);
-    document.getElementById("pkg-start").addEventListener("click", function () {
-      var start = document.getElementById("pkg-start");
-      start.disabled = true;
-      api("", { method: "POST", json: { package: spec(), options: options() } }).then(function (res) {
-        start.disabled = false;
-        if (!res.body || !res.body.id) {
-          step("tree");
-          var error = document.getElementById("pkg-plan-error");
-          error.textContent = M("request-failed", { detail: failure(res) });
-          show(error, true);
-          return;
-        }
-        watch(res.body.id);
-      });
-    });
-    document.getElementById("pkg-stop").addEventListener("click", function () {
-      if (!state.job) return;
-      api("/jobs/" + encodeURIComponent(state.job.id), { method: "DELETE" });
-    });
-    document.getElementById("pkg-download").addEventListener("click", function () {
-      if (!state.report) return;
-      var blob = new Blob([JSON.stringify(state.report, null, 2)], { type: "application/json" });
-      var a = h("a", { href: URL.createObjectURL(blob), download: "package-install-" + (state.report.package || "report").replace(/[^A-Za-z0-9._-]+/g, "_") + ".json" });
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(function () {
-        URL.revokeObjectURL(a.href);
-        a.remove();
-      }, 0);
-    });
-    document.getElementById("pkg-done").addEventListener("click", function () {
-      close();
-      var tab = document.getElementById("pkg-tab-installed");
-      if (tab) tab.click();
-    });
-    optionsForm.addEventListener("change", function () {
-      document.getElementById("pkg-replan").classList.add("ds-btn--primary");
-    });
-
-    return {
-      open: function (name, version) {
-        openShell(name, version);
-        runPlan();
-      },
-      fromPlanJob: function (job, name, version) {
-        openShell(name, version);
-        step("tree");
-        show(document.getElementById("pkg-plan-busy"), true);
-        show(document.getElementById("pkg-plan-error"), false);
-        planInto(job);
-      },
-      watch: function (id, label) {
-        state.name = null;
-        watch(id, label);
-      },
-    };
+    activeStops.push(function () { clearTimeout(timer); });
+    load();
+    return { reload: load };
   }
 
   /* ---------------------------------------------------------- detail */
 
-  function initDetail() {
-    var root = document.getElementById("pkg-detail");
+  function initDetail(root) {
     var name = root.getAttribute("data-name");
     var version = root.getAttribute("data-version");
-    var busy = document.getElementById("pkg-detail-busy");
-    var error = document.getElementById("pkg-detail-error");
-    var body = document.getElementById("pkg-detail-body");
+    var busy = $("pkg-detail-busy");
+    var error = $("pkg-detail-error");
+    var body = $("pkg-detail-body");
     var detail = null;
+    var all = [];
+    var upgrade = $("pkg-upgrade");
+    var remover = makeRemove({
+      onRemoved: function () {
+        var a = h("a", { href: "/ui/packages", hidden: true });
+        root.appendChild(a);
+        a.click();
+        a.remove();
+      },
+    });
 
-    function kv(dl, label, value) {
-      if (value == null || value === "" || (Array.isArray(value) && !value.length)) return;
-      dl.appendChild(h("div", { class: "ds-detail__field" }, [h("dt", { text: label }), h("dd", null, [typeof value === "string" ? value : value])]));
-    }
-
-    // One type's resources (G7-12): fixed column widths shared by every
-    // group, the Canonical / Note columns only when some row has a value,
-    // and the first 25 rows with a "Show all" for longer lists (G7-10).
-    function resourcesTable(type, rows, all) {
+    // One type's resources: the id links into the Resources browser, the
+    // canonical / note columns only when some row has one, 25 rows and then
+    // "Show all".
+    function resourcesTable(type, rows, everything) {
       var hasUrl = rows.some(function (r) { return !!r.url; });
       var notes = rows.map(function (r) {
         var note = [];
         if (r.preexisting) note.push(M("res-preexisting"));
         if (r.sharedWith && r.sharedWith.length) note.push(M("res-shared", { packages: r.sharedWith.join(", ") }));
-        return note.join("\u00a0·\u00a0");
+        return note.join(" · ");
       });
       var hasNote = notes.some(function (n) { return !!n; });
-      var shown = all ? rows : rows.slice(0, 25);
+      var shown = everything ? rows : rows.slice(0, 25);
       var tbody = h("tbody");
       shown.forEach(function (r, i) {
         var idCell = h("td", { class: "ds-trunc-cell", "data-label": M("col-id") });
@@ -1140,8 +1986,8 @@
           h("table", { class: "ds-table ds-table--dense ds-table--fixed ds-table--stack" }, [h("thead", null, [h("tr", null, head)]), tbody]),
         ]),
       ]);
-      if (!all && rows.length > shown.length) {
-        var more = h("button", { type: "button", class: "ds-btn ds-btn--ghost", text: M("show-all", { count: num(rows.length) }) });
+      if (!everything && rows.length > shown.length) {
+        var more = button(M("show-all", { count: num(rows.length) }), { variant: "ghost" });
         more.addEventListener("click", function () {
           wrap.replaceWith(resourcesTable(type, rows, true));
         });
@@ -1150,70 +1996,82 @@
       return wrap;
     }
 
+    // Resources of one type in the Resources browser, filtered to the ones
+    // this package wrote (an _id list; a very long one opens the type).
+    function browseHref(type, rows) {
+      var ids = rows.filter(function (r) { return r.target === "hfs" && r.id; }).map(function (r) { return r.id; });
+      if (!ids.length) return null;
+      if (ids.length > 100) return "/ui/resources?type=" + encodeURIComponent(type);
+      return "/ui/resources?url=" + encodeURIComponent(type + "?_id=" + ids.join(","));
+    }
+
     function render(d) {
       detail = d;
-      // The title is a fact below; the lede carries the description (G7-13).
-      document.getElementById("pkg-detail-lede").textContent = d.description || "";
-      var meta = clear(document.getElementById("pkg-meta"));
-      kv(meta, M("meta-status"), stateTag(d.status));
-      kv(meta, M("meta-title"), d.title || "");
-      kv(meta, M("meta-canonical"), d.canonical ? h("code", { text: d.canonical }) : "");
-      kv(meta, M("meta-fhir"), (d.fhirVersions || []).join(", "));
-      kv(meta, M("meta-installed-at"), when(d.installedAt));
-      kv(meta, M("meta-source"), d.source ? h("code", { text: d.source }) : "");
-      kv(meta, M("meta-sha1"), d.sha1 ? h("span", null, [h("code", { text: d.sha1 }), d.shasumVerified ? "\u00a0·\u00a0" + M("meta-verified") : ""]) : "");
-      kv(meta, M("meta-requested-by"), d.requestedBy || "");
+      $("pkg-detail-lede").textContent = d.title || d.description || "";
+      var meta = $("pkg-meta");
+      fillFacts(meta, [
+        [M("meta-status"), h("span", { class: "ds-cluster ds-gap-xs" }, [stateBadge(d.status), d.explicit === false ? badge("muted", M("dependency-of"), "dependency") : null])],
+        [M("col-version"), h("code", { class: "ds-mono", text: d.version })],
+        [M("meta-fhir"), (d.fhirVersions || []).join(", ")],
+        [M("meta-installed-at"), when(d.installedAt)],
+        [M("col-resources"), num(d.resourceCount || 0)],
+        [M("meta-canonical"), d.canonical ? h("code", { class: "ds-mono", text: d.canonical }) : ""],
+        [M("meta-source"), d.source ? h("code", { class: "ds-mono", text: d.source }) : ""],
+        [M("meta-sha1"), d.sha1 ? h("span", null, [h("code", { class: "ds-mono", text: d.sha1 }), d.shasumVerified ? " · " + M("meta-verified") : ""]) : ""],
+        [M("meta-requested-by"), d.requestedBy || ""],
+      ]);
 
-      var deps = clear(document.getElementById("pkg-deps"));
+      var deps = clear($("pkg-deps"));
       var resolved = d.resolved || {};
       var depNames = Object.keys(d.dependencies || {});
-      if (!depNames.length) deps.appendChild(h("tr", { class: "ds-table__empty" }, [h("td", { colspan: "2", text: M("detail-no-dependencies") })]));
+      var DL = labelsOf(deps);
+      if (!depNames.length) messageRow(deps, M("detail-no-dependencies"));
       depNames.forEach(function (dep) {
         var target = resolved[dep] || "";
         var label;
-        if (target === "embedded") label = tag(M("dep-embedded"), "embedded");
-        else if (target === "skipped") label = tag(M("dep-skipped"), "excluded");
+        if (target === "embedded") label = badge("muted", M("dep-embedded"), "embedded");
+        else if (target === "skipped") label = badge("muted", M("dep-skipped"), "skipped");
         else if (target.indexOf("#") > 0) {
-          var p = target.split("#");
-          label = h("a", { href: packageHref(p[0], p[1]), text: target });
-        } else label = tag(M("dep-missing"), "failed");
+          var p = splitSpec(target);
+          label = h("a", { href: packageHref(p[0], p[1]), class: "ds-mono", text: target });
+        } else label = badge("danger", M("dep-missing"), "missing");
         deps.appendChild(h("tr", null, [
-          h("td", { class: "ds-trunc-cell", "data-label": M("col-requested") }, [h("span", { class: "ds-trunc ds-mono", title: dep + "#" + d.dependencies[dep], text: dep + "#" + d.dependencies[dep] })]),
-          h("td", { "data-label": M("col-resolved") }, [label]),
+          td(DL[0], [h("span", { class: "ds-trunc ds-mono", title: dep + "#" + d.dependencies[dep], text: dep + "#" + d.dependencies[dep] })], "ds-trunc-cell"),
+          td(DL[1], [label]),
         ]));
       });
-      var dependents = clear(document.getElementById("pkg-dependents"));
-      if (!(d.dependents || []).length) dependents.appendChild(h("tr", { class: "ds-table__empty" }, [h("td", { text: M("detail-no-dependents") })]));
+      var dependents = clear($("pkg-dependents"));
+      var PL = labelsOf(dependents);
+      if (!(d.dependents || []).length) messageRow(dependents, M("detail-no-dependents"));
       (d.dependents || []).forEach(function (k) {
-        var p = k.split("#");
-        dependents.appendChild(h("tr", null, [h("td", { class: "ds-primary-cell", "data-label": (dependents.closest("table").querySelector("thead th") || {}).textContent || "" }, [h("a", { class: "ds-row-link ds-mono", href: packageHref(p[0], p[1]), text: k })])]));
+        var p = splitSpec(k);
+        dependents.appendChild(h("tr", null, [td(PL[0], [h("a", { class: "ds-row-link ds-mono", href: packageHref(p[0], p[1]), text: k })], "ds-primary-cell")]));
       });
 
-      document.getElementById("pkg-resources-count").textContent = M("detail-resources-count", { count: num(d.resourceCount || 0) });
-      var types = clear(document.getElementById("pkg-types"));
+      $("pkg-resources-count").textContent = M("detail-resources-count", { count: num(d.resourceCount || 0) });
       var resources = d.resources || {};
-      // Knowledge artifacts: link the CQL logic console, filtered to this package.
-      var cqlLink = clear(document.getElementById("pkg-cql"));
+      var cqlLink = clear($("pkg-cql"));
       if (cqlLink && ["Library", "Measure", "PlanDefinition"].some(function (t) {
         return (resources[t] || []).some(function (r) { return r.target === "hfs"; });
       })) {
-        cqlLink.appendChild(h("a", { class: "ds-btn", href: "/ui/cql?package=" + encodeURIComponent(name + "#" + version), text: M("cql-link") }));
+        cqlLink.appendChild(linkButton(M("cql-link"), "/ui/cql?package=" + encodeURIComponent(name + "#" + version), { variant: "ghost" }));
       }
       show(cqlLink, !!(cqlLink && cqlLink.firstChild));
-      // One table of types (G7-10): Type | Resources | Browse, each row
-      // expanding in place into that type's resources.
-      var typeRows = h("tbody");
-      Object.keys(resources).forEach(function (type) {
+      var typeRows = clear($("pkg-types"));
+      var TL = labelsOf(typeRows);
+      var types = Object.keys(resources);
+      if (!types.length) messageRow(typeRows, M("detail-no-resources"));
+      types.forEach(function (type) {
         var rows = resources[type];
-        var expand = h("button", { type: "button", class: "ds-btn ds-btn--ghost", "aria-expanded": "false", text: M("show-resources") });
-        var browse = rows.some(function (r) { return r.target === "hfs"; })
-          ? h("a", { href: "/ui/resources?type=" + encodeURIComponent(type), text: M("res-browse-type", { type: type }) })
-          : "";
+        var hts = rows.filter(function (r) { return r.target === "hts"; }).length;
+        var expand = button(M("show-resources"), { variant: "ghost" });
+        expand.setAttribute("aria-expanded", "false");
+        var href = browseHref(type, rows);
         var row = h("tr", null, [
-          h("td", { class: "ds-nowrap", "data-label": M("col-type") }, [h("strong", { text: type })]),
-          h("td", { class: "num ds-num", "data-label": M("col-resources"), text: num(rows.length) }),
-          h("td", { "data-label": "" }, [browse]),
-          h("td", { class: "ds-actions-cell" }, [h("div", { class: "ds-row-actions" }, [expand])]),
+          td(TL[0], [h("strong", { text: type })], "ds-nowrap"),
+          td(TL[1], [h("span", { text: num(rows.length) })], "num ds-num"),
+          td(TL[2], [h("span", { text: hts === rows.length ? M("target-hts") : hts ? M("target-hfs") + " · " + M("target-hts") + " " + num(hts) : M("target-hfs") })]),
+          td(TL[3], [h("div", { class: "ds-row-actions" }, [href ? linkButton(M("res-browse-package"), href, { variant: "ghost" }) : null, expand])], "ds-actions-cell"),
         ]);
         var detailRow = null;
         expand.addEventListener("click", function () {
@@ -1224,37 +2082,79 @@
             return;
           }
           if (!detailRow) {
-            detailRow = h("tr", { class: "pkg-type-row" }, [h("td", { colspan: "4" }, [resourcesTable(type, rows, false)])]);
+            detailRow = h("tr", null, [h("td", { colspan: "4" }, [resourcesTable(type, rows, false)])]);
             row.after(detailRow);
           }
           detailRow.hidden = false;
         });
         typeRows.appendChild(row);
       });
-      types.appendChild(h("div", { class: "ds-table-wrap", tabindex: "0" }, [
-        h("table", { class: "ds-table ds-table--dense ds-table--stack" }, [
-          h("thead", null, [h("tr", null, [
-            h("th", { scope: "col", text: M("col-type") }),
-            h("th", { scope: "col", class: "num ds-num", text: M("col-resources") }),
-            h("th", { scope: "col" }, [h("span", { class: "ds-visually-hidden", text: M("res-browse-type", { type: "" }) })]),
-            h("th", { scope: "col" }, [h("span", { class: "ds-visually-hidden", text: M("show-resources") })]),
-          ])]),
-          typeRows,
-        ]),
-      ]));
       show(body, true);
+      versions();
+    }
+
+    // Installed versions of this package next to what the registry offers.
+    function versions() {
+      var tbody = $("pkg-versions");
+      if (!tbody) return;
+      messageRow(tbody, M("detail-loading"), true);
+      Promise.all([api(""), api("/registry/versions/" + encodeURIComponent(name))]).then(function (r) {
+        all = ((r[0].body && r[0].body.packages) || []).filter(function (p) { return p.name === name; });
+        var mine = {};
+        all.forEach(function (p) { mine[p.version] = p; });
+        var reg = (r[1].body && r[1].body.versions) || [];
+        var latest = r[1].body && (r[1].body.latest || (reg[0] && reg[0].version));
+        var list = reg.slice();
+        all.forEach(function (p) {
+          if (!list.some(function (v) { return v.version === p.version; })) list.push({ version: p.version });
+        });
+        list.sort(function (a, b) { return compareVersions(b.version, a.version); });
+        clear(tbody);
+        var L = labelsOf(tbody);
+        if (!r[1].ok && !all.length) {
+          messageRow(tbody, M("detail-versions-unavailable", { detail: failure(r[1]) }));
+        }
+        var top = all.map(function (p) { return p.version; }).sort(compareVersions).pop() || version;
+        list.slice(0, 30).forEach(function (v) {
+          var have = mine[v.version];
+          var status = v.version === version ? badge("accent", M("version-this"), "this")
+            : have ? badge("ok", M("state-installed"), "installed")
+              : h("span", { class: "ds-muted", text: M("version-available") });
+          var newer = compareVersions(v.version, top) > 0 && v.version.indexOf("-") < 0;
+          var action = have
+            ? (v.version !== version ? linkButton(M("detail"), packageHref(name, v.version), { variant: "ghost" }) : null)
+            : linkButton(newer ? M("upgrade-to", { version: v.version }) : M("install"), "/ui/packages?install=" + encodeURIComponent(name) + "&version=" + encodeURIComponent(v.version), { variant: "ghost" });
+          tbody.appendChild(h("tr", null, [
+            td(L[0], [h("code", { class: "ds-mono", text: v.version }), v.version === latest ? h("span", { class: "ds-cell-sub", text: M("latest-tag") }) : null], "ds-primary-cell"),
+            td(L[1], [status]),
+            td(L[2], [h("span", { text: v.date ? day(v.date) : "—" })], "ds-nowrap"),
+            td(L[3], [h("span", { text: v.fhirVersion || "—" })]),
+            td(L[4], [h("div", { class: "ds-row-actions" }, [action])], "ds-actions-cell"),
+          ]));
+        });
+        if (!tbody.firstChild) messageRow(tbody, M("detail-versions-unavailable", { detail: failure(r[1]) }));
+        // The head's upgrade action names the version it upgrades to.
+        if (upgrade) {
+          var up = latest && compareVersions(latest, top) > 0 && version === top ? latest : null;
+          show(upgrade, !!up);
+          if (up) {
+            upgrade.setAttribute("href", "/ui/packages?install=" + encodeURIComponent(name) + "&version=" + encodeURIComponent(up));
+            upgrade.querySelector("span").textContent = M("upgrade-to", { version: up });
+          }
+        }
+      });
     }
 
     function load() {
       return api("/" + encodeURIComponent(name) + "/" + encodeURIComponent(version)).then(function (res) {
         show(busy, false);
         if (res.status === 404) {
-          error.textContent = M("detail-not-installed", { package: name + "#" + version });
+          clear(error).appendChild(alertBox("warn", M("detail-not-installed", { package: name + "#" + version }), ""));
           show(error, true);
           return;
         }
         if (!res.ok || !res.body) {
-          error.textContent = M("request-failed", { detail: failure(res) });
+          clear(error).appendChild(alertBox("danger", M("request-failed", { detail: failure(res) }), ""));
           show(error, true);
           return;
         }
@@ -1262,98 +2162,12 @@
       });
     }
 
-    // ---- upgrade
-    var upgrade = document.getElementById("pkg-upgrade");
-    var upgradeNote = document.getElementById("pkg-upgrade-note");
-    upgrade.addEventListener("click", function () {
-      upgrade.disabled = true;
-      api("/registry/versions/" + encodeURIComponent(name)).then(function (res) {
-        upgrade.disabled = false;
-        var newest = res.body && res.body.versions && res.body.versions[0] && res.body.versions[0].version;
-        var latest = (res.body && res.body.latest) || newest;
-        if (!res.ok || !latest) {
-          upgradeNote.textContent = M("request-failed", { detail: failure(res) });
-          return;
-        }
-        if (latest === version) {
-          upgradeNote.textContent = M("upgrade-none");
-          return;
-        }
-        location.href = "/ui/packages?install=" + encodeURIComponent(name) + "&version=" + encodeURIComponent(latest);
+    var removeBtn = $("pkg-remove");
+    if (removeBtn) {
+      removeBtn.addEventListener("click", function (e) {
+        remover.open({ name: name, version: version, dependents: (detail && detail.dependents) || [] }, e.currentTarget);
       });
-    });
-
-    // ---- remove (typed-name confirmation)
-    var dialog = document.getElementById("pkg-remove-dialog");
-    var input = document.getElementById("pkg-remove-input");
-    var submit = document.getElementById("pkg-remove-submit");
-    var blocked = document.getElementById("pkg-remove-blocked");
-    var removeStatus = document.getElementById("pkg-remove-status");
-    var removeError = document.getElementById("pkg-remove-error");
-    document.getElementById("pkg-remove-title").textContent = M("remove-title", { package: name + "#" + version });
-    document.getElementById("pkg-remove-label").textContent = M("remove-confirm", { name: name });
-    input.setAttribute("placeholder", name);
-    document.getElementById("pkg-remove").addEventListener("click", function () {
-      input.value = "";
-      submit.disabled = true;
-      show(removeError, false);
-      show(removeStatus, false);
-      var deps = (detail && detail.dependents) || [];
-      blocked.textContent = deps.length ? M("remove-blocked", { packages: deps.join(", ") }) : "";
-      show(blocked, deps.length > 0);
-      input.disabled = deps.length > 0;
-      if (dialog.showModal) dialog.showModal();
-      else dialog.setAttribute("open", "");
-      if (!deps.length) input.focus();
-    });
-    document.getElementById("pkg-remove-cancel").addEventListener("click", function () {
-      dialog.close ? dialog.close() : dialog.removeAttribute("open");
-    });
-    input.addEventListener("input", function () {
-      submit.disabled = input.value.trim() !== name;
-    });
-    document.getElementById("pkg-remove-form").addEventListener("submit", function (e) {
-      e.preventDefault();
-      if (input.value.trim() !== name) return;
-      submit.disabled = true;
-      input.disabled = true;
-      removeStatus.querySelector("[data-busy-label]").textContent = M("removing");
-      show(removeStatus, true);
-      api("/" + encodeURIComponent(name) + "/" + encodeURIComponent(version) + "?wait=20", { method: "DELETE" }).then(function (res) {
-        if (!res.body || !res.body.id) {
-          show(removeStatus, false);
-          removeError.textContent = M("request-failed", { detail: failure(res) });
-          show(removeError, true);
-          input.disabled = false;
-          return;
-        }
-        pollJob(res.body.id, function (job, err) {
-          if (err) {
-            show(removeStatus, false);
-            removeError.textContent = M("request-failed", { detail: err });
-            show(removeError, true);
-            return;
-          }
-          if (!finished(job)) {
-            removeStatus.querySelector("[data-busy-label]").textContent = M("removing") + " " + M("progress-resources", { done: num(job.resourcesDone), total: num(job.resourcesTotal) });
-            return;
-          }
-          var r = job.result || {};
-          var deleted = Object.keys(r.deleted || {}).reduce(function (a, k) { return a + r.deleted[k]; }, 0);
-          removeStatus.querySelector("[data-busy-label]").textContent = M("removed", { deleted: num(deleted), kept: num((r.keptShared || 0) + (r.keptPreexisting || 0)) });
-          removeStatus.querySelector(".ds-spinner").hidden = true;
-          if (job.status === "failed") {
-            removeError.textContent = M("result-failed", { detail: r.error || "" });
-            show(removeError, true);
-            return;
-          }
-          setTimeout(function () {
-            location.href = "/ui/packages";
-          }, 1500);
-        });
-      });
-    });
-
+    }
     load();
   }
 
@@ -1372,12 +2186,12 @@
     else go();
   }
 
-  onPage("packages-app", "#pkg-app", function () {
-    initApp();
+  onPage("packages-app", "#pkg-app", function (el) {
+    initApp(el);
     return stopAllPolls;
   });
-  onPage("packages-detail", "#pkg-detail", function () {
-    initDetail();
+  onPage("packages-detail", "#pkg-detail", function (el) {
+    initDetail(el);
     return stopAllPolls;
   });
 })();

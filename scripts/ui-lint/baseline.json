@@ -4,17 +4,18 @@
   "css-color-literal": 3,
   "css-raw-px-spacing": 92,
   "css-important": 2,
-  "css-page-selector": 215,
+  "css-page-selector": 214,
   "ds-css-scope": 0,
-  "tpl-table": 18,
+  "tpl-table": 15,
   "tpl-card": 0,
   "tpl-tabs": 1,
-  "tpl-inline-style": 7,
+  "tpl-inline-style": 5,
   "tpl-script-swap": 0,
-  "tpl-page-layout": 0
+  "tpl-page-layout": 0,
+  "css-vendor-list": 0
  },
  "metrics": {
-  "css-total-lines": 21147
+  "css-total-lines": 20856
  },
  "counts": {
   "css-color-literal\tcrates/ui/assets/app.css\tcomponents |  :: .sidebar:hover, .sidebar:focus-within { box-shadow: 0 8px 32px rgba(0, 0, 0, 0.14) }": 1,
@@ -166,7 +167,6 @@
   "css-page-selector\tcrates/ui/assets/app.css\tpages |  :: .user-menu__seg a:focus-visible": 1,
   "css-page-selector\tcrates/ui/assets/app.css\tpages |  :: .user-menu__seg a:hover": 1,
   "css-page-selector\tcrates/ui/assets/app.css\tpages |  :: .user-menu__seg a[aria-current=\"true\"]": 1,
-  "css-page-selector\tcrates/ui/assets/app.css\tpages |  :: :root": 1,
   "css-page-selector\tcrates/ui/assets/app.css\tpages |  :: :root .theme-img--dark": 1,
   "css-page-selector\tcrates/ui/assets/app.css\tpages |  :: :root[data-kbd=\"mac\"] .sidebar__kbd": 1,
   "css-page-selector\tcrates/ui/assets/app.css\tpages |  :: :root[data-kbd=\"mac\"] .sidebar__kbd .kbd-mac": 1,
@@ -327,7 +327,6 @@
   "css-raw-px-spacing\tcrates/ui/assets/search.css\tcomponents | @media (max-width: 640px) :: .gsearch--expanded .gsearch__form { inset: 8px 12px }": 1,
   "tpl-inline-style\tcrates/hts-ui/templates/partials/hts-raw-fold.html\tstyle=": 2,
   "tpl-inline-style\tcrates/ui-chrome/templates/partials/json-view.html\tstyle=": 1,
-  "tpl-inline-style\tcrates/ui/templates/pages/packages.html\tstyle=": 2,
   "tpl-inline-style\tcrates/ui/templates/partials/editor-form-pane.html\tstyle=": 1,
   "tpl-inline-style\tcrates/ui/templates/partials/json-view.html\tstyle=": 1,
   "tpl-table\tcrates/hts-ui/templates/partials/hts-browser-older.html\t<table>": 1,
@@ -337,7 +336,6 @@
   "tpl-table\tcrates/ui-chrome/templates/partials/capability-operations-card.html\t<table>": 1,
   "tpl-table\tcrates/ui-chrome/templates/partials/capability-resources-card.html\t<table>": 1,
   "tpl-table\tcrates/ui/templates/pages/index.html\t<table>": 1,
-  "tpl-table\tcrates/ui/templates/pages/packages.html\t<table>": 3,
   "tpl-table\tcrates/ui/templates/pages/search-parameters.html\t<table>": 1,
   "tpl-table\tcrates/ui/templates/pages/sql-export-new.html\t<table>": 1,
   "tpl-table\tcrates/ui/templates/partials/idp/access-preview.html\t<table>": 1,

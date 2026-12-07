@@ -65,6 +65,10 @@ test.describe("geometry guard", () => {
           document.querySelectorAll("main table").forEach((t) => {
             const head = t.querySelector("thead");
             if (!head || !vis(head) || !vis(t)) return;
+            // A stacked table on a phone hides its header visually (clipped
+            // to 1 px, still in the accessibility tree) and its rows become cards.
+            const hr = head.getBoundingClientRect();
+            if (t.classList.contains("ds-table--stack") && (hr.height <= 2 || hr.width <= 2)) return;
             t.querySelectorAll(":scope > tbody > tr").forEach((tr) => {
               if (!vis(tr)) return;
               const d = getComputedStyle(tr).display;

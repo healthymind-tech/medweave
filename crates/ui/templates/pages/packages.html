@@ -2,20 +2,30 @@
 {% import "ds/macros.html" as ds %}
 
 {#
-  FHIR package (IG) management, List page template. Everything is driven by
-  packages.js against the admin API (`[base]/admin/packages`, crates/rest
-  handlers/admin_packages.rs): the list card's toolbar switches its three
-  client-side views (Installed list, the marketplace index — FHIR/ig-registry,
-  Taiwan first — with registry search and install by name, `.tgz` upload);
-  recent jobs and the install wizard (dependency tree → options → live
-  progress → result, which takes the list card's place) follow it. The
-  registry / terminology / cache facts are the head's facts row.
+  FHIR package (IG) management — a package manager, List page template.
+  Everything is driven by packages.js against the admin API
+  (`[base]/admin/packages`, crates/rest handlers/admin_packages.rs).
+
+  Head: the registry / terminology / cache facts and the one primary action,
+  "Install package", which opens one dialog with the three ways in
+  (registry search, name + version, .tgz upload). Every way leads into the
+  same install wizard dialog: plan (a preview — nothing installed) →
+  options → explicit confirmation → live progress → result.
+
+  Views are URLs (?view=, ds::segmented links): Installed (table with
+  status filter, upgrade / remove), Marketplace (facet rail, paged result
+  rows, a detail panel per guide) and Jobs (live progress; a preview job
+  offers "Continue install"). A preview that was never installed is also
+  named in the notices with the same action.
 #}
 
 {% block title %}{{ i18n.t("packages-title") }} — {{ i18n.t("app-title") }}{% endblock %}
 
 {% block head_context %}{% include "partials/shell/context.html" %}{% endblock %}
 {% block head_title %}{{ i18n.t("packages-title") }}{% endblock %}
+{% block head_actions %}
+{% if enabled %}{% call ds::dialog_trigger(i18n.t("packages-install-open"), "pkg-install-dialog", "primary", "plus", false, "pkg-install-trigger") %}{% endcall %}{% endif %}
+{% endblock %}
 {% block head_sub %}
 {% if enabled %}
 <div class="ds-page-meta" id="pkg-status" aria-live="polite">
@@ -26,22 +36,48 @@
 {% else %}{{ i18n.t("packages-lede") }}{% endif %}
 {% endblock %}
 
+{% block notices %}
+{% if enabled %}
+<div id="pkg-preview-notice" hidden>
+  {% call ds::alert("warn", i18n.t("packages-preview-notice-title")) %}
+    <p class="ds-alert__text" id="pkg-preview-notice-text"></p>
+    <div class="ds-cluster ds-gap-sm">
+      <button type="button" class="ds-btn ds-btn--primary" id="pkg-preview-continue"><span>{{ i18n.t("packages-continue-install") }}</span></button>
+      <button type="button" class="ds-btn ds-btn--ghost" id="pkg-preview-dismiss"><span>{{ i18n.t("packages-dismiss") }}</span></button>
+    </div>
+  {% endcall %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block rail %}
+{% if enabled && view == "market" %}
+<aside class="ds-filter-rail ds-rail" id="pkg-facets" aria-label="{{ i18n.t("packages-facets") }}">
+  <div class="ds-filter-rail__top ds-cluster ds-gap-sm ds-justify-between">
+    <div class="ds-filter-rail__heading">{{ i18n.t("packages-facets") }}</div>
+    <button type="button" class="ds-btn ds-btn--ghost ds-btn--icon" id="pkg-facets-toggle" aria-controls="pkg-facet-list" aria-expanded="true" aria-label="{{ i18n.t("packages-facets-hide") }}" title="{{ i18n.t("packages-facets-hide") }}">{% call ds::icon("sliders") %}{% endcall %}</button>
+  </div>
+  <div class="ds-filter-rail__list" id="pkg-facet-list"></div>
+</aside>
+{% endif %}
+{% endblock %}
+
 {% block toolbar %}
 {% if enabled %}
-<div class="ds-toolbar">
-  <label class="ds-search">
-    <span class="ds-visually-hidden">{{ i18n.t("packages-installed-search") }}</span>
-    {% call ds::icon("search") %}{% endcall %}
-    <input class="ds-search__input" type="search" id="pkg-installed-filter" placeholder="{{ i18n.t("packages-installed-search") }}" autocomplete="off" aria-label="{{ i18n.t("packages-installed-search") }}">
-  </label>
-  {% call ds::segmented_tabs(i18n.t("packages-tabs-label")) %}
-    {% call ds::segmented_tab(i18n.t("packages-tab-installed"), "pkg-tab-installed", "pkg-pane-installed", true, "pkg-tab", "installed") %}{% endcall %}
-    {% call ds::segmented_tab(i18n.t("packages-tab-market"), "pkg-tab-market", "pkg-pane-market", false, "pkg-tab", "market") %}{% endcall %}
-    {% call ds::segmented_tab(i18n.t("packages-tab-upload"), "pkg-tab-upload", "pkg-pane-upload", false, "pkg-tab", "upload") %}{% endcall %}
-  {% endcall %}
+{% call ds::toolbar(i18n.t("packages-toolbar-label"), "", "get", "pkg-toolbar") %}
+  <input type="hidden" name="view" value="{{ view }}">
+  {% call ds::segmented(self.view_tabs(), i18n.t("packages-tabs-label")) %}{% endcall %}
+  {% if view == "installed" %}
+    {% call ds::search("q", i18n.t("packages-installed-search"), q.clone(), i18n.t("packages-installed-search"), "pkg-installed-q") %}{% endcall %}
+    {% call ds::filter_select("status", i18n.t("packages-filter-status"), self.status_options(), "pkg-installed-status") %}{% endcall %}
+  {% else if view == "market" %}
+    {% call ds::search("q", i18n.t("packages-market-search"), q.clone(), i18n.t("packages-market-search"), "pkg-market-q") %}{% endcall %}
+  {% else %}
+    {% call ds::filter_select("kind", i18n.t("packages-jobs-filter-kind"), self.kind_options(), "pkg-jobs-kind") %}{% endcall %}
+  {% endif %}
   {% call ds::toolbar_spacer() %}{% endcall %}
-  <span class="ds-card__sub" id="pkg-installed-count"></span>
-</div>
+  <span class="ds-card__sub" id="pkg-count" aria-live="polite"></span>
+{% endcall %}
 {% endif %}
 {% endblock %}
 
@@ -49,230 +85,171 @@
 {% if !enabled %}
 <div id="pkg-disabled">{% call ds::empty_state(i18n.t("packages-disabled"), "", "info") %}{% endcall %}</div>
 {% else %}
-<div id="pkg-app" class="ds-pkg">
-  <div id="pkg-views">
-    <!-- ============ Installed ============ -->
-    <div class="ds-pkg-pane" id="pkg-pane-installed" role="tabpanel" aria-labelledby="pkg-tab-installed" tabindex="0">
-        <div class="ds-table-wrap" tabindex="0">
-          <table class="ds-table ds-table--stack ds-pkg-table">
-            <thead>
-              <tr>
-                <th scope="col">{{ i18n.t("packages-col-name") }}</th>
-                <th scope="col">{{ i18n.t("packages-col-version") }}</th>
-                <th scope="col">{{ i18n.t("packages-col-fhir") }}</th>
-                <th scope="col">{{ i18n.t("packages-col-installed") }}</th>
-                <th scope="col" class="num">{{ i18n.t("packages-col-resources") }}</th>
-                <th scope="col">{{ i18n.t("packages-col-dependencies") }}</th>
-                <th scope="col">{{ i18n.t("packages-col-status") }}</th>
-              </tr>
-            </thead>
-            <tbody id="pkg-installed-rows">
-              <tr class="ds-table__empty"><td colspan="7"><span class="ds-spinner" aria-hidden="true"></span> {{ i18n.t("packages-detail-loading") }}</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <footer class="ds-card__foot" id="pkg-installed-foot" hidden>
-          <nav class="ds-pagination" aria-label="{{ i18n.t("packages-tab-installed") }}">
-            <span class="ds-pagination__summary" id="pkg-installed-summary"></span>
-            <span class="ds-pagination__links">
-              <button type="button" class="ds-btn" id="pkg-installed-prev">{% call ds::icon("chevron-left") %}{% endcall %}<span>{{ i18n.t("packages-page-prev") }}</span></button>
-              <button type="button" class="ds-btn" id="pkg-installed-next"><span>{{ i18n.t("packages-page-next") }}</span>{% call ds::icon("arrow-right") %}{% endcall %}</button>
-            </span>
-          </nav>
-        </footer>
-    </div>
-
-    <!-- ============ Marketplace ============ -->
-    <div class="ds-pkg-pane" id="pkg-pane-market" role="tabpanel" aria-labelledby="pkg-tab-market" tabindex="0" hidden>
-      <form class="ds-toolbar ds-pkg-filters" id="pkg-market-form" role="search" aria-label="{{ i18n.t("packages-market-search") }}">
-        <label class="ds-search">
-          <span class="ds-visually-hidden">{{ i18n.t("packages-market-search") }}</span>
-          {% call ds::icon("search") %}{% endcall %}
-          <input class="ds-search__input" type="search" id="pkg-market-q" name="q" placeholder="{{ i18n.t("packages-market-search") }}" autocomplete="off">
-        </label>
-        <label class="ds-filter"><span class="ds-visually-hidden">{{ i18n.t("packages-filter-country") }}</span><select class="ds-filter__select" id="pkg-market-country" name="country" aria-label="{{ i18n.t("packages-filter-country") }}"><option value="">{{ i18n.t("packages-filter-country") }}: {{ i18n.t("packages-filter-any") }}</option></select></label>
-        <label class="ds-filter"><span class="ds-visually-hidden">{{ i18n.t("packages-filter-category") }}</span><select class="ds-filter__select" id="pkg-market-category" name="category" aria-label="{{ i18n.t("packages-filter-category") }}"><option value="">{{ i18n.t("packages-filter-category") }}: {{ i18n.t("packages-filter-any") }}</option></select></label>
-        <label class="ds-filter"><span class="ds-visually-hidden">{{ i18n.t("packages-filter-authority") }}</span><select class="ds-filter__select" id="pkg-market-authority" name="authority" aria-label="{{ i18n.t("packages-filter-authority") }}"><option value="">{{ i18n.t("packages-filter-authority") }}: {{ i18n.t("packages-filter-any") }}</option></select></label>
-        <label class="ds-filter"><span class="ds-visually-hidden">{{ i18n.t("packages-filter-fhir") }}</span><select class="ds-filter__select" id="pkg-market-fhir" name="fhirversion" aria-label="{{ i18n.t("packages-filter-fhir") }}">
-          <option value="">{{ i18n.t("packages-filter-fhir") }}: {{ i18n.t("packages-filter-any") }}</option>
-          <option value="R4" selected>R4</option>
-          <option value="R4B">R4B</option>
-          <option value="R5">R5</option>
-        </select></label>
-        {% call ds::toolbar_spacer() %}{% endcall %}
-        <p class="ds-card__sub" id="pkg-market-count" aria-live="polite"></p>
-      </form>
-      {% call ds::card_body() %}
-        <div class="ds-alert ds-alert--warn" id="pkg-market-error" hidden></div>
-        <ul class="ds-pkg-cards" id="pkg-market-results"></ul>
-        <div class="ds-pkg-more"><button type="button" class="ds-btn" id="pkg-market-more" hidden>{{ i18n.t("packages-market-more") }}</button></div>
-        <div class="ds-pkg-registry" id="pkg-registry" hidden>
-          <h3 class="ds-pkg-subhead">{{ i18n.t("packages-registry-results") }}</h3>
-          <ul class="ds-pkg-registry__list" id="pkg-registry-results"></ul>
-        </div>
-      {% endcall %}
-      {% call ds::card_foot() %}
-        <h2 class="ds-subhead">{{ i18n.t("packages-install-by-name") }}</h2>
-        <form class="ds-pkg-byname ds-cluster ds-gap-sm ds-align-end ds-form" id="pkg-byname" novalidate>
-          <label class="ds-field">
-            <span class="ds-field__label">{{ i18n.t("packages-install-name") }}</span>
-            <input class="ds-field__input" type="text" id="pkg-byname-name" required autocomplete="off" spellcheck="false" autocapitalize="off"
-                   placeholder="{{ i18n.t("packages-install-name-placeholder") }}" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*">
-          </label>
-          <label class="ds-field">
-            <span class="ds-field__label">{{ i18n.t("packages-install-version") }}</span>
-            <input class="ds-field__input" type="text" id="pkg-byname-version" list="pkg-byname-versions" autocomplete="off" spellcheck="false"
-                   placeholder="{{ i18n.t("packages-install-version-latest") }}" aria-describedby="pkg-byname-hint">
-            <span class="ds-field__hint" id="pkg-byname-hint">{{ i18n.t("packages-install-version-hint") }}</span>
-          </label>
-          <datalist id="pkg-byname-versions"></datalist>
-          <button type="submit" class="ds-btn ds-btn--primary">{{ i18n.t("packages-install") }}</button>
-        </form>
-      {% endcall %}
-    </div>
-
-    <!-- ============ Upload ============ -->
-    <div class="ds-pkg-pane" id="pkg-pane-upload" role="tabpanel" aria-labelledby="pkg-tab-upload" tabindex="0" hidden>
-      {% call ds::card_body() %}
-        <button type="button" class="ds-batch-drop" id="pkg-drop">
-          <strong class="ds-touch-only">{{ i18n.t("ui-drop-tap") }}</strong>
-          <strong class="ds-hover-only">{{ i18n.t("packages-upload-drop") }}</strong>
-          <span class="ds-hover-only">{{ i18n.t("packages-upload-browse") }}</span>
-        </button>
-        <input type="file" id="pkg-file" accept=".tgz,.tar.gz,application/gzip,application/x-gzip" hidden>
-        <p class="ds-muted ds-pkg-upload__hint">{{ i18n.t("packages-upload-hint") }}</p>
-        <p class="ds-busy-status" id="pkg-upload-status" role="status" hidden><span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span></p>
-        <div class="ds-alert ds-alert--warn" id="pkg-upload-error" hidden></div>
-      {% endcall %}
-    </div>
+<div id="pkg-app" data-view="{{ view }}">
+  {% if view == "installed" %}
+  {% let cols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-name")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-version")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-fhir")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-installed")), helios_ui_chrome::ds::Col::num(i18n.t("packages-col-resources")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-dependencies")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-status")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-col-actions"))] %}
+  {% call ds::table_live(cols, i18n.t("packages-tab-installed"), "pkg-installed-rows", false, true) %}{% endcall %}
+  <div id="pkg-installed-empty" hidden>
+    {% call ds::empty_state(i18n.t("packages-installed-empty-title"), i18n.t("packages-installed-empty-text"), "info") %}
+      {% call ds::dialog_trigger(i18n.t("packages-install-open"), "pkg-install-dialog", "primary", "plus") %}{% endcall %}
+    {% endcall %}
   </div>
+  {% else if view == "market" %}
+  <div id="pkg-market-error" hidden></div>
+  {% let cols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-name")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-publisher")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-latest")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-status")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-col-actions"))] %}
+  {% call ds::table_live(cols, i18n.t("packages-tab-market"), "pkg-market-rows", false, true) %}{% endcall %}
+  {% else %}
+  {% let cols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-package")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-kind")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-status")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-progress")), helios_ui_chrome::ds::Col::num(i18n.t("packages-jobs-col-resources")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-when")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-duration")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-errors")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-jobs-col-actions"))] %}
+  {% call ds::table_live(cols, i18n.t("packages-tab-jobs"), "pkg-jobs-rows", false, true) %}{% endcall %}
+  {% endif %}
+
+  {# ============ Install package: the three ways in ============ #}
+  {% call ds::dialog("pkg-install-dialog", i18n.t("packages-install-title"), i18n.t("packages-close"), false, "", true) %}
+  <form id="pkg-install-form" novalidate>
+    {% call ds::segmented_tabs(i18n.t("packages-install-ways"), "pkg-install-tabs") %}
+      {% call ds::segmented_tab(i18n.t("packages-way-search"), "pkg-way-search-tab", "pkg-way-search", true, "pkg-way", "search") %}{% endcall %}
+      {% call ds::segmented_tab(i18n.t("packages-way-name"), "pkg-way-name-tab", "pkg-way-name", false, "pkg-way", "name") %}{% endcall %}
+      {% call ds::segmented_tab(i18n.t("packages-tab-upload"), "pkg-way-upload-tab", "pkg-way-upload", false, "pkg-way", "upload") %}{% endcall %}
+    {% endcall %}
+
+    <div class="ds-stack ds-gap-sm" id="pkg-way-search" role="tabpanel" aria-labelledby="pkg-way-search-tab">
+      <div class="ds-cluster ds-gap-sm">{% call ds::search("q", i18n.t("packages-search-registry"), "", i18n.t("packages-search-registry"), "pkg-search-q") %}{% endcall %}</div>
+      <p class="ds-field__hint">{{ i18n.t("packages-search-hint") }}</p>
+      {% let scols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-name")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-latest")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-status")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-col-actions"))] %}
+      {% call ds::table_live(scols, i18n.t("packages-way-search"), "pkg-search-rows", true, true) %}{% endcall %}
+    </div>
+
+    <div class="ds-stack ds-gap-md" id="pkg-way-name" role="tabpanel" aria-labelledby="pkg-way-name-tab" hidden>
+      <div class="ds-field">
+        <label class="ds-field__label" for="pkg-byname-name">{{ i18n.t("packages-install-name") }} <span class="ds-field__req" aria-hidden="true">*</span></label>
+        <input class="ds-field__control ds-mono" type="text" id="pkg-byname-name" name="name" required aria-required="true" autocomplete="off" spellcheck="false" autocapitalize="off"
+               placeholder="{{ i18n.t("packages-install-name-placeholder") }}" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*">
+      </div>
+      <div class="ds-field">
+        <label class="ds-field__label" for="pkg-byname-version">{{ i18n.t("packages-install-version") }}</label>
+        <input class="ds-field__control ds-mono" type="text" id="pkg-byname-version" name="version" list="pkg-byname-versions" autocomplete="off" spellcheck="false" autocapitalize="off"
+               placeholder="{{ i18n.t("packages-install-version-latest") }}" aria-describedby="pkg-byname-hint">
+        <p class="ds-field__hint" id="pkg-byname-hint">{{ i18n.t("packages-install-version-hint") }}</p>
+        <datalist id="pkg-byname-versions"></datalist>
+      </div>
+    </div>
+
+    <div class="ds-stack ds-gap-sm" id="pkg-way-upload" role="tabpanel" aria-labelledby="pkg-way-upload-tab" hidden>
+      <button type="button" class="ds-batch-drop" id="pkg-drop">
+        <strong class="ds-touch-only">{{ i18n.t("ui-drop-tap") }}</strong>
+        <strong class="ds-hover-only">{{ i18n.t("packages-upload-drop") }}</strong>
+        <span class="ds-hover-only">{{ i18n.t("packages-upload-browse") }}</span>
+      </button>
+      <input type="file" id="pkg-file" accept=".tgz,.tar.gz,application/gzip,application/x-gzip" hidden>
+      <p class="ds-field__hint">{{ i18n.t("packages-upload-hint") }}</p>
+      <p class="ds-busy-status" id="pkg-upload-status" role="status" hidden><span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span></p>
+      <div id="pkg-upload-error" hidden></div>
+    </div>
+
+    <div class="ds-addbox__actions">
+      <button type="button" class="ds-btn" data-ds-dialog-close><span>{{ i18n.t("packages-cancel") }}</span></button>
+      <button type="submit" class="ds-btn ds-btn--primary" id="pkg-install-submit" hidden><span>{{ i18n.t("packages-review-plan") }}</span></button>
+    </div>
+  </form>
+  {% endcall %}
+
+  {# ============ Install wizard ============ #}
+  {% call ds::dialog("pkg-wizard", i18n.t("packages-title"), i18n.t("packages-close"), false, "", true) %}
+  <form id="pkg-wizard-form" novalidate>
+    {% call ds::wizard_steps(self.wizard_steps(), i18n.t("packages-wizard-steps")) %}{% endcall %}
+
+    <div class="ds-stack ds-gap-md" id="pkg-wz-plan">
+      {% call ds::alert("info", i18n.t("packages-preview-badge"), i18n.t("packages-preview-lede")) %}{% endcall %}
+      <div class="ds-cluster ds-gap-md ds-align-end">
+        <div class="ds-field">
+          <label class="ds-field__label" for="pkg-wz-version">{{ i18n.t("packages-install-version") }}</label>
+          <select class="ds-field__control ds-field__select" id="pkg-wz-version"></select>
+        </div>
+        <p class="ds-card__sub ds-grow" id="pkg-wz-totals" aria-live="polite"></p>
+      </div>
+      <p class="ds-busy-status" id="pkg-wz-plan-busy" role="status"><span class="ds-spinner" aria-hidden="true"></span><span>{{ i18n.t("packages-wizard-planning") }}</span></p>
+      <div id="pkg-wz-plan-error" hidden></div>
+      {% let tcols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-package")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-action")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-resources")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-required-by")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-col-skip"))] %}
+      {% call ds::table_live(tcols, i18n.t("packages-step-plan"), "pkg-wz-tree", true, true) %}{% endcall %}
+      <p class="ds-field__hint">{{ i18n.t("packages-tree-lede") }}</p>
+    </div>
+
+    <div class="ds-stack ds-gap-md" id="pkg-wz-options" hidden>
+      {% call ds::field_checkbox(i18n.t("packages-opt-dependencies"), "includeDependencies", true, "", false, "pkg-opt-deps") %}{% endcall %}
+      {% call ds::field_checkbox(i18n.t("packages-opt-examples"), "includeExamples", false, i18n.t("packages-opt-examples-hint"), false, "pkg-opt-examples") %}{% endcall %}
+      {% call ds::radio_cards("mode", i18n.t("packages-opt-mode"), self.mode_options()) %}{% endcall %}
+      {% call ds::radio_cards("dependencyPolicy", i18n.t("packages-opt-policy"), self.policy_options()) %}{% endcall %}
+      {% call ds::radio_cards("terminology", i18n.t("packages-opt-terminology"), self.terminology_options()) %}{% endcall %}
+    </div>
+
+    <div class="ds-stack ds-gap-md" id="pkg-wz-confirm" hidden>
+      {% call ds::alert("warn", i18n.t("packages-confirm-title"), i18n.t("packages-confirm-lede")) %}{% endcall %}
+      <p class="ds-busy-status" id="pkg-wz-confirm-busy" role="status" hidden><span class="ds-spinner" aria-hidden="true"></span><span>{{ i18n.t("packages-confirm-replanning") }}</span></p>
+      <dl class="ds-facts" id="pkg-wz-facts"></dl>
+      {% let ccols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-package")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-action")), helios_ui_chrome::ds::Col::num(i18n.t("packages-col-resources"))] %}
+      {% call ds::table_live(ccols, i18n.t("packages-step-confirm"), "pkg-wz-confirm-rows", true, true) %}{% endcall %}
+    </div>
+
+    <div class="ds-stack ds-gap-md" id="pkg-wz-progress" hidden>
+      <p class="ds-subhead" id="pkg-wz-phase" role="status" aria-live="polite"></p>
+      <div class="ds-grid ds-grid--2 ds-gap-md">
+        <div id="pkg-wz-meter-packages">{% call ds::meter(i18n.t("packages-step-progress"), 0, true, "…") %}{% endcall %}</div>
+        <div id="pkg-wz-meter-resources">{% call ds::meter(i18n.t("packages-col-resources"), 0, true, "…") %}{% endcall %}</div>
+      </div>
+      {% let pcols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-package")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-type")), helios_ui_chrome::ds::Col::num(i18n.t("packages-col-written")), helios_ui_chrome::ds::Col::num(i18n.t("packages-col-failed")), helios_ui_chrome::ds::Col::num(i18n.t("packages-col-skipped"))] %}
+      {% call ds::table_live(pcols, i18n.t("packages-step-progress"), "pkg-wz-counts", true, true) %}{% endcall %}
+      <details class="ds-pkg-log">
+        <summary>{{ i18n.t("packages-log") }}</summary>
+        <pre id="pkg-wz-log"></pre>
+      </details>
+      <p class="ds-field__hint">{{ i18n.t("packages-progress-close-note") }}</p>
+    </div>
+
+    <div class="ds-stack ds-gap-md" id="pkg-wz-result" hidden>
+      <div id="pkg-wz-verdict"></div>
+      <div class="ds-stack ds-gap-sm" id="pkg-wz-notes" hidden></div>
+      <div class="ds-stack ds-gap-sm" id="pkg-wz-errors" hidden>
+        <h3 class="ds-subhead">{{ i18n.t("packages-errors-heading") }}</h3>
+        {% let ecols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-package")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-resource")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-message"))] %}
+        {% call ds::table_live(ecols, i18n.t("packages-errors-heading"), "pkg-wz-errors-rows", true, true) %}{% endcall %}
+      </div>
+    </div>
+
+    <div class="ds-addbox__actions">
+      <button type="button" class="ds-btn" id="pkg-wz-cancel" data-ds-dialog-close><span>{{ i18n.t("packages-cancel") }}</span></button>
+      <button type="button" class="ds-btn" id="pkg-wz-back" hidden><span>{{ i18n.t("packages-back-step") }}</span></button>
+      <button type="button" class="ds-btn ds-btn--danger" id="pkg-wz-stop" hidden><span>{{ i18n.t("packages-stop") }}</span></button>
+      <button type="button" class="ds-btn" id="pkg-wz-report" hidden><span>{{ i18n.t("packages-download-report") }}</span></button>
+      <button type="button" class="ds-btn ds-btn--primary" id="pkg-wz-next" disabled><span>{{ i18n.t("packages-next") }}</span></button>
+    </div>
+  </form>
+  {% endcall %}
+
+  {% if view == "market" %}
+  {# ============ One guide of the marketplace ============ #}
+  {% call ds::dialog("pkg-market-detail", i18n.t("packages-tab-market"), i18n.t("packages-close"), false, "", true) %}
+  <form class="ds-stack ds-gap-md" method="dialog" novalidate>
+    <code class="ds-mono" id="pkg-md-id"></code>
+    <p id="pkg-md-desc"></p>
+    <dl class="ds-facts" id="pkg-md-facts"></dl>
+    <h3 class="ds-subhead">{{ i18n.t("packages-market-detail-versions") }}</h3>
+    {% let vcols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-version")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-fhir")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-date")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-col-actions"))] %}
+    {% call ds::table_live(vcols, i18n.t("packages-market-detail-versions"), "pkg-md-versions", true, true) %}{% endcall %}
+    <p class="ds-field__hint">{{ i18n.t("packages-market-detail-deps") }}</p>
+    <div class="ds-addbox__actions">
+      <button type="button" class="ds-btn" data-ds-dialog-close><span>{{ i18n.t("packages-close") }}</span></button>
+      <button type="button" class="ds-btn ds-btn--primary" id="pkg-md-install" data-addbox-initial-focus><span>{{ i18n.t("packages-install") }}</span></button>
+    </div>
+  </form>
+  {% endcall %}
+  {% endif %}
+
+  {% include "partials/packages-remove-dialog.html" %}
+  {% include "partials/packages-messages.html" %}
 </div>
 {% endif %}
 {% endblock %}
 
-
 {% block after %}
-{% if enabled %}
-{% call ds::card(flush=true) %}
-  {% call ds::card_head(i18n.t("packages-jobs-heading")) %}{% endcall %}
-  {% let job_cols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-package")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-kind")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-status")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-when")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-jobs-col-actions"))] %}
-  {% call ds::table_live(job_cols, i18n.t("packages-jobs-heading"), "pkg-jobs", true, true) %}{% endcall %}
-{% endcall %}
-
-  <!-- ============ Install wizard ============ -->
-  <div class="ds-pkg-wizard" id="pkg-wizard" tabindex="-1" hidden aria-labelledby="pkg-wizard-title">
-  {% call ds::card() %}
-    {% call ds::card_head("", "", "pkg-wizard-title") %}
-      <button type="button" class="ds-btn" id="pkg-wizard-close">{{ i18n.t("packages-close") }}</button>
-    {% endcall %}
-    {% call ds::card_body() %}
-    <ol class="ds-pkg-steps" aria-label="{{ i18n.t("packages-wizard-steps") }}">
-      <li data-step="tree">{{ i18n.t("packages-step-tree") }}</li>
-      <li data-step="options">{{ i18n.t("packages-step-options") }}</li>
-      <li data-step="progress">{{ i18n.t("packages-step-progress") }}</li>
-      <li data-step="result">{{ i18n.t("packages-step-result") }}</li>
-    </ol>
-
-    <div class="ds-pkg-step" id="pkg-step-tree">
-      <p class="ds-busy-status" id="pkg-plan-busy" role="status"><span class="ds-spinner" aria-hidden="true"></span><span>{{ i18n.t("packages-wizard-planning") }}</span></p>
-      <p class="ds-muted">{{ i18n.t("packages-tree-lede") }}</p>
-      <p class="ds-pkg-plan__totals" id="pkg-plan-totals" aria-live="polite"></p>
-      <div class="ds-alert ds-alert--warn" id="pkg-plan-error" hidden></div>
-      <ul class="ds-pkg-tree" id="pkg-tree"></ul>
-      <div class="ds-batch-footer ds-pkg-step__actions">
-        <button type="button" class="ds-btn" data-pkg-close>{{ i18n.t("packages-cancel") }}</button>
-        <button type="button" class="ds-btn ds-btn--primary" id="pkg-to-options" disabled>{{ i18n.t("packages-next") }}</button>
-      </div>
-    </div>
-
-    <div class="ds-pkg-step" id="pkg-step-options" hidden>
-      <form class="ds-pkg-options" id="pkg-options">
-        <fieldset class="ds-pkg-options__group">
-          <legend>{{ i18n.t("packages-step-options") }}</legend>
-          <label class="ds-pkg-check"><input type="checkbox" name="includeDependencies" checked> {{ i18n.t("packages-opt-dependencies") }}</label>
-          <label class="ds-pkg-check"><input type="checkbox" name="includeExamples"> {{ i18n.t("packages-opt-examples") }}</label>
-          <span class="ds-field__hint">{{ i18n.t("packages-opt-examples-hint") }}</span>
-        </fieldset>
-        <fieldset class="ds-pkg-options__group">
-          <legend>{{ i18n.t("packages-opt-mode") }}</legend>
-          <label class="ds-pkg-check"><input type="radio" name="mode" value="upgrade" checked> {{ i18n.t("packages-opt-mode-upgrade") }}</label>
-          <label class="ds-pkg-check"><input type="radio" name="mode" value="side-by-side"> {{ i18n.t("packages-opt-mode-side") }}</label>
-        </fieldset>
-        <fieldset class="ds-pkg-options__group">
-          <legend>{{ i18n.t("packages-opt-policy") }}</legend>
-          <label class="ds-pkg-check"><input type="radio" name="dependencyPolicy" value="newer" checked> {{ i18n.t("packages-opt-policy-newer") }}</label>
-          <label class="ds-pkg-check"><input type="radio" name="dependencyPolicy" value="exact"> {{ i18n.t("packages-opt-policy-exact") }}</label>
-        </fieldset>
-        <fieldset class="ds-pkg-options__group">
-          <legend>{{ i18n.t("packages-opt-terminology") }}</legend>
-          <label class="ds-pkg-check"><input type="radio" name="terminology" value="auto" checked> {{ i18n.t("packages-opt-terminology-auto") }}</label>
-          <label class="ds-pkg-check"><input type="radio" name="terminology" value="hfs"> {{ i18n.t("packages-opt-terminology-hfs") }}</label>
-          <label class="ds-pkg-check"><input type="radio" name="terminology" value="both"> {{ i18n.t("packages-opt-terminology-both") }}</label>
-        </fieldset>
-      </form>
-      <div class="ds-batch-footer ds-pkg-step__actions">
-        <button type="button" class="ds-btn" id="pkg-back-tree">{{ i18n.t("packages-back-step") }}</button>
-        <button type="button" class="ds-btn" id="pkg-replan">{{ i18n.t("packages-replan") }}</button>
-        <button type="button" class="ds-btn ds-btn--primary" id="pkg-start">{{ i18n.t("packages-start-install") }}</button>
-      </div>
-    </div>
-
-    <div class="ds-pkg-step" id="pkg-step-progress" hidden>
-      <p class="ds-pkg-progress__phase" id="pkg-phase" role="status" aria-live="polite"></p>
-      <div class="ds-pkg-progress">
-        <span class="ds-muted" id="pkg-progress-packages-label"></span>
-        <div class="ds-progress-track" role="progressbar" aria-labelledby="pkg-progress-packages-label" id="pkg-progress-packages"><div class="ds-progress-fill" style="width:0%"></div></div>
-        <span class="ds-muted" id="pkg-progress-resources-label"></span>
-        <div class="ds-progress-track" role="progressbar" aria-labelledby="pkg-progress-resources-label" id="pkg-progress-resources"><div class="ds-progress-fill" style="width:0%"></div></div>
-      </div>
-      <div class="ds-table-wrap" tabindex="0">
-        <table class="ds-table ds-table--stack ds-pkg-counts">
-          <thead><tr>
-            <th scope="col">{{ i18n.t("packages-col-package") }}</th>
-            <th scope="col">{{ i18n.t("packages-col-type") }}</th>
-            <th scope="col" class="num">{{ i18n.t("packages-col-written") }}</th>
-            <th scope="col" class="num">{{ i18n.t("packages-col-failed") }}</th>
-            <th scope="col" class="num">{{ i18n.t("packages-col-skipped") }}</th>
-          </tr></thead>
-          <tbody id="pkg-counts"></tbody>
-        </table>
-      </div>
-      <details class="ds-pkg-log">
-        <summary>{{ i18n.t("packages-log") }}</summary>
-        <pre id="pkg-log"></pre>
-      </details>
-      <div class="ds-batch-footer ds-pkg-step__actions">
-        <button type="button" class="ds-btn ds-btn--danger" id="pkg-stop"><span class="icon">{% include "icons/stop-circle.svg" %}</span> {{ i18n.t("packages-stop") }}</button>
-      </div>
-    </div>
-
-    <div class="ds-pkg-step" id="pkg-step-result" hidden>
-      <div class="ds-pkg-verdict" id="pkg-verdict" role="status"></div>
-      <div class="ds-alert" id="pkg-notes" hidden></div>
-      <div class="ds-pkg-errors" id="pkg-errors" hidden>
-        <h4>{{ i18n.t("packages-errors-heading") }}</h4>
-        <div class="ds-table-wrap" tabindex="0">
-          <table class="ds-table ds-table--stack">
-            <thead><tr>
-              <th scope="col">{{ i18n.t("packages-col-package") }}</th>
-              <th scope="col">{{ i18n.t("packages-col-resource") }}</th>
-              <th scope="col">{{ i18n.t("packages-col-message") }}</th>
-            </tr></thead>
-            <tbody id="pkg-error-rows"></tbody>
-          </table>
-        </div>
-      </div>
-      <div class="ds-batch-footer ds-pkg-step__actions">
-        <button type="button" class="ds-btn" id="pkg-download">{{ i18n.t("packages-download-report") }}</button>
-        <button type="button" class="ds-btn ds-btn--primary" id="pkg-done">{{ i18n.t("packages-view-installed") }}</button>
-      </div>
-    </div>
-    {% endcall %}
-  {% endcall %}
-  </div>
-
-
-{% include "partials/packages-messages.html" %}
-<script src="/ui/assets/packages.js" defer data-swap-safe></script>
-{% endif %}
+{% if enabled %}<script src="/ui/assets/packages.js" defer data-swap-safe></script>{% endif %}
 {% endblock %}

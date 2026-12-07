@@ -9786,10 +9786,13 @@ async fn theme_switcher_is_one_button_labelled_per_locale() {
 
 /// IG Packages (`/ui/packages`): with package administration on
 /// (`HFS_ADMIN_UI`), a full page in the shell, current in the nav (which
-/// every page — and so the phone drawer, the same `<aside>` — carries), with
-/// the three tabs, the install wizard's four steps, the stacked tables, the
-/// page script and its rendered messages. Only ever switched on here: the
-/// switch is process-wide, and the "off" rendering is a lib unit test.
+/// every page — and so the phone drawer, the same `<aside>` — carries): the
+/// view switch as links (Installed / Marketplace / Jobs), the one "Install
+/// package" dialog with its three ways in, the install wizard dialog with
+/// its five steps (a plan that says it is a preview, then options, an
+/// explicit confirmation, progress and result), the page script and its
+/// rendered messages. Only ever switched on here: the switch is
+/// process-wide, and the "off" rendering is a lib unit test.
 #[tokio::test]
 async fn packages_page_serves_tabs_wizard_and_nav_entry() {
     helios_ui::set_package_admin(true);
@@ -9801,31 +9804,92 @@ async fn packages_page_serves_tabs_wizard_and_nav_entry() {
     let html = body_text(response).await;
     assert!(html.contains("<!doctype html>"));
     assert!(html.contains(r#"href="/ui/packages" aria-current="page""#));
-    assert!(html.contains(r#"id="pkg-app""#));
-    for tab in ["installed", "market", "upload"] {
+    assert!(html.contains(r#"id="pkg-app" data-view="installed""#));
+    // Views are links (they push history and survive a reload).
+    assert!(html.contains(r#"href="?view=installed" aria-current="true""#));
+    assert!(html.contains(r#"href="?view=market""#));
+    assert!(html.contains(r#"href="?view=jobs""#));
+    // The Installed view's own toolbar and table — no marketplace controls.
+    assert!(html.contains(r#"id="pkg-installed-q""#));
+    assert!(html.contains(r#"id="pkg-installed-status""#));
+    assert!(html.contains(r#"id="pkg-installed-rows""#));
+    assert!(!html.contains(r#"id="pkg-facets""#));
+    assert!(!html.contains(r#"id="pkg-market-rows""#));
+    // The empty state's one action opens the install dialog.
+    assert!(html.contains(r#"id="pkg-installed-empty" hidden"#));
+    // One primary action in the head opens the one install dialog …
+    assert!(html.contains(r#"data-ds-dialog-open="pkg-install-dialog" id="pkg-install-trigger""#));
+    assert!(html.contains(r#"<dialog class="ds-dialog ds-dialog--wide" id="pkg-install-dialog""#));
+    for way in ["search", "name", "upload"] {
         assert!(
-            html.contains(&format!(r#"data-pkg-tab="{tab}""#)),
-            "tab {tab}"
+            html.contains(&format!(r#"data-pkg-way="{way}""#)),
+            "way {way}"
         );
         assert!(
-            html.contains(&format!(r#"id="pkg-pane-{tab}""#)),
-            "pane {tab}"
+            html.contains(&format!(r#"id="pkg-way-{way}""#)),
+            "pane {way}"
         );
     }
-    for step in ["tree", "options", "progress", "result"] {
+    assert!(html.contains(r#"accept=".tgz,.tar.gz,application/gzip,application/x-gzip""#));
+    // … which leads into the wizard: plan (a preview) → options → confirm
+    // → progress → result.
+    assert!(html.contains(r#"<dialog class="ds-dialog ds-dialog--wide" id="pkg-wizard""#));
+    for step in ["plan", "options", "confirm", "progress", "result"] {
         assert!(
-            html.contains(&format!(r#"id="pkg-step-{step}""#)),
+            html.contains(&format!(r#"id="pkg-wz-{step}""#)),
             "step {step}"
         );
     }
-    assert!(html.contains(r#"class="ds-table ds-table--stack ds-pkg-table""#));
-    assert!(html.contains(r#"class="ds-table-wrap" tabindex="0""#));
-    assert!(html.contains(r#"accept=".tgz,.tar.gz,application/gzip,application/x-gzip""#));
-    assert!(html.contains(r#"src="/ui/assets/packages.js""#));
+    assert!(html.contains("Preview (not installed)"));
+    assert!(html.contains("Ready to install — not installed yet"));
     assert!(html.contains(r#"name="dependencyPolicy" value="newer" checked"#));
+    assert!(html.contains(r#"name="mode" value="upgrade" checked"#));
+    assert!(html.contains(r#"name="terminology" value="auto" checked"#));
+    assert!(html.contains(r#"name="includeDependencies" value="on" checked"#));
+    assert!(html.contains(r#"<dialog class="ds-dialog" id="pkg-remove-dialog""#));
+    assert!(html.contains(r#"src="/ui/assets/packages.js""#));
     // Rendered copy, not just the attribute name.
     assert!(html.contains(r#"data-m-action-embedded="built into the server""#));
     assert!(html.contains(r#"data-m-remove-confirm="Type %name% to confirm""#));
+    assert!(html.contains(r#"data-m-job-plan="preview (not installed)""#));
+    assert!(html.contains(r#"data-m-continue-install="Continue install""#));
+    // No hand-written tables left on the page.
+    assert!(!html.contains("ds-pkg-table"));
+
+    // The marketplace view: the facet rail, the paged result rows and the
+    // guide's detail panel; the installed filters are gone.
+    let response = app()
+        .oneshot(
+            Request::get("/ui/packages?view=market&q=core")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let market = body_text(response).await;
+    assert!(market.contains(r#"id="pkg-app" data-view="market""#));
+    assert!(market.contains(r#"href="?view=market" aria-current="true""#));
+    assert!(market.contains(r#"id="pkg-facets""#));
+    assert!(market.contains(r#"id="pkg-market-rows""#));
+    assert!(market.contains(r#"id="pkg-market-detail""#));
+    assert!(market.contains(r#"name="q" value="core""#));
+    assert!(!market.contains(r#"id="pkg-installed-q""#));
+    assert!(!market.contains(r#"id="pkg-installed-rows""#));
+
+    // The jobs view: the live table and its kind filter.
+    let response = app()
+        .oneshot(
+            Request::get("/ui/packages?view=jobs&kind=plan")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let jobs = body_text(response).await;
+    assert!(jobs.contains(r#"id="pkg-app" data-view="jobs""#));
+    assert!(jobs.contains(r#"id="pkg-jobs-rows""#));
+    assert!(jobs.contains(r#"<option value="plan" selected>preview (not installed)</option>"#));
+    assert!(!jobs.contains(r#"id="pkg-facets""#));
 
     // Every other page links it.
     let response = app()
@@ -9846,7 +9910,9 @@ async fn packages_page_serves_tabs_wizard_and_nav_entry() {
         .unwrap();
     let zh = body_text(response).await;
     assert!(zh.contains("IG 套件"), "{zh}");
-    assert!(zh.contains("瀏覽市集"));
+    assert!(zh.contains("市集"));
+    assert!(zh.contains("安裝套件"));
+    assert!(zh.contains("預覽（未安裝）"));
     assert!(zh.contains(r#"data-m-action-embedded="伺服器內建""#));
 }
 
@@ -9867,8 +9933,15 @@ async fn package_detail_page_carries_the_package_and_rejects_odd_names() {
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
     assert!(html.contains(r#"data-name="tw.gov.mohw.twcore" data-version="1.0.0""#));
-    assert!(html.contains(r#"<dialog class="ds-pkg-dialog" id="pkg-remove-dialog""#));
+    assert!(html.contains(r#"<dialog class="ds-dialog" id="pkg-remove-dialog""#));
     assert!(html.contains(r#"id="pkg-remove-submit" disabled"#));
+    // Resources by type, dependencies / dependents, installed vs available
+    // versions; upgrade and remove in the head.
+    for body in ["pkg-types", "pkg-deps", "pkg-dependents", "pkg-versions"] {
+        assert!(html.contains(&format!(r#"<tbody id="{body}">"#)), "{body}");
+    }
+    assert!(html.contains(r#"id="pkg-upgrade""#));
+    assert!(html.contains(r#"id="pkg-remove""#));
     assert!(html.contains(r#"href="/ui/packages" aria-current="page""#));
     assert!(html.contains(r#"src="/ui/assets/packages.js""#));
 

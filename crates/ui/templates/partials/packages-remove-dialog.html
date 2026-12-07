@@ -1,0 +1,23 @@
+{% import "ds/macros.html" as ds %}
+{#
+  Remove one installed package — the shared ds::dialog of the IG Packages
+  list and detail pages. packages.js names the package, lists its dependents
+  (removal is refused while any exist), asks for the typed name and then
+  follows the uninstall job.
+#}
+{% call ds::dialog("pkg-remove-dialog", i18n.t("packages-remove"), i18n.t("packages-close")) %}
+<form id="pkg-remove-form" novalidate>
+  <p>{{ i18n.t("packages-remove-lede") }}</p>
+  <div id="pkg-remove-blocked" hidden></div>
+  <div class="ds-field">
+    <label class="ds-field__label" for="pkg-remove-input" id="pkg-remove-label"></label>
+    <input class="ds-field__control ds-mono" type="text" id="pkg-remove-input" autocomplete="off" spellcheck="false" autocapitalize="off">
+  </div>
+  <p class="ds-busy-status" id="pkg-remove-status" role="status" hidden><span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span></p>
+  <div id="pkg-remove-error" hidden></div>
+  <div class="ds-addbox__actions">
+    <button type="button" class="ds-btn" data-ds-dialog-close><span>{{ i18n.t("packages-cancel") }}</span></button>
+    <button type="submit" class="ds-btn ds-btn--danger" id="pkg-remove-submit" disabled><span>{{ i18n.t("packages-remove-submit") }}</span></button>
+  </div>
+</form>
+{% endcall %}
