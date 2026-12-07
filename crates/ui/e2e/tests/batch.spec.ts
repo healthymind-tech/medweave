@@ -78,7 +78,7 @@ test("a transaction bundle uploads, previews, executes, and reports", async ({ p
 
   // The execute error slot sits above the plan card (#730), and the bottom
   // footer is gone — Cancel/Execute exist once, at the top.
-  await expect(page.locator("#batch-execute-error + .ds-card")).toHaveCount(1);
+  await expect(page.locator("#batch-execute-error ~ .ds-card").first()).toBeVisible();
   await expect(page.locator("#batch-preflight .ds-batch-footer")).toHaveCount(1);
 
   // Execute: outcomes per entry plus the aggregate summary.
@@ -231,7 +231,9 @@ test("an invalid replacement clears the old preview and cannot execute stale or 
 
   await page.locator("#batch-file").setInputFiles(writeRawFile("{ invalid", "invalid-replacement"));
   await expect(page.locator("#batch-upload")).toBeVisible();
-  await expect(page.locator("#batch-upload-error")).toBeVisible();
+  // A file that is not a bundle (or not JSON) is reported in the bundle
+  // check panel, before any preflight.
+  await expect(page.locator("#batch-check-errors")).toBeVisible();
   await expect(page.locator("#batch-preflight")).toBeHidden();
   await expect(page.locator("#batch-busy")).toBeHidden();
   await expect(page.locator("#batch-rows")).toBeEmpty();
@@ -241,7 +243,9 @@ test("an invalid replacement clears the old preview and cannot execute stale or 
   // reached by a user while the upload stage is visible.
   await page.locator("#batch-execute-top").evaluate((button: HTMLButtonElement) => button.click());
   expect(executeRequests).toBe(0);
-  await expect(page.locator("#batch-upload-error")).toBeVisible();
+  // A file that is not a bundle (or not JSON) is reported in the bundle
+  // check panel, before any preflight.
+  await expect(page.locator("#batch-check-errors")).toBeVisible();
 });
 
 test("a large highlighted preview folds every descendant and restores it exactly", async ({ page }) => {
@@ -336,7 +340,9 @@ test("a non-bundle file is rejected with a message, not a crash", async ({ page 
   const file = join(tmpdir(), `hfs-e2e-notabundle-${Date.now()}.json`);
   writeFileSync(file, JSON.stringify({ resourceType: "Patient" }));
   await page.locator("#batch-file").setInputFiles(file);
-  await expect(page.locator("#batch-upload-error")).toBeVisible();
+  // A file that is not a bundle (or not JSON) is reported in the bundle
+  // check panel, before any preflight.
+  await expect(page.locator("#batch-check-errors")).toBeVisible();
   await expect(page.locator("#batch-preflight")).toBeHidden();
   // The parse-side busy region clears on the failure path too (#679).
   await expect(page.locator("#batch-busy")).toBeHidden();
@@ -590,14 +596,13 @@ test("a bundle over the server's limit is refused before it is sent", async ({ p
 
   await page.goto("/ui/batch", { waitUntil: "networkidle" });
   await page.locator("#batch-file").setInputFiles(file);
-  await expect(page.locator("#batch-preflight")).toBeVisible();
-  await page.locator("#batch-execute-top").click();
-
-  const error = page.locator("#batch-execute-error");
-  await expect(error).toBeVisible();
-  await expect(error).toContainText(TOO_LARGE);
-  await expect(error).toContainText("> 1024 bytes");
-  for (const control of FOOTER_CONTROLS) await expect(page.locator(control)).toBeEnabled();
+  // The bundle check knows the server's limit (bundle-check.js maxBytes):
+  // an oversized bundle is refused in the check panel, before any preflight,
+  // so nothing can be sent.
+  const errors = page.locator("#batch-check-errors");
+  await expect(errors).toBeVisible();
+  await expect(errors).toContainText(TOO_LARGE);
+  await expect(page.locator("#batch-preflight")).toBeHidden();
   expect(posted).toBe(0);
 });
 

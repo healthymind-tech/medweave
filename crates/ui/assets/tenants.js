@@ -88,8 +88,8 @@
     if (!now || !next) return;
     if (now.getAttribute("data-counts-state") !== next.getAttribute("data-counts-state")) return;
     if (now.textContent !== next.textContent) return;
-    var nowLink = target.querySelector("a.counts-status__refresh");
-    var nextLink = incoming.querySelector("a.counts-status__refresh");
+    var nowLink = target.querySelector("a.ds-counts-status__refresh");
+    var nextLink = incoming.querySelector("a.ds-counts-status__refresh");
     if (!nowLink !== !nextLink) return;
     if (nowLink) nowLink.setAttribute("href", nextLink.getAttribute("href"));
     detail.shouldSwap = false;

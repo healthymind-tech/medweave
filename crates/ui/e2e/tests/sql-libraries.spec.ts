@@ -7,6 +7,15 @@ import { createResource, createSqlQueryLibrary, deleteResources, readResource, u
 import type { APIRequestContext, Page } from "@playwright/test";
 import { Editor } from "../pages/editor";
 
+// A short rail starts collapsed (workspace.js `data-rail-few`); these specs
+// read the rail's groups, so they start from a stored "open" preference, as a
+// reader who opened it once would.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    try { window.localStorage.setItem("hfs-ws-rail", "open"); } catch {}
+  });
+});
+
 async function duplicateSqlLibrary(
   page: Page,
   request: APIRequestContext,
@@ -88,13 +97,13 @@ for (const [kind, route] of [["sql-view", "/ui/sql/views"], ["sql-query", "/ui/s
           return entries.find((entry: { resource?: Record<string, unknown> }) => entry.resource?.id === second.id)?.resource?.content;
         }, { timeout: 15_000 }).toEqual(changedContent);
         await page.goto(`${route}?lib=${second.id}`);
-        await expect(page.locator("#run-results-meta")).toHaveText(/^0 rows · [\d,]+ ms$/);
+        await expect(page.locator("#run-results-meta")).toHaveText(/^0 rows\s·\s[\d,]+ ms$/);
 
         await page.goto(`/ui/sql/queries?lib=${dependentId}`);
         const row = page.locator("#lib-tables .ds-lib-tables__row").filter({ has: page.locator(".ds-lib-tables__alias", { hasText: /^v$/ }) });
         await expect(row.locator("a")).toHaveText(name);
         await expect(row.locator("a")).toHaveAttribute("href", `${route}?lib=${originalId}&return_to=${encodeURIComponent(`/ui/sql/queries?lib=${dependentId}`)}`);
-        await expect(page.locator("#run-results-meta")).toHaveText(/^1 rows · [\d,]+ ms$/);
+        await expect(page.locator("#run-results-meta")).toHaveText(/^1 rows\s·\s[\d,]+ ms$/);
         await expect(page.locator("#run-results .ds-table tbody td")).toHaveText([patientId]);
         expect(await readResource(request, "Library", dependentId)).toEqual(dependent);
       }
@@ -132,6 +141,9 @@ for (const [kind, route] of [["sql-view", "/ui/sql/views"], ["sql-query", "/ui/s
 }
 
 test("a stored SQLQuery lists, decodes its SQL, and previews rows on arrival", async ({ page, request }) => {
+  // Wide enough that the work column keeps its full head buttons: under
+  // 820 px (@container ws-center) secondary actions collapse to icons.
+  await page.setViewportSize({ width: 1600, height: 900 });
   const patientId = await createResource(request, "Patient", { name: [{ family: "SqlLibE2E" }] });
   const canonical = `http://example.org/ViewDefinition/e2e-lib-${Date.now()}`;
   await createResource(request, "ViewDefinition", {
@@ -174,7 +186,10 @@ test("a stored SQLQuery lists, decodes its SQL, and previews rows on arrival", a
 
   const createNew = page.locator("a[data-editor-link][href^='/ui/sql/queries?lib=new&']");
   await expect(createNew).toHaveAttribute("href", `/ui/sql/queries?lib=new&return_to=${encodeURIComponent(`/ui/sql/queries?lib=${libId}`)}`);
-  await expect(createNew).toHaveClass(/\bbtn--primary\b/);
+  // A secondary action beside the selected item (its Save is the view's one
+  // primary); the empty state's New is the primary one.
+  await expect(createNew).toHaveClass(/\bds-btn\b/);
+  await expect(createNew).not.toHaveClass(/\bds-btn--primary\b/);
   await expect(createNew).not.toHaveClass(/\bbtn--accent\b/);
   await expect(createNew).toHaveCSS("height", "32px");
   await expect(createNew).toHaveCSS("padding-left", "12px");
@@ -482,7 +497,7 @@ for (const { code, path, failed } of LIVE_RUN_KINDS) {
       timeout: 3000,
     });
     await expect(page).toHaveURL(new RegExp(`lib=${libId}$`));
-    await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows · [\d,]+ ms$/);
+    await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows\s·\s[\d,]+ ms$/);
 
     // Invalid SQL reports the failure, keeps the last good table on screen,
     // and relabels its meta.
@@ -499,7 +514,7 @@ for (const { code, path, failed } of LIVE_RUN_KINDS) {
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText("SELECT id AS newcol FROM v");
     await expect(page.locator(".ds-alert--warn")).toHaveCount(0, { timeout: 3000 });
-    await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows · [\d,]+ ms$/);
+    await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows\s·\s[\d,]+ ms$/);
     // The cleared notice takes no space and the table stays below the
     // tables panel.
     await expect(page.locator("#run-notice")).not.toBeVisible();
@@ -731,8 +746,9 @@ test.describe("Details", () => {
     const before = await textarea.inputValue();
 
     const ed = new Editor(page, page.locator("#lib-details-grid"));
-    const statusField = ed.rowAt("status").locator("[data-set='status']");
-    await statusField.fill("retired");
+    // A code bound to a value set: a select behind the combobox.
+    const statusField = ed.control("status");
+    await statusField.selectOption("retired", { force: true });
     await statusField.blur();
     await expect(textarea).toHaveValue(/retired/, { timeout: 3000 });
     const after = await textarea.inputValue();
@@ -816,7 +832,12 @@ test.describe("Details", () => {
 
       await page.goto(`${path}?lib=${libId}`);
       const ed = new Editor(page, page.locator("#lib-details-grid"));
-      const codeField = ed.rowAt("type.coding.0.code").locator("[data-set='type.coding.0.code']");
+      // Nested groups start folded: open "type" and its coding first.
+      for (const group of ["type", "type.coding.0"]) {
+        const fold = ed.rowAt(group).locator(":scope > .ds-editor-row__head > [data-fold]");
+        if ((await fold.count()) && (await fold.getAttribute("aria-expanded")) === "false") await fold.click();
+      }
+      const codeField = ed.control("type.coding.0.code");
       await codeField.fill(wrongCode);
       await codeField.blur();
       await expect(page.locator("textarea[name='json']")).toHaveValue(new RegExp(wrongCode), {
@@ -828,7 +849,9 @@ test.describe("Details", () => {
       // `.ds-pg-main` — `.ds-alert--warn` also matches a live-preview
       // failure nested inside `#run-notice` (this starter Library has no
       // real `relatedArtifact` target, so its own live run fails too).
-      const saveNotice = page.locator(".ds-pg-main > p.ds-alert--warn");
+      // The page's own save warning (ds::alert), not the live preview's
+      // notice inside #run-notice.
+      const saveNotice = page.locator(".ds-alert--warn:not(#run-notice *)");
       await expect(saveNotice).toContainText(expectedCode);
       await expect(page).toHaveURL(new RegExp(path));
 
@@ -1205,7 +1228,7 @@ test.describe("Parameters card", () => {
     // still-runnable query) well within the window the card's own
     // `hx-swap-oob` companion — had the signature actually changed — would
     // have replaced the card by.
-    await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows · [\d,]+ ms$/, {
+    await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows\s·\s[\d,]+ ms$/, {
       timeout: 3000,
     });
 
@@ -1855,7 +1878,7 @@ test.describe("Unknown-table lint and Columns", () => {
     await expect(tablesCard.locator(".ds-lib-tables__row", { hasText: "vv" }).locator("a")).toBeVisible();
     await expect(notice).toHaveCount(0, { timeout: 3000 });
     await expect(page.locator(".ds-sql-editor .cm-lintRange-error")).toHaveCount(0);
-    await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows · [\d,]+ ms$/, { timeout: 3000 });
+    await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows\s·\s[\d,]+ ms$/, { timeout: 3000 });
     const resolvedColumnsRow = columnsCard.locator("tbody tr").first();
     await expect(resolvedColumnsRow.locator("td").nth(0)).toHaveText("id");
     await expect(resolvedColumnsRow.locator("td").nth(2)).toHaveText("vv.id", { timeout: 3000 });

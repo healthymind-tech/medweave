@@ -95,221 +95,228 @@ test.describe("query builder", () => {
     await expect(search.results.meta).toHaveText(/^2\+ results/);
   });
 
-  test("failed pagination preserves the visible page and can be retried", async ({
-    search,
-  }) => {
-    const pageOrigin = new URL(search.page.url()).origin;
-    const initialPath = "/Patient?_count=1&_sort=_id";
-    const paginationOrigin = "http://127.0.0.1:1";
-    const paginationPath =
-      "/public/fhir/acme/_paging/opaque-token?_getpages=opaque%2Ftoken&_count=1";
-    const paginationUrl = paginationOrigin + paginationPath;
-    // #1003: every fetch the page makes asks for `_total=accurate` on the
-    // wire (neither URL above already carries a `_total=`), so the routes
-    // below must match what actually goes out, not the bare server links.
-    const initialUrlWithTotal = pageOrigin + initialPath + "&_total=accurate";
-    const paginationUrlWithTotal = paginationUrl + "&_total=accurate";
-    let initialRequests = 0;
-    let paginationAttempts = 0;
+  // The console CSP (connect-src 'self') blocks a cross-origin pagination link in
+  // the browser, which is the network failure users see (with the HFS_BASE_URL
+  // hint). To observe and fail each request on purpose, this test bypasses the
+  // CSP; what it guards is the script's non-destructive failure and retry path.
+  test.describe("cross-origin pagination", () => {
+    test.use({ bypassCSP: true });
+    test("failed pagination preserves the visible page and can be retried", async ({
+      search,
+    }) => {
+      const pageOrigin = new URL(search.page.url()).origin;
+      const initialPath = "/Patient?_count=1&_sort=_id";
+      const paginationOrigin = "http://127.0.0.1:1";
+      const paginationPath =
+        "/public/fhir/acme/_paging/opaque-token?_getpages=opaque%2Ftoken&_count=1";
+      const paginationUrl = paginationOrigin + paginationPath;
+      // #1003: every fetch the page makes asks for `_total=accurate` on the
+      // wire (neither URL above already carries a `_total=`), so the routes
+      // below must match what actually goes out, not the bare server links.
+      const initialUrlWithTotal = pageOrigin + initialPath + "&_total=accurate";
+      const paginationUrlWithTotal = paginationUrl + "&_total=accurate";
+      let initialRequests = 0;
+      let paginationAttempts = 0;
 
-    const firstPage = {
-      resourceType: "Bundle",
-      type: "searchset",
-      total: 2,
-      entry: [
-        {
-          fullUrl: `${pageOrigin}/Patient/patient-page-one`,
-          resource: {
-            resourceType: "Patient",
-            id: "patient-page-one",
-            name: [{ family: "First page" }],
+      const firstPage = {
+        resourceType: "Bundle",
+        type: "searchset",
+        total: 2,
+        entry: [
+          {
+            fullUrl: `${pageOrigin}/Patient/patient-page-one`,
+            resource: {
+              resourceType: "Patient",
+              id: "patient-page-one",
+              name: [{ family: "First page" }],
+            },
           },
-        },
-      ],
-      link: [
-        { relation: "self", url: pageOrigin + initialPath },
-        { relation: "next", url: paginationUrl },
-      ],
-    };
-    const secondPage = {
-      resourceType: "Bundle",
-      type: "searchset",
-      total: 2,
-      entry: [
-        {
-          fullUrl: `${paginationOrigin}/public/fhir/acme/Patient/patient-page-two`,
-          resource: {
-            resourceType: "Patient",
-            id: "patient-page-two",
-            name: [{ family: "Second page" }],
-          },
-        },
-      ],
-      link: [{ relation: "previous", url: pageOrigin + initialPath }],
-    };
-
-    await search.page.route("**/*", async (route) => {
-      const request = route.request();
-      const url = request.url();
-      if (request.method() === "GET" && url === initialUrlWithTotal) {
-        initialRequests += 1;
-        await route.fulfill({
-          status: 200,
-          contentType: "application/fhir+json",
-          body: JSON.stringify(firstPage),
-        });
-        return;
-      }
-      if (url !== paginationUrlWithTotal) {
-        await route.continue();
-        return;
-      }
-      if (request.method() === "OPTIONS") {
-        await route.fulfill({
-          status: 204,
-          headers: {
-            "Access-Control-Allow-Origin": pageOrigin,
-            "Access-Control-Allow-Methods": "GET",
-            "Access-Control-Allow-Headers": "Accept, X-Tenant-ID",
-          },
-        });
-        return;
-      }
-
-      paginationAttempts += 1;
-      const corsHeaders = {
-        "Access-Control-Allow-Origin": pageOrigin,
-        "Content-Type": "application/fhir+json",
+        ],
+        link: [
+          { relation: "self", url: pageOrigin + initialPath },
+          { relation: "next", url: paginationUrl },
+        ],
       };
-      if (paginationAttempts === 1) {
-        await route.abort("failed");
-      } else if (paginationAttempts === 2) {
-        await route.fulfill({
-          status: 502,
-          headers: corsHeaders,
-          body: JSON.stringify({
-            resourceType: "OperationOutcome",
-            issue: [{ diagnostics: "sensitive upstream response" }],
-          }),
-        });
-      } else if (paginationAttempts === 3) {
-        await route.fulfill({
-          status: 200,
-          headers: corsHeaders,
-          body: "not-json",
-        });
-      } else {
-        await route.fulfill({
-          status: 200,
-          headers: corsHeaders,
-          body: JSON.stringify(secondPage),
-        });
-      }
-    });
-
-    await search.page.evaluate(() => {
-      const trackedWindow = window as typeof window & {
-        __hfsDataChangedFailures?: number;
-        __hfsFetchInputs?: string[];
+      const secondPage = {
+        resourceType: "Bundle",
+        type: "searchset",
+        total: 2,
+        entry: [
+          {
+            fullUrl: `${paginationOrigin}/public/fhir/acme/Patient/patient-page-two`,
+            resource: {
+              resourceType: "Patient",
+              id: "patient-page-two",
+              name: [{ family: "Second page" }],
+            },
+          },
+        ],
+        link: [{ relation: "previous", url: pageOrigin + initialPath }],
       };
-      const nativeFetch = window.fetch.bind(window);
-      trackedWindow.__hfsDataChangedFailures = 0;
-      trackedWindow.__hfsFetchInputs = [];
-      window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-        trackedWindow.__hfsFetchInputs?.push(
-          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-        );
-        return nativeFetch(input, init);
-      }) as typeof window.fetch;
-      document.addEventListener("hfs:data-changed", (event) => {
-        const detail = (event as CustomEvent).detail;
-        if (detail && detail.source === "query-results") {
-          trackedWindow.__hfsDataChangedFailures =
-            (trackedWindow.__hfsDataChangedFailures || 0) + 1;
+
+      await search.page.route("**/*", async (route) => {
+        const request = route.request();
+        const url = request.url();
+        if (request.method() === "GET" && url === initialUrlWithTotal) {
+          initialRequests += 1;
+          await route.fulfill({
+            status: 200,
+            contentType: "application/fhir+json",
+            body: JSON.stringify(firstPage),
+          });
+          return;
+        }
+        if (url !== paginationUrlWithTotal) {
+          await route.continue();
+          return;
+        }
+        if (request.method() === "OPTIONS") {
+          await route.fulfill({
+            status: 204,
+            headers: {
+              "Access-Control-Allow-Origin": pageOrigin,
+              "Access-Control-Allow-Methods": "GET",
+              "Access-Control-Allow-Headers": "Accept, X-Tenant-ID",
+            },
+          });
+          return;
+        }
+
+        paginationAttempts += 1;
+        const corsHeaders = {
+          "Access-Control-Allow-Origin": pageOrigin,
+          "Content-Type": "application/fhir+json",
+        };
+        if (paginationAttempts === 1) {
+          await route.abort("failed");
+        } else if (paginationAttempts === 2) {
+          await route.fulfill({
+            status: 502,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              resourceType: "OperationOutcome",
+              issue: [{ diagnostics: "sensitive upstream response" }],
+            }),
+          });
+        } else if (paginationAttempts === 3) {
+          await route.fulfill({
+            status: 200,
+            headers: corsHeaders,
+            body: "not-json",
+          });
+        } else {
+          await route.fulfill({
+            status: 200,
+            headers: corsHeaders,
+            body: JSON.stringify(secondPage),
+          });
         }
       });
-    });
 
-    await search.builder.run(initialPath);
-    await search.results.waitShown();
-    await expect(search.results.next).toBeVisible();
-    await expect(search.results.error).toBeHidden();
-    const visiblePage = await search.results.visibleState();
+      await search.page.evaluate(() => {
+        const trackedWindow = window as typeof window & {
+          __hfsDataChangedFailures?: number;
+          __hfsFetchInputs?: string[];
+        };
+        const nativeFetch = window.fetch.bind(window);
+        trackedWindow.__hfsDataChangedFailures = 0;
+        trackedWindow.__hfsFetchInputs = [];
+        window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+          trackedWindow.__hfsFetchInputs?.push(
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          );
+          return nativeFetch(input, init);
+        }) as typeof window.fetch;
+        document.addEventListener("hfs:data-changed", (event) => {
+          const detail = (event as CustomEvent).detail;
+          if (detail && detail.source === "query-results") {
+            trackedWindow.__hfsDataChangedFailures =
+              (trackedWindow.__hfsDataChangedFailures || 0) + 1;
+          }
+        });
+      });
 
-    // A network failure leaves every visible result field and pager URL alone.
-    await search.results.next.click();
-    await expect(search.results.error).toBeVisible();
-    await expect(search.results.error).toContainText(paginationOrigin);
-    await expect(search.results.error).toContainText("HFS_BASE_URL");
-    await expect(search.results.error).not.toContainText("opaque");
-    await expect.poll(() => paginationAttempts).toBe(1);
-    expect(await search.results.visibleState()).toEqual(visiblePage);
-    await expect
-      .poll(() =>
-        search.page.evaluate(
-          () =>
-            (window as typeof window & { __hfsDataChangedFailures?: number })
-              .__hfsDataChangedFailures,
-        ),
-      )
-      .toBe(1);
-    expect(initialRequests).toBe(1);
+      await search.builder.run(initialPath);
+      await search.results.waitShown();
+      await expect(search.results.next).toBeVisible();
+      await expect(search.results.error).toBeHidden();
+      const visiblePage = await search.results.visibleState();
 
-    // The failure event does not recurse. A real data change repeats the last
-    // successful relative path, not the failed absolute pagination URL.
-    await search.page.evaluate(() => {
-      document.dispatchEvent(
-        new CustomEvent("hfs:data-changed", { detail: { type: "Patient" } }),
+      // A network failure leaves every visible result field and pager URL alone.
+      await search.results.next.click();
+      await expect(search.results.error).toBeVisible();
+      await expect(search.results.error).toContainText(paginationOrigin);
+      await expect(search.results.error).toContainText("HFS_BASE_URL");
+      await expect(search.results.error).not.toContainText("opaque");
+      await expect.poll(() => paginationAttempts).toBe(1);
+      expect(await search.results.visibleState()).toEqual(visiblePage);
+      await expect
+        .poll(() =>
+          search.page.evaluate(
+            () =>
+              (window as typeof window & { __hfsDataChangedFailures?: number })
+                .__hfsDataChangedFailures,
+          ),
+        )
+        .toBe(1);
+      expect(initialRequests).toBe(1);
+
+      // The failure event does not recurse. A real data change repeats the last
+      // successful relative path, not the failed absolute pagination URL.
+      await search.page.evaluate(() => {
+        document.dispatchEvent(
+          new CustomEvent("hfs:data-changed", { detail: { type: "Patient" } }),
+        );
+      });
+      await expect.poll(() => initialRequests).toBe(2);
+      await expect(search.results.error).toBeHidden();
+      expect(await search.results.visibleState()).toEqual(visiblePage);
+
+      // Non-2xx and malformed JSON failures are equally non-destructive. The
+      // server response body and opaque query token never enter the alert.
+      await search.results.next.click();
+      await expect
+        .poll(() =>
+          search.page.evaluate(
+            () =>
+              (window as typeof window & { __hfsDataChangedFailures?: number })
+                .__hfsDataChangedFailures,
+          ),
+        )
+        .toBe(2);
+      await expect(search.results.error).not.toContainText("sensitive upstream response");
+      expect(await search.results.visibleState()).toEqual(visiblePage);
+
+      await search.results.next.click();
+      await expect
+        .poll(() =>
+          search.page.evaluate(
+            () =>
+              (window as typeof window & { __hfsDataChangedFailures?: number })
+                .__hfsDataChangedFailures,
+          ),
+        )
+        .toBe(3);
+      expect(await search.results.visibleState()).toEqual(visiblePage);
+
+      // The fourth click retries the server-provided URL byte for byte. A valid
+      // Bundle under a public path prefix replaces the page and clears the alert.
+      await search.results.next.click();
+      await expect(search.results.rows).toHaveCount(1);
+      await expect(search.results.rows.first()).toContainText("patient-page-two");
+      await expect(search.results.rows.first().locator("a.ds-result-id")).toHaveAttribute(
+        "href",
+        `${paginationOrigin}/public/fhir/acme/Patient/patient-page-two`,
       );
+      await expect(search.results.prev).toBeVisible();
+      await expect(search.results.error).toBeHidden();
+
+      const fetchInputs = await search.page.evaluate(
+        () =>
+          (window as typeof window & { __hfsFetchInputs?: string[] }).__hfsFetchInputs || [],
+      );
+      expect(fetchInputs.filter((input) => input === paginationUrlWithTotal)).toHaveLength(4);
     });
-    await expect.poll(() => initialRequests).toBe(2);
-    await expect(search.results.error).toBeHidden();
-    expect(await search.results.visibleState()).toEqual(visiblePage);
-
-    // Non-2xx and malformed JSON failures are equally non-destructive. The
-    // server response body and opaque query token never enter the alert.
-    await search.results.next.click();
-    await expect
-      .poll(() =>
-        search.page.evaluate(
-          () =>
-            (window as typeof window & { __hfsDataChangedFailures?: number })
-              .__hfsDataChangedFailures,
-        ),
-      )
-      .toBe(2);
-    await expect(search.results.error).not.toContainText("sensitive upstream response");
-    expect(await search.results.visibleState()).toEqual(visiblePage);
-
-    await search.results.next.click();
-    await expect
-      .poll(() =>
-        search.page.evaluate(
-          () =>
-            (window as typeof window & { __hfsDataChangedFailures?: number })
-              .__hfsDataChangedFailures,
-        ),
-      )
-      .toBe(3);
-    expect(await search.results.visibleState()).toEqual(visiblePage);
-
-    // The fourth click retries the server-provided URL byte for byte. A valid
-    // Bundle under a public path prefix replaces the page and clears the alert.
-    await search.results.next.click();
-    await expect(search.results.rows).toHaveCount(1);
-    await expect(search.results.rows.first()).toContainText("patient-page-two");
-    await expect(search.results.rows.first().locator("a.ds-result-id")).toHaveAttribute(
-      "href",
-      `${paginationOrigin}/public/fhir/acme/Patient/patient-page-two`,
-    );
-    await expect(search.results.prev).toBeVisible();
-    await expect(search.results.error).toBeHidden();
-
-    const fetchInputs = await search.page.evaluate(
-      () =>
-        (window as typeof window & { __hfsFetchInputs?: string[] }).__hfsFetchInputs || [],
-    );
-    expect(fetchInputs.filter((input) => input === paginationUrlWithTotal)).toHaveLength(4);
   });
 
   // #1227: a same-origin error *response* (e.g. a search-less backend answering
@@ -3289,7 +3296,13 @@ for (const path of ["/ui/resources", "/ui/search"]) {
     await chooseFixed(control.locator("select.ds-builder-row__key"), "_sort");
     await control.locator(".ds-builder-row__value").fill("birthdate");
     await expect(builder.url).toHaveValue("GET /Patient?birthdate=le1980,gt1990&_sort=birthdate");
-    await expect(page.locator("#builder-sections select:visible")).toHaveCount(0);
+    // Every builder choice is a themed control: no native <select> shows
+    // (named on failure, so a regression says which control it is).
+    await expect
+      .poll(() => page.locator("#builder-sections select:visible").evaluateAll(
+        (nodes) => nodes.map((n) => `${(n as HTMLSelectElement).className} [${(n as HTMLSelectElement).name}]`),
+      ))
+      .toEqual([]);
   });
 
   test(`issue2080 empty chain/include choices become themed registry options on ${path}`, async ({ page }) => {
@@ -3526,7 +3539,9 @@ for (const workspace of ["Resources", "Search"] as const) {
     await heldSettings!.continue();
     // The old Recent button detaches when the delayed settings callback
     // renders, so the following checks run after that refresh, not before it.
-    await page.waitForFunction(button => !button!.isConnected, previousRecent);
+    // expect.poll, not page.waitForFunction: the console's CSP has no
+    // 'unsafe-eval', which waitForFunction's in-page polling needs.
+    await expect.poll(() => previousRecent!.evaluate((button) => (button as Element).isConnected)).toBe(false);
     await expect.soft(active.results.previous).toBeVisible();
     await expect(active.results.error).toBeVisible();
     await expect(active.results.error).toHaveText(diagnostic);

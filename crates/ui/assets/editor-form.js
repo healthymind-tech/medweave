@@ -199,6 +199,32 @@
 
     var serverTimer = 0;
     var serverSeq = 0;
+
+    /* The status chip and the server's row errors change the card's height
+     * (the chip can wrap the head onto a second line in a narrow host).
+     * While a pointer is pressed inside the form, those updates wait until
+     * just after the release: a reflow between pointerdown and pointerup
+     * moves the very button being pressed (an Add a fast typist reaches for
+     * right after an edit) and the click is lost (#1721). */
+    var pointerHeld = false;
+    var settledQueue = [];
+    function whenSettled(paint) {
+      if (pointerHeld) settledQueue.push(paint);
+      else paint();
+    }
+    function releasePointer() {
+      if (!pointerHeld) return;
+      pointerHeld = false;
+      // After the click this release belongs to has been dispatched.
+      setTimeout(function () {
+        var queued = settledQueue;
+        settledQueue = [];
+        queued.forEach(function (paint) { paint(); });
+      }, 0);
+    }
+    root.addEventListener("pointerdown", function () { pointerHeld = true; }, true);
+    document.addEventListener("pointerup", releasePointer, true);
+    document.addEventListener("pointercancel", releasePointer, true);
     function fhirBase() {
       var el = document.querySelector('meta[name="hfs-fhir-base"]');
       return ((el && el.content) || "").replace(/\/+$/, "");
@@ -217,8 +243,11 @@
       try { type = JSON.parse(text).resourceType; } catch (invalid) { return; }
       if (!/^[A-Z][A-Za-z]+$/.test(type || "")) return;
       var seq = ++serverSeq;
-      box.textContent = box.dataset.msgChecking || "";
-      box.className = "ds-editor-form__server";
+      whenSettled(function () {
+        if (seq !== serverSeq) return;
+        box.textContent = box.dataset.msgChecking || "";
+        box.className = "ds-editor-form__server";
+      });
       var headers = { Accept: "application/fhir+json", "Content-Type": "application/fhir+json" };
       var tenant = document.querySelector('meta[name="hfs-tenant"]');
       if (tenant && tenant.content) headers["X-Tenant-ID"] = tenant.content;
@@ -227,21 +256,25 @@
           return r.json().catch(function () { return null; }).then(function (body) { return { status: r.status, body: body }; });
         })
         .then(function (res) {
-          if (seq !== serverSeq || !root.isConnected) return;
-          var body = res.body;
-          if (!body || body.resourceType !== "OperationOutcome" || res.status === 401 || res.status === 403 || res.status === 404 || res.status === 405 || res.status >= 500) {
-            box.textContent = box.dataset.msgUnavailable || "";
-            box.className = "ds-editor-form__server ds-editor-form__server--muted";
-            return;
-          }
-          showServerIssues((body.issue || []).filter(function (issue) {
-            return issue.severity === "error" || issue.severity === "fatal";
-          }));
+          whenSettled(function () {
+            if (seq !== serverSeq || !root.isConnected) return;
+            var body = res.body;
+            if (!body || body.resourceType !== "OperationOutcome" || res.status === 401 || res.status === 403 || res.status === 404 || res.status === 405 || res.status >= 500) {
+              box.textContent = box.dataset.msgUnavailable || "";
+              box.className = "ds-editor-form__server ds-editor-form__server--muted";
+              return;
+            }
+            showServerIssues((body.issue || []).filter(function (issue) {
+              return issue.severity === "error" || issue.severity === "fatal";
+            }));
+          });
         })
         .catch(function () {
-          if (seq !== serverSeq) return;
-          box.textContent = box.dataset.msgUnavailable || "";
-          box.className = "ds-editor-form__server ds-editor-form__server--muted";
+          whenSettled(function () {
+            if (seq !== serverSeq) return;
+            box.textContent = box.dataset.msgUnavailable || "";
+            box.className = "ds-editor-form__server ds-editor-form__server--muted";
+          });
         });
     }
     function rowFor(expression) {

@@ -1,6 +1,8 @@
 import { test, expect } from "../pages/fixtures";
 import { createResource, waitSearchable } from "../pages/api";
 
+
+
 // #553: the dashboard snapshot is tenant-scoped (build_index_page ->
 // dashboard::snapshot(window, &tenant.id, ...) — crates/ui/src/lib.rs), but
 // until this spec nothing proved it end to end. It drives the sidebar's own

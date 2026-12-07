@@ -32,14 +32,14 @@ export class TenantsPage {
   }
 
   get available(): Locator {
-    // Present only when a tenant store is wired; otherwise a notice card shows.
-    return this.page.locator("section.ds-table-card");
+    // Present only when a tenant store is wired; otherwise an empty state shows.
+    return this.page.locator("#tenants-card");
   }
   get unavailableNotice(): Locator {
-    return this.page.locator(".ds-card.notice");
+    return this.page.locator(".ds-empty");
   }
   get search(): Locator {
-    return this.page.locator(".toolbar__search input[name=q]");
+    return this.page.locator("#tenants-q");
   }
   get addToggle(): Locator {
     return this.page.locator('a.ds-dialog-trigger[data-ds-dialog-open="tenants-add-dialog"]');
@@ -53,18 +53,26 @@ export class TenantsPage {
   row(id: string): Locator {
     return this.page.locator("#tenant-rows tr", { hasText: id });
   }
-  // A settled row's trash button. tenants.js issues its DELETE from an
-  // element outside the rows (#1851), so it carries data-tenant-delete, not
-  // hx-delete.
+  // A settled row's trash button: the trigger of its typed-id deregister
+  // dialog (ds::dialog_trigger). A failed row's dismiss button carries
+  // data-tenant-delete itself. tenants.js issues the DELETE from an element
+  // outside the rows (#1851).
   deleteButton(id: string): Locator {
-    return this.row(id).locator("button[data-tenant-delete]");
+    return this.row(id).locator("[data-ds-dialog-open], button[data-tenant-delete]");
+  }
+  // Answers the open deregister dialog: types the tenant id (the form only
+  // submits once it matches) and submits it.
+  async confirmDelete(id: string): Promise<void> {
+    const form = this.page.locator(`form[data-tenant-delete="/ui/tenants/${id}"]`);
+    await form.locator("input").first().fill(id);
+    await form.locator("button[type=submit]").click();
   }
   // How many requests wait in the table card's htmx sync queue (#1851).
   // htmx keeps it in the element's internal data; tests read it only to
   // prove a request really was queued behind one they are holding.
   async queuedRequests(): Promise<number> {
     return this.page.evaluate(() => {
-      const card = document.querySelector(".ds-table-card") as
+      const card = document.querySelector("#tenants-card") as
         | (Element & { "htmx-internal-data"?: { queuedRequests?: unknown[] } })
         | null;
       return card?.["htmx-internal-data"]?.queuedRequests?.length ?? 0;

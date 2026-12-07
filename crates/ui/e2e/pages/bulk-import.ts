@@ -90,10 +90,9 @@ export class BulkImportPage {
     return this.page.locator(".ds-page-head__actions form[action$='/delete'] > button");
   }
 
+  // The Submission Log card (partials/bulk_import_log.html), polled in place.
   get logCard(): Locator {
-    return this.page
-      .locator("section.ds-table-card")
-      .filter({ has: this.page.getByRole("heading", { name: "Submission Log" }) });
+    return this.page.locator("#submission-log");
   }
 
   get logEmptyState(): Locator {
@@ -110,7 +109,7 @@ export class BulkImportPage {
 
   /** The log's entries, newest first, as the browser currently renders them. */
   async logLines(): Promise<string[]> {
-    const entries = this.logCard.locator("pre.detail__code");
+    const entries = this.logCard.locator("pre.ds-detail__code");
     if ((await entries.count()) === 0) return [];
     return (await entries.innerText())
       .split("\n")

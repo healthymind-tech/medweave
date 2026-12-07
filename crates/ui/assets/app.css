@@ -276,6 +276,9 @@ svg {
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
   --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
   --sidebar-w: 248px;
+  --sb-item-h: 32px;
+  --sb-section-h: 24px;
+  --sb-section-gap: var(--s4);
   font-family: Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
   background: var(--bg);
   color: var(--text);
@@ -370,6 +373,15 @@ svg {
   --accent-hover: #7cc6ff;
   --shadow-1: 0 12px 32px -8px rgb(0 0 0 / 60%), 0 0 0 1px rgb(148 163 184 / 14%);
   --shadow-2: 0 28px 70px -12px rgb(0 0 0 / 70%), 0 0 0 1px rgb(148 163 184 / 16%);
+}
+/* #1676: on a 1366 x 768 laptop every sidebar entry stays on screen without
+   the sidebar scrolling. Fine pointers only: touch keeps 40 px targets. */
+@media (max-height: 820px) and (pointer: fine) {
+  :root {
+    --sb-item-h: 28px;
+    --sb-section-h: 20px;
+    --sb-section-gap: var(--s2);
+  }
 }
 }
 
@@ -1757,7 +1769,7 @@ svg.i {
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
-  min-height: 24px;
+  min-height: var(--sb-section-h);
   margin: 0 0 2px;
   padding: 0 var(--s2);
   font-size: var(--fs-xs);
@@ -1773,14 +1785,14 @@ svg.i {
 }
 
 .sidebar .nav-item + .nav__section {
-  margin-top: var(--s4);
+  margin-top: var(--sb-section-gap);
 }
 
 .sidebar .nav-item {
   position: relative;
   z-index: 1;
   width: auto;
-  height: 32px;
+  height: var(--sb-item-h);
   padding: 0 var(--s2);
   gap: 10px;
   justify-content: flex-start;
@@ -2926,11 +2938,8 @@ tr[data-older] > td {
 /* ---------- Manager console: primitives in components, pages in pages ---------- */
 /* ---------- UI polish QA fixes ---------- */
 /* ---------- Persistent shell (unified-server design §9.4) ---------- */
-/* Full-document navigations keep the shell on screen until the new page
-   paints (a cross-document view transition with no animation). */
-@view-transition {
-  navigation: auto;
-}
+/* Full loads keep the shell on screen (cross-document view transition), only with JS: without it <html> swallowed clicks for seconds after a load (C9). */
+@media (scripting: enabled) { @view-transition { navigation: auto; } }
 
 .sidebar {
   view-transition-name: hm-sidebar;
@@ -3196,16 +3205,8 @@ html[data-nav-dir]::view-transition-old(hm-main) {
    column's edge moves over it: one layout, not one per frame. */
 /* The list's columns follow the list card's width (it narrows when the
    detail opens): expression, base types, then type drop out first. */
-/* Its columns adapt instead, so the phone-width table floor (600px, which
-   scrolls sideways) does not apply to it. */
 /* Stacked (narrow), opening scrolls the panel into view: below the sticky
    topbar, not under it. */
 [data-md] > [data-md-detail] {
   scroll-margin-top: calc(var(--topbar-h, 52px) + var(--s4, 16px));
 }
-
-/* ==========================================================================
-   [hm/ui-consistency] Two related form cards side by side at desktop width
-   (Sync → New job: source and target), one column below 1200px.
-   ========================================================================== */
-/* ---------- Route tabs on a phone wrap instead of scrolling sideways ---------- */

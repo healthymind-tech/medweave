@@ -9786,7 +9786,7 @@
   }
   .ds-capability-json-pane__head > span { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
   @media (max-width: 480px) {
-    .ds-cap-resource-card > .ds-card__head { flex-direction: column; align-items: stretch; }
+    .ds-cap-resource-card > .ds-card > .ds-card__head { flex-direction: column; align-items: stretch; }
   }
 
   @media (max-width: 480px) {
@@ -13616,14 +13616,22 @@
     }
   }
 
-  /* --- busy --- */
+  /* --- busy ---
+     A button busy.js can mark busy carries .ds-btn--busy-slot: the ring's
+     room (14px ring + the button's gap) is there before the click, split
+     into two empty boxes one each side (label stays centred), so the button
+     never changes width; busy drops the leading box and the trailing one
+     becomes the full 14px ring. 2 x (14 - gap) / 2 + 2 x gap = 14 + gap. */
   .ds-btn--busy-slot::before, .ds-btn--busy-slot::after {
     content: "";
     flex: none;
-    width: 4px;
+    width: calc((14px - var(--s1)) / 2);
   }
   .ds-btn--busy-slot[aria-busy="true"]::before {
     display: none;
+  }
+  .ds-btn--busy-slot[aria-busy="true"]::after {
+    width: 14px;
   }
   .ds-is-loading {
     position: relative;
@@ -16135,12 +16143,6 @@
       font-size: 12.5px;
       overflow-x: auto;
     }
-    .ds-bulk-export-form .ds-combobox--scope-patient {
-      display: none;
-    }
-    .ds-bulk-export-form:has(input[name="scope"][value="patient"]:checked) .ds-combobox--scope-patient {
-      display: block;
-    }
     .ds-typegrid {
       columns: 220px;
       column-gap: calc(var(--s4) + var(--ds-gap-2xs));
@@ -17387,4 +17389,14 @@
     }
   }
   /* end C7 round 3 H1 */
+}
+
+/* Bulk export Patients field, patient scope only; plain ds layer (a sublayer loses to .ds-field). */
+@layer ds {
+  .ds-bulk-export-form .ds-combobox--scope-patient {
+    display: none;
+  }
+  .ds-bulk-export-form:has(input[name="scope"][value="patient"]:checked) .ds-combobox--scope-patient {
+    display: flex;
+  }
 }

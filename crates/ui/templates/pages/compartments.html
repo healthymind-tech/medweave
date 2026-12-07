@@ -83,8 +83,8 @@
         <div class="ds-detail__field ds-detail__field--full"><span>{{ i18n.t("cmp-field-description") }}</span><div>{{ view.def.description }}</div></div>
       </div>
       <p class="ds-field__hint">{{ i18n.t("cmp-search-why") }}</p>
-      {% if !view.def.id.is_empty() %}
-      <div class="ds-cluster ds-gap-sm">
+      {% if !view.def.id.is_empty() && !view.def.builtin %}
+      <div class="ds-cluster ds-gap-sm" data-cmp-actions>
         <a class="ds-btn" href="{{ self.editor_href(view.def.id) }}" data-editor-link>{{ i18n.t("cmp-edit") }}</a>
         <button type="button" class="ds-btn ds-btn--danger ds-btn--busy-slot" data-crud-delete
                 data-type="CompartmentDefinition" data-id="{{ view.def.id }}"

@@ -1,6 +1,8 @@
 import { test, expect } from "../pages/fixtures";
 import type { Locator } from "@playwright/test";
 
+
+
 async function openNode(node: Locator): Promise<Locator> {
   const body = node.locator(":scope > [data-capability-json-body]");
   await node.locator(":scope > summary").click();
@@ -34,7 +36,7 @@ test("raw JSON starts at the first level with an accessible enhanced toolbar", a
   await capabilityStatement.goto();
   await expect(capabilityStatement.rawCard).toBeVisible();
   await expect(capabilityStatement.rawCard).not.toHaveAttribute("open", "");
-  await expect(capabilityStatement.rawHeader.locator(":scope > h3")).toHaveText(/^Raw CapabilityStatement/);
+  await expect(capabilityStatement.rawHeader.locator(":scope > h2")).toHaveText(/^Raw CapabilityStatement/);
   await expect(capabilityStatement.rawHeader.locator(":scope > [data-capability-json-actions]")).toBeVisible();
   await expect(capabilityStatement.rawActions).not.toHaveAttribute("hidden", "");
   await expect(capabilityStatement.rawLoadLink).toBeHidden();
@@ -281,17 +283,20 @@ for (const theme of ["light", "dark"] as const) {
 
 test("typing filters resource capabilities live", async ({ capabilityStatement }) => {
   await capabilityStatement.goto();
-  await expect(capabilityStatement.resourceRow("Patient")).toBeVisible();
-  await expect(capabilityStatement.resourceRow("Observation")).toBeVisible();
+  // The table pages (25 a page, alphabetical): Account is on the first page,
+  // Patient and Observation further on until the filter narrows the list.
+  await expect(capabilityStatement.resourceRow("Account")).toBeVisible();
+  await expect(capabilityStatement.resourceRow("Patient")).toHaveCount(0);
   await capabilityStatement.filter.fill("Patient");
   await expect(capabilityStatement.resourceRow("Patient")).toBeVisible();
+  await expect(capabilityStatement.resourceRow("Account")).toHaveCount(0);
   await expect(capabilityStatement.resourceRow("Observation")).toHaveCount(0);
 });
 
 test("the resource filter stacks inside the card at phone width", async ({ page, capabilityStatement }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await capabilityStatement.goto();
-  const header = page.locator(".ds-cap-resource-card > .ds-card__head");
+  const header = page.locator(".ds-cap-resource-card > .ds-card > .ds-card__head");
   const filter = page.locator(".ds-cap-resource-filter");
   await expect(header).toHaveCSS("flex-direction", "column");
   const headerBox = await header.boundingBox();

@@ -213,10 +213,14 @@ fn build_snapshot(
     let mut seen: HashSet<String> = HashSet::new();
     let mut resource_ids = std::collections::HashMap::new();
     for res in &resources {
-        if let Ok(def) = loader.parse_resource(res)
+        if let Ok(mut def) = loader.parse_resource(res)
             && seen.insert(def.url.clone())
         {
-            if let Some(id) = res.get("id").and_then(Value::as_str) {
+            if res.get(crate::conformance::BUILTIN_MARK).is_some() {
+                // A spec definition the endpoint does not store (the listing
+                // adds them): read-only, so no resource id for Edit / Delete.
+                def.source = SearchParameterSource::Embedded;
+            } else if let Some(id) = res.get("id").and_then(Value::as_str) {
                 resource_ids.insert(def.url.clone(), id.to_string());
             }
             params.push(Arc::new(def));
@@ -1158,6 +1162,28 @@ mod tests {
             view.detail.expect("selected").resource_id.as_deref(),
             Some("sp-1")
         );
+    }
+
+    #[test]
+    fn listed_builtin_definitions_are_read_only() {
+        // C9: an endpoint lists the spec definitions it does not store; they
+        // must not get Edit / Delete (deleting a stored override left the
+        // built-in with the same id offering Delete).
+        let resources = vec![serde_json::json!({
+            "resourceType": "SearchParameter",
+            "id": "Patient-gender",
+            "url": "http://hl7.org/fhir/SearchParameter/Patient-gender",
+            "name": "gender",
+            "code": "gender",
+            "status": "active",
+            "type": "token",
+            "base": ["Patient"],
+            "expression": "Patient.gender",
+            "_hfsBuiltin": true
+        })];
+        let snapshot = build_snapshot(FhirVersion::default(), resources, true);
+        assert!(snapshot.resource_ids.is_empty());
+        assert_eq!(snapshot.params[0].source, SearchParameterSource::Embedded);
     }
 
     #[test]

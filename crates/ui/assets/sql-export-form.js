@@ -182,7 +182,7 @@
     var rows = table
       ? Array.prototype.slice.call(table.querySelectorAll("tbody tr[data-kind]"))
       : [];
-    var emptyRow = table && table.querySelector("tbody tr.data-table__empty");
+    var emptyRow = table && table.querySelector("tbody tr.ds-table__empty");
     var countHint = table && table.querySelector("[data-msg-count]");
 
     function rowCheckbox(row) {

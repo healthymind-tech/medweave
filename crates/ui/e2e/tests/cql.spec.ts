@@ -72,7 +72,8 @@ test("the library page draws the define graph and the logic tree", async ({ page
 
 test("a measure population links to its define", async ({ page }) => {
   await page.goto(`/ui/cql/measure/${measureId}`);
-  await expect(page.locator(".ds-card.panel")).toContainText("Proportion");
+  // The scoring is one of the measure's summary facts (detail page template).
+  await expect(page.locator(".ds-detail__field").filter({ hasText: "Proportion" }).first()).toBeVisible();
   await page.getByRole("link", { name: "Numerator" }).first().click();
   await expect(page).toHaveURL(/define=Numerator/);
   await expect(page.locator("#cql-logic-title")).toHaveText("Numerator");

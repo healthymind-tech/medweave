@@ -115,16 +115,16 @@ export class DashboardPage {
   }
 
   get statCards(): Locator {
-    return this.page.locator(".ds-card.stat");
+    return this.page.locator(".ds-kpi");
   }
   /** The headline cards' values (the stat grid only — the chart card's own
    * total is not a headline card). */
   get statValues(): Locator {
-    return this.page.locator(".stat-grid .ds-stat__value");
+    return this.page.locator(".ds-kpi__value");
   }
   /** Headline values rendered as "—": no figure is known for that card. */
   get unavailableStatValues(): Locator {
-    return this.page.locator(".stat-grid .ds-stat__value--unavailable");
+    return this.page.locator(".ds-kpi__value--unknown");
   }
   /** Whether every headline card shows a figure rather than "—". */
   async cardsShowFigures(): Promise<boolean> {
@@ -212,7 +212,7 @@ export class DashboardPage {
   /** The "Stored Resources" headline value. Compact ("1.4k") past 999, so
    * compare exact counts through {@link legendTotal} or {@link chartTotal}. */
   get storedResourcesValue(): Locator {
-    return this.statCards.filter({ hasText: "Stored Resources" }).locator(".ds-stat__value");
+    return this.statCards.filter({ hasText: "Stored Resources" }).locator(".ds-kpi__value");
   }
   /** The chart card's headline total, thousands-separated and exact. */
   get chartTotal(): Locator {
@@ -240,13 +240,13 @@ export class DashboardPage {
   /** The "Resource Types" card; its `.ds-stat__sub` names the effective FHIR
    * version ("used for R4", #553). */
   get resourceTypesCard(): Locator {
-    return this.page.locator(".ds-card.stat", { hasText: "Resource Types" });
+    return this.page.locator(".ds-kpi", { hasText: "Resource Types" });
   }
   get exportJobsCard(): Locator {
-    return this.page.locator("a.ds-card.stat", { hasText: "Export Jobs" });
+    return this.page.locator("a.ds-kpi", { hasText: "Export Jobs" });
   }
   get importJobsCard(): Locator {
-    return this.page.locator("a.ds-card.stat", { hasText: "Import Jobs" });
+    return this.page.locator("a.ds-kpi", { hasText: "Import Jobs" });
   }
   get chart(): Locator {
     return this.page.locator("svg.ds-chart");
@@ -391,6 +391,6 @@ function readRender(html: string): FirstRender {
     refreshSecs,
     moving: refreshSecs !== null && !!live?.hasAttribute("data-dash-moving"),
     state: refreshSecs !== null ? (live?.getAttribute("data-dash-state") ?? null) : null,
-    unavailableCards: doc.querySelectorAll(".stat-grid .ds-stat__value--unavailable").length,
+    unavailableCards: doc.querySelectorAll(".ds-kpi__value--unknown").length,
   };
 }

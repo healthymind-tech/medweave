@@ -433,6 +433,34 @@
 
   /* One listbox per field: owned by the field's container (so a modal
      dialog keeps focus and clicks inside), positioned fixed. */
+  /* Commit on blur. Focus moving to another control (an Add button, the next
+   * field) commits at once, inside the blur: that control's click handler
+   * then sees the committed value, where a commit deferred to the next task
+   * arrived after the editor's next mutation and was dropped (C9: a code
+   * typed into a code field and an immediate Add lost the code). Without a
+   * focus target (a click on the page, a popup option keeps focus) the
+   * commit still waits a task, so choosing an option is not pre-empted. */
+  function commitOnBlur(input, popup, commit) {
+    // The editor's Add / Remove flush (editor-add.js) commits a typed value
+    // synchronously before its own mutation; the blur that follows then has
+    // nothing left to commit.
+    input.addEventListener("fhir-input:flush", function () {
+      popup.close();
+      commit();
+      input.dataset.flushed = "1";
+    });
+    input.addEventListener("blur", function (event) {
+      if (input.dataset.flushed) { delete input.dataset.flushed; return; }
+      var to = event.relatedTarget;
+      if (to && to !== input && !(popup.list && popup.list.contains(to))) {
+        popup.close();
+        commit();
+        return;
+      }
+      setTimeout(function () { if (document.activeElement !== input) { popup.close(); commit(); } }, 0);
+    });
+  }
+
   function Popup(input, opts) {
     this.input = input;
     this.opts = opts;
@@ -675,6 +703,10 @@
       emit(input, "fhir-input:select", { system: option.system, code: option.code, display: option.display });
     }
 
+    // The editor reports a commit that did not land (a failed set): the
+    // shown value is no longer the committed one, so the next commit (a
+    // retry) sends it again.
+    input.addEventListener("fhir-input:uncommitted", function () { shown = ""; });
     function commitFree() {
       var text = input.value.trim();
       if (text === shown.trim()) return;
@@ -733,9 +765,7 @@
       if (event.key === "Enter") { event.preventDefault(); commitFree(); }
     });
     input.addEventListener("click", function () { if (!popup.isOpen()) refresh(""); });
-    input.addEventListener("blur", function () {
-      setTimeout(function () { if (document.activeElement !== input) { popup.close(); commitFree(); } }, 0);
-    });
+    commitOnBlur(input, popup, commitFree);
     return popup;
   }
 
@@ -779,9 +809,7 @@
       if (event.key === "Enter") { event.preventDefault(); commit(); }
     });
     input.addEventListener("click", function () { if (!popup.isOpen()) refresh(""); });
-    input.addEventListener("blur", function () {
-      setTimeout(function () { if (document.activeElement !== input) { popup.close(); commit(); } }, 0);
-    });
+    commitOnBlur(input, popup, commit);
     return popup;
   }
 
@@ -856,9 +884,7 @@
       if (event.key === "Enter") { event.preventDefault(); popup.close(); commit(false); }
     });
     input.addEventListener("click", function () { if (!popup.isOpen()) refresh(""); });
-    input.addEventListener("blur", function () {
-      setTimeout(function () { if (document.activeElement !== input) { popup.close(); commit(false); } }, 0);
-    });
+    commitOnBlur(input, popup, function () { commit(false); });
     return popup;
   }
 

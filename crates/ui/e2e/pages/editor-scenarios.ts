@@ -68,7 +68,7 @@ export async function addFromRoot(ed: Editor, field: string) {
  * Sampling for 250ms catches the paired editor's former 120ms caret reveal. */
 export async function expectStableReveal(ed: Editor, path: string, primitive: boolean) {
   await expect(ed.form).toHaveAttribute("data-focus", path);
-  const target = primitive ? ed.rowAt(path).locator("[data-set]") : ed.rowAt(path);
+  const target = primitive ? ed.control(path) : ed.rowAt(path);
   await expect(target).toBeFocused();
   if (primitive) {
     const selection = await target.evaluate(node => {

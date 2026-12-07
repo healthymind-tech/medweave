@@ -83,7 +83,7 @@
     <fieldset class="ds-search-value__group" data-sv-chain>
       <legend class="ds-search-value__label">{{ i18n.t("sv-chain") }}</legend>
       <div class="ds-search-value__line">
-        <select class="ds-search-value__input" name="chain_type" aria-label="{{ i18n.t("sv-chain-type") }}" data-sv-chain-type>
+        <select class="ds-search-value__input" name="chain_type" aria-label="{{ i18n.t("sv-chain-type") }}" data-sv-chain-type data-combobox-select>
           <option value="">{{ i18n.t("sv-chain-none") }}</option>
           {%- for t in c.chain_targets %}<option value="{{ t.resource_type }}">{{ t.resource_type }}</option>{% endfor %}
         </select>
@@ -132,7 +132,7 @@
 </form>
 
 {%- macro prefix_select() %}
-<select class="ds-search-value__input ds-search-value__prefix" name="prefix" aria-label="{{ i18n.t("sv-prefix") }}">
+<select class="ds-search-value__input ds-search-value__prefix" name="prefix" aria-label="{{ i18n.t("sv-prefix") }}" data-combobox-select>
   {%- for p in prefixes %}
   <option value="{{ p.0 }}"{% if p.0 == c.prefix || (c.prefix.is_empty() && p.0 == "eq") %} selected{% endif %}>{{ p.0 }} · {{ p.1 }}</option>
   {%- endfor %}

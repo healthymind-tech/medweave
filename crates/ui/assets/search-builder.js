@@ -1775,6 +1775,10 @@
         var tplEl = document.createElement("template");
         tplEl.innerHTML = html;
         panel.appendChild(tplEl.content);
+        // The fetched control's selects (date prefix, chain type) take the
+        // themed control like every other builder choice; releaseRowControls
+        // destroys them with the row.
+        if (window.HfsCombobox) window.HfsCombobox.install(panel);
         if (!window.HfsSearchValue) return;
         panel._mounted = window.HfsSearchValue.mount(panel, {
           initialValues: cond.modifier ? [] : fhirSearchValue
@@ -2591,8 +2595,11 @@
     if (!item || !urlInput) return;
     event.preventDefault();
     var type = item.dataset.type;
-    selectType(type);
+    // Push the new entry first: selecting the type runs the search, whose
+    // `syncLocation` REPLACES the current entry — before the push that
+    // overwrote the previous type's entry, and Back stayed on the new type.
     window.history.pushState({}, "", item.getAttribute("href"));
+    selectType(type);
     paintRecentClick(type);
     recordRailSelection(type);
   }

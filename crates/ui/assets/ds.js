@@ -81,7 +81,7 @@
 
   /* ---- stacked tables: empty cells ------------------------------------- */
   function markEmpty(root) {
-    var cells = root.querySelectorAll("table.data-table--stack td[data-label]");
+    var cells = root.querySelectorAll("table.ds-table--stack td[data-label]");
     for (var i = 0; i < cells.length; i++) {
       var td = cells[i];
       var empty = !td.textContent.trim() && !td.querySelector("input, select, textarea, button, img, svg, progress, a[href]");

@@ -39,7 +39,7 @@
   document.addEventListener("click", function (event) {
     var arrow = event.target.closest && event.target.closest("[data-fold]");
     if (arrow) {
-      var view = arrow.closest(".json-view");
+      var view = arrow.closest(".ds-json-view");
       if (!view) return;
       var line = opener(view, arrow.dataset.fold);
       if (!line) return;

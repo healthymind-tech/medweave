@@ -129,7 +129,10 @@ function jsonView() {
   };
   const view = { querySelectorAll() { return [root, child]; } };
   const arrow = { dataset: { fold: "root" }, attributes: {},
-    closest() { return view; }, setAttribute(name, value) { this.attributes[name] = value; } };
+    // Only the real view class finds the view (a renamed class left every
+    // fold arrow dead once, C9).
+    closest(selector) { return selector === ".ds-json-view" ? view : null; },
+    setAttribute(name, value) { this.attributes[name] = value; } };
   const root = { dataset: { foldId: "root", parents: "" }, classList: classes(),
     querySelector() { return arrow; } };
   const childArrow = { setAttribute() {} };

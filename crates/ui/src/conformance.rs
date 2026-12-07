@@ -1513,19 +1513,34 @@ fn rebase_link(link: &str, base_url: &str, resource_type: &str) -> String {
     format!("{}{}", base_url, &path[from..])
 }
 
+/// Marks a definition the listing added from the spec bundle (not stored by
+/// the endpoint): the console shows it read-only, with no Edit or Delete.
+pub(crate) const BUILTIN_MARK: &str = "_hfsBuiltin";
+
 /// A tenant's stored definitions plus the built-in (spec) ones it does not
-/// store: a stored resource with the same id replaces the built-in one.
+/// store: a stored resource with the same id replaces the built-in one, and
+/// each built-in one carries [`BUILTIN_MARK`].
 fn with_builtin_definitions(stored: Vec<Value>, builtin: Vec<Value>) -> Vec<Value> {
     let ids: std::collections::HashSet<String> = stored
         .iter()
         .filter_map(|r| r.get("id").and_then(Value::as_str).map(str::to_string))
         .collect();
     let mut out = stored;
-    out.extend(builtin.into_iter().filter(|r| {
-        r.get("id")
-            .and_then(Value::as_str)
-            .is_none_or(|id| !ids.contains(id))
-    }));
+    out.extend(
+        builtin
+            .into_iter()
+            .filter(|r| {
+                r.get("id")
+                    .and_then(Value::as_str)
+                    .is_none_or(|id| !ids.contains(id))
+            })
+            .map(|mut r| {
+                if let Some(o) = r.as_object_mut() {
+                    o.insert(BUILTIN_MARK.to_string(), Value::Bool(true));
+                }
+                r
+            }),
+    );
     out
 }
 
@@ -2067,10 +2082,19 @@ mod tests {
         let names: Vec<&str> = merged.iter().filter_map(|r| r["name"].as_str()).collect();
         // The stored override wins, the endpoint's own stays, the missing built-in joins.
         assert_eq!(names, vec!["custom-name", "mrn", "gender"]);
-        // An endpoint that stores nothing lists the built-in set.
-        assert_eq!(
-            with_builtin_definitions(Vec::new(), builtin.clone()),
-            builtin
+        // Only the added built-ins carry the read-only mark (C9: a built-in
+        // must not offer Delete once a stored one with its id is gone).
+        let marks: Vec<bool> = merged
+            .iter()
+            .map(|r| r.get(BUILTIN_MARK).is_some())
+            .collect();
+        assert_eq!(marks, vec![false, false, true]);
+        // An endpoint that stores nothing lists the built-in set, all marked.
+        let only = with_builtin_definitions(Vec::new(), builtin.clone());
+        assert_eq!(only.len(), builtin.len());
+        assert!(
+            only.iter()
+                .all(|r| r[BUILTIN_MARK] == serde_json::json!(true))
         );
     }
     use super::*;

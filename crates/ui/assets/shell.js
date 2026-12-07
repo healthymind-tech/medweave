@@ -243,6 +243,11 @@
   function staysHere(url, elt) {
     if (!elt || elt.tagName !== "A" || !samePage(url, elt)) return false;
     if (elt.hasAttribute("data-refresh") || elt.hasAttribute("download")) return false;
+    // With unsaved changes a link to this very page is a request to leave
+    // them (an editor's Cancel after a failed save points at the page it is
+    // on): the unsaved-changes guard asks, and the page reloads clean.
+    var unsaved = window.HfsUnsaved;
+    if (unsaved && typeof unsaved.isDirty === "function" && unsaved.isDirty()) return false;
     var target = elt.getAttribute("target");
     return !target || target === "_self";
   }

@@ -56,9 +56,12 @@ test("picking a definition and returning through the nav (no ?def=) restores it"
   await page.waitForLoadState("networkidle");
   await expect(compartments.railItem("Encounter")).toHaveAttribute("aria-current", "true");
 
+  // Console pages swap in place: wait for each move to land (the URL),
+  // not for a page load that never happens.
   await chrome.navLink("/ui/resources").click();
-  await page.waitForLoadState("networkidle");
+  await page.waitForURL(/\/ui\/resources/);
   await chrome.navLink("/ui/compartments").click();
+  await page.waitForURL((url) => url.pathname === "/ui/compartments");
   await page.waitForLoadState("networkidle");
 
   expect(new URL(page.url()).searchParams.has("def")).toBe(false);
@@ -98,15 +101,15 @@ test("tester: the wildcard target fans out across member types", async ({ compar
 // round-trip restores the captured seed after testing the standalone editor.
 test("the definition tab offers New, Edit, and Delete", async ({ page, compartments }) => {
   await compartments.goto();
-  await expect(page.locator(".ds-ws-actions a.ds-btn--primary")).toHaveAttribute(
+  await expect(page.locator("#cmp-new")).toHaveAttribute(
     "href",
     /^\/ui\/editor\?type=CompartmentDefinition&return_to=/,
   );
-  await expect(page.locator(".ds-detail__actions a.ds-btn")).toHaveAttribute(
+  await expect(page.locator("[data-cmp-actions] a.ds-btn")).toHaveAttribute(
     "href",
     /\/ui\/editor\?type=CompartmentDefinition&id=./,
   );
-  await expect(page.locator(".ds-detail__actions [data-crud-delete]")).toBeVisible();
+  await expect(page.locator("[data-cmp-actions] [data-crud-delete]")).toBeVisible();
 });
 
 // #1771: each boosted response carries conformance-crud.js again. Count asks
@@ -128,7 +131,7 @@ test("Delete asks once after repeated navigation; Cancel, Escape and backdrop ne
   });
   await navigateDefinitionsAndTabs(page, compartments);
   expect(await page.evaluate(() => (document as any).hfs1771Original)).toBe(true);
-  const del = page.locator(".ds-detail__actions [data-crud-delete]");
+  const del = page.locator("[data-cmp-actions] [data-crud-delete]");
   const id = await del.getAttribute("data-id");
   let release!: () => void;
   const parked = new Promise<void>((resolve) => { release = resolve; });
@@ -170,7 +173,7 @@ test("the native confirmation fallback asks once after repeated navigation", asy
   await page.evaluate(() => { (document as any).hfs1771Original = true; });
   await navigateDefinitionsAndTabs(page, compartments);
   expect(await page.evaluate(() => (document as any).hfs1771Original)).toBe(true);
-  const del = page.locator(".ds-detail__actions [data-crud-delete]");
+  const del = page.locator("[data-cmp-actions] [data-crud-delete]");
   const id = await del.getAttribute("data-id");
   const deleted = await stubDeletes(page, (route) =>
     route.fulfill({ status: 500, body: "fallback test failure" }),
@@ -193,7 +196,7 @@ test("the native confirmation fallback asks once after repeated navigation", asy
     await expect(confirmDialog(page)).toHaveCount(0);
     await page.evaluate(() => { (window as any).hfs1771FallbackAnswer = true; });
     await del.click();
-    await expect(page.locator(".ds-detail__actions .ds-alert")).toBeVisible();
+    await expect(page.locator("[data-cmp-actions] .ds-alert")).toBeVisible();
     expect(await page.evaluate(() => (window as any).hfs1771FallbackCalls)).toBe(2);
     expect(deleted).toEqual([`/CompartmentDefinition/${id}`]);
     await expect(del).toBeEnabled();
@@ -212,7 +215,7 @@ test("issue1772 dirty compartment editor deletion returns to refreshed Compartme
   page, request, compartments,
 }) => {
   await compartments.goto();
-  const edit = page.locator(".ds-detail__actions a.ds-btn");
+  const edit = page.locator("[data-cmp-actions] a.ds-btn");
   const href = await edit.getAttribute("href");
   const id = new URL(href!, "http://localhost").searchParams.get("id")!;
   const path = `/CompartmentDefinition/${id}`;
@@ -234,7 +237,10 @@ test("issue1772 dirty compartment editor deletion returns to refreshed Compartme
     await acceptConfirm(page);
     expect((await deleted).ok()).toBe(true);
     await page.waitForURL(url => url.pathname === "/ui/compartments" && url.searchParams.get("refresh") === "1");
-    await expect(compartments.railItems).toHaveCount(4);
+    // The list is the effective set: the stored definitions plus the
+    // built-in (spec) ones a tenant does not store (C9), so deleting a stored
+    // seed brings its built-in definition back; the stored one is gone.
+    await expect(compartments.railItems).toHaveCount(5);
     await expect(page.locator(`[data-crud-delete][data-id="${id}"]`)).toHaveCount(0);
     await expect(page.locator(`a[href="${href}"]`)).toHaveCount(0);
     expect([404, 410]).toContain((await request.get(path)).status());

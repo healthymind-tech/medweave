@@ -141,6 +141,16 @@ export class Editor {
     return this.root.locator(`.ds-editor-row[data-path='${path}']`);
   }
 
+  /** The editable control of the row at `path`, whatever its kind: a text
+   * input (`data-set`), a switch (`data-set-bool`), a code select
+   * (`data-set-select`) or a typed FHIR input (canonical, coding, reference:
+   * `data-focus-key`). */
+  control(path: string): Locator {
+    return this.rowAt(path).locator(
+      `[data-set='${path}'], [data-set-bool='${path}'], [data-set-select='${path}'], [data-focus-key='${path}']`,
+    ).first();
+  }
+
   // Fold controls (revealed once the code editor mounts).
   async collapseAll(): Promise<void> {
     await this.syntaxReady();

@@ -5,10 +5,12 @@ import { createResource, waitSearchable } from "../pages/api";
 // rail, the type/source facet chips, row selection into the detail panel, and
 // pagination. Read-only, registry-fed.
 
-test("the registry table renders rows and a detail placeholder", async ({ searchParameters }) => {
+test("the registry table renders rows and no detail column until a row is selected", async ({ searchParameters }) => {
   await searchParameters.goto();
   await expect(searchParameters.rows.first()).toBeVisible();
-  await expect(searchParameters.detailTitle).toBeVisible();
+  // Master–detail: the detail panel takes no room until a row is picked
+  // (layout_css master_detail_shows_no_detail_column_until_selected).
+  await expect(searchParameters.detailTitle).toHaveCount(0);
 });
 
 test("the rail search filters the type list (htmx)", async ({ page, searchParameters }) => {
@@ -275,9 +277,9 @@ test("a stored parameter can be created, offers Edit, and deletes", async ({
 
   // refresh=1 drops the server's cached snapshot so the new parameter shows.
   await searchParameters.goto(`?refresh=1&sel=${encodeURIComponent(url)}`);
-  // The primary action sits in the page-head row next to the title (the
-  // Resources pattern), not in a standalone actions block under the lede.
-  await expect(page.locator(".ds-page-head--row > a.ds-btn--primary")).toHaveAttribute(
+  // The primary action sits in the page head's action slot next to the
+  // title (the page templates' head_actions), not under the lede.
+  await expect(page.locator(".ds-pg-head__actions a.ds-btn--primary#sp-new")).toHaveAttribute(
     "href",
     /^\/ui\/editor\?type=SearchParameter&return_to=/,
   );

@@ -302,7 +302,9 @@ test.describe("resource editor and modal writes", () => {
       (url) => url.pathname === `/${type}` || url.pathname.startsWith(`/${type}/`),
       async (route) => {
         const method = route.request().method();
-        if (method === "GET") return route.continue();
+        // Reads, and FHIR operations such as the editor's background
+        // `$validate` (a POST that writes nothing), are not writes.
+        if (method === "GET" || new URL(route.request().url()).pathname.includes("/$")) return route.continue();
         seen.methods.push(method);
         await new Promise((resolve) => setTimeout(resolve, DELAY_MS));
         if (opts.fulfill) {

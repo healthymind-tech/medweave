@@ -5,41 +5,42 @@ import {
   type MenuContext,
 } from "../pages/user-menu";
 
-// The persistent chrome: the sidebar rail (#438). There is no toggle and no
-// persisted state anymore — the sidebar rests as an icon rail and expands as
-// an overlay while hovered or keyboard-focused.
+// The persistent chrome: the sidebar. Expanded by default from 1280 px,
+// a fixed 64 px icon rail below (or when the reader collapses it with the
+// sidebar toggle, Ctrl B; the choice persists). The rail never expands on
+// hover or focus.
 
-test("the sidebar rests as a rail and expands on hover", async ({ page, chrome }) => {
+test("the collapsed sidebar is a 64 px rail that never moves on hover", async ({ page, chrome }) => {
+  // Below 1280 px the sidebar starts collapsed (theme-boot sets
+  // data-sb="collapsed" with data-sb-auto). The collapsed rail is a fixed
+  // 64 px strip: hovering it changes no geometry (the layout_css test
+  // collapsed_sidebar_is_a_64px_rail_that_never_moves_on_hover pins the
+  // CSS); the sidebar toggle (Ctrl B) is how it expands.
+  await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto("/ui", { waitUntil: "networkidle" });
-
-  // Resting: rail width, labels visually hidden (still in the a11y tree).
   await page.mouse.move(800, 400);
+  await expect(page.locator("html")).toHaveAttribute("data-sb", "collapsed");
   await expect.poll(async () => (await chrome.sidebar.boundingBox())?.width).toBeLessThan(100);
 
-  // Hover: expands past the rail and the labels become visible.
   await chrome.sidebar.hover();
-  await expect.poll(async () => (await chrome.sidebar.boundingBox())?.width).toBeGreaterThan(250);
-  await expect(chrome.navLink("/ui/resources").locator(".nav-item__label")).toBeVisible();
-
-  // Content does not reflow: the main column starts at the rail edge and
-  // stays there while the sidebar overlays it.
+  await page.waitForTimeout(400);
+  expect((await chrome.sidebar.boundingBox())?.width).toBeLessThan(100);
   const main = await page.locator(".pane").boundingBox();
   expect(main && main.x).toBeGreaterThan(60);
   expect(main && main.x).toBeLessThan(120);
-
-  // Leave: collapses back.
-  await page.mouse.move(800, 400);
-  await expect.poll(async () => (await chrome.sidebar.boundingBox())?.width).toBeLessThan(100);
 });
 
-test("keyboard focus inside the sidebar also expands it", async ({ page, chrome }) => {
+test("keyboard focus inside the collapsed rail does not reflow it", async ({ page, chrome }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto("/ui", { waitUntil: "networkidle" });
   await page.mouse.move(800, 400);
   await chrome.navLink("/ui/resources").focus();
-  await expect.poll(async () => (await chrome.sidebar.boundingBox())?.width).toBeGreaterThan(250);
+  await expect(chrome.navLink("/ui/resources")).toBeFocused();
+  await page.waitForTimeout(400);
+  expect((await chrome.sidebar.boundingBox())?.width).toBeLessThan(100);
 });
 
-test("there is no expand/collapse toggle", async ({ page }) => {
+test("the retired [data-toggle-nav] hook is gone (the sidebar toggle is the Ctrl B control)", async ({ page }) => {
   await page.goto("/ui", { waitUntil: "networkidle" });
   await expect(page.locator("[data-toggle-nav]")).toHaveCount(0);
 });
@@ -81,7 +82,7 @@ test("SQL on FHIR is its own section with four navigable children", async ({
 const HFS_MENU: MenuContext = {
   langCookie: "hfs_lang",
   home: "/ui",
-  favicon: "/ui/assets/logo.png",
+  favicon: "/ui/assets/brand/favicon.ico",
 };
 
 test("the topbar account menu carries the identity card and the language segment", async ({

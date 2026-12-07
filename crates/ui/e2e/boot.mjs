@@ -163,6 +163,11 @@ const child = spawn(bin, [], {
     // 400-line fixture in bulk-submit-ingest.spec.ts to ~20 movements. Lowering
     // this is what let that fixture shrink 5x without losing a single sample.
     HFS_BULK_SUBMIT_BATCH_SIZE: "20",
+    // The bulk-submit specs serve their Data Provider (manifest + files) on
+    // an ephemeral loopback port. The outbound SSRF guard refuses loopback
+    // unless allow-listed, so without this every test submission stays
+    // "Queued - starting shortly" while the fetch is refused (C9).
+    HFS_OUTBOUND_ALLOW: "127.0.0.1/32,localhost",
     // Home dashboard cadences (#1078), tuned so dashboard.spec.ts watches the
     // figures move and settle in seconds instead of sitting through production
     // timings. pages/dashboard.ts (DASH_KNOBS) mirrors these values and sizes

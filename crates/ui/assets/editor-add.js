@@ -248,11 +248,18 @@
     var failure = container.querySelector("[data-editor-failure]");
     if (failure) failure.hidden = false;
     if (op !== "set") return;
-    var controls = container.querySelectorAll("[data-set]");
+    // Text fields name their path in data-set; typed FHIR inputs (a code
+    // field's combobox) in data-code-path.
+    var controls = container.querySelectorAll("[data-set], [data-code-path]");
     for (var i = 0; i < controls.length; i++) {
-      if (controls[i].dataset.set === fields.path) {
+      if ((controls[i].dataset.set || controls[i].dataset.codePath) === fields.path) {
         controls[i].setAttribute("aria-invalid", "true");
         controls[i].title = statusText(container, "msgFailed");
+        // A typed code field remembers what it last committed; that commit
+        // did not land, so the retry must send it again.
+        if (controls[i].dataset && controls[i].dataset.codePath) {
+          controls[i].dispatchEvent(new CustomEvent("fhir-input:uncommitted"));
+        }
         var row = rowByPath(container, fields.path);
         var head = row && row.querySelector(".ds-editor-row__head");
         if (failure && head) head.insertAdjacentElement("afterend", failure);
@@ -262,7 +269,7 @@
         // The JSON pane is either the plain textarea or, once mounted, the
         // code editor's own content element (#1756): either way the user is
         // authoring there and keeps the focus.
-        var authoring = active && (active.matches("[data-set], #editor-source") ||
+        var authoring = active && (active.matches("[data-set], [data-code-path], #editor-source") ||
           (active.closest && active.closest(".ds-code-editor")));
         if (!active || active === document.body || (container.contains(active) && !authoring)) {
           controls[i].focus({ preventScroll: true });
@@ -462,7 +469,9 @@
   function activePrimitiveForAction(container, event) {
     var action = event.target.closest("[data-add], [data-remove], [data-extension]");
     var active = typeof document !== "undefined" ? document.activeElement : null;
-    return action && !action.disabled && active && container.contains(active) && active.matches("[data-set]") ? active : null;
+    // A text field (data-set) or a typed FHIR input (a code field's combobox).
+    return action && !action.disabled && active && container.contains(active) &&
+      active.matches("[data-set], [data-fhir-input][data-focus-key]") ? active : null;
   }
 
   function holdDirtyPointer(container, event) {
@@ -477,6 +486,11 @@
     var input = activePrimitiveForAction(container, event);
     // Capture runs before the adapter's bubbling action handler. Blur and
     // the action reserve their queue positions within the same click turn.
+    // A typed FHIR input commits on a deferred blur: flush it first, so its
+    // set is queued before the action (C9: an immediate Add lost the code).
+    if (input && input.dataset && input.dataset.fhirInput !== undefined) {
+      input.dispatchEvent(new CustomEvent("fhir-input:flush"));
+    }
     if (input) input.blur();
   }
 

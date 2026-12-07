@@ -900,10 +900,12 @@
       // The search that produced this selection is consumed, not another
       // pending reference to append when an export form is submitted.
       if (max === 0) input.value = "";
-      // Export selections consume the query even when already selected.
-      // Keep the single-value table picker's existing search/result behavior.
+      // Export selections consume the query even when already selected; the
+      // single-value table picker keeps its search text. Either way the list
+      // closes on a choice: left open it covered the field's own submit
+      // button (Add table), so the next click picked the option again.
       setActive(-1);
-      setOpen(max !== 0);
+      setOpen(false);
     }
 
     input.addEventListener("keydown", function (event) {

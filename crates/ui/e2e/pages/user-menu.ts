@@ -70,7 +70,7 @@ export function langLink(page: Page, lang: string): Locator {
   return page.locator(`.menu--user a[href*='lang=${lang}']`);
 }
 
-const LANGS = ["en", "es", "de"] as const;
+const LANGS = ["en", "es", "de", "zh-Hant"] as const;
 
 /** Asserts the whole shape of the account menu on the page that is ALREADY
  * loaded — this helper never navigates, so callers can run it against several
@@ -125,11 +125,11 @@ export async function assertMenuShape(
     "Authentication is disabled",
   );
 
-  // The language segment: three real links, visible codes, translated
-  // accessible names, and precisely one marked current.
+  // The language segment: four real links (en, es, de, zh-Hant), visible
+  // codes, translated accessible names, and precisely one marked current.
   const options = panel.locator(".user-menu__seg a");
-  await expect(options).toHaveCount(3);
-  await expect(options).toHaveText(["EN", "ES", "DE"]);
+  await expect(options).toHaveCount(4);
+  await expect(options).toHaveText(["EN", "ES", "DE", "繁中"]);
   for (const lang of LANGS) {
     await expect(langLink(page, lang)).toHaveAttribute("href", `?lang=${lang}`);
   }
@@ -141,7 +141,8 @@ export async function assertMenuShape(
   await expect(page.locator('a[href$="/logout"]')).toHaveCount(0);
 
   // The favicon the browser tab actually shows, and proof it is served.
-  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", ctx.favicon);
+  // The first icon link is the multi-size .ico; PNG sizes follow it.
+  await expect(page.locator('link[rel="icon"]').first()).toHaveAttribute("href", ctx.favicon);
   const icon = await page.request.get(ctx.favicon);
   expect(icon.status(), `${ctx.favicon} must be served`).toBe(200);
 }

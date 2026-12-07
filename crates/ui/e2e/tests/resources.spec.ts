@@ -593,12 +593,16 @@ test("a long type name truncates the Create label instead of breaking the header
   await page.setViewportSize({ width: 480, height: 800 });
   await resources.goto("MedicinalProductContraindication");
   await expect(resources.createLabel).toHaveText("Create new MedicinalProductContraindication");
-  // Ellipsis, not layout overflow: the label's box is narrower than its text,
-  // and the page never gains horizontal scroll because of it.
-  const labelOverflowsItsBox = await resources.createLabel.evaluate(
-    (el) => el.scrollWidth > el.clientWidth,
-  );
-  expect(labelOverflowsItsBox).toBe(true);
+  // Ellipsis, not layout overflow: the label stays on one line and, when the
+  // row runs out of room, clips with an ellipsis (on a phone the page head's
+  // actions wrap onto their own row, so the label may simply fit there); the
+  // page never gains horizontal scroll because of it.
+  const label = await resources.createLabel.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { nowrap: cs.whiteSpace === "nowrap", fits: el.scrollWidth <= el.clientWidth, ellipsis: cs.textOverflow === "ellipsis" };
+  });
+  expect(label.nowrap).toBe(true);
+  expect(label.fits || label.ellipsis).toBe(true);
   const pageScrollsSideways = await page.evaluate(
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
   );

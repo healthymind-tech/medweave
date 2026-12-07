@@ -8,7 +8,7 @@ import { expect, test } from "../pages/fixtures";
 const choices = {
   Patient: { name: "deceased", arm: "deceasedBoolean", primitive: true },
   ViewDefinition: { name: "versionAlgorithm", arm: "versionAlgorithmString", primitive: true },
-  Library: { name: "subject", arm: "subjectCodeableConcept", primitive: false },
+  Library: { name: "subject", arm: "subjectCodeableConcept", primitive: false }, // a typed CodeableConcept input
 } as const;
 
 for (const scenario of EDITOR_SCENARIOS) {
@@ -48,7 +48,10 @@ for (const scenario of EDITOR_SCENARIOS) {
       await page.keyboard.press("Enter");
       await expect.poll(async () => Object.keys(await ed.currentDoc())).toContain(choice.arm);
       expect(selected).toEqual([choice.arm]);
-      const created = choice.primitive ? ed.rowAt(choice.arm).locator("[data-set]") : ed.rowAt(choice.arm);
+      // The created node's own value control takes focus: a primitive's
+      // input, or a complex type's typed FHIR input (CodeableConcept renders
+      // one, keyed by its path); the row only when the node has no control.
+      const created = ed.control(choice.arm);
       await expect(created).toBeFocused();
       await expect(ed.addPanel).not.toHaveAttribute("open");
       const json = ed.root.locator("#editor-source, textarea[name=json]");

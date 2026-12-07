@@ -8,12 +8,14 @@ export interface ButtonGeometry {
   radius: string;
 }
 
+// The one button scale (DESIGN.md, ds::button): 32px tall, 13px text, 6px
+// radius, 12px side padding.
 export const CANONICAL_BUTTON_GEOMETRY: ButtonGeometry = {
-  height: "30px",
+  height: "32px",
   paddingLeft: "12px",
   paddingRight: "12px",
-  fontSize: "12px",
-  radius: "9px",
+  fontSize: "13px",
+  radius: "6px",
 };
 
 export async function readButtonGeometry(button: Locator): Promise<ButtonGeometry> {

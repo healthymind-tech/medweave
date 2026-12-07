@@ -96,7 +96,7 @@ function fixture({ primitive = true, path = "base.0", doc = '{"base":[""]}' } = 
     getBoundingClientRect() { return { top: 100, bottom: 400 }; },
   };
   const container = {
-    querySelectorAll(selector) { return selector === "[data-set]" ? [input] : [row]; },
+    querySelectorAll(selector) { return selector.includes("[data-set]") ? [input] : [row]; },
     querySelector(selector) {
       return {
         ".ds-editor-tree": tree, "[data-add-status]": status,

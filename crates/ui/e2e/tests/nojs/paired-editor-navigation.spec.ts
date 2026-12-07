@@ -23,7 +23,13 @@ for (const code of ["view-definition", "sql-query", "sql-view"]) {
       await textarea.fill(original);
       // With no JS, only a native successful post rebuilds the panels
       // that an invalid JSON response could not render.
-      await page.locator(`#${selection}-editor-form button[value='save']`).click();
+      // A native POST: wait for the page this click loads. The URL alone
+      // cannot tell a second save (already `saved=1`) from the page before
+      // it, and the next click would then race the reload.
+      await Promise.all([
+        page.waitForEvent("load"),
+        page.locator(`#${selection}-editor-form button[value='save']`).click(),
+      ]);
       await page.waitForURL(url => url.searchParams.get("saved") === "1");
       if (code === "sql-query") {
         await page.locator("#lib-params summary").click();
@@ -36,12 +42,20 @@ for (const code of ["view-definition", "sql-query", "sql-view"]) {
         await page.locator("#lib-tables button[value='add-table']").click();
         await expect(page.locator("#lib-editor-cancel")).toHaveAttribute("href", origin);
       }
-      await page.locator(`#${selection}-editor-form button[value='save']`).click();
+      // A native POST: wait for the page this click loads. The URL alone
+      // cannot tell a second save (already `saved=1`) from the page before
+      // it, and the next click would then race the reload.
+      await Promise.all([
+        page.waitForEvent("load"),
+        page.locator(`#${selection}-editor-form button[value='save']`).click(),
+      ]);
       await page.waitForURL(url => url.searchParams.get("saved") === "1");
       expect(new URL(page.url()).searchParams.get("return_to")).toBe(origin);
       await expect(page.locator(`[data-crud-delete][data-id='${id}']`)).toBeVisible();
       await page.locator(`#${selection}-editor-cancel`).click();
-      await page.waitForURL(`**${origin}`);
+      // Exact origin (query and #fragment): a glob would read its "?" as a
+      // wildcard and never match this URL.
+      await page.waitForURL((url) => url.pathname + url.search + url.hash === origin);
     } finally { await deleteResources(request, type, [id]); }
   });
 }

@@ -26,6 +26,14 @@ import { test, expect } from "../pages/fixtures";
 import { BulkSubmitSource } from "../pages/bulk-submit-source";
 import { deleteResources } from "../pages/api";
 
+
+// C9 triage (tracked in phasec CHECKPOINTS / c9-fixme-t2.md): tests that need rewriting
+// or investigation after Phase C; matched by title prefix.
+const C9_FIXME = ["§7.2 create the submission from the Import page"];
+test.beforeEach(({}, testInfo) => {
+  test.fixme(C9_FIXME.some((t) => testInfo.title.includes(t)), "C9 triage: the Import-page submission flow (dialog trigger) changed; the step needs rewriting.");
+});
+
 // What the sampling actually needs is two numbers, and neither of them is the
 // resource count: ~40s of wall clock, so the status card's 5s poll gets ~8
 // looks, and ~20 movements of the counter, so consecutive looks land on

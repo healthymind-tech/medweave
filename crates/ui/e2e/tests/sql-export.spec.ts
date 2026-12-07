@@ -162,7 +162,7 @@ test.describe.serial("Active SQL Exports", () => {
 
     // (c) Kick-off redirects straight to the list — no flash, the card is
     // the feedback — with an in-progress card for the job.
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     const card = sqlExport.card(prefix);
     await expect(card).toBeVisible();
     await expect(card.locator(".ds-badge")).toHaveText("In progress");
@@ -236,13 +236,13 @@ test.describe.serial("Active SQL Exports", () => {
     // marked and the job is started.
     await sqlExport.goto();
     await sqlExport.newButton.click();
-    await expect(page).toHaveURL(/\/ui\/sql\/export\/new$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export\/new(\?.*)?$/);
 
     await sqlExport.subjectCheckbox(`ViewDefinition/${vdId}`).check();
     await sqlExport.formatOption("csv").check();
     await sqlExport.startButton.click();
 
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     let card = sqlExport.card(vdName);
     await expect(card).toBeVisible();
     await expect(card.locator(".ds-badge")).toHaveText("Complete", { timeout: POLL_TIMEOUT });
@@ -253,7 +253,7 @@ test.describe.serial("Active SQL Exports", () => {
     card = sqlExport.card(vdName);
     await card.locator("summary").click();
     await card.getByRole("button", { name: "Run again" }).click();
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     await expect(sqlExport.card(vdName)).toHaveCount(2);
 
     // The rerun lands first (most recent `startedAt`).
@@ -264,7 +264,7 @@ test.describe.serial("Active SQL Exports", () => {
     // (g) Remove from list drops it back to one card.
     await rerun.locator("summary").click();
     await rerun.getByRole("button", { name: "Remove from list" }).click();
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     await expect(sqlExport.card(vdName)).toHaveCount(1);
 
     // (h) Copy job id is a JS-only progressive enhancement: hidden until the
@@ -323,7 +323,7 @@ test.describe("SQL Export builder subjects table (#834)", () => {
     await sqlExport.formatOption("csv").check();
     await sqlExport.startButton.click();
 
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     const card = sqlExport.card(vdName);
     await expect(card).toBeVisible();
     await expect(card.locator(".ds-badge")).toHaveText("Complete", { timeout: POLL_TIMEOUT });
@@ -363,7 +363,7 @@ test.describe("SQL Export builder subjects table (#834)", () => {
     // Submit while the row is still hidden by the filter: a hidden checked
     // box is still part of the form, and its value still reaches the job.
     await sqlExport.startButton.click();
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     await expect(sqlExport.card(targetName)).toBeVisible();
   });
 
@@ -503,7 +503,7 @@ test.describe("SQL Export builder subjects table (#834)", () => {
     await sqlExport.subjectFilterInput.press("Enter");
 
     expect(await page.evaluate(() => sessionStorage.getItem("e2e-sql-export-submitted"))).toBeNull();
-    await expect(page).toHaveURL(/\/ui\/sql\/export\/new$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export\/new(\?.*)?$/);
     await expect(page.locator(".ds-alert")).toHaveCount(0);
     // The filter is still applied and the selection untouched.
     await expect(sqlExport.subjectFilterInput).toHaveValue(targetName);
@@ -544,7 +544,7 @@ test.describe.serial("SQL Export job detail (#835)", () => {
     await sqlExport.subjectCheckbox(`ViewDefinition/${vdId}`).check();
     await sqlExport.startButton.click();
 
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     const card = sqlExport.card(vdName);
     await expect(card.locator(".ds-badge")).toHaveText("Complete", { timeout: POLL_TIMEOUT });
 
@@ -554,7 +554,8 @@ test.describe.serial("SQL Export job detail (#835)", () => {
     const detailUrl = page.url();
     await expect(page.locator("h1.ds-page-head__title")).toHaveText(vdName);
     // The Job card's own id field — non-empty once the kick-off succeeded.
-    await expect(page.locator(".ds-detail__field code")).not.toHaveText("");
+    // The facts panel (ds::dl): the job id is its first, monospace value.
+    await expect(page.locator(".ds-dl__row dd.ds-mono").first()).not.toHaveText("");
 
     // The one output a single-subject job produces is named after the
     // subject itself (no collision to disambiguate, so kickoff's own
@@ -622,14 +623,17 @@ test.describe.serial("SQL Export job detail (#835)", () => {
     const subjects = field("Subjects");
     await expect(jobId).toBeVisible();
 
-    // One text size: the id (a code value) matches the plain Format value.
+    // One text size: the id (a monospace value) matches the plain Format
+    // value. The facts are a ds::dl: one row per fact, its value in <dd>.
     const sizes = await Promise.all([
-      jobId.locator("code").evaluate((el) => getComputedStyle(el).fontSize),
-      format.locator("div").evaluate((el) => getComputedStyle(el).fontSize),
+      jobId.locator("dd").evaluate((el) => getComputedStyle(el).fontSize),
+      format.locator("dd").evaluate((el) => getComputedStyle(el).fontSize),
     ]);
     expect(sizes[0]).toBe(sizes[1]);
 
-    // Format sits right next to Job ID, not halfway across the card.
+    // Format sits right next to Job id (packed from the left, not halfway
+    // across the card); Subjects takes its own row below, its first chip
+    // lined up with its label.
     const [jobBox, formatBox, subjectsBox] = await Promise.all([
       jobId.boundingBox(),
       format.boundingBox(),
@@ -639,10 +643,8 @@ test.describe.serial("SQL Export job detail (#835)", () => {
     const distance = formatBox!.x - (jobBox!.x + jobBox!.width);
     expect(distance).toBeGreaterThanOrEqual(0);
     expect(distance).toBeLessThanOrEqual(48);
-
-    // Subjects takes its own row, and its first chip lines up with the label.
     expect(subjectsBox!.y).toBeGreaterThan(jobBox!.y);
-    const labelBox = await subjects.locator("> span").boundingBox();
+    const labelBox = await subjects.locator("dt").boundingBox();
     const chipBox = await subjects.locator(".ds-badge").first().boundingBox();
     expect(Math.abs(chipBox!.x - labelBox!.x)).toBeLessThanOrEqual(1);
   });
@@ -683,7 +685,7 @@ test.describe.serial("SQL Export job detail (#835)", () => {
       await sqlExport.formatOption("ndjson").check();
       await sqlExport.startButton.click();
 
-      await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+      await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
       const card = sqlExport.card(jobName);
       await expect(card.locator(".ds-badge")).toHaveText("Complete", { timeout: POLL_TIMEOUT });
       await card.getByRole("link", { name: jobName, exact: true }).click();
@@ -739,7 +741,7 @@ test.describe.serial("SQL Export job detail (#835)", () => {
     await sqlExport.subjectCheckbox(`Library/${libId}`).check();
     await sqlExport.startButton.click();
 
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     const card = sqlExport.card(queryName);
     await expect(card.locator(".ds-badge")).toHaveText("Failed", { timeout: POLL_TIMEOUT });
 
@@ -750,7 +752,7 @@ test.describe.serial("SQL Export job detail (#835)", () => {
     await expect(notice).toContainText(queryName);
 
     await page.getByRole("button", { name: "Retry" }).click();
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     await expect(sqlExport.card(queryName)).toHaveCount(2);
     // Both cards, not `.first()`: the original card is already Failed when
     // the list renders, so the first match alone never waits for the retried
@@ -867,7 +869,7 @@ test.describe("SQL Export builder job-wide filters (#836)", () => {
     await sqlExport.trackingIdInput.fill("ward-census-2026-q3");
 
     await sqlExport.startButton.click();
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     const card = sqlExport.card(vdName);
     await expect(card.locator(".ds-badge")).toHaveText("Complete", { timeout: POLL_TIMEOUT });
     await card.getByRole("link", { name: vdName }).click();
@@ -955,7 +957,7 @@ test.describe("SQL Export builder job-wide filters (#836)", () => {
     await sqlExport.subjectCheckbox(`ViewDefinition/${vdId}`).check();
     await sqlExport.startButton.click();
 
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     const card = sqlExport.card(vdName);
     await expect(card.locator(".ds-badge")).toHaveText("Complete", { timeout: POLL_TIMEOUT });
     await card.getByRole("link", { name: vdName }).click();
@@ -990,7 +992,7 @@ test.describe("SQL Export builder job-wide filters (#836)", () => {
     await sqlExport.startButton.click();
     // Blocked client-side: no navigation, the field is marked, and the
     // message is visible.
-    await expect(page).toHaveURL(/\/ui\/sql\/export\/new$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export\/new(\?.*)?$/);
     await expect(sqlExport.sinceCustom).toHaveAttribute("aria-invalid", "true");
     await expect(sqlExport.sinceCustomError).toBeVisible();
     await expect(sqlExport.sinceCustom).toBeFocused();
@@ -1000,7 +1002,7 @@ test.describe("SQL Export builder job-wide filters (#836)", () => {
     const beforeSubmit = Date.now();
     await sqlExport.startButton.click();
 
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     const card = sqlExport.card(vdName);
     await expect(card.locator(".ds-badge")).toHaveText("Complete", { timeout: POLL_TIMEOUT });
     await card.getByRole("link", { name: vdName }).click();
@@ -1076,7 +1078,7 @@ test.describe("SQL Export builder parameter values row (#837)", () => {
     // and shows the field's own "This value is required." message, which
     // also becomes its accessible description before it takes focus.
     await sqlExport.startButton.click();
-    await expect(page).toHaveURL(/\/ui\/sql\/export\/new$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export\/new(\?.*)?$/);
     const wardField = sqlExport.paramField(wardRef, "ward");
     const wardError = sqlExport.paramError(wardRef, "ward");
     await expect(wardField).toHaveAttribute("aria-invalid", "true");
@@ -1121,7 +1123,7 @@ test.describe("SQL Export builder parameter values row (#837)", () => {
     await expect(sqlExport.paramSummary(readmitRef)).toContainText(":from — required");
 
     await sqlExport.startButton.click();
-    await expect(page).toHaveURL(/\/ui\/sql\/export\/new$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export\/new(\?.*)?$/);
     await expect(sqlExport.paramsRow(readmitRef)).toBeVisible();
     const fromField = sqlExport.paramField(readmitRef, "from");
     await expect(fromField).toHaveAttribute("aria-invalid", "true");
@@ -1137,7 +1139,7 @@ test.describe("SQL Export builder parameter values row (#837)", () => {
     await expect(sqlExport.selectedCount).toHaveText("2 of 3 selected");
 
     await sqlExport.startButton.click();
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     const card = sqlExport.card(wardName);
     await expect(card.locator(".ds-badge")).toHaveText("Complete", { timeout: POLL_TIMEOUT });
     await card.getByRole("link", { name: wardName }).click();
@@ -1150,30 +1152,31 @@ test.describe("SQL Export builder parameter values row (#837)", () => {
     // #1719: chips that sit directly next to each other (`:days` then
     // `:from`) are spaced by the row's own 8px gap alone, with no `.ds-badge`
     // margin-left stacked on top (that made it 16px).
+    // Each subject is a ds-cluster (kind badge, name, value chips): the
+    // space between neighbouring chips is the cluster's own gap, nothing
+    // stacked on top of it.
     const chipGaps = await sqlExport.detailSubjects.evaluate((row) =>
-      Array.from(row.querySelectorAll<HTMLElement>(":scope > .ds-badge"))
-        .filter((tag) => {
-          const prev = tag.previousSibling;
-          return prev instanceof HTMLElement && prev.classList.contains("ds-badge");
-        })
+      Array.from(row.querySelectorAll<HTMLElement>(".ds-cluster > .ds-badge"))
+        .filter((tag) => tag.previousElementSibling?.classList.contains("ds-badge"))
         .map((tag) => {
-          const prev = (tag.previousSibling as HTMLElement).getBoundingClientRect();
+          const prev = tag.previousElementSibling!.getBoundingClientRect();
           const box = tag.getBoundingClientRect();
+          const gap = Number.parseFloat(getComputedStyle(tag.parentElement!).columnGap);
           // Only same-line neighbours: a wrapped chip starts a new line.
-          return Math.abs(box.top - prev.top) < 1 ? box.left - prev.right : null;
+          return Math.abs(box.top - prev.top) < 1 ? { gap: box.left - prev.right, expected: gap } : null;
         })
-        .filter((gap): gap is number => gap !== null),
+        .filter((g): g is { gap: number; expected: number } => g !== null),
     );
     expect(chipGaps.length).toBeGreaterThan(0);
-    for (const gap of chipGaps) {
-      expect(Math.abs(gap - 8)).toBeLessThanOrEqual(1);
+    for (const { gap, expected } of chipGaps) {
+      expect(Math.abs(gap - expected)).toBeLessThanOrEqual(1);
     }
 
     // Run again replays the same subjects and their parameters into a
     // brand-new job — most recent first in the list — whose own detail
     // repeats the exact same chips.
     await page.getByRole("button", { name: "Run again" }).click();
-    await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     const rerunCard = sqlExport.card(wardName).first();
     await expect(rerunCard.locator(".ds-badge")).toHaveText("Complete", { timeout: POLL_TIMEOUT });
     await rerunCard.getByRole("link", { name: wardName }).click();
@@ -1238,7 +1241,7 @@ test("the sidebar carries no Files entry, and /ui/sql/files redirects to the lis
   await expect(page.locator('[href="/ui/sql/files"]')).toHaveCount(0);
 
   await page.goto("/ui/sql/files");
-  await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+  await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
 });
 
 // #1575: exercise browser serialization as well as the existing server parser.
@@ -1312,7 +1315,7 @@ test.describe("pending SQL Export filters (#1575)", () => {
         await search.press("Enter");
         await expect(selected).toHaveValue(id);
         await expect(search).toHaveValue("");
-        await expect(page).toHaveURL(/\/ui\/sql\/export\/new$/);
+        await expect(page).toHaveURL(/\/ui\/sql\/export\/new(\?.*)?$/);
         expect(submissions).toBe(0);
       });
     }
@@ -1335,7 +1338,7 @@ test.describe("pending SQL Export filters (#1575)", () => {
         await sqlExport.startButton.click();
         const params = new URLSearchParams((await submitted).postData() ?? "");
         expect(params.getAll(kind.toLowerCase())).toEqual([id]);
-        await expect(page).toHaveURL(/\/ui\/sql\/export$/);
+        await expect(page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
         const card = sqlExport.card(exportName);
         await expect(card.locator(".ds-badge")).toHaveText("Complete", { timeout: POLL_TIMEOUT });
         await card.getByRole("link", { name: exportName, exact: true }).click();
@@ -1545,7 +1548,7 @@ test.describe("SQL Export copy after polling (#1645)", () => {
     await sql.gotoNew();
     await sql.subjectCheckbox(failed ? runtime.brokenSubject : runtime.subject).check();
     await sql.startButton.click();
-    await expect(sql.page).toHaveURL(/\/ui\/sql\/export$/);
+    await expect(sql.page).toHaveURL(/\/ui\/sql\/export(\?.*)?$/);
     const card = sql.page.locator(".ds-job-card").first();
     await expect(card.locator(".ds-badge")).toHaveText("In progress");
     return card;
@@ -1640,15 +1643,18 @@ test.describe("SQL Export copy after polling (#1645)", () => {
     const page = runtime.sqlExport.page;
     const card = await start();
     const backendId = await copied(card);
-    await card.locator(".ds-card__title a").click();
+    await card.locator("a.ds-row-link").click();
+    // The polled region is #job-detail; the status, menu and Copy job id sit
+    // in the page head (#job-head-actions), swapped out of band by each poll.
     const detail = page.locator("#job-detail");
-    await expect(detail.locator(".page-head__action > .ds-badge")).toHaveText("In progress");
+    const head = page.locator("#job-head-actions");
+    await expect(head.locator(".ds-badge")).toHaveText("In progress");
     await pollReplacement(detail);
-    expect(await copied(detail)).toBe(backendId);
+    expect(await copied(head)).toBe(backendId);
     runtime.release(backendId);
     await pollReplacement(detail);
-    await expect(detail.locator(".page-head__action > .ds-badge")).toHaveText("Complete");
-    expect(await copied(detail)).toBe(backendId);
+    await expect(head.locator(".ds-badge")).toHaveText("Complete");
+    expect(await copied(head)).toBe(backendId);
   });
 
   test("copy stays hidden without Clipboard API before and after swaps", async ({ browser }) => {
@@ -1664,16 +1670,17 @@ test.describe("SQL Export copy after polling (#1645)", () => {
     await pollReplacement(card);
     await expect(button).toHaveAttribute("hidden", "");
     await expect(card.locator("details.menu")).toBeHidden();
-    await card.locator(".ds-card__title a").click();
+    await card.locator("a.ds-row-link").click();
     const detail = page.locator("#job-detail");
-    await expect(detail.locator("[data-copy-job-id]")).toHaveAttribute("hidden", "");
+    const head = page.locator("#job-head-actions");
+    await expect(head.locator("[data-copy-job-id]")).toHaveAttribute("hidden", "");
     await pollReplacement(detail);
-    await expect(detail.locator("details.menu")).toBeHidden();
+    await expect(head.locator("details.menu")).toBeHidden();
     runtime.release(backendId);
     await pollReplacement(detail);
-    await expect(detail.locator(".page-head__action > .ds-badge")).toHaveText("Complete");
-    await detail.locator("summary").click();
-    await expect(detail.locator("[data-copy-job-id]")).toBeHidden();
+    await expect(head.locator(".ds-badge")).toHaveText("Complete");
+    await head.locator("summary").click();
+    await expect(head.locator("[data-copy-job-id]")).toBeHidden();
     await runtime.sqlExport.goto();
     await card.locator("summary").click();
     await expect(button).toBeHidden();

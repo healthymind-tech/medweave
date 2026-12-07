@@ -10,6 +10,15 @@
 import { acceptConfirm, dialogsSeen, expect, test } from "../pages/fixtures";
 import { createResource, deleteByNamePrefix, deleteResources, readResource, updateResource, waitSearchable } from "../pages/api";
 import type { APIRequestContext, Page } from "@playwright/test";
+
+// A short rail starts collapsed (workspace.js `data-rail-few`); these specs
+// read the rail's groups, so they start from a stored "open" preference, as a
+// reader who opened it once would.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    try { window.localStorage.setItem("hfs-ws-rail", "open"); } catch {}
+  });
+});
 import { VdEditor } from "../pages/vd-editor";
 import { Editor } from "../pages/editor";
 
@@ -82,13 +91,13 @@ test("Duplicate assigns two ViewDefinition copies their own canonicals and prese
       return entries.find((entry: { resource?: Record<string, unknown> }) => entry.resource?.id === second.id)?.resource?.where;
     }, { timeout: 15_000 }).toEqual(changedWhere);
     await page.goto(`/ui/sql/view-definitions?vd=${second.id}`);
-    await expect(page.locator("#run-results-meta")).toHaveText(/^0 rows · [\d,]+ ms$/);
+    await expect(page.locator("#run-results-meta")).toHaveText(/^0 rows\s·\s[\d,]+ ms$/);
 
     await page.goto(`/ui/sql/views?lib=${dependentId}`);
     const row = page.locator("#lib-tables .ds-lib-tables__row").filter({ has: page.locator(".ds-lib-tables__alias", { hasText: /^pd$/ }) });
     await expect(row.locator("a")).toHaveText(name);
     await expect(row.locator("a")).toHaveAttribute("href", `/ui/sql/view-definitions?vd=${originalId}&return_to=${encodeURIComponent(`/ui/sql/views?lib=${dependentId}`)}`);
-    await expect(page.locator("#run-results-meta")).toHaveText(/^1 rows · [\d,]+ ms$/);
+    await expect(page.locator("#run-results-meta")).toHaveText(/^1 rows\s·\s[\d,]+ ms$/);
     await expect(page.locator("#run-results .ds-table tbody td")).toHaveText([patientId]);
     expect(await readResource(request, "ViewDefinition", originalId)).toEqual(original);
     expect(await readResource(request, "Library", dependentId)).toEqual(dependent);
@@ -121,6 +130,9 @@ test("Duplicate preserves an absent ViewDefinition url", async ({ page, request 
 });
 
 test("a stored ViewDefinition lists, edits, and previews rows", async ({ page, request }) => {
+  // Wide enough that the work column keeps its full head buttons: under
+  // 820 px (@container ws-center) secondary actions collapse to icons.
+  await page.setViewportSize({ width: 1600, height: 900 });
   const patientId = await createResource(request, "Patient", {
     name: [{ family: "ViewDefE2E" }],
   });
@@ -149,7 +161,10 @@ test("a stored ViewDefinition lists, edits, and previews rows", async ({ page, r
 
   const createNew = page.locator("a[data-editor-link][href^='/ui/sql/view-definitions?vd=new&']");
   await expect(createNew).toHaveAttribute("href", `/ui/sql/view-definitions?vd=new&return_to=${encodeURIComponent(`/ui/sql/view-definitions?vd=${vdId}`)}`);
-  await expect(createNew).toHaveClass(/\bbtn--primary\b/);
+  // A secondary action beside the selected item (its Save is the view's one
+  // primary); the empty state's New is the primary one.
+  await expect(createNew).toHaveClass(/\bds-btn\b/);
+  await expect(createNew).not.toHaveClass(/\bds-btn--primary\b/);
   await expect(createNew).not.toHaveClass(/\bbtn--accent\b/);
   await expect(createNew).toHaveCSS("height", "32px");
   await expect(createNew).toHaveCSS("padding-left", "12px");
@@ -294,7 +309,7 @@ test("editing the view in CodeMirror refreshes the results live, without a page 
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText(good);
   await expect(page.locator(".ds-alert--warn")).toHaveCount(0, { timeout: 3000 });
-  await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows · [\d,]+ ms$/);
+  await expect(page.locator("#run-results-meta")).toHaveText(/^\d+ rows\s·\s[\d,]+ ms$/);
 });
 
 test("?vd=new produces results on arrival, before any edit", async ({ page }) => {
@@ -797,7 +812,8 @@ test("editing resource in the JSON editor updates the guided form's resource row
 
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
   const ed = new Editor(page, page.locator("#vd-editor-grid"));
-  const resourceField = ed.rowAt("resource").locator("[data-set='resource']");
+  // A code bound to the resource-types value set: a typed combobox input.
+  const resourceField = ed.control("resource");
   await expect(resourceField).toHaveValue("Patient");
 
   const cmContent = page.locator("#vd-editor .cm-content");
@@ -850,8 +866,9 @@ test("Ctrl+Z after a guided-form edit restores the previous JSON as one step", a
   const before = await textarea.inputValue();
 
   const ed = new Editor(page, page.locator("#vd-editor-grid"));
-  const statusField = ed.rowAt("status").locator("[data-set='status']");
-  await statusField.fill("retired");
+  // A code bound to a value set: a select behind the combobox.
+  const statusField = ed.control("status");
+  await statusField.selectOption("retired", { force: true });
   await statusField.blur();
   await expect
     .poll(async () => ed.currentDoc())
@@ -905,9 +922,11 @@ test("the editor and guided-form cards share one height and each scrolls inside 
   expect(formBox).not.toBeNull();
   expect(Math.abs(editorBox!.height - formBox!.height)).toBeLessThanOrEqual(1);
 
-  // Neither card's own height exceeds the 70vh cap the row itself enforces.
-  const viewportHeight = page.viewportSize()!.height;
-  expect(editorBox!.height).toBeLessThanOrEqual(viewportHeight * 0.7 + 1);
+  // The pair's height is the row's own (`data-ws-pair="fill"`: the
+  // `--ws-fill` height workspace.js computes, 70vh before it runs): neither
+  // card grows past that shared cap with its content.
+  const cap = await page.locator("#vd-editor-grid").evaluate((el) => el.getBoundingClientRect().height);
+  expect(editorBox!.height).toBeLessThanOrEqual(cap + 1);
 
   // Each scrolls inside its own content area rather than growing past the
   // shared cap.
@@ -1013,6 +1032,10 @@ test("hovering a deep row on a long document scrolls the editor pane, not the pa
   await page.goto(`/ui/sql/view-definitions?vd=${vdId}`);
   const ed = new Editor(page, page.locator("#vd-editor-grid"));
   const scroller = page.locator("#vd-editor .cm-scroller");
+  // Bring the deep row into view first: Playwright's hover() scrolls its
+  // target into view on its own, which may nudge the page when the pair
+  // fills to the viewport's bottom edge. The reveal itself must not.
+  await ed.rowAt("select.0.column.29.path").scrollIntoViewIfNeeded();
   const pageScrollBefore = await page.evaluate(() => window.scrollY);
 
   await ed.rowAt("select.0.column.29.path").hover();
@@ -1099,7 +1122,10 @@ test("the Format button shows in the Definition (JSON) head with its shortcut be
   const button = head.locator("[data-editor-format]");
   await expect(button).toBeVisible();
   await expect(button).toHaveText("Format");
-  await expect(head.getByText("Shift+Alt+F", { exact: true })).toBeVisible();
+  // The shortcut is announced on the button itself (Phase B moved the
+  // visible hint into its title and aria-keyshortcuts).
+  await expect(button).toHaveAttribute("aria-keyshortcuts", "Shift+Alt+F");
+  await expect(button).toHaveAttribute("title", /Shift\+Alt\+F/);
 });
 
 test("clicking Format formats a compact document, syncs the textarea and focuses the editor", async ({ page }) => {
