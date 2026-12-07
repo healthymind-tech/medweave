@@ -728,8 +728,8 @@
     padding-bottom: var(--ds-gap-2xs);
   }
 
-  .ds-table th.ds-num,
-  .ds-table td.ds-num {
+  /* `num` is the legacy hook the table macros still emit next to ds-num. */
+  .ds-table th.ds-num, .ds-table td.ds-num, .ds-table td.num {
     text-align: right;
   }
 
