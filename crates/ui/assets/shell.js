@@ -966,6 +966,17 @@
     for (var i = 0; i < forms.length; i++) {
       if (!forms[i].hasAttribute("hx-boost") && !explicitHx(forms[i])) forms[i].setAttribute("hx-boost", "false");
     }
+    // Downloads and links out of the console (an export file, a raw FHIR
+    // resource) are the browser's: boosted, the shell's full-load fallback
+    // dropped the `download` name (C9: SQL Export files saved as shard-0.ndjson).
+    var links = elt.tagName === "A" ? [elt] : elt.querySelectorAll("a[href]");
+    for (var k = 0; k < links.length; k++) {
+      var a = links[k];
+      if (a.hasAttribute("hx-boost") || explicitHx(a)) continue;
+      var href = a.getAttribute("href") || "";
+      var outside = href.charAt(0) === "/" && href.charAt(1) !== "/" && href !== "/ui" && href.indexOf("/ui/") !== 0 && href.indexOf("/ui?") !== 0;
+      if (a.hasAttribute("download") || outside) a.setAttribute("hx-boost", "false");
+    }
   });
 
   /* ---- back navigation to the origin (C8, DESIGN.md § 6b) --------------

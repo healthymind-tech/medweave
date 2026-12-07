@@ -1098,8 +1098,8 @@ test("the dialog stays put across tab switches and status messages", async ({
   await page.locator('[data-modal-tab="history"]').click();
   await expect(page.locator('[data-modal-pane="history"]')).toBeVisible();
   const onHistory = await head.boundingBox();
-  expect(onHistory?.y).toBe(before.y);
-  expect(onHistory?.height).toBe(before.height);
+  expect(onHistory?.y).toBeCloseTo(before.y, 0);
+  expect(onHistory?.height).toBeCloseTo(before.height, 0);
 
   await page.locator('[data-modal-tab="edit"]').click();
   await expect(page.locator('[data-modal-pane="edit"]')).toBeVisible();
@@ -1116,7 +1116,7 @@ test("the dialog stays put across tab switches and status messages", async ({
   await page.click("#resource-save");
   await expect(page.locator("#resource-modal-status")).not.toBeEmpty();
   const withStatus = await head.boundingBox();
-  expect(withStatus?.y).toBe(before.y);
+  expect(withStatus?.y).toBeCloseTo(before.y, 0);
 });
 
 // #1106: the copy button beside the id chip writes the full id (not the

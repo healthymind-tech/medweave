@@ -48,7 +48,8 @@ export class BulkImportPage {
   }
 
   get submissionsTable(): Locator {
-    return this.page.locator("section.ds-table-card table.ds-table");
+    // The list card (flush cards no longer carry .ds-table-card).
+    return this.page.locator("#page-card table.ds-table");
   }
 
   /** A submissions-table row by the submission name in its first cell. */
@@ -125,7 +126,7 @@ export class BulkImportPage {
   /** The recipient's own progress sentence, e.g.
    * "Processing 42% - 1,300 Resources written". */
   get progressText(): Locator {
-    return this.statusCard.locator(".ds-detail__field--wide > div").last();
+    return this.statusCard.locator("p.ds-field__hint").last();
   }
 
   /** The value of one status/result field, addressed by its visible label. */
