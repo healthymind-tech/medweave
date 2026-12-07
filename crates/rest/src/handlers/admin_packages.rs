@@ -8,6 +8,7 @@
 //! | `DELETE /admin/packages/{name}/{version}` | uninstall job (`409` when another package depends on it) |
 //! | `GET /admin/packages/jobs`, `GET /admin/packages/jobs/{id}` | job progress and result |
 //! | `DELETE /admin/packages/jobs/{id}` | cancel |
+//! | `POST /admin/packages/jobs/{id}/retry` | a new job for the failed items another attempt can fix (outages); a plan is planned again |
 //! | `GET /admin/packages/registry/search?q=&fhirversion=` | registry catalog search (marketplace metadata merged, Taiwan first) |
 //! | `GET /admin/packages/registry/marketplace?q=&category=&country=&authority=` | IG marketplace index |
 //! | `GET /admin/packages/registry/versions/{name}` | published versions |
@@ -357,6 +358,9 @@ pub async fn jobs_handler(State(manager): State<Manager>) -> Response {
                 "status": v.status, "phase": v.phase, "packagesTotal": v.packages_total,
                 "packagesDone": v.packages_done, "resourcesTotal": v.resources_total,
                 "resourcesDone": v.resources_done, "errors": v.errors.len() as u64 + v.errors_dropped,
+                "warnings": v.warnings.len() as u64,
+                "retryable": v.errors.iter().filter(|e| e.retryable).count() as u64,
+                "fhirVersion": v.fhir_version, "retryOf": v.retry_of,
                 "createdAt": v.created_at, "finishedAt": v.finished_at,
             })
         })
@@ -429,6 +433,26 @@ pub async fn cancel_handler(State(manager): State<Manager>, Path(id): Path<Strin
             "not-found",
             format!("no package job {id}"),
         ),
+    }
+}
+
+/// `POST /admin/packages/jobs/{id}/retry` — a new install job that sends
+/// again only the items of job `id` that failed for a cause another attempt
+/// can fix (registry, terminology server or database unavailable); a plan
+/// job is planned again. `202` with the new job (`retryOf` = `id`), `409`
+/// when nothing in the job can be retried.
+pub async fn retry_handler(
+    State(manager): State<Manager>,
+    Path(id): Path<String>,
+    Query(query): Query<CommonQuery>,
+    principal: Option<axum::Extension<Principal>>,
+) -> Response {
+    if let Some(r) = gate(&manager) {
+        return r;
+    }
+    match manager.start_retry(&id, who(principal.as_deref())) {
+        Ok(job) => job_response(job, query.wait).await,
+        Err(e) => manager_error(e),
     }
 }
 

@@ -476,7 +476,7 @@ where
             view_json,
             content_type,
             wants_envelope,
-            requested_version.unwrap_or(state.config().default_fhir_version),
+            requested_version.unwrap_or(state.request_fhir_version()),
         );
     }
 

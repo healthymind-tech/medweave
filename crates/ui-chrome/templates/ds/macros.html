@@ -349,6 +349,33 @@
 </div>
 {% endmacro %}
 
+{#- explain(tone, title, cause, what_label="", action="", raw_label="", raw="")
+    An explained failure (DESIGN.md § 5): what happened (title), why (cause),
+    "What to do" + the suggested action, a slot for the action buttons (retry,
+    install without examples) and the raw messages in a disclosure. Tones: warn
+    for skipped items, danger for failures. assets/explain.js (HfsExplain)
+    builds the same markup for results a script renders.
+-#}
+{% macro explain(tone, title, cause, what_label="", action="", raw_label="", raw="") %}
+<div class="ds-alert ds-alert--{{ tone }}" data-explain role="{% if tone == "danger" %}alert{% else %}status{% endif %}">
+  {%- if tone == "ok" %}{% call icon("check-circle") %}{% endcall %}
+  {%- else if tone == "warn" %}{% call icon("alert") %}{% endcall %}
+  {%- else if tone == "danger" %}{% call icon("x-circle") %}{% endcall %}
+  {%- else %}{% call icon("info") %}{% endcall %}{% endif %}
+  <div class="ds-alert__body">
+    <p class="ds-alert__title">{{ title }}</p>
+    <p class="ds-alert__text">{{ cause }}</p>
+    {%- if !action.is_empty() %}
+    <p class="ds-alert__text" data-explain-action><strong>{{ what_label }}</strong> {{ action }}</p>
+    {%- endif %}
+    {{ caller() }}
+    {%- if !raw.is_empty() %}
+    <details class="ds-details-log" data-explain-raw><summary>{{ raw_label }}</summary><pre>{{ raw }}</pre></details>
+    {%- endif %}
+  </div>
+</div>
+{% endmacro %}
+
 {#- ============================================================ Badges, KPIs
     badge(tone, text, icon_name="", note="")  THE badge (audit X4: one style for
                                      status, kind, version, count). ok/warn/danger

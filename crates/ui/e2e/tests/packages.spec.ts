@@ -39,6 +39,7 @@ const CATALOG: Record<string, { title: string; versions: string[]; deps: Record<
   "example.guide": { title: "Example Guide", versions: ["1.0.0", "1.1.0"], deps: { "example.base": "1.0.0" }, country: "tw", category: "National Base", authority: "MOHW (TW)", resources: 12 },
   "example.base": { title: "Example Base", versions: ["1.0.0"], deps: {}, country: "tw", category: "National Base", authority: "MOHW (TW)", resources: 5 },
   "example.upload": { title: "Uploaded Guide", versions: ["0.1.0"], deps: {}, country: "uv", category: "Research", authority: "HL7", resources: 3 },
+  "hl7.fhir.uv.subscriptions-backport.r4": { title: "Subscriptions R5 Backport", versions: ["1.1.0"], deps: {}, country: "uv", category: "Infrastructure", authority: "HL7", resources: 21 },
 };
 // Filler guides so the marketplace pages (25 a page).
 for (let i = 1; i <= 34; i++) {
@@ -47,6 +48,10 @@ for (let i = 1; i <= 34; i++) {
 }
 
 class FakeApi {
+  // How the next install job ends: errors / warnings / status it reports
+  // (the real server's explained JobError shape), applied when it finishes.
+  nextOutcome: { status?: string; errors?: any[]; warnings?: any[] } | null = null;
+  retried: string[] = [];
   installed: Pkg[] = [];
   jobs: Job[] = [];
   seq = 0;
@@ -127,7 +132,11 @@ class FakeApi {
         });
       }
       this.recomputeDependents();
-      Object.assign(j, { status: "succeeded", phase: "done", packagesDone: order.length, resourcesDone: j.resourcesTotal, finishedAt: new Date().toISOString(), result: { plan: j._plan.plan, installed: order, failed: [], searchParameters: 0 } });
+      Object.assign(j, { status: "succeeded", phase: "done", packagesDone: order.length, resourcesDone: j.resourcesTotal, finishedAt: new Date().toISOString(), fhirVersion: "R4", result: { plan: j._plan.plan, installed: order, failed: [], searchParameters: 0 } });
+      if (j._outcome) {
+        Object.assign(j, { status: j._outcome.status || "succeeded", errors: j._outcome.errors || [], warnings: j._outcome.warnings || [] });
+        j.result.warnings = j.warnings;
+      }
     } else if (j.kind === "uninstall") {
       const [n, v] = j.package.split("#");
       this.installed = this.installed.filter((p) => !(p.name === n && p.version === v));
@@ -187,7 +196,15 @@ class FakeApi {
       for (const j of this.jobs) this.advance(j);
       return json({ jobs: this.jobs.map((j) => this.summary(j)) });
     }
-    let m = path.match(/^\/jobs\/([^/]+)$/);
+    let m = path.match(/^\/jobs\/([^/]+)\/retry$/);
+    if (m && method === "POST") {
+      const prev = this.jobs.find((x) => x.id === m![1]);
+      if (!prev) return json({ issue: [{ diagnostics: "no job" }] }, 404);
+      this.retried.push(prev.id);
+      const plan = prev._plan;
+      return json(this.job("install", prev.package, { _plan: plan, _order: plan.plan.installOrder, _root: plan.plan.root, request: prev.request, retryOf: prev.id }), 202);
+    }
+    m = path.match(/^\/jobs\/([^/]+)$/);
     if (m) {
       const j = this.jobs.find((x) => x.id === m![1]);
       if (!j) return json({ error: "no job" }, 404);
@@ -226,7 +243,9 @@ class FakeApi {
       if (body.dryRun) {
         return json(this.job("plan", body.package, { status: "succeeded", finishedAt: new Date().toISOString(), packagesTotal: plan.plan.installOrder.length, packagesDone: plan.plan.installOrder.length, result: plan, request: body }), 202);
       }
-      return json(this.job("install", plan.plan.root, { _plan: plan, _order: plan.plan.installOrder, _root: plan.plan.root, request: body }), 202);
+      const outcome = this.nextOutcome;
+      this.nextOutcome = null;
+      return json(this.job("install", plan.plan.root, { _plan: plan, _order: plan.plan.installOrder, _root: plan.plan.root, request: body, _outcome: outcome }), 202);
     }
     m = path.match(/^\/([^/]+)\/([^/]+)$/);
     if (m) {
@@ -387,11 +406,11 @@ test("marketplace: facets with counts, paging as links, the guide's detail panel
   await open(page, api, EP + "?view=market");
   const rows = page.locator("#pkg-market-rows tr");
   await expect(rows).toHaveCount(25);
-  await expect(page.locator("#pkg-count")).toContainText("37");
+  await expect(page.locator("#pkg-count")).toContainText("38");
   // Paging is a link (in-place navigation), not an endless wall.
   await page.locator(".ds-pg-foot a[rel=next]").click();
   await expect(page).toHaveURL(/page=2/);
-  await expect(rows).toHaveCount(12);
+  await expect(rows).toHaveCount(13);
   // A facet narrows and resets the page.
   const facet = page.locator("#pkg-facet-list a.ds-filter-rail__item").filter({ hasText: "Financial" });
   await expect(facet.locator(".count")).toHaveText("11");
@@ -461,4 +480,110 @@ test("zh-Hant: a preview job reads 預覽（未安裝）", async ({ page, contex
   await expect(page.locator('#pkg-jobs-rows .ds-badge[data-kind="plan"]')).toHaveText("預覽（未安裝）");
   await expect(page.locator("#pkg-jobs-rows")).toContainText("繼續安裝");
   await expect(page.locator("#pkg-preview-notice")).toContainText("安裝尚未完成");
+});
+
+// ---------------------------------------------------------------- explained failures
+
+const BACKPORT = "hl7.fhir.uv.subscriptions-backport.r4#1.1.0";
+// What the server reports for the owner's case: the R4B SubscriptionStatus
+// example the .r4 edition ships, skipped on an R4 endpoint.
+const SKIPPED_EXAMPLE = {
+  package: BACKPORT,
+  resource: "SubscriptionStatus/r4b-notification-status",
+  message: "skipped example/SubscriptionStatus-r4b-notification-status.json: SubscriptionStatus is not a FHIR R4 resource type",
+  code: "resource_type_not_in_version",
+  details: {
+    resourceType: "SubscriptionStatus", fhirVersion: "R4", availableIn: ["R4B", "R5", "R6"],
+    path: "example/SubscriptionStatus-r4b-notification-status.json", example: true, id: "r4b-notification-status",
+  },
+};
+
+async function installBackport(page: Page, api: FakeApi, outcome: FakeApi["nextOutcome"]) {
+  api.nextOutcome = outcome;
+  await open(page, api);
+  await page.locator("#pkg-install-trigger").click();
+  await page.locator('[data-pkg-way="name"]').click();
+  await page.locator("#pkg-byname-name").fill("hl7.fhir.uv.subscriptions-backport.r4");
+  await page.locator("#pkg-byname-version").fill("1.1.0");
+  await page.locator("#pkg-install-submit").click();
+  await finishWizardToConfirm(page);
+  await page.locator("#pkg-wizard #pkg-wz-next").click();
+  await expect(page.locator("#pkg-wz-result")).toBeVisible({ timeout: 10_000 });
+}
+
+test("an example of another FHIR release is a skipped item, explained — not an error", async ({ page }) => {
+  const api = new FakeApi();
+  await installBackport(page, api, { status: "succeeded", warnings: [SKIPPED_EXAMPLE] });
+  const verdict = page.locator("#pkg-wz-verdict .ds-alert");
+  await expect(verdict).toHaveClass(/ds-alert--warn/);
+  await expect(verdict).toContainText("skipped: 1");
+  await expect(verdict).not.toContainText("errors:");
+  const group = page.locator('#pkg-wz-explain [data-explain="resource_type_not_in_version"]');
+  await expect(group).toHaveCount(1);
+  await expect(group).toHaveAttribute("data-explain-severity", "warning");
+  await expect(group).toHaveClass(/ds-alert--warn/);
+  await expect(group.locator(".ds-alert__title")).toHaveText("Examples for another FHIR release skipped (1)");
+  await expect(group).toContainText("SubscriptionStatus is a resource type of R4B / R5 / R6; this endpoint is FHIR R4.");
+  await expect(group).toContainText("the package's own definitions are not affected");
+  await expect(group.locator("[data-explain-action]")).toHaveText(
+    "What to do: To use it, install hl7.fhir.uv.subscriptions-backport.r4b into a FHIR R4B endpoint.",
+  );
+  // No retry for content: nothing to try again.
+  await expect(group.getByRole("button")).toHaveCount(0);
+  // The raw message stays one click away.
+  const raw = group.locator("[data-explain-raw]");
+  await expect(raw.locator("pre")).toBeHidden();
+  await raw.locator("summary").click();
+  await expect(raw.locator("pre")).toContainText("example/SubscriptionStatus-r4b-notification-status.json");
+  await expect(raw.locator("pre")).toContainText("is not a FHIR R4 resource type");
+});
+
+test("zh-Hant: the skipped example reads in the owner's words", async ({ page, context }) => {
+  const api = new FakeApi();
+  api.nextOutcome = { status: "succeeded", warnings: [SKIPPED_EXAMPLE] };
+  const plan = api.plan("hl7.fhir.uv.subscriptions-backport.r4", "1.1.0", {});
+  const job = api.job("install", BACKPORT, { _plan: plan, _order: plan.plan.installOrder, _root: plan.plan.root, request: { package: BACKPORT }, _outcome: api.nextOutcome });
+  api.advance(job);
+  api.advance(job);
+  await context.addCookies([{ name: "hfs_lang", value: "zh-Hant", url: BASE }]);
+  await open(page, api, EP + "?view=jobs&job=" + job.id);
+  const group = page.locator('#pkg-wz-explain [data-explain="resource_type_not_in_version"]');
+  await expect(group.locator(".ds-alert__title")).toHaveText("跳過 1 個其他版本的範例");
+  await expect(group).toContainText("SubscriptionStatus 是 R4B / R5 / R6 才有的資源類型，此端點是 R4。這是套件附帶的另一版本範例，不影響套件的定義。");
+  await expect(group.locator("[data-explain-action]")).toHaveText("建議做法： 要使用它，請在 R4B 端點安裝 hl7.fhir.uv.subscriptions-backport.r4b。");
+});
+
+test("real failures group by cause; an outage offers Retry failed items, which runs a retry job", async ({ page }) => {
+  const api = new FakeApi();
+  await installBackport(page, api, {
+    status: "completed-with-errors",
+    errors: [
+      { package: BACKPORT, resource: "1 CodeSystem (terminology server)", message: "terminology import HTTP 502: ", code: "terminology_unreachable", retryable: true,
+        details: { resourceType: "CodeSystem", package: BACKPORT, count: 1, paths: ["CodeSystem-backport-content-code-system.json"] } },
+      { package: BACKPORT, resource: "1 ValueSet (terminology server)", message: "terminology import HTTP 502: ", code: "terminology_unreachable", retryable: true,
+        details: { resourceType: "ValueSet", package: BACKPORT, count: 1, paths: ["ValueSet-backport-content-value-set.json"] } },
+      { package: BACKPORT, resource: "Basic/broken", message: "expected value at line 1 column 1", code: "invalid_json",
+        details: { resourceType: "Basic", path: "Basic-broken.json", example: false } },
+    ],
+    warnings: [SKIPPED_EXAMPLE],
+  });
+  await expect(page.locator("#pkg-wz-verdict .ds-alert--warn")).toContainText("errors: 3");
+  const groups = page.locator("#pkg-wz-explain [data-explain]");
+  // Failures first (one group per cause), then the skipped items.
+  await expect(groups).toHaveCount(3);
+  await expect(groups.nth(0)).toHaveAttribute("data-explain", "terminology_unreachable");
+  await expect(groups.nth(0).locator(".ds-alert__title")).toHaveText("Terminology not sent: terminology server unreachable (2)");
+  await expect(groups.nth(0)).toHaveClass(/ds-alert--danger/);
+  await expect(groups.nth(1)).toHaveAttribute("data-explain", "invalid_json");
+  await expect(groups.nth(1).getByRole("button")).toHaveCount(0);
+  await expect(groups.nth(2)).toHaveAttribute("data-explain-severity", "warning");
+
+  const retry = groups.nth(0).getByRole("button", { name: "Retry failed items" });
+  await expect(retry).toHaveCount(1);
+  const first = api.jobs[0].id;
+  await retry.click();
+  await expect.poll(() => api.retried).toEqual([first]);
+  await expect(page.locator("#pkg-wz-verdict .ds-alert--ok")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#pkg-wz-notes")).toContainText(`Retry of ${first}`);
+  await expect(page.locator("#pkg-wz-explain [data-explain]")).toHaveCount(0);
 });

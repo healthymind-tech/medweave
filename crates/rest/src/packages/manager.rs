@@ -49,10 +49,11 @@ use tracing::{info, warn};
 use super::hts::{HtsClient, ImportOutcome};
 use super::jobs::{Job, JobKind, JobStatus, JobTable, JobView};
 use super::registry::{Registry, RegistrySource};
-use super::resolver::{InstallMode, NodeAction, Plan, PlanRequest, resolve};
+use super::resolver::{InstallMode, NodeAction, Plan, PlanNode, PlanRequest, resolve};
 use super::tarball::{Limits, Manifest, PackageEntry, ParsedPackage, parse_package};
 use super::version::{DependencyPolicy, Range};
 use crate::config::{PackageConfig, ServerConfig};
+use crate::explain::{ErrorCode, Explained, ReleaseFit};
 use crate::validation::ValidationService;
 
 /// Terminology resource types (routed to the terminology server).
@@ -108,6 +109,12 @@ pub struct InstallOptions {
     pub skip: Vec<String>,
     /// Where terminology goes.
     pub terminology: TerminologyTarget,
+    /// Retry: only these items of these packages (`name#version` → the
+    /// package paths of the items; an empty list = the whole package).
+    /// Set by `POST /admin/packages/jobs/{id}/retry`; empty for a normal
+    /// install.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub retry_only: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for InstallOptions {
@@ -119,6 +126,7 @@ impl Default for InstallOptions {
             dependency_policy: DependencyPolicy::Newer,
             skip: Vec::new(),
             terminology: TerminologyTarget::Auto,
+            retry_only: BTreeMap::new(),
         }
     }
 }
@@ -239,7 +247,12 @@ pub struct PackageManager {
     deps: ManagerDeps,
     registry: Registry,
     hts: Option<HtsClient>,
+    /// The server's default FHIR release: what a tenant without an endpoint
+    /// installs into, and the release of the core terminology.
     fhir_version: FhirVersion,
+    /// The endpoints, to install into the FHIR release of the endpoint that
+    /// owns a tenant (FHIR server manager).
+    endpoints: Option<Arc<helios_endpoints::EndpointRegistry>>,
     default_tenant: String,
     config: PackageConfig,
     jobs: Arc<JobTable>,
@@ -339,6 +352,7 @@ impl PackageManager {
             ),
             hts: package_terminology(config),
             fhir_version: config.default_fhir_version,
+            endpoints: None,
             default_tenant: config.default_tenant.clone(),
             config: config.packages.clone(),
             deps,
@@ -347,6 +361,27 @@ impl PackageManager {
             coordinator: None,
             core_synced: tokio::sync::Mutex::new(false),
         }
+    }
+
+    /// Installs into the FHIR release of the endpoint that owns the tenant
+    /// (a tenant no endpoint owns uses the server default).
+    pub fn with_endpoints(mut self, registry: Arc<helios_endpoints::EndpointRegistry>) -> Self {
+        self.endpoints = Some(registry);
+        self
+    }
+
+    /// The FHIR release packages of `tenant` install into: its endpoint's
+    /// release when this binary has it, else the server default.
+    pub fn fhir_version_for(&self, tenant: &str) -> FhirVersion {
+        self.endpoints
+            .as_ref()
+            .and_then(|registry| {
+                let snapshot = registry.snapshot();
+                snapshot
+                    .by_tenant(tenant)
+                    .and_then(|e| crate::endpoint::fhir_version_of(e.spec.fhir_version))
+            })
+            .unwrap_or(self.fhir_version)
     }
 
     /// Coordinates package jobs with the other instances of a cluster through
@@ -414,6 +449,10 @@ impl PackageManager {
             "marketplace": self.registry.marketplace_enabled(),
             "terminologyServer": self.hts.as_ref().map(|h| h.base().to_string()),
             "fhirVersion": self.fhir_version.as_str(),
+            "supportedFhirVersions": helios_fhir::FhirVersion::enabled_versions()
+                .iter()
+                .map(|v| v.as_str())
+                .collect::<Vec<_>>(),
             "maxSize": self.config.max_size,
             "maxUnpacked": self.config.max_unpacked,
             "startupPackages": self.config.startup,
@@ -422,7 +461,7 @@ impl PackageManager {
     }
 
     fn release(&self) -> String {
-        self.fhir_version.as_str().to_ascii_lowercase()
+        release_of(self.fhir_version)
     }
 
     fn ctx(tenant: &str) -> TenantContext {
@@ -547,17 +586,20 @@ impl PackageManager {
             serde_json::to_value(&request).unwrap_or(Value::Null),
             requested_by.clone(),
         );
+        let fhir = self.fhir_version_for(tenant);
+        job.update(|s| s.fhir_version = Some(fhir.as_str().to_string()));
         let this = Arc::clone(self);
         let tenant = tenant.to_string();
         let handle = Arc::clone(&job);
         tokio::spawn(async move {
             if kind == JobKind::Plan {
-                this.run_plan(&handle, &tenant, &name, version, &request.options)
+                this.run_plan(&handle, &tenant, fhir, &name, version, &request.options)
                     .await;
             } else {
                 this.run_install(
                     &handle,
                     &tenant,
+                    fhir,
                     &name,
                     version,
                     &request.options,
@@ -566,6 +608,49 @@ impl PackageManager {
                 .await;
             }
         });
+        Ok(job)
+    }
+
+    /// Starts a job that tries the failed items of job `id` again: for each
+    /// package, only the items that failed for a cause another attempt can
+    /// fix (an outage of the registry, the terminology server or the
+    /// database); a package that failed as a whole is installed again. The
+    /// other failures (content problems) stay as they were.
+    pub fn start_retry(
+        self: &Arc<Self>,
+        id: &str,
+        requested_by: Option<String>,
+    ) -> Result<Arc<Job>, ManagerError> {
+        let Some(previous) = self.jobs.get(id).map(|j| j.view()) else {
+            return Err(ManagerError::NotFound(format!("no package job {id}")));
+        };
+        if !previous.status.is_terminal() {
+            return Err(ManagerError::Conflict(format!(
+                "package job {id} is still running"
+            )));
+        }
+        let mut request: InstallRequest = serde_json::from_value(previous.request.clone())
+            .map_err(|e| ManagerError::Invalid(format!("job {id} cannot be retried: {e}")))?;
+        if previous.kind == JobKind::Plan {
+            // A plan has no items: plan again.
+            return self.start_install(&previous.tenant, request, requested_by);
+        }
+        if previous.kind != JobKind::Install {
+            return Err(ManagerError::Invalid(format!(
+                "only plan and install jobs can be retried (job {id} is {:?})",
+                previous.kind
+            )));
+        }
+        let retry = retry_set(&previous);
+        if retry.is_empty() {
+            return Err(ManagerError::Conflict(format!(
+                "job {id} has no failures another attempt could fix"
+            )));
+        }
+        request.dry_run = false;
+        request.options.retry_only = retry;
+        let job = self.start_install(&previous.tenant, request, requested_by)?;
+        job.update(|s| s.retry_of = Some(id.to_string()));
         Ok(job)
     }
 
@@ -605,11 +690,13 @@ impl PackageManager {
             json!({"package": key}),
             requested_by.clone(),
         );
+        let fhir = self.fhir_version_for(tenant);
+        job.update(|s| s.fhir_version = Some(fhir.as_str().to_string()));
         let this = Arc::clone(self);
         let (tenant, name, version) = (tenant.to_string(), name.to_string(), version.to_string());
         let handle = Arc::clone(&job);
         tokio::spawn(async move {
-            this.run_uninstall(&handle, &tenant, &name, &version, requested_by)
+            this.run_uninstall(&handle, &tenant, fhir, &name, &version, requested_by)
                 .await;
         });
         Ok(job)
@@ -643,6 +730,7 @@ impl PackageManager {
     async fn make_plan(
         &self,
         tenant: &str,
+        fhir: FhirVersion,
         name: &str,
         version: Option<String>,
         options: &InstallOptions,
@@ -655,7 +743,7 @@ impl PackageManager {
             policy: options.dependency_policy,
             include_dependencies: options.include_dependencies,
             skip: options.skip.iter().cloned().collect(),
-            fhir_release: self.release(),
+            fhir_release: release_of(fhir),
         };
         resolve(&request, &installed, &RegistrySource(&self.registry)).await
     }
@@ -668,73 +756,84 @@ impl PackageManager {
         self.hts.is_none() || options.terminology != TerminologyTarget::Auto
     }
 
-    /// Splits a package's entries into HFS writes, terminology-server writes
-    /// and skipped examples.
+    /// Splits a package's entries into HFS writes, terminology-server writes,
+    /// skipped examples and resources whose type the endpoint's FHIR release
+    /// does not have (skipped with a warning: typically an example or a
+    /// comparison artifact for another release, as subscriptions-backport.r4
+    /// ships an R4B SubscriptionStatus example).
     fn classify<'a>(
         &self,
         parsed: &'a ParsedPackage,
         options: &InstallOptions,
-    ) -> (
-        Vec<&'a PackageEntry>,
-        Vec<&'a PackageEntry>,
-        Vec<&'a PackageEntry>,
-    ) {
-        let mut hfs = Vec::new();
-        let mut hts = Vec::new();
-        let mut skipped = Vec::new();
+        fhir: FhirVersion,
+    ) -> Classified<'a> {
+        let mut out = Classified::default();
         for e in &parsed.entries {
             if e.example && !options.include_examples {
-                skipped.push(e);
+                out.examples.push(e);
+                continue;
+            }
+            if !crate::fhir_types::is_valid_resource_type_for_version(&e.resource_type, fhir) {
+                out.other_version.push(e);
                 continue;
             }
             let terminology = TERMINOLOGY_TYPES.contains(&e.resource_type.as_str());
             if terminology && self.routes_terminology_to_hts(options) {
-                hts.push(e);
+                out.hts.push(e);
                 if self.routes_terminology_to_hfs(options) {
-                    hfs.push(e);
+                    out.hfs.push(e);
                 }
             } else {
-                hfs.push(e);
+                out.hfs.push(e);
             }
         }
         // Terminology in dependency order: systems before sets before maps.
-        hts.sort_by_key(|e| {
+        out.hts.sort_by_key(|e| {
             TERMINOLOGY_TYPES
                 .iter()
                 .position(|t| *t == e.resource_type)
                 .unwrap_or(9)
         });
-        (hfs, hts, skipped)
+        out
     }
 
     async fn run_plan(
         &self,
         job: &Job,
         tenant: &str,
+        fhir: FhirVersion,
         name: &str,
         version: Option<String>,
         options: &InstallOptions,
     ) {
         job.start();
         job.phase("resolving dependencies");
-        let plan = match self.make_plan(tenant, name, version, options).await {
+        let plan = match self.make_plan(tenant, fhir, name, version, options).await {
             Ok(plan) => plan,
             Err(e) => {
-                job.error(name, "plan", e.clone());
+                job.error_explained(name, "plan", e.clone(), plan_failure(name, &e));
                 job.finish(JobStatus::Failed, Some(json!({"error": e})));
                 return;
             }
         };
         job.update(|s| s.packages_total = plan.install_order.len() as u64);
+        surface_plan_warnings_for(job, &plan, fhir);
         let owners = match self.owner_map(tenant).await {
             Ok(o) => o,
             Err(e) => {
+                job.error_explained(
+                    name,
+                    "plan",
+                    e.clone(),
+                    Explained::new(ErrorCode::StorageError),
+                );
                 job.finish(JobStatus::Failed, Some(json!({"error": e})));
                 return;
             }
         };
         let mut reports = Vec::new();
-        let (mut total_hfs, mut total_hts, mut total_examples) = (0u64, 0u64, 0u64);
+        let (mut total_hfs, mut total_hts, mut total_examples, mut total_other) =
+            (0u64, 0u64, 0u64, 0u64);
         for key in &plan.install_order {
             let node = plan.node(key).expect("planned node");
             let version = node.version.clone().unwrap_or_default();
@@ -746,12 +845,13 @@ impl PackageManager {
                     match tokio::task::spawn_blocking(move || parse_package(&bytes, &limits)).await
                     {
                         Ok(Ok(parsed)) => {
-                            let (hfs, hts, skipped) = self.classify(&parsed, options);
-                            total_hfs += hfs.len() as u64;
-                            total_hts += hts.len() as u64;
-                            total_examples += skipped.len() as u64;
+                            let c = self.classify(&parsed, options, fhir);
+                            total_hfs += c.hfs.len() as u64;
+                            total_hts += c.hts.len() as u64;
+                            total_examples += c.examples.len() as u64;
+                            total_other += c.other_version.len() as u64;
                             let conflicts = self
-                                .conflicts(tenant, &node.name, &version, &hfs, &owners, options)
+                                .conflicts(tenant, &node.name, &version, &c.hfs, &owners, options)
                                 .await;
                             json!({
                                 "package": key,
@@ -760,34 +860,57 @@ impl PackageManager {
                                 "action": node.action,
                                 "title": parsed.manifest.title,
                                 "fhirVersions": parsed.manifest.fhir_versions,
+                                "fhirFit": fit_label(crate::explain::release_fit(&parsed.manifest.fhir_versions, &release_of(fhir))),
                                 "size": parsed.size,
                                 "sha1": parsed.sha1,
                                 "source": fetch.source,
                                 "counts": {
-                                    "hfs": type_counts(&hfs),
-                                    "hts": type_counts(&hts),
-                                    "examplesSkipped": type_counts(&skipped),
+                                    "hfs": type_counts(&c.hfs),
+                                    "hts": type_counts(&c.hts),
+                                    "examplesSkipped": type_counts(&c.examples),
+                                    "otherVersionSkipped": type_counts(&c.other_version),
                                 },
-                                "searchParameters": hfs.iter().filter(|e| e.resource_type == "SearchParameter").count(),
+                                "searchParameters": c.hfs.iter().filter(|e| e.resource_type == "SearchParameter").count(),
                                 "unreadable": parsed.skipped.len(),
-                                "unsupportedTypes": hfs.iter()
-                                    .filter(|e| !crate::fhir_types::is_valid_resource_type_for_version(&e.resource_type, self.fhir_version))
+                                // Kept for older readers: the types skipped
+                                // because the endpoint's release lacks them.
+                                "unsupportedTypes": c.other_version.iter()
                                     .map(|e| e.resource_type.clone())
                                     .collect::<BTreeSet<_>>(),
+                                "otherVersionItems": c.other_version.iter().take(50)
+                                    .map(|e| other_version_problem(e, fhir).details_json())
+                                    .collect::<Vec<_>>(),
                                 "conflicts": conflicts,
                             })
                         }
-                        Ok(Err(e)) => json!({"package": key, "error": e.to_string()}),
-                        Err(e) => json!({"package": key, "error": e.to_string()}),
+                        Ok(Err(e)) => {
+                            json!({"package": key, "error": e.to_string(), "code": ErrorCode::UnreadableEntry})
+                        }
+                        Err(e) => {
+                            json!({"package": key, "error": e.to_string(), "code": ErrorCode::Unknown})
+                        }
                     }
                 }
-                Err(e) => json!({"package": key, "error": e}),
+                Err(e) => {
+                    json!({"package": key, "error": e, "code": crate::explain::classify_registry_error(&e)})
+                }
             };
             if let Some(e) = report.get("error").and_then(Value::as_str) {
-                job.error(key, "package", e.to_string());
+                let code =
+                    serde_json::from_value(report["code"].clone()).unwrap_or(ErrorCode::Unknown);
+                job.error_explained(
+                    key,
+                    "package",
+                    e.to_string(),
+                    Explained::new(code).with("package", key.as_str()),
+                );
             }
             reports.push(report);
             job.update(|s| s.packages_done += 1);
+        }
+        let blocked = blocking_fit(&plan, fhir);
+        if let Some((message, explained)) = &blocked {
+            job.error_explained(&plan.root, "plan", message.clone(), explained.clone());
         }
         let status = if job.view().errors.is_empty() {
             JobStatus::Succeeded
@@ -799,7 +922,14 @@ impl PackageManager {
             Some(json!({
                 "plan": plan,
                 "packages": reports,
-                "totals": {"hfs": total_hfs, "hts": total_hts, "examplesSkipped": total_examples},
+                "totals": {
+                    "hfs": total_hfs,
+                    "hts": total_hts,
+                    "examplesSkipped": total_examples,
+                    "otherVersionSkipped": total_other,
+                },
+                "fhirVersion": fhir.as_str(),
+                "blocked": blocked.map(|(message, e)| json!({"message": message, "code": e.code, "details": e.details_json()})),
                 "terminologyServer": self.hts.as_ref().map(|h| h.base().to_string()),
                 "options": options,
             })),
@@ -923,10 +1053,12 @@ impl PackageManager {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_install(
         &self,
         job: &Job,
         tenant: &str,
+        fhir: FhirVersion,
         name: &str,
         version: Option<String>,
         options: &InstallOptions,
@@ -936,6 +1068,7 @@ impl PackageManager {
         let _guard = self.install_lock.lock().await;
         let _cluster_guard = self.cluster_lock(Some(job), 0).await;
         job.start();
+        let retrying = !options.retry_only.is_empty();
         if self.routes_terminology_to_hts(options) {
             job.phase("checking the core terminology on the terminology server");
             match self.ensure_core_terminology().await {
@@ -950,16 +1083,32 @@ impl PackageManager {
             }
         }
         job.phase("resolving dependencies");
-        let plan = match self.make_plan(tenant, name, version, options).await {
-            Ok(plan) => plan,
-            Err(e) => {
-                job.error(name, "plan", e.clone());
-                job.finish(JobStatus::Failed, Some(json!({"error": e})));
-                return;
+        // A retry installs exactly the packages it names (the first job
+        // planned them); everything else is re-planned as usual.
+        let plan = if retrying {
+            retry_plan(name, &options.retry_only)
+        } else {
+            match self.make_plan(tenant, fhir, name, version, options).await {
+                Ok(plan) => plan,
+                Err(e) => {
+                    job.error_explained(name, "plan", e.clone(), plan_failure(name, &e));
+                    job.finish(JobStatus::Failed, Some(json!({"error": e})));
+                    return;
+                }
             }
         };
         job.update(|s| s.packages_total = plan.install_order.len() as u64);
-        surface_plan_warnings(job, &plan);
+        if !retrying {
+            surface_plan_warnings_for(job, &plan, fhir);
+            if let Some((message, explained)) = blocking_fit(&plan, fhir) {
+                job.error_explained(&plan.root, "plan", message.clone(), explained);
+                job.finish(
+                    JobStatus::Failed,
+                    Some(json!({"error": message, "plan": plan})),
+                );
+                return;
+            }
+        }
         let mut installed = Vec::new();
         let mut failed = Vec::new();
         let mut search_parameters = 0u64;
@@ -970,16 +1119,23 @@ impl PackageManager {
             let node = plan.node(key).expect("planned node").clone();
             let explicit = *key == plan.root;
             job.update(|s| s.current = Some(key.clone()));
+            let only: Option<HashSet<String>> = options
+                .retry_only
+                .get(key)
+                .filter(|paths| !paths.is_empty())
+                .map(|paths| paths.iter().cloned().collect());
             match self
                 .install_one(
                     job,
                     tenant,
+                    fhir,
                     &node.name,
                     node.version.as_deref().unwrap_or_default(),
                     &node.action,
                     explicit,
                     options,
                     requested_by.as_deref(),
+                    only.as_ref(),
                 )
                 .await
             {
@@ -988,9 +1144,15 @@ impl PackageManager {
                     installed.push(key.clone());
                 }
                 Err(e) => {
-                    job.error(key, "package", e.clone());
+                    let code = crate::explain::classify_registry_error(&e);
+                    job.error_explained(
+                        key,
+                        "package",
+                        e.clone(),
+                        Explained::new(code).with("package", key.as_str()),
+                    );
                     job.log(format!("{key}: {e}"));
-                    failed.push(json!({"package": key, "error": e}));
+                    failed.push(json!({"package": key, "error": e, "code": code}));
                 }
             }
             job.update(|s| s.packages_done += 1);
@@ -1011,6 +1173,7 @@ impl PackageManager {
             ));
         }
         self.refresh_binding_pins(job, tenant).await;
+        let retryable = view.errors.iter().filter(|e| e.retryable).count();
         job.finish(
             status,
             Some(json!({
@@ -1020,22 +1183,30 @@ impl PackageManager {
                 "searchParameters": search_parameters,
                 "notes": notes,
                 "warnings": job.view().warnings,
+                "fhirVersion": fhir.as_str(),
+                "retryable": retryable,
             })),
         );
     }
 
     /// Installs one package; returns the number of SearchParameters written.
+    ///
+    /// `only` (a retry) limits the writes to the entries at these package
+    /// paths and keeps the package's earlier counts: the package is already
+    /// recorded, only what failed is sent again.
     #[allow(clippy::too_many_arguments)]
     async fn install_one(
         &self,
         job: &Job,
         tenant: &str,
+        fhir: FhirVersion,
         name: &str,
         version: &str,
         action: &NodeAction,
         explicit: bool,
         options: &InstallOptions,
         requested_by: Option<&str>,
+        only: Option<&HashSet<String>>,
     ) -> Result<u64, String> {
         let key = format!("{name}#{version}");
         job.phase(format!("fetching {key}"));
@@ -1045,13 +1216,49 @@ impl PackageManager {
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
-        let (hfs, hts, skipped) = self.classify(&parsed, options);
+        let mut c = self.classify(&parsed, options, fhir);
+        if let Some(only) = only {
+            c.hfs.retain(|e| only.contains(package_path(&e.path)));
+            c.hts.retain(|e| only.contains(package_path(&e.path)));
+            c.examples.clear();
+            c.other_version.clear();
+        }
+        let Classified {
+            hfs,
+            hts,
+            examples: skipped,
+            other_version,
+        } = c;
         job.update(|s| s.resources_total += (hfs.len() + hts.len()) as u64);
         for e in &skipped {
             job.count(&key, &e.resource_type, |c| c.skipped += 1);
         }
-        for (path, reason) in &parsed.skipped {
-            job.error(&key, path.clone(), format!("unreadable: {reason}"));
+        for e in &other_version {
+            job.count(&key, &e.resource_type, |c| c.skipped += 1);
+            let explained = other_version_problem(e, fhir);
+            job.warn_explained(
+                &key,
+                format!("{}/{}", e.resource_type, e.id.as_deref().unwrap_or("?")),
+                format!(
+                    "skipped {}: {} is not a FHIR {} resource type",
+                    package_path(&e.path),
+                    e.resource_type,
+                    fhir.as_str()
+                ),
+                explained,
+            );
+        }
+        if only.is_none() {
+            for (path, reason) in &parsed.skipped {
+                job.error_explained(
+                    &key,
+                    path.clone(),
+                    format!("unreadable: {reason}"),
+                    Explained::new(ErrorCode::UnreadableEntry)
+                        .with("path", package_path(path))
+                        .with("package", key.as_str()),
+                );
+            }
         }
 
         let started = Utc::now();
@@ -1075,6 +1282,9 @@ impl PackageManager {
             "options": options,
             "requestedBy": requested_by,
         });
+        if only.is_some() {
+            document["retried"] = json!(true);
+        }
         // Keep an explicit flag once set (a dependency later installed on
         // purpose stays explicit; a re-install as a dependency keeps it).
         let prior = self
@@ -1137,24 +1347,6 @@ impl PackageManager {
                 break;
             }
             let resource_label = format!("{}/{}", e.resource_type, e.id.as_deref().unwrap_or("?"));
-            if !crate::fhir_types::is_valid_resource_type_for_version(
-                &e.resource_type,
-                self.fhir_version,
-            ) {
-                job.count(&key, &e.resource_type, |c| c.failed += 1);
-                job.error(
-                    &key,
-                    resource_label,
-                    format!(
-                        "{} is not a {} resource type",
-                        e.resource_type,
-                        self.fhir_version.as_str()
-                    ),
-                );
-                failures += 1;
-                job.update(|s| s.resources_done += 1);
-                continue;
-            }
             let mut id = e.id.clone().unwrap_or_else(|| id_from_path(&e.path));
             if side_by_side
                 && owners
@@ -1170,7 +1362,12 @@ impl PackageManager {
                 Ok(v) => v,
                 Err(err) => {
                     job.count(&key, &e.resource_type, |c| c.failed += 1);
-                    job.error(&key, resource_label, err);
+                    job.error_explained(
+                        &key,
+                        resource_label,
+                        err,
+                        entry_facts(ErrorCode::InvalidJson, e, fhir),
+                    );
                     failures += 1;
                     job.update(|s| s.resources_done += 1);
                     continue;
@@ -1199,7 +1396,7 @@ impl PackageManager {
             match self
                 .deps
                 .storage
-                .create_or_update(&ctx, &e.resource_type, &id, json, self.fhir_version)
+                .create_or_update(&ctx, &e.resource_type, &id, json, fhir)
                 .await
             {
                 Ok((stored, created)) => {
@@ -1214,7 +1411,7 @@ impl PackageManager {
                     if e.resource_type == "SearchParameter" {
                         search_parameters += 1;
                     }
-                    self.report_write(&ctx, &e.resource_type, i64::from(created));
+                    self.report_write(&ctx, fhir, &e.resource_type, i64::from(created));
                     rows.push(PackageResourceRecord {
                         target: TARGET_HFS.into(),
                         resource_type: e.resource_type.clone(),
@@ -1228,7 +1425,13 @@ impl PackageManager {
                 }
                 Err(err) => {
                     job.count(&key, &e.resource_type, |c| c.failed += 1);
-                    job.error(&key, resource_label, err.to_string());
+                    let code = crate::explain::classify_storage_error(&err);
+                    job.error_explained(
+                        &key,
+                        resource_label,
+                        err.to_string(),
+                        entry_facts(code, e, fhir),
+                    );
                     failures += 1;
                 }
             }
@@ -1282,7 +1485,13 @@ impl PackageManager {
         for (dep, range) in &parsed.manifest.dependencies {
             resolved.insert(
                 dep.clone(),
-                self.resolve_dependency(dep, range, &installed_now, options.dependency_policy),
+                self.resolve_dependency(
+                    dep,
+                    range,
+                    &installed_now,
+                    options.dependency_policy,
+                    &release_of(fhir),
+                ),
             );
         }
         record.status = if job.cancelled() && !was_installed {
@@ -1292,9 +1501,41 @@ impl PackageManager {
         };
         record.installed_at = Utc::now();
         record.document["resolved"] = json!(resolved);
-        record.document["counts"] = json!(written);
-        record.document["failures"] = json!(failures);
-        record.document["examplesSkipped"] = json!(skipped.len());
+        if let (Some(only), Some(prior)) = (only, prior.as_ref()) {
+            // A retry adds to what the first attempt wrote; the items it
+            // sent again no longer count as failures unless they failed again.
+            let mut counts: BTreeMap<String, u64> = prior
+                .document
+                .get("counts")
+                .and_then(|c| serde_json::from_value(c.clone()).ok())
+                .unwrap_or_default();
+            for (t, n) in &written {
+                *counts.entry(t.clone()).or_default() += n;
+            }
+            let before = prior
+                .document
+                .get("failures")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            record.document["counts"] = json!(counts);
+            record.document["failures"] =
+                json!(before.saturating_sub(only.len() as u64) + failures);
+            record.document["examplesSkipped"] = prior
+                .document
+                .get("examplesSkipped")
+                .cloned()
+                .unwrap_or(json!(0));
+            record.document["otherVersionSkipped"] = prior
+                .document
+                .get("otherVersionSkipped")
+                .cloned()
+                .unwrap_or(json!(0));
+        } else {
+            record.document["counts"] = json!(written);
+            record.document["failures"] = json!(failures);
+            record.document["examplesSkipped"] = json!(skipped.len());
+            record.document["otherVersionSkipped"] = json!(other_version.len());
+        }
         record.document["installedAt"] = json!(Utc::now());
         self.deps
             .store
@@ -1303,16 +1544,17 @@ impl PackageManager {
             .map_err(|e| e.to_string())?;
 
         // ---- upgrade: retire the replaced versions
-        if let (NodeAction::Upgrade { from }, false) = (action, job.cancelled()) {
+        if let (NodeAction::Upgrade { from }, false, None) = (action, job.cancelled(), only) {
             for old in from {
                 job.phase(format!("removing replaced {name}#{old}"));
-                match self.remove_owned(job, tenant, name, old).await {
+                match self.remove_owned(job, tenant, fhir, name, old).await {
                     Ok(report) => {
                         job.log(format!("{name}#{old} replaced: {report}"));
                         let _ = self.deps.store.delete_package(tenant, name, old).await;
                         self.retarget_dependents(tenant, name, old, version).await;
                         self.audit(
                             tenant,
+                            fhir,
                             AuditAction::Delete,
                             "0",
                             format!("Removed FHIR package {name}#{old} (upgraded to {version})"),
@@ -1329,6 +1571,7 @@ impl PackageManager {
         let outcome = if failures == 0 { "0" } else { "4" };
         self.audit(
             tenant,
+            fhir,
             AuditAction::Create,
             outcome,
             format!(
@@ -1381,7 +1624,14 @@ impl PackageManager {
         for e in chunk {
             match e.json() {
                 Ok(v) => resources.push(v),
-                Err(err) => job.error(key, hts_label(e), err),
+                Err(err) => job.error_explained(
+                    key,
+                    hts_label(e),
+                    err,
+                    Explained::new(ErrorCode::InvalidJson)
+                        .with("path", package_path(&e.path))
+                        .with("package", key),
+                ),
             }
         }
         let resource_type = chunk[0].resource_type.clone();
@@ -1406,10 +1656,22 @@ impl PackageManager {
                 }
                 let failed = (outcome.errors.len() as u64).min(chunk.len() as u64);
                 for err in outcome.errors.iter().take(50) {
-                    job.error(
+                    let code = crate::explain::classify_terminology_error(err);
+                    let mut explained = Explained::new(code)
+                        .with("resourceType", resource_type.as_str())
+                        .with("package", key);
+                    // A per-resource error names its canonical: the entry it
+                    // came from is what a retry sends again.
+                    if let Some(e) = quoted_url(err)
+                        .and_then(|url| chunk.iter().find(|e| e.url.as_deref() == Some(url)))
+                    {
+                        explained = explained.with("path", package_path(&e.path));
+                    }
+                    job.error_explained(
                         key,
                         format!("{resource_type} (terminology server)"),
                         err.clone(),
+                        explained,
                     );
                 }
                 for w in &outcome.warnings {
@@ -1427,10 +1689,17 @@ impl PackageManager {
                 (ok, failed)
             }
             Err(err) => {
-                job.error(
+                let code = crate::explain::classify_terminology_error(&err);
+                let paths: Vec<&str> = chunk.iter().map(|e| package_path(&e.path)).collect();
+                job.error_explained(
                     key,
                     format!("{} {resource_type} (terminology server)", chunk.len()),
                     err,
+                    Explained::new(code)
+                        .with("resourceType", resource_type.as_str())
+                        .with("package", key)
+                        .with("count", chunk.len() as u64)
+                        .with("paths", paths),
                 );
                 job.count(key, &resource_type, |c| c.failed += chunk.len() as u64);
                 (0, chunk.len() as u64)
@@ -1462,8 +1731,8 @@ impl PackageManager {
         range: &str,
         installed: &[(String, String)],
         policy: DependencyPolicy,
+        release: &str,
     ) -> String {
-        let release = self.release();
         if let Some(rest) = dep.strip_prefix("hl7.fhir.")
             && let Some((r, part)) = rest.split_once('.')
             && matches!(r, "r2" | "r3" | "r4" | "r4b" | "r5" | "r6")
@@ -1514,12 +1783,18 @@ impl PackageManager {
         }
     }
 
-    fn report_write(&self, ctx: &TenantContext, resource_type: &str, live_delta: i64) {
+    fn report_write(
+        &self,
+        ctx: &TenantContext,
+        fhir: FhirVersion,
+        resource_type: &str,
+        live_delta: i64,
+    ) {
         self.deps
             .observers
             .on_write(&WriteEvent::Resource(ResourceWrite {
                 tenant: ctx.tenant_id().clone(),
-                fhir_version: self.fhir_version,
+                fhir_version: fhir,
                 resource_type: resource_type.to_string(),
                 live_delta,
                 notice: None,
@@ -1531,6 +1806,7 @@ impl PackageManager {
         &self,
         job: &Job,
         tenant: &str,
+        fhir: FhirVersion,
         name: &str,
         version: &str,
         requested_by: Option<String>,
@@ -1542,7 +1818,7 @@ impl PackageManager {
         job.update(|s| s.packages_total = 1);
         let key = format!("{name}#{version}");
         job.update(|s| s.current = Some(key.clone()));
-        match self.remove_owned(job, tenant, name, version).await {
+        match self.remove_owned(job, tenant, fhir, name, version).await {
             Ok(report) => {
                 if let Err(e) = self.deps.store.delete_package(tenant, name, version).await {
                     job.error(&key, "registry", e.to_string());
@@ -1552,6 +1828,7 @@ impl PackageManager {
                 let failed = !job.view().errors.is_empty();
                 self.audit(
                     tenant,
+                    fhir,
                     AuditAction::Delete,
                     if failed { "4" } else { "0" },
                     format!("Uninstalled FHIR package {key}: {report}"),
@@ -1572,6 +1849,7 @@ impl PackageManager {
                 job.error(&key, "uninstall", e.clone());
                 self.audit(
                     tenant,
+                    fhir,
                     AuditAction::Delete,
                     "8",
                     format!("Uninstall of FHIR package {key} failed: {e}"),
@@ -1598,6 +1876,7 @@ impl PackageManager {
         &self,
         job: &Job,
         tenant: &str,
+        fhir: FhirVersion,
         name: &str,
         version: &str,
     ) -> Result<Value, String> {
@@ -1657,7 +1936,9 @@ impl PackageManager {
                 terminology.push(r.clone());
                 continue;
             }
-            let result = self.delete_hfs(&ctx, tenant, r, &other_profiles).await;
+            let result = self
+                .delete_hfs(&ctx, tenant, fhir, r, &other_profiles)
+                .await;
             job.update(|s| s.resources_done += 1);
             record(r, result);
         }
@@ -1697,6 +1978,7 @@ impl PackageManager {
         &self,
         ctx: &TenantContext,
         tenant: &str,
+        fhir: FhirVersion,
         r: &PackageResourceRecord,
         other_profiles: &HashMap<String, String>,
     ) -> Result<(), String> {
@@ -1724,7 +2006,7 @@ impl PackageManager {
             | Err(StorageError::Resource(ResourceError::Gone { .. })) => return Ok(()),
             Err(e) => return Err(e.to_string()),
         }
-        self.report_write(ctx, &r.resource_type, -1);
+        self.report_write(ctx, fhir, &r.resource_type, -1);
         // An uninstalled package's ImplementationGuide takes its global
         // profiles with it.
         if r.resource_type == "ImplementationGuide" {
@@ -1765,9 +2047,11 @@ impl PackageManager {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn audit(
         &self,
         tenant: &str,
+        fhir: FhirVersion,
         action: AuditAction,
         outcome: &str,
         description: String,
@@ -1794,7 +2078,7 @@ impl PackageManager {
                 if let Err(e) = self
                     .deps
                     .storage
-                    .create(&Self::ctx(tenant), "AuditEvent", value, self.fhir_version)
+                    .create(&Self::ctx(tenant), "AuditEvent", value, fhir)
                     .await
                 {
                     warn!(error = %e, "could not store the package AuditEvent");
@@ -2016,9 +2300,12 @@ impl PackageManager {
                     serde_json::to_value(&request).unwrap_or(Value::Null),
                     Some("HFS_PACKAGES".into()),
                 );
+                let fhir = this.fhir_version_for(&tenant);
+                job.update(|s| s.fhir_version = Some(fhir.as_str().to_string()));
                 this.run_install(
                     &job,
                     &tenant,
+                    fhir,
                     &name,
                     version,
                     &request.options,
@@ -2051,6 +2338,249 @@ async fn delete_terminology_on(
         client.delete(&r.resource_type, &id).await?;
     }
     Ok(())
+}
+
+/// A package's entries by where they go ([`PackageManager::classify`]).
+#[derive(Default)]
+struct Classified<'a> {
+    /// Written to this server.
+    hfs: Vec<&'a PackageEntry>,
+    /// Sent to the terminology server.
+    hts: Vec<&'a PackageEntry>,
+    /// Examples left out (`includeExamples` off).
+    examples: Vec<&'a PackageEntry>,
+    /// Resources whose type the endpoint's FHIR release does not have:
+    /// skipped with a warning.
+    other_version: Vec<&'a PackageEntry>,
+}
+
+/// A file's path inside the package as its publisher names it
+/// (`example/SubscriptionStatus-….json`, without the archive's `package/`).
+fn package_path(path: &str) -> &str {
+    path.strip_prefix("package/").unwrap_or(path)
+}
+
+/// `r4`, `r4b`, … — the release spelling of the resolver and core package
+/// names.
+fn release_of(fhir: FhirVersion) -> String {
+    fhir.as_str().to_ascii_lowercase()
+}
+
+fn fit_label(fit: ReleaseFit) -> &'static str {
+    match fit {
+        ReleaseFit::Same => "same",
+        ReleaseFit::Near => "near",
+        ReleaseFit::Far => "far",
+    }
+}
+
+/// The facts of a package entry that failed with `code`.
+fn entry_facts(code: ErrorCode, e: &PackageEntry, fhir: FhirVersion) -> Explained {
+    let mut explained = Explained::new(code)
+        .with("resourceType", e.resource_type.as_str())
+        .with("path", package_path(&e.path))
+        .with("example", e.example)
+        .with("fhirVersion", fhir.as_str());
+    if let Some(id) = &e.id {
+        explained = explained.with("id", id.as_str());
+    }
+    explained
+}
+
+/// Why an entry whose type the endpoint's release lacks is skipped: the
+/// type, the releases that have it, the file, whether it is an example.
+fn other_version_problem(e: &PackageEntry, fhir: FhirVersion) -> Explained {
+    let mut explained = crate::explain::resource_type_problem(&e.resource_type, fhir)
+        .with("path", package_path(&e.path))
+        .with("example", e.example);
+    if let Some(id) = &e.id {
+        explained = explained.with("id", id.as_str());
+    }
+    explained
+}
+
+/// The explanation of a plan that could not be made (`resolve` failed for
+/// the requested package itself).
+fn plan_failure(name: &str, message: &str) -> Explained {
+    let code = if message.contains("FHIR") && message.contains("release") {
+        ErrorCode::PackageFhirVersionIncompatible
+    } else {
+        crate::explain::classify_registry_error(message)
+    };
+    Explained::new(code).with("package", name)
+}
+
+/// The requested package is built for a release the endpoint cannot hold
+/// (an R5 guide for an R4 endpoint): the install is refused. R4 ↔ R4B is
+/// allowed with a warning (see [`super::resolver::fhir_compatible`]).
+fn blocking_fit(plan: &Plan, fhir: FhirVersion) -> Option<(String, Explained)> {
+    let root = plan.node(&plan.root)?;
+    if !installs(&root.action) {
+        return None;
+    }
+    if crate::explain::release_fit(&root.fhir_versions, &release_of(fhir)) != ReleaseFit::Far {
+        return None;
+    }
+    Some((
+        format!(
+            "{} is for FHIR {}; this endpoint is FHIR {}: install it into an endpoint of that \
+             release",
+            plan.root,
+            root.fhir_versions.join(", "),
+            fhir.as_str()
+        ),
+        Explained::new(ErrorCode::PackageFhirVersionIncompatible)
+            .with("package", plan.root.as_str())
+            .with("packageFhirVersions", root.fhir_versions.clone())
+            .with("fhirVersion", fhir.as_str()),
+    ))
+}
+
+fn installs(action: &NodeAction) -> bool {
+    matches!(
+        action,
+        NodeAction::Install | NodeAction::Reinstall | NodeAction::Upgrade { .. }
+    )
+}
+
+/// [`surface_plan_warnings`] with codes: a missing dependency, a requested
+/// package of a neighbouring release, a dependency left out because it is
+/// for another release.
+fn surface_plan_warnings_for(job: &Job, plan: &Plan, fhir: FhirVersion) {
+    let before = job.view().warnings.len();
+    surface_plan_warnings(job, plan);
+    let release = release_of(fhir);
+    job.update(|s| {
+        for w in s.warnings.iter_mut().skip(before) {
+            if w.code.is_some() {
+                continue;
+            }
+            if let Some(node) = plan.node(&w.resource) {
+                if let NodeAction::Missing { error } = &node.action {
+                    let code = match crate::explain::classify_registry_error(error) {
+                        ErrorCode::RegistryUnreachable => ErrorCode::RegistryUnreachable,
+                        ErrorCode::RegistryOff => ErrorCode::RegistryOff,
+                        _ => ErrorCode::DependencyNotFound,
+                    };
+                    let parents: Vec<String> =
+                        node.required.iter().map(|r| r.parent.clone()).collect();
+                    w.code = Some(code);
+                    w.retryable = code.retryable();
+                    w.details = Some(json!({"dependency": node.key(), "requiredBy": parents}));
+                }
+            } else if w.resource == "plan"
+                && let Some(root) = plan.node(&plan.root)
+                && w.message.starts_with(&format!("{} is for FHIR", plan.root))
+            {
+                let fit = crate::explain::release_fit(&root.fhir_versions, &release);
+                w.code = Some(if fit == ReleaseFit::Far {
+                    ErrorCode::PackageFhirVersionIncompatible
+                } else {
+                    ErrorCode::PackageFhirVersionMismatch
+                });
+                w.details = Some(json!({
+                    "package": plan.root,
+                    "packageFhirVersions": root.fhir_versions,
+                    "fhirVersion": fhir.as_str(),
+                }));
+            }
+        }
+    });
+    // Dependencies the resolver left out because they are for another
+    // release (shown in the plan; named here so the result explains them).
+    for node in &plan.nodes {
+        if let NodeAction::Skipped { reason } = &node.action
+            && (reason.contains("FHIR") || reason.contains("release"))
+            && !node.fhir_versions.is_empty()
+        {
+            job.warn_explained(
+                &plan.root,
+                node.key(),
+                format!("dependency not installed: {reason}"),
+                Explained::new(ErrorCode::PackageFhirVersionIncompatible)
+                    .with("package", node.key())
+                    .with("packageFhirVersions", node.fhir_versions.clone())
+                    .with("fhirVersion", fhir.as_str())
+                    .with("dependency", true),
+            );
+        }
+    }
+}
+
+/// What a retry of `job` installs again: per package, the paths of the
+/// items that failed for a retryable cause (empty = the whole package, when
+/// the package itself failed — the download, say).
+fn retry_set(job: &JobView) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut whole: BTreeSet<String> = BTreeSet::new();
+    for e in job.errors.iter().filter(|e| e.retryable) {
+        if e.resource == "package" {
+            whole.insert(e.package.clone());
+            continue;
+        }
+        let details = e.details.as_ref();
+        let mut paths: Vec<String> = Vec::new();
+        if let Some(p) = details.and_then(|d| d.get("path")).and_then(Value::as_str) {
+            paths.push(p.to_string());
+        }
+        if let Some(list) = details
+            .and_then(|d| d.get("paths"))
+            .and_then(Value::as_array)
+        {
+            paths.extend(list.iter().filter_map(Value::as_str).map(str::to_string));
+        }
+        if paths.is_empty() {
+            // Nothing pins the item down: send the whole package again.
+            whole.insert(e.package.clone());
+        } else {
+            out.entry(e.package.clone()).or_default().extend(paths);
+        }
+    }
+    for key in whole {
+        out.insert(key, Vec::new());
+    }
+    for paths in out.values_mut() {
+        paths.sort();
+        paths.dedup();
+    }
+    out
+}
+
+/// The plan of a retry: exactly the packages it names, in the order given
+/// (dependencies first, as the first job ordered them), each reinstalled.
+fn retry_plan(root_name: &str, retry: &BTreeMap<String, Vec<String>>) -> Plan {
+    let nodes: Vec<PlanNode> = retry
+        .keys()
+        .map(|key| {
+            let (name, version) = key.split_once('#').unwrap_or((key.as_str(), ""));
+            PlanNode {
+                name: name.to_string(),
+                version: Some(version.to_string()).filter(|v| !v.is_empty()),
+                required: Vec::new(),
+                action: NodeAction::Reinstall,
+                depth: usize::from(name != root_name),
+                dependencies: Vec::new(),
+                title: None,
+                fhir_versions: Vec::new(),
+            }
+        })
+        .collect();
+    let root = nodes
+        .iter()
+        .find(|n| n.name == root_name)
+        .or(nodes.first())
+        .map(PlanNode::key)
+        .unwrap_or_else(|| root_name.to_string());
+    // Dependencies (depth 1) before the requested package.
+    let mut order: Vec<&PlanNode> = nodes.iter().collect();
+    order.sort_by_key(|n| std::cmp::Reverse(n.depth));
+    let install_order = order.iter().map(|n| n.key()).collect();
+    Plan {
+        root,
+        install_order,
+        nodes,
+        warnings: Vec::new(),
+    }
 }
 
 fn type_counts(entries: &[&PackageEntry]) -> BTreeMap<String, u64> {

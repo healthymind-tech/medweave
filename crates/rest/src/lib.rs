@@ -159,11 +159,13 @@ pub mod config;
 mod dashboard;
 pub mod endpoint;
 pub mod error;
+pub mod explain;
 pub mod export;
 pub mod extractors;
 pub mod fhir_types;
 pub mod handlers;
 pub mod jwe;
+pub mod known_types;
 pub mod memory_trim;
 pub mod middleware;
 pub mod packages;
@@ -1193,6 +1195,12 @@ where
         Some(coordinator) => {
             package_manager.with_coordinator(coordinator, cluster_sync::instance_id().to_string())
         }
+        None => package_manager,
+    };
+    // Packages install into the FHIR release of the endpoint that owns the
+    // tenant (an R4B endpoint gets R4B resources).
+    let package_manager = match &endpoints {
+        Some(runtime) => package_manager.with_endpoints(Arc::clone(&runtime.registry)),
         None => package_manager,
     };
     let package_manager = Arc::new(package_manager);

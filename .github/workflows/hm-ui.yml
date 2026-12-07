@@ -6,7 +6,7 @@
 #   lint      scripts/ui-lint/ds_lint.py — colour/px/!important/page-selector
 #             CSS lint and hand-written table/card/tab template lint, ratcheted
 #             against scripts/ui-lint/baseline.json (fails only on NEW ones).
-#   build     the hfs binary (debug, default features + subscriptions).
+#   build     the hfs binary (debug, default features + subscriptions + R4B).
 #   browser   in the pinned Playwright container:
 #             - design gallery (/ui/_design): structure + visual regression
 #               (toHaveScreenshot, Linux baselines committed under
@@ -113,7 +113,7 @@ jobs:
         with:
           shared-key: hm-ui-hfs
       - name: cargo build (hfs, ui)
-        run: cargo build --locked -p helios-hfs --features subscriptions
+        run: cargo build --locked -p helios-hfs --features subscriptions,R4B
       - uses: actions/upload-artifact@v7
         with:
           name: hfs-ui-binary
@@ -272,6 +272,16 @@ jobs:
         env:
           HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
         run: npx playwright test tests/navigation-matrix.spec.ts --project=chromium --retries=1 --reporter=list
+      # R4B next to R4 (the build has both): the new-endpoint wizard offers
+      # the server's releases, an R4B endpoint serves 4.3.0 and its R4B-only
+      # types, the R4 endpoint refuses them explained. Last on the manager
+      # leg: it adds an endpoint the route guards above do not expect.
+      - name: R4B endpoint (manager leg)
+        if: ${{ !cancelled() }}
+        working-directory: crates/ui/e2e
+        env:
+          HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
+        run: npx playwright test tests/r4b-endpoint.spec.ts --project=chromium --retries=1 --reporter=list
       - name: Ratchet against crates/ui/e2e/ratchet-baseline.json
         if: ${{ !cancelled() && steps.guards.outcome != 'skipped' }}
         run: python3 scripts/ui-lint/pw_ratchet.py ratchet-report.json

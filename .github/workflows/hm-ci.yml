@@ -45,7 +45,8 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
   RUST_BACKTRACE: 1
   # The production image's features (hfs-eval/deploy/remote-build.sh FEATURES).
-  PROD_FEATURES: helios-hfs/R4,helios-hfs/sqlite,helios-hfs/postgres,helios-hfs/ui,helios-hfs/xml,helios-hfs/subscriptions,helios-hfs/bulk-submit-jwe,helios-hts/postgres,helios-hfs/otel,helios-hts/otel,helios-hfs/mimalloc
+  # R4B is built in next to R4 (R4B endpoints, HFS_DEFAULT_FHIR_VERSION stays R4).
+  PROD_FEATURES: helios-hfs/R4,helios-hfs/R4B,helios-hfs/sqlite,helios-hfs/postgres,helios-hfs/ui,helios-hfs/xml,helios-hfs/subscriptions,helios-hfs/bulk-submit-jwe,helios-hts/postgres,helios-hfs/otel,helios-hts/otel,helios-hfs/mimalloc
   # Same allow-list as upstream ci.yml / windows-nightly.yml.
   CLIPPY_ARGS: >-
     -D warnings -A clippy::items_after_test_module -A clippy::large_enum_variant
@@ -133,6 +134,14 @@ jobs:
             packages: -p helios-rest -p helios-hfs
             features: ""
             select: .github/scripts/hm-select-multi.sh helios-rest helios-hfs
+          # R4B next to R4 (production builds both): R4B endpoints, the
+          # package manager installing into an endpoint's release, explained
+          # failures and retry (tests/r4b_endpoints.rs), and the R4B-only unit
+          # tests of the crates involved.
+          - name: r4b
+            packages: -p helios-rest -p helios-subscriptions
+            features: helios-rest/R4B,helios-subscriptions/R4B
+            select: printf '%s\n' --lib --test r4b_endpoints
           - name: rest-postgres
             packages: -p helios-rest
             features: helios-rest/postgres

@@ -71,6 +71,10 @@ test.describe("mobile guard (360 px, coarse pointer)", () => {
             if (seen.has(el) || !vis(el) || inlineInText(el)) return;
             seen.add(el);
             if (el.closest(".skip-link, .visually-hidden, .ds-visually-hidden, .cm-editor")) return;
+            // A chart line is the same focus link as its legend entry (a 40 px
+            // target): WCAG 2.5.8's "equivalent" exemption. A flat series is
+            // a few px tall whatever its hit-area twin does.
+            if (el.closest("svg") && el.getAttribute("href") && document.querySelector(`.ds-chart-legend a[href="${CSS.escape(el.getAttribute("href") || "")}"]`)) return;
             const r = el.getBoundingClientRect();
             if (r.height + TOL < MIN_TARGET || r.width + TOL < MIN_TARGET) out.push(`target ${Math.round(r.width)}×${Math.round(r.height)}: ${name(el)}`);
           });

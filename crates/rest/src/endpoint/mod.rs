@@ -150,6 +150,31 @@ pub fn release_of(version: FhirVersion) -> FhirRelease {
     }
 }
 
+/// A `fhirVersion` MIME parameter as an endpoint sees it: an endpoint serves
+/// exactly its own release, so a parameter naming another release is
+/// ignored — what a build with only that release does with a version it does
+/// not know (an R4 endpoint treats `fhirVersion=4.3` as absent, as an R4-only
+/// server does; it never stores R4B content). Outside an endpoint
+/// (`endpoint_release` `None`) the parameter stands.
+pub fn pin_to_endpoint(
+    negotiated: Option<FhirVersion>,
+    endpoint_release: Option<FhirVersion>,
+) -> Option<FhirVersion> {
+    match (negotiated, endpoint_release) {
+        (Some(v), Some(ep)) if v != ep => None,
+        (v, _) => v,
+    }
+}
+
+/// The default FHIR version of the request running on this task (see
+/// [`current`]): its endpoint's release when the binary has it, else
+/// `server_default`.
+pub fn current_fhir_version(server_default: FhirVersion) -> FhirVersion {
+    with_current(|r| fhir_version_of(r.endpoint.spec.fhir_version))
+        .flatten()
+        .unwrap_or(server_default)
+}
+
 /// The effective default FHIR version of a request: its endpoint's release
 /// when it came through the dispatcher (and the binary has it), else
 /// `server_default`.
@@ -165,6 +190,29 @@ pub fn effective_fhir_version(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_endpoint_ignores_a_fhir_version_parameter_of_another_release() {
+        let r4 = FhirVersion::default_enabled();
+        assert_eq!(pin_to_endpoint(Some(r4), Some(r4)), Some(r4));
+        assert_eq!(pin_to_endpoint(None, Some(r4)), None);
+        assert_eq!(
+            pin_to_endpoint(Some(r4), None),
+            Some(r4),
+            "no endpoint: it stands"
+        );
+        #[cfg(all(feature = "R4", feature = "R4B"))]
+        {
+            assert_eq!(
+                pin_to_endpoint(Some(FhirVersion::R4B), Some(FhirVersion::R4)),
+                None
+            );
+            assert_eq!(
+                pin_to_endpoint(Some(FhirVersion::R4), Some(FhirVersion::R4B)),
+                None
+            );
+        }
+    }
     use helios_endpoints::{Endpoint, EndpointSpec};
 
     fn resolved(spec: EndpointSpec) -> ResolvedEndpoint {

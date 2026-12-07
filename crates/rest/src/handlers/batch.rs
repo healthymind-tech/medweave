@@ -175,7 +175,7 @@ where
     // One bundle, one version: every entry the bundle creates or updates is
     // stamped with the request's negotiated version, exactly as a
     // single-resource endpoint would stamp it (#350).
-    let fhir_version = version.storage_version_or(state.config().default_fhir_version);
+    let fhir_version = version.storage_version_or(state.request_fhir_version());
 
     // Parse the body as JSON
     let body = read_body_within_limit(request, state.config().max_body_size).await?;
@@ -851,7 +851,7 @@ where
                     // As `execute_search_bundle` will (#1380).
                     &crate::extractors::drop_empty_parameters(pairs.clone()),
                     &registry,
-                    state.config().default_fhir_version,
+                    state.request_fhir_version(),
                 )
                 .map_err(|e| match e {
                     RestError::InvalidParameter { param, message } => RestError::InvalidParameter {
@@ -883,7 +883,7 @@ where
                 pairs,
                 ..
             } if target_type != "*" => {
-                let fhir_version = state.config().default_fhir_version;
+                let fhir_version = state.request_fhir_version();
                 if helios_fhir::get_compartment_params(fhir_version, compartment_type, target_type)
                     .is_empty()
                 {
@@ -3653,7 +3653,7 @@ where
             match crate::handlers::compartment::execute_compartment_search_bundle(
                 state,
                 tenant,
-                state.config().default_fhir_version,
+                state.request_fhir_version(),
                 compartment,
                 chains,
                 &compartment_type,
@@ -3741,16 +3741,17 @@ where
 /// and answer `404` / `not-found` or an empty history, where the direct request
 /// is `404` / `not-supported` (#989).
 ///
-/// The type is judged against the server's default FHIR version
-/// (`ServerConfig::default_fhir_version`), as `execute_search_bundle` judges a
+/// The type is judged against the request's FHIR release
+/// ([`AppState::request_fhir_version`]: the endpoint's, else
+/// `ServerConfig::default_fhir_version`), as `execute_search_bundle` judges a
 /// search entry's, and not against the Bundle request's negotiated version: a
-/// type that exists only in another version than the default is refused here
-/// even in a Bundle that asked for that version.
+/// type that exists only in another version is refused here even in a Bundle
+/// that asked for that version.
 fn check_entry_resource_type<S>(state: &AppState<S>, resource_type: &str) -> Result<(), RestError>
 where
     S: ResourceStorage + Send + Sync,
 {
-    let version = state.config().default_fhir_version;
+    let version = state.request_fhir_version();
     if is_valid_resource_type_for_version(resource_type, version) {
         Ok(())
     } else {
@@ -3992,7 +3993,7 @@ where
                 resource_type,
                 &pairs,
                 &registry,
-                state.config().default_fhir_version,
+                state.request_fhir_version(),
             )
             .map_err(|e| RestError::BadRequest {
                 message: format!("Conditional reference '{reference}' is not a valid search: {e}"),

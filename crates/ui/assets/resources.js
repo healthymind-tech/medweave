@@ -454,10 +454,16 @@
               body: docText,
             })
               .then(function (r) {
-                return r.json().then(function (body) { return { ok: r.ok, body: body }; });
+                return r.json().then(function (body) { return { ok: r.ok, status: r.status, body: body }; });
               })
               .then(function (res) {
-                if (!res.ok) { say(outcomeText(res.body), "error"); return; }
+                if (!res.ok) {
+                  // A cause the console can explain gets what / why / what to do.
+                  var fhirVersion = (document.querySelector('meta[name="hfs-fhir-version"]') || {}).content || "";
+                  if (window.HfsExplain && window.HfsExplain.intoStatus(status, res.body, res.status, { version: fhirVersion })) return;
+                  say(outcomeText(res.body), "error");
+                  return;
+                }
                 current.id = res.body.id || current.id;
                 setSubject(current.type + "/" + current.id);
                 syncDelete();

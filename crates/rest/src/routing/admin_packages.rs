@@ -32,6 +32,7 @@ pub fn routes(manager: Arc<PackageManager>, max_upload: usize) -> Router {
             "/admin/packages/jobs/{id}",
             get(h::job_handler).delete(h::cancel_handler),
         )
+        .route("/admin/packages/jobs/{id}/retry", post(h::retry_handler))
         .route("/admin/packages/registry/search", get(h::search_handler))
         .route(
             "/admin/packages/registry/marketplace",

@@ -69,6 +69,41 @@ change the installed IGs, and use `HFS_PACKAGES` instead.
    *Side by side* keeps both; ids already taken by the other version get a
    `-<version>` suffix.
 
+### FHIR releases (R4 / R4B)
+
+A package installs into the FHIR release of the **endpoint** that owns the
+tenant (an R4B endpoint gets R4B resources; a tenant no endpoint owns uses
+`HFS_DEFAULT_FHIR_VERSION`). The job reports it as `fhirVersion`. The
+package's `fhirVersions` are compared with that release:
+
+| Package vs endpoint | Rule |
+|---|---|
+| same release (or no `fhirVersions`) | installs |
+| R4 package on an R4B endpoint, or R4B on R4 | installs, with a `package_fhir_version_mismatch` warning in the plan: R4 and R4B conformance resources (profiles, ValueSets, CodeSystems, SearchParameters) are largely interchangeable, and R4B guides depend on R4-published packages such as `hl7.terminology.r4` |
+| any other mismatch (an R5 guide on an R4 endpoint) | the requested package is refused (`package_fhir_version_incompatible`, the plan shows it and *Next* stays disabled); such a dependency is left out of the plan |
+
+A resource whose type the endpoint's release does not have — typically an
+example or comparison artifact for another release, such as the R4B
+`SubscriptionStatus` example `hl7.fhir.uv.subscriptions-backport.r4` ships —
+is **skipped with a warning** (`resource_type_not_in_version`, with the type,
+the releases that have it, the file and whether it is an example), not
+counted as an error. Install the package's edition for that release
+(`….r4b`) into an endpoint of that release to use it.
+
+### Explained failures and retry
+
+Every error and warning of a job carries a stable `code`, `details`
+(resource type, FHIR release, `availableIn`, `path` inside the package,
+`example`, …) and `retryable`, next to the raw `message`. The console groups
+them by cause and explains each group (what happened, why, what to do). For
+outages — `registry_unreachable`, `terminology_unreachable`,
+`storage_error` — *Retry failed items* starts
+`POST /admin/packages/jobs/{id}/retry`: a new install job (`retryOf`) that
+sends only the items that failed for that reason (a package that failed as a
+whole is installed again) and adds to the package's earlier counts; content
+problems are not retried. A plan that failed for an outage offers
+*Try again*.
+
 ### Ownership and removal
 
 Every written resource is recorded against its package (tables
@@ -136,6 +171,7 @@ All under the server root (behind a proxy, under the FHIR base path):
 | `GET /admin/packages/{name}/{version}` | one package with its resources by type |
 | `DELETE /admin/packages/{name}/{version}` | uninstall job |
 | `GET /admin/packages/jobs`, `GET /admin/packages/jobs/{id}`, `DELETE /admin/packages/jobs/{id}` | jobs, progress and results; cancel |
+| `POST /admin/packages/jobs/{id}/retry` | a new job for the failed items an outage caused (`409` when there are none); a plan is planned again |
 | `GET /admin/packages/registry/search?q=&fhirversion=R4` | registry search (Taiwan first) |
 | `GET /admin/packages/registry/marketplace?q=&country=&category=&authority=` | marketplace index |
 | `GET /admin/packages/registry/versions/{name}` | published versions |
@@ -162,7 +198,9 @@ curl -X POST 'http://localhost:8080/admin/packages' \
   remove or reinstall it.
 - One install or uninstall runs at a time; plans run concurrently.
 - Packages are installed into the tenant of the request (`X-Tenant-ID`,
-  default `HFS_DEFAULT_TENANT`); the terminology server is shared.
+  default `HFS_DEFAULT_TENANT`) and the FHIR release of its endpoint; the
+  terminology server is shared (it stores terminology as R4 for every
+  endpoint; CodeSystem / ValueSet / ConceptMap are the same in R4 and R4B).
 - The profile registry resolves a canonical to one definition: with two
   versions installed side by side, the last one written wins for
   `meta.profile` claims without a version.

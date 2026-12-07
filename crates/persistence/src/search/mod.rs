@@ -155,3 +155,58 @@ pub use value_parser::{
     parse_typed_values, split_unescaped_commas, validate_modifier, validate_value_presence,
 };
 pub use writer::SearchIndexWriter;
+
+/// Whether `type_name` is a resource type of `version` (exact, case-sensitive).
+fn is_resource_type_of(version: helios_fhir::FhirVersion, type_name: &str) -> bool {
+    use helios_fhir::FhirResourceTypeProvider as _;
+    match version {
+        #[cfg(feature = "R4")]
+        helios_fhir::FhirVersion::R4 => helios_fhir::r4::Resource::is_resource_type(type_name),
+        #[cfg(feature = "R4B")]
+        helios_fhir::FhirVersion::R4B => helios_fhir::r4b::Resource::is_resource_type(type_name),
+        #[cfg(feature = "R5")]
+        helios_fhir::FhirVersion::R5 => helios_fhir::r5::Resource::is_resource_type(type_name),
+        #[cfg(feature = "R6")]
+        helios_fhir::FhirVersion::R6 => helios_fhir::r6::Resource::is_resource_type(type_name),
+    }
+}
+
+/// Adds to a registry loaded for the server's `default` release the spec
+/// SearchParameters of every other enabled release — for the resource types
+/// `default` does not have (R4B's SubscriptionTopic, SubscriptionStatus,
+/// Citation, … next to R4), so an endpoint of that release (FHIR server
+/// manager) can search them. Types both releases have keep `default`'s
+/// definitions, so the default release searches exactly as before. Returns
+/// the number of parameters added; a missing spec file adds none.
+pub fn register_other_release_params(
+    registry: &mut SearchParameterRegistry,
+    data_dir: &std::path::Path,
+    default: helios_fhir::FhirVersion,
+) -> usize {
+    let mut added = 0;
+    for &version in helios_fhir::FhirVersion::enabled_versions() {
+        if version == default {
+            continue;
+        }
+        let loader = SearchParameterLoader::new(version);
+        let params = match loader.load_from_spec_file(data_dir) {
+            Ok(params) => params,
+            Err(e) => {
+                tracing::debug!(release = %version, error = %e, "no spec SearchParameters for this release");
+                continue;
+            }
+        };
+        for mut param in params {
+            param
+                .base
+                .retain(|t| !is_resource_type_of(default, t) && is_resource_type_of(version, t));
+            if param.base.is_empty() {
+                continue;
+            }
+            if registry.register(param).is_ok() {
+                added += 1;
+            }
+        }
+    }
+    added
+}

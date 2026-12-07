@@ -178,6 +178,8 @@ pub(crate) struct EndpointChip {
     pub href: String,
     /// The endpoint's URL path under the FHIR base (`/` for the default).
     pub path: String,
+    /// The endpoint's FHIR release (`R4`, `R4B`, …), shown next to the path.
+    pub fhir_version: &'static str,
     pub serving: bool,
 }
 
@@ -202,6 +204,7 @@ impl EndpointChip {
             } else {
                 format!("/{}", e.spec.path.as_str())
             },
+            fhir_version: forms::release_label(e.spec.fhir_version),
             serving: e.spec.status.is_serving(),
         }
     }

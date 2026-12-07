@@ -749,7 +749,34 @@ impl RestError {
             return (StatusCode::BAD_REQUEST, outcome.clone());
         }
         let (status, code, details) = self.client_response();
-        (status, create_operation_outcome("error", code, &details))
+        let mut outcome = create_operation_outcome("error", code, &details);
+        if let Some(explained) = self.explanation() {
+            explained.annotate_outcome(&mut outcome);
+        }
+        (status, outcome)
+    }
+
+    /// The cause code and facts of this error for the console's explained
+    /// failures ([`crate::explain`]); `None` when the error is self-evident
+    /// or has no stable cause.
+    pub fn explanation(&self) -> Option<crate::explain::Explained> {
+        use crate::explain::{ErrorCode, Explained};
+        Some(match self {
+            RestError::UnknownResourceType {
+                resource_type,
+                version,
+            } => crate::explain::resource_type_problem(resource_type, *version),
+            RestError::VersionConflict { .. } | RestError::PreconditionFailed { .. } => {
+                Explained::new(ErrorCode::VersionConflict)
+            }
+            RestError::Unauthorized { .. } | RestError::Forbidden { .. } => {
+                Explained::new(ErrorCode::PermissionDenied)
+            }
+            RestError::InternalError { .. } | RestError::ServiceUnavailable { .. } => {
+                Explained::new(ErrorCode::StorageError)
+            }
+            _ => return None,
+        })
     }
 }
 

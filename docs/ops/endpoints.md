@@ -48,7 +48,7 @@ endpoint, unprefixed paths answer `404`.
 
 | Section | `null` (inherit) | Set |
 |---|---|---|
-| `fhirVersion` | — | Default version for requests without a `fhirVersion` media-type parameter; CapabilityStatement `fhirVersion`; resource-type gate; `$versions` default. |
+| `fhirVersion` | — | The endpoint's FHIR release (`R4`, `R4B`, … — the releases the binary is built with; the console offers exactly those). It is the version every request of the endpoint resolves in: CapabilityStatement `fhirVersion` (`4.3.0` for R4B), resource-type gate, parsing and storage, search (incl. Bundle entries, `_typeFilter`, SQL on FHIR), `$versions` default, package installs. A `fhirVersion` media-type parameter naming another release is ignored, as a single-release server ignores a version it does not know. Production builds R4 and R4B (`HFS_DEFAULT_FHIR_VERSION=R4`). |
 | `validation` | `HFS_VALIDATION_*` | Write mode (off/log/enforce), terminology mode, stored profiles, `requiredProfiles` (validated on every write of that type in addition to `meta.profile`). `$validate` uses the endpoint's terminology. |
 | `terminology` | `HFS_TERMINOLOGY_SERVER` | Server for `:in`/`:not-in`/`:above`/`:below` search expansion and remote validation; a binding with no `serverUrl` means none. |
 | `cors` | `HFS_CORS_*` | Origins, credentials and extra headers for this endpoint (preflights included); `enabled=false` sends no CORS headers. `/ui`, `/admin`, `/console`, `/metrics` always use the global settings. |

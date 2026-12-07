@@ -1,0 +1,83 @@
+{#-
+  Localized strings for assets/explain.js (HfsExplain), read with
+  getAttribute("data-m-<key>") for the Fluent key explain-<key>
+  (locales/*/explain.ftl). %name% placeholders are filled by the script.
+  Included once by every page that explains failures (packages, resource
+  editor); the gallery renders the same strings through ds::explain.
+-#}
+{%- import "ds/macros.html" as ds %}
+<div id="explain-messages" hidden
+     data-m-what-to-do="{{ i18n.t("explain-what-to-do") }}"
+     data-m-items="{{ i18n.t("explain-items") }}"
+     data-m-more="{{ i18n.t("explain-more") }}"
+     data-m-retry="{{ i18n.t("explain-retry") }}"
+     data-m-retry-plan="{{ i18n.t("explain-retry-plan") }}"
+     data-m-retry-busy="{{ i18n.t("explain-retry-busy") }}"
+     data-m-retry-failed="{{ i18n.t("explain-retry-failed") }}"
+     data-m-without-examples="{{ i18n.t("explain-without-examples") }}"
+     data-m-other-edition="{{ i18n.t("explain-other-edition") }}"
+     data-m-list-separator="{{ i18n.t("explain-list-separator") }}"
+     data-m-resource_type_not_in_version-title-example="{{ i18n.t("explain-resource_type_not_in_version-title-example") }}"
+     data-m-resource_type_not_in_version-cause-example="{{ i18n.t("explain-resource_type_not_in_version-cause-example") }}"
+     data-m-resource_type_not_in_version-title="{{ i18n.t("explain-resource_type_not_in_version-title") }}"
+     data-m-resource_type_not_in_version-cause="{{ i18n.t("explain-resource_type_not_in_version-cause") }}"
+     data-m-resource_type_not_in_version-action="{{ i18n.t("explain-resource_type_not_in_version-action") }}"
+     data-m-resource_type_not_in_version-title-rest="{{ i18n.t("explain-resource_type_not_in_version-title-rest") }}"
+     data-m-resource_type_not_in_version-cause-rest="{{ i18n.t("explain-resource_type_not_in_version-cause-rest") }}"
+     data-m-resource_type_not_in_version-action-rest="{{ i18n.t("explain-resource_type_not_in_version-action-rest") }}"
+     data-m-unknown_resource_type-title="{{ i18n.t("explain-unknown_resource_type-title") }}"
+     data-m-unknown_resource_type-cause="{{ i18n.t("explain-unknown_resource_type-cause") }}"
+     data-m-unknown_resource_type-action="{{ i18n.t("explain-unknown_resource_type-action") }}"
+     data-m-invalid_json-title="{{ i18n.t("explain-invalid_json-title") }}"
+     data-m-invalid_json-cause="{{ i18n.t("explain-invalid_json-cause") }}"
+     data-m-invalid_json-action="{{ i18n.t("explain-invalid_json-action") }}"
+     data-m-unreadable_entry-title="{{ i18n.t("explain-unreadable_entry-title") }}"
+     data-m-unreadable_entry-cause="{{ i18n.t("explain-unreadable_entry-cause") }}"
+     data-m-unreadable_entry-action="{{ i18n.t("explain-unreadable_entry-action") }}"
+     data-m-invalid_resource-title="{{ i18n.t("explain-invalid_resource-title") }}"
+     data-m-invalid_resource-cause="{{ i18n.t("explain-invalid_resource-cause") }}"
+     data-m-invalid_resource-action="{{ i18n.t("explain-invalid_resource-action") }}"
+     data-m-profile_validation_failed-title="{{ i18n.t("explain-profile_validation_failed-title") }}"
+     data-m-profile_validation_failed-cause="{{ i18n.t("explain-profile_validation_failed-cause") }}"
+     data-m-profile_validation_failed-action="{{ i18n.t("explain-profile_validation_failed-action") }}"
+     data-m-package_not_found-title="{{ i18n.t("explain-package_not_found-title") }}"
+     data-m-package_not_found-cause="{{ i18n.t("explain-package_not_found-cause") }}"
+     data-m-package_not_found-action="{{ i18n.t("explain-package_not_found-action") }}"
+     data-m-dependency_not_found-title="{{ i18n.t("explain-dependency_not_found-title") }}"
+     data-m-dependency_not_found-cause="{{ i18n.t("explain-dependency_not_found-cause") }}"
+     data-m-dependency_not_found-action="{{ i18n.t("explain-dependency_not_found-action") }}"
+     data-m-package_fhir_version_mismatch-title="{{ i18n.t("explain-package_fhir_version_mismatch-title") }}"
+     data-m-package_fhir_version_mismatch-cause="{{ i18n.t("explain-package_fhir_version_mismatch-cause") }}"
+     data-m-package_fhir_version_mismatch-action="{{ i18n.t("explain-package_fhir_version_mismatch-action") }}"
+     data-m-package_fhir_version_incompatible-title="{{ i18n.t("explain-package_fhir_version_incompatible-title") }}"
+     data-m-package_fhir_version_incompatible-cause="{{ i18n.t("explain-package_fhir_version_incompatible-cause") }}"
+     data-m-package_fhir_version_incompatible-action="{{ i18n.t("explain-package_fhir_version_incompatible-action") }}"
+     data-m-registry_unreachable-title="{{ i18n.t("explain-registry_unreachable-title") }}"
+     data-m-registry_unreachable-cause="{{ i18n.t("explain-registry_unreachable-cause") }}"
+     data-m-registry_unreachable-action="{{ i18n.t("explain-registry_unreachable-action") }}"
+     data-m-registry_off-title="{{ i18n.t("explain-registry_off-title") }}"
+     data-m-registry_off-cause="{{ i18n.t("explain-registry_off-cause") }}"
+     data-m-registry_off-action="{{ i18n.t("explain-registry_off-action") }}"
+     data-m-terminology_unreachable-title="{{ i18n.t("explain-terminology_unreachable-title") }}"
+     data-m-terminology_unreachable-cause="{{ i18n.t("explain-terminology_unreachable-cause") }}"
+     data-m-terminology_unreachable-action="{{ i18n.t("explain-terminology_unreachable-action") }}"
+     data-m-terminology_rejected-title="{{ i18n.t("explain-terminology_rejected-title") }}"
+     data-m-terminology_rejected-cause="{{ i18n.t("explain-terminology_rejected-cause") }}"
+     data-m-terminology_rejected-action="{{ i18n.t("explain-terminology_rejected-action") }}"
+     data-m-version_conflict-title="{{ i18n.t("explain-version_conflict-title") }}"
+     data-m-version_conflict-cause="{{ i18n.t("explain-version_conflict-cause") }}"
+     data-m-version_conflict-action="{{ i18n.t("explain-version_conflict-action") }}"
+     data-m-storage_error-title="{{ i18n.t("explain-storage_error-title") }}"
+     data-m-storage_error-cause="{{ i18n.t("explain-storage_error-cause") }}"
+     data-m-storage_error-action="{{ i18n.t("explain-storage_error-action") }}"
+     data-m-permission_denied-title="{{ i18n.t("explain-permission_denied-title") }}"
+     data-m-permission_denied-cause="{{ i18n.t("explain-permission_denied-cause") }}"
+     data-m-permission_denied-action="{{ i18n.t("explain-permission_denied-action") }}"
+     data-m-unknown-title="{{ i18n.t("explain-unknown-title") }}"
+     data-m-unknown-cause="{{ i18n.t("explain-unknown-cause") }}"
+     data-m-unknown-action="{{ i18n.t("explain-unknown-action") }}"></div>
+<template id="explain-icons">
+  <span data-icon="alert">{% call ds::icon("alert") %}{% endcall %}</span>
+  <span data-icon="x-circle">{% call ds::icon("x-circle") %}{% endcall %}</span>
+  <span data-icon="info">{% call ds::icon("info") %}{% endcall %}</span>
+</template>
