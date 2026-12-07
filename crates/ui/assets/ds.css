@@ -9910,18 +9910,6 @@
     text-align: right;
   }
   
-  .ds-pkg-job {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: calc(var(--s1) + var(--ds-gap-2xs)) calc(var(--s2) + var(--ds-gap-2xs));
-    padding: calc(var(--s1) + var(--ds-gap-2xs) + var(--ds-border)) 0;
-    border-bottom: 1px solid var(--surface-border);
-    font-size: var(--fs-sm);
-  }
-  .ds-pkg-job:last-child {
-    border-bottom: 0;
-  }
   .ds-pkg-filters {
     display: grid;
     grid-template-columns: minmax(220px, 2fr) repeat(4, minmax(120px, 1fr));

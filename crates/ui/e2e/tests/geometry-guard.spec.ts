@@ -8,7 +8,8 @@ import { MANAGER_BASE, MANAGER_ROUTES, fill, seed, signIn } from "../pages/manag
 //     (text-overflow: ellipsis, or a line clamp);
 //   - composite controls keep their children centred: segmented and route-tab
 //     items on their track's vertical centre, a badge's or a button's icon on
-//     the label's centre, a progress meter fully inside its box.
+//     the label's centre, a progress meter fully inside its box;
+//   - rows of a table with a visible header render as table rows.
 // Runs against the manager leg (hm-ui.yml), must pass.
 
 const WIDTHS = [1440, 768, 390];
@@ -56,6 +57,19 @@ test.describe("geometry guard", () => {
             if ((cs.overflowY === "hidden" || cs.overflowY === "clip") && h.scrollHeight > h.clientHeight + 2 && (!clamp || clamp === "none")) {
               out.push(`clipped (y ${h.scrollHeight}>${h.clientHeight}): ${name(el)}`);
             }
+          });
+          // Table rows stay table rows: a row class carrying a list-era layout
+          // (display: flex/grid on a <tr>) pulls its cells out of the header's
+          // columns (IG Packages recent jobs, 2026-12-07). Stacked phone tables
+          // hide their header and may lay rows out as blocks.
+          document.querySelectorAll("main table").forEach((t) => {
+            const head = t.querySelector("thead");
+            if (!head || !vis(head) || !vis(t)) return;
+            t.querySelectorAll(":scope > tbody > tr").forEach((tr) => {
+              if (!vis(tr)) return;
+              const d = getComputedStyle(tr).display;
+              if (d !== "table-row") out.push(`table row not a table-row (display: ${d}): ${name(tr)}`);
+            });
           });
           // Segmented and route-tab items centred on their track.
           document.querySelectorAll(".ds-segmented, .ds-route-tabs").forEach((track) => {
