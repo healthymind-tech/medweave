@@ -34,6 +34,8 @@ export const ROUTES: [PageType, string][] = [
   ["list", "/ui/e/default/data/compartments"],
   ["list", "/ui/tenants"],
   ["list", "/ui/packages"],
+  ["list", "/ui/packages?view=market"],
+  ["list", "/ui/packages?view=jobs"],
   ["list", "/ui/e/default/data/cql"],
   ["list", "/ui/e/default/data/sql/export"],
   ["list", "/ui/sync"],

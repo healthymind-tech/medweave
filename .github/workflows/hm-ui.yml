@@ -234,6 +234,17 @@ jobs:
         env:
           HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
         run: npx playwright test tests/mobile-guard.spec.ts tests/geometry-guard.spec.ts --project=chromium --retries=1 --reporter=list
+      # IG Packages, the package manager: views as URLs, the one install
+      # dialog (registry search, name + version, .tgz upload), the wizard
+      # (plan = preview → options → confirm → progress → result), "Continue
+      # install" for a preview, upgrade / remove with dependents, marketplace
+      # facets / paging / detail, jobs, back navigation — must pass.
+      - name: IG Packages flows (manager leg)
+        if: ${{ !cancelled() }}
+        working-directory: crates/ui/e2e
+        env:
+          HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
+        run: npx playwright test tests/packages.spec.ts --project=chromium --retries=1 --reporter=list
       # Phase C (C7): the list-and-editor workspace — the template rail
       # collapses / expands and the SQL on FHIR editor / form split drags,
       # both remembered across a reload — must pass.

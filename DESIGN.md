@@ -46,7 +46,7 @@ sublayer deleted) as its pages are next reworked. Sizes after C7 round 4:
 | Block | Pages | Lines | Declarations |
 |---|---|---|---|
 | F1 workbench (`ds.workbench`) | resources, resource editor, history / diff, search builder, filter rail, typeahead | 3,213 | 1,716 |
-| F3 | IdP console (access, scope builder, verify, clients), terminology explorer / workbench, IG packages, capability cards | ~3,070 | ~2,550 |
+| F3 | IdP console (access, scope builder, verify, clients), terminology explorer / workbench, capability cards (IG packages rebuilt on primitives: list template, facet rail, `dialog`, `wizard_steps`, `radio_cards`, `meter`) | ~2,800 | ~2,330 |
 | F2 (`ds.f2-base`, `ds.f2`) | workspace split / rail, SQL on FHIR workbenches, CQL library / plan, charts | 2,265 | 1,055 |
 | G2 legacy (`ds.legacy`) + `ds-top` | shared-primitive restatements from the old `app.css` layers | ~1,950 | — |
 | F4 (`ds.f4`) | console and auth pages, data-tool residue (restates `ds-field`, `ds-check`, `ds-radio-card`) | 1,264 | 734 |

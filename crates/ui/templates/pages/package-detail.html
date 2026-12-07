@@ -2,10 +2,12 @@
 {% import "ds/macros.html" as ds %}
 
 {#
-  One installed package, Detail page template: metadata as the summary
-  panel, then resolved dependencies and dependents, resources by type
-  (linking into the Resources browser), upgrade, and removal with a
-  typed-name confirmation. Filled by packages.js from
+  One installed package, Detail page template: the key facts as the summary
+  panel; dependencies and dependents side by side; resources by type (each
+  type opens the Resources browser filtered to what this package wrote);
+  installed versions next to the registry's. Head actions: upgrade (shown
+  when the registry has a newer version) and remove (the shared remove
+  dialog, which names the dependents). Filled by packages.js from
   `GET [base]/admin/packages/{name}/{version}`.
 #}
 
@@ -15,10 +17,9 @@
 {% block head_title %}{{ self.heading() }}{% endblock %}
 {% block head_actions %}
   {% if enabled %}
-  <span class="ds-field__hint" id="pkg-upgrade-note" aria-live="polite"></span>
   <span id="pkg-cql" hidden></span>
-  <button type="button" class="ds-btn" id="pkg-upgrade"><span class="icon">{% include "icons/import.svg" %}</span> {{ i18n.t("packages-upgrade") }}</button>
-  <button type="button" class="ds-btn ds-btn--danger" id="pkg-remove"><span class="icon">{% include "icons/trash.svg" %}</span> {{ i18n.t("packages-remove") }}</button>
+  <a class="ds-btn ds-btn--primary" id="pkg-upgrade" href="/ui/packages" hidden><span>{{ i18n.t("packages-upgrade") }}</span></a>
+  <button type="button" class="ds-btn ds-btn--danger" id="pkg-remove">{% call ds::icon("trash") %}{% endcall %}<span>{{ i18n.t("packages-remove") }}</span></button>
   {% endif %}
 {% endblock %}
 {% block head_sub %}<span id="pkg-detail-lede"></span>{% endblock %}
@@ -34,11 +35,17 @@
 
 {% block main %}
 {% if enabled %}
-<div id="pkg-detail" class="ds-pkg ds-sections" data-name="{{ name }}" data-version="{{ version }}">
+<div id="pkg-detail" class="ds-sections" data-name="{{ name }}" data-version="{{ version }}">
   <p class="ds-busy-status" id="pkg-detail-busy" role="status"><span class="ds-spinner" aria-hidden="true"></span><span>{{ i18n.t("packages-detail-loading") }}</span></p>
-  <div class="ds-alert ds-alert--warn" id="pkg-detail-error" hidden></div>
+  <div id="pkg-detail-error" hidden></div>
 
   <div id="pkg-detail-body" class="ds-sections" hidden>
+    {% call ds::card(flush=true, id="pkg-resources") %}
+      {% call ds::card_head(i18n.t("packages-detail-resources")) %}<span class="ds-card__sub" id="pkg-resources-count"></span>{% endcall %}
+      {% let type_cols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-type")), helios_ui_chrome::ds::Col::num(i18n.t("packages-col-resources")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-where")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-col-actions"))] %}
+      {% call ds::table_live(type_cols, i18n.t("packages-detail-resources"), "pkg-types", true, true) %}{% endcall %}
+    {% endcall %}
+
     {% call ds::grid(2) %}
       {% call ds::card(flush=true) %}
         {% call ds::card_head(i18n.t("packages-detail-dependencies")) %}{% endcall %}
@@ -53,30 +60,14 @@
     {% endcall %}
 
     {% call ds::card(flush=true) %}
-      {% call ds::card_head(i18n.t("packages-detail-resources")) %}<span class="ds-card__sub" id="pkg-resources-count"></span>{% endcall %}
-      <div id="pkg-types"></div>
+      {% call ds::card_head(i18n.t("packages-detail-versions"), i18n.t("packages-detail-versions-sub")) %}{% endcall %}
+      {% let version_cols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-version")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-status")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-date")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-fhir")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-col-actions"))] %}
+      {% call ds::table_live(version_cols, i18n.t("packages-detail-versions"), "pkg-versions", true, true) %}{% endcall %}
     {% endcall %}
   </div>
 
-  <dialog class="ds-pkg-dialog" id="pkg-remove-dialog" aria-labelledby="pkg-remove-title">
-    <form method="dialog" class="ds-pkg-dialog__form" id="pkg-remove-form" novalidate>
-      <h2 class="ds-pkg-dialog__title" id="pkg-remove-title"></h2>
-      <p>{{ i18n.t("packages-remove-lede") }}</p>
-      <div class="ds-alert ds-alert--warn" id="pkg-remove-blocked" hidden></div>
-      <label class="ds-field">
-        <span class="ds-field__label" id="pkg-remove-label"></span>
-        <input class="ds-field__input" type="text" id="pkg-remove-input" autocomplete="off" spellcheck="false" autocapitalize="off">
-      </label>
-      <p class="ds-busy-status" id="pkg-remove-status" role="status" hidden><span class="ds-spinner" aria-hidden="true"></span><span data-busy-label></span></p>
-      <div class="ds-alert ds-alert--warn" id="pkg-remove-error" hidden></div>
-      <div class="ds-pkg-dialog__actions">
-        <button type="button" class="ds-btn" id="pkg-remove-cancel">{{ i18n.t("packages-cancel") }}</button>
-        <button type="submit" class="ds-btn ds-btn--danger" id="pkg-remove-submit" disabled>{{ i18n.t("packages-remove-submit") }}</button>
-      </div>
-    </form>
-  </dialog>
-
-{% include "partials/packages-messages.html" %}
+  {% include "partials/packages-remove-dialog.html" %}
+  {% include "partials/packages-messages.html" %}
 </div>
 <script src="/ui/assets/packages.js" defer data-swap-safe></script>
 {% endif %}

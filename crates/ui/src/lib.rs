@@ -1795,9 +1795,13 @@ struct ValidatePage {
     max_body_size: usize,
 }
 
-/// FHIR package (IG) management (/ui/packages): a static shell whose
-/// packages.js drives the admin API (`/admin/packages`) — the Installed list,
-/// the marketplace, `.tgz` upload and the install wizard.
+/// FHIR package (IG) management (/ui/packages): a package manager whose
+/// packages.js drives the admin API (`/admin/packages`). Three views, each a
+/// URL (`?view=`): the Installed list, the marketplace (facet rail, paged
+/// result rows, a detail panel) and the package jobs. One "Install package"
+/// dialog (registry search, name + version, `.tgz` upload) leads every way
+/// into one install wizard dialog: plan (a preview, nothing installed) →
+/// options → explicit confirmation → live progress → result.
 #[derive(Template)]
 #[template(path = "pages/packages.html")]
 struct PackagesPage {
@@ -1806,6 +1810,124 @@ struct PackagesPage {
     active_page: &'static str,
     /// `HFS_ADMIN_UI`: when off the page explains how to enable it.
     enabled: bool,
+    /// `installed` (default), `market` or `jobs`.
+    view: &'static str,
+    /// The view's search text (`?q=`), echoed into its search box.
+    q: String,
+    /// The Installed status filter (`?status=`) or the Jobs kind (`?kind=`).
+    filter: String,
+}
+
+/// `?view=` and the view's filters (the script reads the rest — facets,
+/// page, the open guide or job — from the address itself).
+#[derive(Debug, Default, Deserialize)]
+struct PackagesQuery {
+    view: Option<String>,
+    q: Option<String>,
+    status: Option<String>,
+    kind: Option<String>,
+}
+
+impl PackagesPage {
+    /// The view switch (ds::segmented links: in-place navigation pushes).
+    fn view_tabs(&self) -> Vec<helios_ui_chrome::ds::Tab> {
+        [
+            ("installed", "packages-tab-installed"),
+            ("market", "packages-tab-market"),
+            ("jobs", "packages-tab-jobs"),
+        ]
+        .into_iter()
+        .map(|(view, key)| {
+            helios_ui_chrome::ds::Tab::new(format!("?view={view}"), self.i18n.t(key))
+                .current(self.view == view)
+        })
+        .collect()
+    }
+
+    /// The Installed view's status filter.
+    fn status_options(&self) -> Vec<helios_ui_chrome::ds::Opt> {
+        self.options(&[
+            ("", "packages-status-all"),
+            ("requested", "packages-status-requested"),
+            ("dependency", "packages-status-dependency"),
+            ("update", "packages-status-update"),
+            ("problem", "packages-status-problem"),
+        ])
+    }
+
+    /// The Jobs view's kind filter.
+    fn kind_options(&self) -> Vec<helios_ui_chrome::ds::Opt> {
+        self.options(&[
+            ("", "packages-kind-all"),
+            ("install", "packages-job-install"),
+            ("plan", "packages-job-plan"),
+            ("uninstall", "packages-job-uninstall"),
+        ])
+    }
+
+    fn options(&self, list: &[(&str, &str)]) -> Vec<helios_ui_chrome::ds::Opt> {
+        list.iter()
+            .map(|(value, key)| {
+                helios_ui_chrome::ds::Opt::new(*value, self.i18n.t(key))
+                    .selected(self.filter == *value)
+            })
+            .collect()
+    }
+
+    /// The install wizard's steps (packages.js moves the current one).
+    fn wizard_steps(&self) -> Vec<helios_ui_chrome::ds::Step> {
+        [
+            "packages-step-plan",
+            "packages-step-options",
+            "packages-step-confirm",
+            "packages-step-progress",
+            "packages-step-result",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, key)| {
+            helios_ui_chrome::ds::Step::new(
+                self.i18n.t(key),
+                if i == 0 { "current" } else { "todo" },
+            )
+        })
+        .collect()
+    }
+
+    /// One radio-card group of the wizard's options: a short title over
+    /// the sentence that explains it (the first is the default).
+    fn choice(&self, list: &[(&str, &str)]) -> Vec<helios_ui_chrome::ds::Opt> {
+        list.iter()
+            .enumerate()
+            .map(|(i, (value, key))| {
+                helios_ui_chrome::ds::Opt::new(*value, self.i18n.t(&format!("{key}-title")))
+                    .desc(self.i18n.t(key))
+                    .selected(i == 0)
+            })
+            .collect()
+    }
+
+    fn mode_options(&self) -> Vec<helios_ui_chrome::ds::Opt> {
+        self.choice(&[
+            ("upgrade", "packages-opt-mode-upgrade"),
+            ("side-by-side", "packages-opt-mode-side"),
+        ])
+    }
+
+    fn policy_options(&self) -> Vec<helios_ui_chrome::ds::Opt> {
+        self.choice(&[
+            ("newer", "packages-opt-policy-newer"),
+            ("exact", "packages-opt-policy-exact"),
+        ])
+    }
+
+    fn terminology_options(&self) -> Vec<helios_ui_chrome::ds::Opt> {
+        self.choice(&[
+            ("auto", "packages-opt-terminology-auto"),
+            ("hfs", "packages-opt-terminology-hfs"),
+            ("both", "packages-opt-terminology-both"),
+        ])
+    }
 }
 
 /// One installed package (/ui/packages/{name}/{version}).
@@ -4421,18 +4543,34 @@ async fn validate_page(
     })
 }
 
-/// The IG Packages page: the shell only; packages.js calls the admin API.
+/// The IG Packages page: the shell of the view in `?view=`; packages.js
+/// calls the admin API.
 async fn packages_page(
     State(state): State<WebState>,
+    Query(query): Query<PackagesQuery>,
     locale: RequestLocale,
     rv: RequestVersion,
     rt: RequestTenant,
 ) -> Response {
+    let view = match query.view.as_deref() {
+        Some("market") => "market",
+        Some("jobs") => "jobs",
+        _ => "installed",
+    };
+    let filter = match view {
+        "installed" => query.status,
+        "jobs" => query.kind,
+        _ => None,
+    }
+    .unwrap_or_default();
     render(PackagesPage {
         status: current_status(&state, rv.0, &rt),
         i18n: I18n::new(locale),
         active_page: "packages",
         enabled: package_admin(),
+        view,
+        q: query.q.unwrap_or_default().chars().take(200).collect(),
+        filter: filter.chars().take(40).collect(),
     })
 }
 
@@ -12942,6 +13080,9 @@ mod user_summary_tests {
             i18n: I18n::new(RequestLocale::default()),
             active_page: "packages",
             enabled: false,
+            view: "installed",
+            q: String::new(),
+            filter: String::new(),
         }
         .render()
         .unwrap();
