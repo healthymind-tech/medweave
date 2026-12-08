@@ -303,6 +303,13 @@ async fn start_embedded(
         })
     };
     let audit = audit.map(|state| embedded_audit(state, settings.public_url.as_deref()));
+    // The embedded terminology service answers in the server's default
+    // release (`HFS_DEFAULT_FHIR_VERSION`), not in the newest release this
+    // binary also has: an R4 deployment built with R4B and R5 keeps R4
+    // `/tx/metadata`, `$translate` and `$expand` answers.
+    helios_hts::wire::pin(helios_hts::wire::WireRelease::parse(
+        config.default_fhir_version.as_str(),
+    ));
     let started = Instant::now();
     let hts = helios_hts::embedded::start(EmbeddedOptions {
         config: hts,

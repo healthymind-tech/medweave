@@ -146,7 +146,9 @@ pub use seeder::{
     SeedOutcome, seed_spec_compartment_definitions, seed_spec_search_parameters,
     seed_tenant_conformance,
 };
-pub use tenant_registries::{StoredParamLoader, TenantSearchRegistries};
+pub use tenant_registries::{
+    ReleaseBaseBuilder, StoredParamLoader, TenantReleaseResolver, TenantSearchRegistries,
+};
 pub use text_fold::fold_text;
 pub use type_qualifier::ResourceTypeScope;
 pub use uri::compute_parent_uris;
@@ -209,4 +211,85 @@ pub fn register_other_release_params(
         }
     }
     added
+}
+
+/// The base registry of one release: its embedded fallbacks, its spec
+/// SearchParameters and the custom definitions of `data_dir` — what a
+/// backend loads for its default release, for an endpoint of another
+/// release (an R5 endpoint next to the R4 default) to index and search with
+/// its own release's expressions.
+pub fn build_release_registry(
+    version: helios_fhir::FhirVersion,
+    data_dir: &std::path::Path,
+) -> SearchParameterRegistry {
+    let loader = SearchParameterLoader::new(version);
+    let mut registry = SearchParameterRegistry::new();
+    let mut count = 0usize;
+    for params in [
+        loader.load_embedded().ok(),
+        loader.load_from_spec_file(data_dir).ok(),
+        loader
+            .load_custom_from_directory_with_files(data_dir)
+            .ok()
+            .map(|(p, _)| p),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for mut param in params {
+            // R5's multi-base canonical parameters (`CanonicalResource-url`,
+            // 34 bases) overlap the embedded per-type fallbacks
+            // (`Library-url`): keep the fallback for those bases and register
+            // the rest, rather than losing `url` / `version` everywhere.
+            loop {
+                match registry.register(param.clone()) {
+                    Ok(()) => {
+                        count += 1;
+                        break;
+                    }
+                    Err(RegistryError::DuplicateCode { base, .. }) if param.base.len() > 1 => {
+                        param.base.retain(|b| *b != base);
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+    tracing::info!(
+        release = %version,
+        params = count,
+        "SearchParameter registry of an endpoint release initialized"
+    );
+    registry
+}
+
+/// A [`ReleaseBaseBuilder`] over [`build_release_registry`] for `data_dir`.
+pub fn release_base_builder(data_dir: std::path::PathBuf) -> ReleaseBaseBuilder {
+    std::sync::Arc::new(move |version| build_release_registry(version, &data_dir))
+}
+
+#[cfg(all(test, feature = "R5"))]
+mod release_registry_tests {
+    /// The R5 registry holds R5's definitions of shared and R5-only types,
+    /// including the multi-base canonical-resource parameters.
+    #[test]
+    fn the_r5_registry_has_r5_definitions() {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let reg = super::build_release_registry(helios_fhir::FhirVersion::R5, &data);
+        for (base, code) in [
+            ("CodeSystem", "url"),
+            ("ActorDefinition", "url"),
+            ("ActorDefinition", "type"),
+            ("CodeSystem", "version"),
+            ("Subscription", "topic"),
+        ] {
+            assert!(reg.get_param(base, code).is_some(), "{base}?{code}");
+        }
+        let code = reg.get_param("MedicationRequest", "code").unwrap();
+        assert!(
+            code.expression.contains("medication.concept"),
+            "{}",
+            code.expression
+        );
+    }
 }

@@ -1072,10 +1072,18 @@ impl SearchParameterExtractor {
                 if let Some(rest) = strip_abstract_base_prefix(p) {
                     return Some(rest.into_owned());
                 }
-                // Check if this part starts with our resource type
-                let matches_type = p.starts_with(resource_type)
-                    && (p.len() == resource_type.len()
-                        || p.chars().nth(resource_type.len()) == Some('.'));
+                // Check if this part starts with our resource type. A member
+                // wrapped in parentheses (`(ValueSet.useContext.value as
+                // Quantity)`, R5's `(… .ofType(Quantity))`) is judged by its
+                // content: without this, every such parameter evaluated the
+                // whole union of all its bases (60 members for R5's
+                // `context-quantity`, deep enough to overflow a 2 MiB stack in
+                // debug builds).
+                let inner = strip_outer_parens(p);
+                let matches_type = inner.starts_with(resource_type)
+                    && (inner.len() == resource_type.len()
+                        || inner[resource_type.len()..].starts_with('.')
+                        || inner[resource_type.len()..].starts_with(' '));
                 matches_type.then(|| p.to_string())
             })
             .collect();
@@ -1327,6 +1335,35 @@ fn reference_target_type(reference: &str) -> Option<&str> {
         && ty.starts_with(|c: char| c.is_ascii_uppercase())
         && ty.chars().all(|c| c.is_ascii_alphanumeric());
     plain.then_some(ty)
+}
+
+/// `expr` without parentheses that enclose all of it (`((a.b))` → `a.b`).
+fn strip_outer_parens(expr: &str) -> &str {
+    let mut e = expr.trim();
+    while e.starts_with('(') && e.ends_with(')') {
+        // The opening paren must close at the very end, not earlier
+        // (`(a) | (b)` is not enclosed).
+        let mut depth = 0i32;
+        let mut closes_at_end = true;
+        for (i, c) in e.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 && i != e.len() - 1 {
+                        closes_at_end = false;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !closes_at_end {
+            break;
+        }
+        e = e[1..e.len() - 1].trim();
+    }
+    e
 }
 
 /// Splits a FHIRPath expression into its top-level union (`|`) members.
@@ -1746,6 +1783,22 @@ impl std::fmt::Debug for SearchParameterExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parenthesized_union_members_are_filtered_by_their_type() {
+        assert_eq!(strip_outer_parens("((a.b))"), "a.b");
+        assert_eq!(strip_outer_parens("(a) | (b)"), "(a) | (b)");
+        assert_eq!(strip_outer_parens(" (a.ofType(X)) "), "a.ofType(X)");
+        let ex =
+            SearchParameterExtractor::new(Arc::new(RwLock::new(SearchParameterRegistry::new())));
+        let expr = "(ActivityDefinition.useContext.value.ofType(Quantity)) | \
+                    (ValueSet.useContext.value.ofType(Quantity)) | \
+                    (ValueSet.useContext.value.ofType(Range)) | (ValueSetX.a as Range)";
+        assert_eq!(
+            ex.filter_expression_for_resource(expr, "ValueSet"),
+            "(ValueSet.useContext.value.ofType(Quantity)) | (ValueSet.useContext.value.ofType(Range))"
+        );
+    }
 
     #[test]
     fn logged_extraction_errors_are_truncated() {

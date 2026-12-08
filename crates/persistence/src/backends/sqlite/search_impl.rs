@@ -1442,6 +1442,10 @@ impl SearchProvider for SqliteBackend {
         Ok(values)
     }
 
+    fn set_tenant_release_resolver(&self, resolver: crate::search::TenantReleaseResolver) {
+        self.tenant_registries().set_release_resolver(resolver);
+    }
+
     fn search_param_registry(
         &self,
         tenant: &crate::tenant::TenantContext,

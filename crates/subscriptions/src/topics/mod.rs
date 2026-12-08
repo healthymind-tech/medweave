@@ -296,10 +296,10 @@ fn parse_resource_triggers(
         let resource_type = trigger
             .get("resource")
             .and_then(|v| v.as_str())
+            .map(parse_resource_type_from_uri)
             .ok_or_else(|| SubscriptionError::InvalidSubscription {
                 message: "resourceTrigger missing 'resource' field".to_string(),
-            })?
-            .to_string();
+            })?;
 
         let interactions = parse_interactions(trigger);
 
@@ -357,7 +357,10 @@ fn parse_can_filter_by(resource: &serde_json::Value) -> Vec<FilterDefinition> {
         .iter()
         .filter_map(|f| {
             let filter_parameter = f.get("filterParameter")?.as_str()?.to_string();
-            let resource_type = f.get("resource").and_then(|v| v.as_str()).map(String::from);
+            let resource_type = f
+                .get("resource")
+                .and_then(|v| v.as_str())
+                .map(parse_resource_type_from_uri);
 
             let comparators = f
                 .get("comparator")
@@ -399,7 +402,7 @@ fn parse_notification_shape(resource: &serde_json::Value) -> Vec<NotificationSha
     shapes
         .iter()
         .filter_map(|s| {
-            let resource_type = s.get("resource")?.as_str()?.to_string();
+            let resource_type = parse_resource_type_from_uri(s.get("resource")?.as_str()?);
             let include = s
                 .get("include")
                 .and_then(|v| v.as_array())
@@ -675,6 +678,27 @@ mod tests {
             }],
             notification_shape: vec![],
         }
+    }
+
+    /// `resourceTrigger.resource` is a uri: R5 examples name the type by its
+    /// StructureDefinition canonical, which must trigger like the bare name.
+    #[test]
+    fn a_trigger_named_by_canonical_matches_the_type() {
+        let topic = InMemoryTopicRegistry::parse_topic_resource(&serde_json::json!({
+            "resourceType": "SubscriptionTopic", "url": "http://example.org/t", "status": "active",
+            "resourceTrigger": [{"resource": "http://hl7.org/fhir/StructureDefinition/Encounter",
+                                 "supportedInteraction": ["create"]}],
+            "canFilterBy": [{"resource": "http://hl7.org/fhir/StructureDefinition/Encounter",
+                             "filterParameter": "status"}],
+            "notificationShape": [{"resource": "http://hl7.org/fhir/StructureDefinition/Encounter"}]
+        }))
+        .unwrap();
+        assert_eq!(topic.resource_triggers[0].resource_type, "Encounter");
+        assert_eq!(
+            topic.can_filter_by[0].resource_type.as_deref(),
+            Some("Encounter")
+        );
+        assert_eq!(topic.notification_shape[0].resource_type, "Encounter");
     }
 
     #[test]

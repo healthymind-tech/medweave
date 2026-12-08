@@ -57,6 +57,13 @@ explain-package_fhir_version_mismatch-action = Prefiera la edición FHIR %versio
 explain-package_fhir_version_incompatible-title = Paquete para otra versión de FHIR
 explain-package_fhir_version_incompatible-cause = %package% está hecho para FHIR %packageversions%; este endpoint es FHIR %version%. Sus definiciones no se pueden usar aquí, por lo que no se instala.
 explain-package_fhir_version_incompatible-action = Instálelo en un endpoint FHIR %packageversions% o elija la edición del paquete para FHIR %version%.
+explain-package_fhir_version_incompatible-cause-to-r5 = %package% está creado para FHIR %packageversions%; este endpoint es FHIR R5. R5 cambió muchos recursos (MedicationRequest.medication, Encounter.class, Subscription, …), por lo que los perfiles y parámetros de búsqueda del paquete describirían elementos que los recursos R5 no tienen. No se instala.
+explain-package_fhir_version_incompatible-action-to-r5 = Elija la edición FHIR R5 del paquete (a menudo llamada ….r5) si está publicada, o instálelo en un endpoint R4 o R4B.
+explain-package_fhir_version_incompatible-cause-from-r5 = %package% está creado para FHIR %packageversions%; este endpoint es FHIR %version%. Sus perfiles y parámetros de búsqueda describen recursos R5, que un endpoint FHIR %version% no almacena. No se instala.
+explain-package_fhir_version_incompatible-action-from-r5 = Instálelo en un endpoint FHIR R5 (créelo en Endpoints FHIR) o elija la edición FHIR %version% del paquete.
+explain-package_fhir_version_incompatible-title-dependency = Dependencias para otra versión de FHIR omitidas (%count%)
+explain-package_fhir_version_incompatible-cause-dependency = %dependency% está creado para FHIR %packageversions%; este endpoint es FHIR %version%, por lo que no se instala con el paquete. Los perfiles que se basan en él podrían no validarse.
+explain-package_fhir_version_incompatible-action-dependency = Instale la edición FHIR %version% de la dependencia si está publicada, o instale el paquete en un endpoint FHIR %packageversions%.
 
 explain-registry_unreachable-title = No se pudo conectar con el registro de paquetes
 explain-registry_unreachable-cause = La descarga falló porque el registro no respondió (red, tiempo de espera o error del servidor). El paquete está bien.

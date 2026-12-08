@@ -259,8 +259,12 @@ where
     // parameter on `Content-Type` (the version of the posted subject), else
     // on `Accept`. Naming one restricts the run to resources stored under
     // it; naming none keeps the version-blind read every runner did before.
-    let requested_version =
-        get_content_type_fhir_version(&headers).or_else(|| get_accept_fhir_version(&headers));
+    // On an endpoint of another release than the server default, that
+    // release (R5 paths on an R5 endpoint).
+    let requested_version = crate::endpoint::run_release(
+        get_content_type_fhir_version(&headers).or_else(|| get_accept_fhir_version(&headers)),
+        state.config().default_fhir_version,
+    );
 
     match subject.kind {
         SubjectKind::ViewDefinition => {

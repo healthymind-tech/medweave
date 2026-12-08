@@ -77,6 +77,12 @@ fn external_download_url(download: &DownloadUrl) -> Option<String> {
     (!download.requires_access_token).then(|| download.url.clone())
 }
 
+/// Whether an output store's URL is HFS's own `export-file` route (local
+/// filesystem, S3 in always-token mode) rather than a pre-signed object URL.
+fn is_server_routed(url: &str) -> bool {
+    url.contains("/export-file/") && !url.contains('?')
+}
+
 fn advertised_download_url(download: &DownloadUrl, fallback: impl FnOnce() -> String) -> String {
     external_download_url(download).unwrap_or_else(fallback)
 }
@@ -100,10 +106,19 @@ where
             .await
             .map_err(map_storage_err)?;
         *requires_token = Some(requires_token.unwrap_or(false) || download.requires_access_token);
-        let url = advertised_download_url(&download, || {
+        let served_here = || {
             let part = entry.key.part_segment();
             state.public_url_for_request(tenant, ["export-file", job_id.as_str(), part.as_str()])
-        });
+        };
+        // A file HFS serves itself is named on this request's base, so an
+        // endpoint's export (`/r5/$export`) downloads from `/r5/export-file/…`
+        // — the output store only knows the server root. Pre-signed URLs
+        // (S3) stand as minted.
+        let url = if is_server_routed(&download.url) {
+            served_here()
+        } else {
+            advertised_download_url(&download, served_here)
+        };
         files.push(ExportOutputFile {
             resource_type: entry.resource_type.clone(),
             url,

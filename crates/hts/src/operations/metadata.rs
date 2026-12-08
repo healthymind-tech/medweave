@@ -342,15 +342,9 @@ pub fn build_capability_statement(backend: &impl TerminologyMetadata) -> Value {
     // R5 client never runs, and our R5 responses are downgraded by the R4
     // parser — losing typed values on non-standard parameter names like
     // `excludeNested`, which then fails the validator's sort with NPEs.
-    let fhir_version = if cfg!(feature = "R6") {
-        "6.0.0"
-    } else if cfg!(feature = "R5") {
-        "5.0.0"
-    } else if cfg!(feature = "R4B") {
-        "4.3.0"
-    } else {
-        "4.0.1"
-    };
+    // Embedded in HFS it is pinned to the server's default release
+    // (`crate::wire`).
+    let fhir_version = crate::wire::current().fhir_version();
 
     json!({
         "resourceType": "CapabilityStatement",

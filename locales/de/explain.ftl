@@ -57,6 +57,13 @@ explain-package_fhir_version_mismatch-action = Verwenden Sie die FHIR-%version%-
 explain-package_fhir_version_incompatible-title = Paket für ein anderes FHIR-Release
 explain-package_fhir_version_incompatible-cause = %package% ist für FHIR %packageversions% gebaut; dieser Endpunkt ist FHIR %version%. Seine Definitionen sind hier nicht nutzbar, daher wird es nicht installiert.
 explain-package_fhir_version_incompatible-action = Installieren Sie es in einen FHIR-%packageversions%-Endpunkt oder wählen Sie die Ausgabe des Pakets für FHIR %version%.
+explain-package_fhir_version_incompatible-cause-to-r5 = %package% ist für FHIR %packageversions% erstellt; dieser Endpunkt ist FHIR R5. R5 hat viele Ressourcen geändert (MedicationRequest.medication, Encounter.class, Subscription, …), daher würden die Profile und Suchparameter des Pakets Elemente beschreiben, die R5-Ressourcen nicht haben. Es wird nicht installiert.
+explain-package_fhir_version_incompatible-action-to-r5 = Wählen Sie die FHIR-R5-Ausgabe des Pakets (oft ….r5 genannt), sofern veröffentlicht, oder installieren Sie es in einen R4- oder R4B-Endpunkt.
+explain-package_fhir_version_incompatible-cause-from-r5 = %package% ist für FHIR %packageversions% erstellt; dieser Endpunkt ist FHIR %version%. Seine Profile und Suchparameter beschreiben R5-Ressourcen, die ein FHIR-%version%-Endpunkt nicht speichert. Es wird nicht installiert.
+explain-package_fhir_version_incompatible-action-from-r5 = Installieren Sie es in einen FHIR-R5-Endpunkt (unter FHIR-Endpunkte anlegen) oder wählen Sie die FHIR-%version%-Ausgabe des Pakets.
+explain-package_fhir_version_incompatible-title-dependency = Abhängigkeiten für ein anderes FHIR-Release ausgelassen (%count%)
+explain-package_fhir_version_incompatible-cause-dependency = %dependency% ist für FHIR %packageversions% erstellt; dieser Endpunkt ist FHIR %version%, daher wird es nicht mit dem Paket installiert. Profile, die darauf aufbauen, lassen sich womöglich nicht validieren.
+explain-package_fhir_version_incompatible-action-dependency = Installieren Sie die FHIR-%version%-Ausgabe der Abhängigkeit, sofern veröffentlicht, oder installieren Sie das Paket in einen Endpunkt mit FHIR %packageversions%.
 
 explain-registry_unreachable-title = Die Paket-Registry war nicht erreichbar
 explain-registry_unreachable-cause = Der Download schlug fehl, weil die Registry nicht antwortete (Netzwerk, Zeitüberschreitung oder Serverfehler). Mit dem Paket ist alles in Ordnung.

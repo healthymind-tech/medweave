@@ -60,6 +60,13 @@ explain-package_fhir_version_mismatch-action = Prefer the FHIR %version% edition
 explain-package_fhir_version_incompatible-title = Package for another FHIR release
 explain-package_fhir_version_incompatible-cause = %package% is built for FHIR %packageversions%; this endpoint is FHIR %version%. Its definitions cannot be used here, so it is not installed.
 explain-package_fhir_version_incompatible-action = Install it into an endpoint of FHIR %packageversions%, or choose the package's edition for FHIR %version%.
+explain-package_fhir_version_incompatible-cause-to-r5 = %package% is built for FHIR %packageversions%; this endpoint is FHIR R5. R5 changed many resources (MedicationRequest.medication, Encounter.class, Subscription, …), so the package's profiles and search parameters would describe elements R5 resources do not have. It is not installed.
+explain-package_fhir_version_incompatible-action-to-r5 = Choose the package's FHIR R5 edition (often named ….r5) when one is published, or install it into an R4 or R4B endpoint.
+explain-package_fhir_version_incompatible-cause-from-r5 = %package% is built for FHIR %packageversions%; this endpoint is FHIR %version%. Its profiles and search parameters describe R5 resources, which a FHIR %version% endpoint does not store. It is not installed.
+explain-package_fhir_version_incompatible-action-from-r5 = Install it into a FHIR R5 endpoint (create one under FHIR endpoints), or choose the package's FHIR %version% edition.
+explain-package_fhir_version_incompatible-title-dependency = Dependencies for another FHIR release left out (%count%)
+explain-package_fhir_version_incompatible-cause-dependency = %dependency% is built for FHIR %packageversions%; this endpoint is FHIR %version%, so it is not installed with the package. Profiles that build on it may not validate.
+explain-package_fhir_version_incompatible-action-dependency = Install the dependency's FHIR %version% edition if one is published, or install the package into an endpoint of FHIR %packageversions%.
 
 explain-registry_unreachable-title = The package registry could not be reached
 explain-registry_unreachable-cause = The download failed because the registry did not answer (network, timeout or server error). Nothing is wrong with the package.

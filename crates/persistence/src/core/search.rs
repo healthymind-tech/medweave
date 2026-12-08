@@ -567,6 +567,15 @@ pub trait SearchProvider: ResourceStorage {
     fn search_param_registry(&self, tenant: &TenantContext)
     -> Arc<RwLock<SearchParameterRegistry>>;
 
+    /// Installs the tenant → FHIR release map (the endpoint registry of the
+    /// FHIR server manager), so a tenant whose endpoint serves another
+    /// release than the backend's default indexes and searches with that
+    /// release's SearchParameters (`TenantSearchRegistries::base_for`).
+    /// Backends that hold a single release ignore it.
+    fn set_tenant_release_resolver(&self, resolver: crate::search::TenantReleaseResolver) {
+        let _ = resolver;
+    }
+
     /// Whether [`search`](Self::search) is really implemented, as opposed to
     /// answering `UnsupportedCapability`.
     ///

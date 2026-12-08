@@ -103,14 +103,23 @@
       var code = codeOf(p);
       var d = details(p);
       var example = code === "resource_type_not_in_version" && d.example === true;
-      var key = code + "|" + (p.warning ? "w" : "e") + "|" + (example ? "x" : "");
+      // A dependency left out for its release is its own group, apart from
+      // the requested package's refusal.
+      var dependency = code === "package_fhir_version_incompatible" && d.dependency === true;
+      var key = code + "|" + (p.warning ? "w" : "e") + "|" + (example ? "x" : "") + (dependency ? "d" : "");
       var g = byKey[key];
       if (!g) {
-        g = byKey[key] = { key: key, code: code, warning: !!p.warning, example: example, items: [], retryable: false };
+        g = byKey[key] = { key: key, code: code, warning: !!p.warning, example: example, dependency: dependency, items: [], retryable: false };
         groups.push(g);
       }
       g.items.push(p);
       if (!p.warning && (p.retryable || retryable(code))) g.retryable = true;
+    });
+    // The plan's warning that repeats a refusal already shown as an error
+    // (same cause, the requested package) adds nothing.
+    groups = groups.filter(function (g) {
+      return !(g.warning && !g.dependency && g.code === "package_fhir_version_incompatible" &&
+        byKey[g.code + "|e|"]);
     });
     return groups.filter(function (g) { return !g.warning; }).concat(groups.filter(function (g) { return g.warning; }));
   }
@@ -162,7 +171,10 @@
       near: near,
       alt: altPackage(d.package || first.package, near),
       package: d.package || first.package || "",
-      dependency: unique(g.items.map(function (p) { return details(p).dependency || p.resource; })).join(sep),
+      dependency: unique(g.items.map(function (p) {
+        var dep = details(p).dependency;
+        return typeof dep === "string" ? dep : p.resource;
+      })).join(sep),
       packageversions: pkgVersions,
       written: g.items.reduce(function (n, p) { return n + (Number(details(p).written) || 0); }, 0),
     };
@@ -175,6 +187,14 @@
     if (g.code === "resource_type_not_in_version") {
       if (opts && opts.context === "rest") variant = "-rest";
       else if (g.example) variant = "-example";
+    }
+    // R5 is not interchangeable with R4/R4B (unlike R4 <-> R4B): say why,
+    // in the direction of the mismatch.
+    if (g.code === "package_fhir_version_incompatible") {
+      var r5 = /(^|[^\d.])5\.\d|R5/i;
+      if (g.dependency) variant = "-dependency";
+      else if (/^R5$/i.test(v.version)) variant = "-to-r5";
+      else if (r5.test(v.packageversions)) variant = "-from-r5";
     }
     var pick = function (part) {
       var k = base + "-" + part + variant;

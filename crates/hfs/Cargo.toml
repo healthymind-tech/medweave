@@ -33,6 +33,9 @@ terminology = ["dep:helios-hts"]
 # the optional `ui` feature is on.
 R4 = ["helios-fhir/R4", "helios-rest/R4", "helios-sync/R4", "helios-audit/R4", "helios-ui?/R4", "helios-hts?/R4"]
 R4B = ["helios-fhir/R4B", "helios-rest/R4B", "helios-sync/R4B", "helios-audit/R4B", "helios-ui?/R4B", "helios-hts?/R4B"]
+# The embedded terminology service answers in HFS_DEFAULT_FHIR_VERSION
+# whichever releases are compiled in (`helios_hts::wire`, pinned at start):
+# an R4 deployment keeps R4 `$translate` / `$expand` / `/tx/metadata`.
 R5 = ["helios-fhir/R5", "helios-rest/R5", "helios-sync/R5", "helios-audit/R5", "helios-ui?/R5", "helios-hts?/R5"]
 R6 = ["helios-fhir/R6", "helios-rest/R6", "helios-sync/R6", "helios-audit/R6", "helios-ui?/R6", "helios-hts?/R6"]
 
