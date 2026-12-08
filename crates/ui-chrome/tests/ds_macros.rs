@@ -156,7 +156,10 @@ fn selects_are_the_design_system_select() {
     ));
     assert!(html.contains(r#"<select class="ds-filter__select" data-ds-select name="sort" aria-label="Sort"><option value="a">A</option></select>"#));
     assert!(html.contains(r#"<select class="ds-filter__select" name="s" data-ds-select>"#));
-    assert_eq!(html.matches("<select").count(), html.matches("data-ds-select").count() - 1);
+    assert_eq!(
+        html.matches("<select").count(),
+        html.matches("data-ds-select").count() - 1
+    );
 }
 
 #[derive(Template)]
