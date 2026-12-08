@@ -854,6 +854,12 @@ html.theme-fade *::after {
   color: var(--text-3);
 }
 
+/* <main>'s history host (base.html) takes no box: main stays the pane's
+   flex item. */
+.main-host {
+  display: contents;
+}
+
 .content {
   flex: 1;
 }

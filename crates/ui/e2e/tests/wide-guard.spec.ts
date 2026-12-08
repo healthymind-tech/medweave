@@ -5,13 +5,14 @@ import { BASE, ROUTES, routePath, seed, signIn, type PageType } from "../pages/m
 //
 // At 1920 and 2560 px (3440 for the Resources workspace and the overview),
 // on every route of the manager inventory:
-//   fluid types    List / Detail / Dashboard: main fills the viewport beside
-//                  the sidebar (no cap, no centring) and the page head and
-//                  body fill main's content box — a wide table never sits
-//                  under a narrow head or next to blank margins;
-//   reading types  Settings / Wizard / Message: main is the reading column
-//                  (--ds-page-read-max, 1344 px) at the sidebar's edge, the
-//                  same left edge as every fluid page;
+//   fluid types    List / Detail / Dashboard / Settings / Wizard: main fills
+//                  the viewport beside the sidebar (no cap, no centring) and
+//                  the page head and body fill main's content box — a wide
+//                  table never sits under a narrow head or next to blank
+//                  margins, a form lays its fields out in columns instead of
+//                  narrowing the page;
+//   message        main is fluid too; the head and the one card are a
+//                  centred column of --ds-dialog-md (720 px);
 //   tables         no .ds-table-wrap scrolls sideways unless ALLOW says why;
 //                  the Resources results table (rich Patients, the default
 //                  _summary view) never may;
@@ -21,9 +22,8 @@ import { BASE, ROUTES, routePath, seed, signIn, type PageType } from "../pages/m
 // Runs against the manager leg (HFS_E2E_MANAGER_BASE_URL), like the other
 // route guards.
 
-const FLUID: PageType[] = ["list", "detail", "dashboard"];
-const READING: PageType[] = ["settings", "wizard", "message"];
-const READ_MAX = 1344;
+const FLUID: PageType[] = ["list", "detail", "dashboard", "settings", "wizard"];
+const MESSAGE_W = 720;
 const DIALOG_MD = 720;
 const TOL = 1.5;
 
@@ -44,6 +44,10 @@ async function measure(page: Page) {
       const el = main.querySelector(sel);
       return el ? el.getBoundingClientRect().width : NaN;
     };
+    const x = (sel: string) => {
+      const el = main.querySelector(sel);
+      return el ? el.getBoundingClientRect().left : NaN;
+    };
     const scrollers = Array.from(document.querySelectorAll(".ds-table-wrap"))
       .filter((el) => (el as HTMLElement).offsetParent && !el.closest("dialog"))
       .filter((el) => el.scrollWidth > el.clientWidth + 1)
@@ -52,7 +56,12 @@ async function measure(page: Page) {
       type: main.getAttribute("data-page-type") || "",
       vw: document.documentElement.clientWidth,
       sideRight: side ? side.getBoundingClientRect().right : 0,
-      main: { x: mr.left, w: mr.width, content: main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) },
+      main: {
+        x: mr.left, w: mr.width,
+        content: main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+        contentX: mr.left + main.clientLeft + parseFloat(cs.paddingLeft),
+      },
+      headX: x(":scope > .ds-pg-head"),
       head: w(":scope > .ds-pg-head"),
       body: w(":scope > .ds-pg-body"),
       scrollers,
@@ -88,7 +97,7 @@ test.describe("wide-screen guard", () => {
   test.skip(!process.env.HFS_E2E_MANAGER_BASE_URL, "needs HFS_E2E_MANAGER_BASE_URL (a manager-mode hfs)");
   test.setTimeout(900_000);
 
-  test("data pages are fluid, reading pages keep the reading column, tables fit", async ({ page }) => {
+  test("console pages are fluid, a message is one centred card, tables fit", async ({ page }) => {
     await signIn(page);
     await seed(page);
     const created = await richPatients(page);
@@ -113,11 +122,13 @@ test.describe("wide-screen guard", () => {
             if (m.main.w < room - TOL) at(`main ${m.main.w.toFixed(0)} px of ${room.toFixed(0)} beside the sidebar (capped?)`);
             if (Math.abs(m.head - m.main.content) > TOL) at(`head ${m.head.toFixed(0)} ≠ content ${m.main.content.toFixed(0)}`);
             if (Math.abs(m.body - m.main.content) > TOL) at(`body ${m.body.toFixed(0)} ≠ content ${m.main.content.toFixed(0)}`);
-          } else if (READING.includes(type)) {
-            const want = Math.min(READ_MAX, room);
-            if (Math.abs(m.main.w - want) > TOL) at(`reading column ${m.main.w.toFixed(0)} ≠ ${want}`);
-            if (Math.abs(m.main.x - m.sideRight) > TOL) at(`reading column at x ${m.main.x.toFixed(0)}, not at the sidebar edge ${m.sideRight.toFixed(0)}`);
-            if (Math.abs(m.body - m.main.content) > TOL) at(`body ${m.body.toFixed(0)} ≠ content ${m.main.content.toFixed(0)}`);
+          } else if (type === "message") {
+            if (m.main.w < room - TOL) at(`main ${m.main.w.toFixed(0)} px of ${room.toFixed(0)} beside the sidebar (capped?)`);
+            const want = Math.min(MESSAGE_W, m.main.content);
+            if (Math.abs(m.head - want) > TOL) at(`message head ${m.head.toFixed(0)} ≠ ${want}`);
+            const left = m.headX - m.main.contentX;
+            const right = m.main.content - left - m.head;
+            if (Math.abs(left - right) > TOL) at(`message column not centred (${left.toFixed(0)} | ${right.toFixed(0)})`);
           }
           for (const s of m.scrollers) {
             const label = s.replace(/ \(.*$/, "");
