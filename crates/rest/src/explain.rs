@@ -72,6 +72,12 @@ pub enum ErrorCode {
     /// The install preview (plan job) was discarded, so nothing can be
     /// installed from it any more (continue / retry refused).
     PreviewDiscarded,
+    /// The install preview (plan job) was already installed from
+    /// (`details.consumedBy` names the install job): continue refused.
+    PreviewConsumed,
+    /// A newer preview of the same install replaced this one
+    /// (`details.supersededBy` names it): continue refused.
+    PreviewSuperseded,
     /// An install was cancelled on request after it had written resources:
     /// they stay recorded against the package (a warning, not a failure).
     InstallCancelled,
@@ -106,6 +112,8 @@ impl ErrorCode {
             Self::StorageError => "storage_error",
             Self::PermissionDenied => "permission_denied",
             Self::PreviewDiscarded => "preview_discarded",
+            Self::PreviewConsumed => "preview_consumed",
+            Self::PreviewSuperseded => "preview_superseded",
             Self::InstallCancelled => "install_cancelled",
             Self::ReindexRunning => "reindex_running",
             Self::ReindexFailed => "reindex_failed",

@@ -59,9 +59,9 @@
               <input type="hidden" name="revision" value="{{ u.revision }}">
               <div class="ds-field">
                 <label class="ds-field__label" for="role-{{ u.id }}">{{ i18n.t("console-users-role") }}</label>
-                <select class="ds-field__control ds-field__select" id="role-{{ u.id }}" name="role">
+                {% call ds::select("role", "", format!("role-{}", u.id)) %}
                   {% for o in self.role_options(u.role.as_str()) %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
-                </select>
+                {% endcall %}
               </div>
               <div class="ds-check"><input class="ds-check__input" type="checkbox" id="disabled-{{ u.id }}" name="disabled" value="true"{% if u.disabled %} checked{% endif %}><label class="ds-check__label" for="disabled-{{ u.id }}">{{ i18n.t("console-users-disabled") }}</label></div>
               {% call ds::button(i18n.t("console-save"), "primary", "submit") %}{% endcall %}

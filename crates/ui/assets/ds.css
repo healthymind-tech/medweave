@@ -941,8 +941,7 @@
     }
 
     /* The name cell (Tenants) is the card's title: full width, no label. */
-    .ds-table.ds-table--stack td.ds-col-tenant,
-    .ds-table.ds-table--stack td.col-name {
+    .ds-table.ds-table--stack td.ds-col-tenant {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -951,8 +950,7 @@
       font-weight: 500;
     }
 
-    .ds-table.ds-table--stack td.ds-col-tenant::before,
-    .ds-table.ds-table--stack td.col-name::before {
+    .ds-table.ds-table--stack td.ds-col-tenant::before {
       content: none;
     }
 
@@ -4100,16 +4098,6 @@
       --combobox-font-size: 13px;
     }
 
-    .ds-history__select select {
-      height: 30px;
-      font: inherit;
-      font-size: var(--fs-sm);
-      color: var(--text);
-      background: var(--input-bg);
-      border: 1px solid var(--surface-border);
-      border-radius: var(--r-md);
-    }
-
     .ds-query-form-card {
       padding: calc(var(--s1) * 5);
       margin-bottom: var(--s5);
@@ -5303,17 +5291,6 @@
       color: var(--muted);
     }
 
-    .ds-editor-add__choice select {
-      margin-left: auto;
-      height: 26px;
-      font: inherit;
-      font-size: var(--fs-xs);
-      color: var(--text);
-      background: var(--input-bg);
-      border: 1px solid var(--surface-border);
-      border-radius: var(--r-sm);
-    }
-
     .ds-editor-add__ext {
       display: flex;
       align-items: center;
@@ -6043,20 +6020,6 @@
       --combobox-height: 30px;
     }
 
-    .ds-query-results__sort select {
-      height: 30px;
-      padding: 0 var(--s2);
-      font: inherit;
-      font-size: 12.5px;
-      text-transform: none;
-      letter-spacing: normal;
-      color: var(--text);
-      background: var(--input-bg);
-      border: 1px solid var(--surface-border);
-      border-radius: var(--r-md);
-      outline: none;
-    }
-
     .ds-builder-row__itarget {
       height: 32px;
       padding: 0 calc(var(--s1) * 2.5);
@@ -6362,11 +6325,6 @@
         min-width: 0;
       }
 
-      .ds-query-results__sort select {
-        min-width: 0;
-        max-width: 100%;
-      }
-
       .ds-history__locate {
         flex-wrap: wrap;
       }
@@ -6541,8 +6499,7 @@
       font-size: var(--fs-xs);
     }
 
-    .ds-fhir-date__panel input,
-    .ds-fhir-date__panel select {
+    .ds-fhir-date__panel input {
       height: 30px;
       padding: 0 var(--s2);
       border: 1px solid var(--surface-border);
@@ -7440,7 +7397,6 @@
     min-height: 120px;
     transition: opacity var(--dur-2) var(--ease-std);
   }
-  .ds-access__table.is-loading { opacity: 0.55; }
   .ds-access__note {
     display: flex;
     gap: calc(var(--s1) + var(--ds-gap-2xs));
@@ -7533,7 +7489,6 @@
     gap: calc(var(--s1) + var(--ds-gap-2xs));
     margin-right: var(--s2);
   }
-  .ds-access-foot__size select { height: 28px; width: auto; padding-block: 0; }
   .ds-access-foot__page { font-variant-numeric: tabular-nums; color: var(--text-2); padding: 0 var(--s1); }
   .ds-access-foot .ds-btn[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
   @media (max-width: 640px) {
@@ -7656,7 +7611,6 @@
     border-radius: var(--r-sm);
     transition: opacity var(--dur-2) var(--ease-std);
   }
-  .ds-access-pick__results.is-loading { opacity: 0.6; }
   .ds-access-pick__list { list-style: none; margin: 0; padding: var(--s1); }
   .ds-access-pick__opt {
     display: flex;
@@ -8417,8 +8371,7 @@
       height: var(--s5);
     }
     .ds-scopeb__text,
-    .ds-access__select,
-    .ds-access-foot__size select {
+    .ds-access__select {
       font-size: var(--fs-lg);
     }
   }
@@ -9953,14 +9906,6 @@
     .ds-version-switch__n { display: none; }
   }
 
-  .ds-table td.col-name > .ds-versions-toggle {
-    display: block;
-    width: fit-content;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .ds-cap-interaction-tags > .ds-badge,
   .ds-cap-resource-card .ds-table .ds-badge {
     background: var(--surface-2);
@@ -13717,19 +13662,6 @@
   details.ds-card[open] > summary.ds-card__head > .ds-disclosure__chevron {
     transform: rotate(180deg);
   }
-  .ds-table .col-name .ds-url {
-    display: block;
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ds-table .col-name > div,
-  .ds-table .col-name > p {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   
   
   
@@ -14222,14 +14154,67 @@
         border-radius: var(--r-md);
         font-size: var(--combobox-font-size, 12.5px);
       }
-    .ds-combobox--fixed .ds-combobox__listbox {
-        position: fixed;
-        z-index: calc(var(--z-dialog-panel) + 1);
-        top: auto;
-        right: auto;
-        left: auto;
-        max-width: calc(100vw - 16px);
+    /* ds-select (ds-select.js): the native SELECT stays the form control;
+       a button shows it and a top-layer popover lists its options — a
+       bottom sheet below 640 px. */
+    .ds-select__native { display: none; }
+    .ds-select--field { display: block; }
+    .ds-select--filter, .ds-select--inline { display: inline-block; max-width: 100%; vertical-align: middle; }
+    .ds-select--filter .ds-combobox__trigger { width: var(--ds-select-w, auto); max-width: 240px; padding-right: var(--s2); }
+    .ds-select--inline { width: var(--combobox-width, var(--ds-select-w, auto)); }
+    .ds-select--field .ds-combobox__trigger { width: 100%; padding-right: var(--s3); }
+    .ds-combobox__trigger[aria-expanded="true"] { border-color: var(--accent); }
+    .ds-select__placeholder { color: var(--text-3); }
+    .ds-select__popup {
+        position: fixed; inset: auto; z-index: calc(var(--z-dialog-panel) + 1);
+        display: flex; flex-direction: column; margin: 0; padding: var(--s1);
+        max-width: calc(100vw - 16px); overflow: hidden;
+        border: 1px solid var(--popover-border); border-radius: var(--r-md);
+        background: var(--popover); color: var(--text); box-shadow: var(--popover-shadow);
       }
+    .ds-select__popup[hidden] { display: none; }
+    .ds-select__popup > .ds-combobox__listbox {
+        position: static; flex: 1 1 auto; min-height: 0; max-height: none;
+        padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+      }
+    .ds-select__head { display: none; }
+    .ds-select__search { display: block; padding: var(--s1) var(--s1) var(--s2); }
+    .ds-select__search[hidden], .ds-select .ds-combobox__option[hidden], .ds-select__group[hidden] { display: none; }
+    .ds-select__filter { width: 100%; }
+    .ds-select__group { display: block; }
+    .ds-select__group-label { display: block; padding: var(--s2) var(--s2) var(--s1); color: var(--text-3); font-size: var(--fs-xs); font-weight: 600; }
+    .ds-select__group .ds-combobox__option { padding-left: var(--s4); }
+    .ds-select__empty { display: block; padding: var(--s2); color: var(--text-3); font-size: var(--fs-sm); }
+    .ds-select__popup--sheet {
+        inset: auto 0 0 0; width: auto; max-width: none; max-height: min(72vh, 560px);
+        padding: var(--s2) var(--s3) calc(var(--s3) + env(safe-area-inset-bottom, 0px));
+        border-width: 1px 0 0; border-radius: var(--r-md) var(--r-md) 0 0;
+      }
+    .ds-select__popup--sheet::backdrop { background: var(--scrim); }
+    .ds-select__popup--sheet .ds-select__head { display: block; padding: var(--s2) var(--s1) var(--s3); font-weight: 600; }
+    .ds-select__popup--sheet .ds-combobox__option { min-height: 44px; font-size: var(--fs-lg); }
+    /* ds-facet-split: a facet rail inside a list card, left of its table
+       and divided from it; below 960 px the rail folds into a toolbar
+       button (.ds-facets-toggle) that opens it as a sheet. */
+    .ds-facet-split { display: grid; grid-template-columns: 232px minmax(0, 1fr); }
+    .ds-facet-split__main { min-width: 0; }
+    .ds-facet-split > .ds-facets { min-width: 0; padding: var(--s3); border-right: var(--ds-border) solid var(--divider); }
+    .ds-facets__list, .ds-facets__group, .ds-facets__items { display: flex; flex-direction: column; gap: var(--ds-gap-2xs); }
+    .ds-facets__list { gap: var(--s3); }
+    .ds-facets__items[hidden], .ds-facets-toggle { display: none; }
+    .ds-facets__clear { align-self: flex-start; }
+    .ds-facets__head {
+        display: flex; align-items: center; justify-content: space-between; width: 100%;
+        padding: var(--s1) calc(var(--s1) * 2.5); border: 0; border-radius: var(--r-sm); background: none;
+        color: var(--text-2); font: inherit; font-size: var(--fs-xs); font-weight: 600; cursor: pointer;
+      }
+    .ds-facets__head svg { width: var(--ds-icon); height: var(--ds-icon); transition: transform var(--dur-1) var(--ease-std); }
+    .ds-facets__head[aria-expanded="false"] svg { transform: rotate(-90deg); }
+    @media (max-width: 960px) {
+      .ds-facet-split { display: block; }
+      .ds-facet-split > .ds-facets { display: none; }
+      .ds-facets-toggle:not([hidden]) { display: inline-flex; }
+    }
     .ds-combobox__chevron {
         display: flex;
         flex-shrink: 0;
@@ -14417,12 +14402,6 @@
       }
     .ds-back:focus-visible {
         border-radius: var(--r-sm);
-      }
-    .ds-table .col-name {
-        max-width: 240px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
       }
     .ds-table-wrap {
         -webkit-overflow-scrolling: touch;
@@ -14641,9 +14620,6 @@
       }
     .vscan-tabs .ds-segmented__item {
         min-height: var(--ds-control-h-compact);
-      }
-    .provision--page > :not(.ds-card__head) {
-        margin-inline: var(--s3);
       }
     .filter-form + .ds-table-wrap {
         margin-top: var(--s4);

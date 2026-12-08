@@ -19,6 +19,9 @@ async function fixture(page: Page, options: { empty?: boolean; mount?: boolean }
     select.setAttribute("form", form.id);
     select.setAttribute("aria-label", "Selection");
     select.setAttribute("data-combobox-select", "");
+    // Every console SELECT is adopted as it is added; the not-yet-mounted
+    // case opts out until the test mounts it itself.
+    if (options.mount === false) select.setAttribute("data-native-select", "");
     select.dataset.events = "[]";
     if (!options.empty) {
       select.replaceChildren(new Option("Default", ""), new Option("One", "one"), new Option("Two", "two"));
@@ -93,9 +96,9 @@ test("applicability survives silent refreshes and a source lock blocks a stale o
   await expect(f.trigger).toHaveAccessibleName("Selection Two");
   await f.trigger.click();
   await expect(f.listbox).toBeVisible();
-  // The owner locks after open, before it has painted a refresh.
+  // The owner locks after open: the popup closes, nothing is chosen.
   await f.native.evaluate(select => { (select as HTMLSelectElement).disabled = true; });
-  await f.listbox.locator('[data-value="one"]').click();
+  await expect(f.listbox).toBeHidden();
   await expect(f.native).toHaveValue("two");
   await expect(f.native).toHaveAttribute("data-events", "[]");
   await expect(f.trigger).toBeDisabled();
@@ -180,6 +183,7 @@ test("a queued scroll event with an unchanged anchor keeps an opened popup usabl
 test("a partially failed adoption restores the native select and a later refresh can retry", async ({ page }) => {
   const f = await fixture(page, { mount: false });
   expect(await f.native.evaluate(select => {
+    select.removeAttribute("data-native-select");
     const original = EventTarget.prototype.addEventListener;
     EventTarget.prototype.addEventListener = function (...args: Parameters<typeof original>) {
       if (args[0] === "keydown" && this instanceof Element && this.matches("[data-combobox-trigger]")) throw new Error("Injected mount failure");

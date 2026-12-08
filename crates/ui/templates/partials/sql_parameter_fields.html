@@ -61,7 +61,7 @@
     {% when "date" %}
     <input class="ds-field__input" type="date" name="{{ prefix }}:{{ p.name }}" value="{{ p.value }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
     {% when "boolean" %}
-    <select class="ds-field__input" name="{{ prefix }}:{{ p.name }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
+    <select data-ds-select class="ds-field__input" name="{{ prefix }}:{{ p.name }}"{% if !form.is_empty() %} form="{{ form }}"{% endif %}{% if p.required %} required{% endif %}{% if p.error.is_some() %} aria-invalid="true" aria-describedby="{{ prefix }}:{{ p.name }}-error"{% endif %}>
       {% if p.default.is_some() %}<option value=""{% if p.value.is_empty() %} selected{% endif %}></option>{% endif %}
       <option value="true"{% if p.value == "true" %} selected{% endif %}>true</option>
       <option value="false"{% if p.value == "false" %} selected{% endif %}>false</option>

@@ -17,17 +17,17 @@
     <input type="hidden" name="tab" value="failures">
     <label class="ds-filter">
       <span class="ds-visually-hidden">{{ i18n.t("vscan-col-type") }}</span>
-      <select class="ds-filter__select" name="type" id="vscan-filter-type" aria-label="{{ i18n.t("vscan-col-type") }}">
+      {% call ds::select("type", i18n.t("vscan-col-type"), "vscan-filter-type", "filter") %}
         <option value="">{{ i18n.t("vscan-col-type") }}: {{ i18n.t("vscan-filter-any") }}</option>
         {% for t in type_options %}<option value="{{ t }}"{% if *t == filter_type %} selected{% endif %}>{{ t }}</option>{% endfor %}
-      </select>
+      {% endcall %}
     </label>
     <label class="ds-filter">
       <span class="ds-visually-hidden">{{ i18n.t("vscan-col-code") }}</span>
-      <select class="ds-filter__select" name="code" id="vscan-filter-code" aria-label="{{ i18n.t("vscan-col-code") }}">
+      {% call ds::select("code", i18n.t("vscan-col-code"), "vscan-filter-code", "filter") %}
         <option value="">{{ i18n.t("vscan-col-code") }}: {{ i18n.t("vscan-filter-any") }}</option>
         {% for c in code_options %}<option value="{{ c }}"{% if *c == filter_code %} selected{% endif %}>{{ c }}</option>{% endfor %}
-      </select>
+      {% endcall %}
     </label>
     {% call ds::button(i18n.t("vscan-filter-apply"), "secondary", "submit", "search", false, false, "", "", "vscan-filter-apply") %}{% endcall %}
     {% if let Some(h) = clear %}<a class="ds-btn ds-btn--ghost" href="{{ h }}" id="vscan-filter-clear">{% call ds::icon("x") %}{% endcall %}<span>{{ i18n.t("vscan-filter-clear") }}</span></a>{% endif %}

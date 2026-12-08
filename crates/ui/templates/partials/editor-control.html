@@ -62,7 +62,7 @@
          aria-label="{{ row.accessible_label }}"{% if row.required %} aria-required="true"{% endif %}
          aria-describedby="msg-{{ row.path }}">
 {% when "code-select" %}
-  <select class="ds-editor-row__select" data-combobox-select data-set-select="{{ row.path }}"
+  <select data-ds-select class="ds-editor-row__select" data-combobox-select data-set-select="{{ row.path }}"
           data-focus-key="{{ row.path }}"
           aria-label="{{ row.accessible_label }}"{% if row.required %} aria-required="true"{% endif %}>
     <option value="">{% if row.ghost %}{{ i18n.t("editor-choose-code") }}{% else %}—{% endif %}</option>

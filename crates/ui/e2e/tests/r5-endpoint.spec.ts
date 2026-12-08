@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { dsSelect, dsSelectTrigger } from "../pages/ds-select";
 import { BASE, signIn } from "../pages/manager-routes";
 
 // An R5 endpoint next to the R4 default (manager leg, a build with R4, R4B
@@ -24,7 +25,7 @@ test("create an R5 endpoint in the wizard and use it", async ({ page }) => {
 
   await page.locator('input[name="display_name"]').fill("R5 sandbox");
   await page.locator('input[name="name"]').fill(NAME);
-  await version.selectOption("R5");
+  await dsSelect(version, "R5");
   const next = page.locator("[data-wizard-next]");
   for (let i = 0; i < 6 && (await next.isVisible()); i++) await next.click();
   await page.locator("[data-wizard-submit]").click();

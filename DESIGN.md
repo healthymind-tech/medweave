@@ -335,6 +335,8 @@ macro in the file. All take already-localized strings.
 | Actions | `button(label, variant, kind, icon_name, icon_only, disabled, …)`, `link_button(label, href, variant, icon_name, icon_only, external)`; variants primary / secondary / ghost / danger |
 | The one submit of a standalone sign-in card | add `ds-btn--block` to the `.btn` (full width, centred label; same 32 px scale) |
 | Form fields | `field_input` (`short=true` → 16 ch for numbers, ports, minutes), `field_select`, `field_textarea`, `field_checkbox` (label, hint, error, required, disabled wired to ARIA); one outlined 36 px input style |
+| Select (one value from a list) | `field_select` (form), `filter_select` (toolbar), or `select(name, label, id, look, required, disabled, search, form, describedby)` with the `<option>`s / `<optgroup>`s as its body; page scripts `HfsSelect.create({name, id, options, value, label, className, search})`. Never a native dropdown: `ds-select.js` (base layout) shows every SELECT as a button (value + chevron, the size of the field / filter it replaces) opening a listbox popover — keyboard (↑ ↓ Home End PageUp PageDown, type-ahead, Enter / Space choose, Escape, Tab), ARIA select-only combobox, a filter box past 10 options (or `search=true`), option groups, disabled options skipped, a top-layer popover (never clipped by a dialog or table) and a bottom sheet below 640 px. The native SELECT stays the form value: `change` / `input` fire on it, `select.value = …` updates the button, form reset restores it, and without JavaScript it is what people use. Tests drive it with `crates/ui/e2e/pages/ds-select.ts` (`dsSelect(native, value)`) |
+| Facets beside a list | `ds-facet-split` inside the list card: a `ds-facets` rail (groups with a folding head, `ds-filter-rail__item` rows with right-aligned counts, the chosen one `aria-current`, "Clear filters" when any applies) left of the table, divided from it; below 960 px a `ds-facets-toggle` "Filters (n)" button in the toolbar opens the same facets as a dialog sheet. Applied facets live in the address |
 | 2–4 explained choices | `radio_cards(name, legend, [Opt], hint)` |
 | Settings topic | `settings_section(id, title, desc)` + slot: fields, then the save button; a section-level control (the inherit switch) carries `ds-settings__control` and sits on the right of the header row |
 | Wizard progress | `steps(items: [Step], label)` |
@@ -576,6 +578,9 @@ Playwright guards; existing violations are baselined, new ones fail.
 - **No new page-specific CSS.** No new selector in app.css's `pages` layer or
   unlayered; `ds.css` rules target `.ds-*` classes only. Need a variant? Add it
   to a macro.
+- No raw `<select>` (`tpl-select`) and no script-built SELECT (`js-select`):
+  use the select macros / `HfsSelect.create` (§ 5 Select). Both zero
+  baseline.
 - No hand-written `<table>`, card (`class="card…"`), or tab markup
   (`role="tablist"`, `*-tabs`) in templates — use the macros. No inline
   `style=""`.

@@ -22,7 +22,7 @@
         {% call ds::grid(3) %}
           <div class="ds-field">
             <label class="ds-field__label" for="f-app_client">{{ i18n.t("idpc-test-app") }}</label>
-            <select class="ds-field__control ds-field__select" id="f-app_client" name="app_client" data-idp-app-select aria-describedby="f-app_client-hint">
+            <select data-ds-select class="ds-field__control ds-field__select" id="f-app_client" name="app_client" data-idp-app-select aria-describedby="f-app_client-hint">
               <option value="">{{ i18n.t("idpc-test-app-none") }}</option>
               {% for (cid, ru) in clients %}<option value="{{ cid }}" data-redirect="{{ ru }}"{% if self.v("app_client") == cid.as_str() %} selected{% endif %}>{{ cid }}</option>{% endfor %}
             </select>

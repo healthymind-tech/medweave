@@ -92,7 +92,7 @@
           </label>
           <label class="ds-field">
             <span class="ds-field__label">{{ i18n.t("lib-params-add-type-label") }}</span>
-            <select class="ds-field__input" name="param_type" form="lib-editor-form">
+            <select data-ds-select class="ds-field__input" name="param_type" form="lib-editor-form">
               {% for t in type_options %}
               <option value="{{ t }}"{% if (!add_type.is_empty() && add_type == *t) || (add_type.is_empty() && *t == "string") %} selected{% endif %}>{{ t }}</option>
               {% endfor %}

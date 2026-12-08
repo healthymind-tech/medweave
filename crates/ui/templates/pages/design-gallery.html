@@ -276,6 +276,15 @@
       {% call ds::field_input("Endpoint id", "g_id", "8f2c6d1e", "text", "Assigned by the server.", "", false, "", true, true) %}{% endcall %}
       {% call ds::field_select("FHIR version", "g_version", select_opts, "Cannot be changed after resources are stored.") %}{% endcall %}
       {% call ds::field_select("Storage", "g_storage", filter_kind, "", "Choose a storage backend.", true) %}{% endcall %}
+      <div class="ds-field">
+        <label class="ds-field__label" for="g-type">Resource type</label>
+        {% call ds::select("g_type", "", "g-type", "field", false, false, true) %}
+          <optgroup label="Clinical"><option>AllergyIntolerance</option><option>Condition</option><option selected>Observation</option><option>Procedure</option></optgroup>
+          <optgroup label="Administrative"><option>Patient</option><option>Practitioner</option><option>Organization</option><option disabled>Person (not served)</option></optgroup>
+        {% endcall %}
+        <p class="ds-field__hint">Groups, a disabled option and a filter box (ds::select … search=true).</p>
+      </div>
+      {% call ds::field_select("Region", "g_region", filter_kind, "Locked while a job runs.", "", false, true) %}{% endcall %}
     {% endcall %}
     {% call ds::field_textarea("Description", "g_desc", "", 3, "Markdown is not rendered.", "", false, "What this endpoint is for") %}{% endcall %}
     {% call ds::stack("sm") %}

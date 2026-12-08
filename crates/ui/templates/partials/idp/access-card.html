@@ -64,18 +64,18 @@
       <input id="access-q" class="ds-field__control" type="search" name="q" value="{{ access.q.q }}" placeholder="{{ i18n.t("idpa-filter") }}" autocomplete="off" spellcheck="false">
     </div>
     <label class="visually-hidden" for="access-type">{{ i18n.t("idpa-col-type") }}</label>
-    <select id="access-type" class="ds-field__control ds-access__select" name="type">
+    <select data-ds-select id="access-type" class="ds-field__control ds-access__select" name="type">
       <option value="">{{ i18n.t("idpa-all-types") }}</option>
       {% for (t, n) in access.types %}<option value="{{ t }}" data-label="{{ t }}"{% if access.is_type(t) %} selected{% endif %}>{{ t }} ({{ n }})</option>{% endfor %}
     </select>
     <label class="visually-hidden" for="access-kind">{{ i18n.t("idpa-col-kind") }}</label>
-    <select id="access-kind" class="ds-field__control ds-access__select" name="kind">
+    <select data-ds-select id="access-kind" class="ds-field__control ds-access__select" name="kind">
       <option value="">{{ i18n.t("idpa-all-kinds") }}</option>
       {% for (k, key, n) in access.kinds %}<option value="{{ k }}" data-label="{{ i18n.t(key) }}"{% if access.is_kind(k) %} selected{% endif %}>{{ i18n.t(key) }} ({{ n }})</option>{% endfor %}
     </select>
     {% if access.endpoints.len() > 1 %}
     <label class="visually-hidden" for="access-ep">{{ i18n.t("idpa-col-endpoint") }}</label>
-    <select id="access-ep" class="ds-field__control ds-access__select" name="ep">
+    <select data-ds-select id="access-ep" class="ds-field__control ds-access__select" name="ep">
       <option value="">{{ i18n.t("idpa-all-endpoints") }}</option>
       {% for e in access.endpoints %}<option value="{{ e }}"{% if access.is_ep(e) %} selected{% endif %}>{{ e }}</option>{% endfor %}
     </select>
@@ -106,12 +106,12 @@
         <div class="ds-access-pick__opts">
           {% if access.endpoints.len() > 1 %}
           <label class="ds-field ds-access-pick__field"><span class="ds-field__label">{{ i18n.t("idpa-col-endpoint") }}</span>
-            <select class="ds-field__control" name="ep" data-access-pick-ep>{% for e in access.endpoints %}<option value="{{ e }}"{% if access.is_default_ep(e) %} selected{% endif %}>{{ e }}</option>{% endfor %}</select></label>
+            <select data-ds-select class="ds-field__control" name="ep" data-access-pick-ep>{% for e in access.endpoints %}<option value="{{ e }}"{% if access.is_default_ep(e) %} selected{% endif %}>{{ e }}</option>{% endfor %}</select></label>
           {% else %}
           {% for e in access.endpoints %}<input type="hidden" name="ep" value="{{ e }}" data-access-pick-ep>{% endfor %}
           {% endif %}
           <label class="ds-field ds-access-pick__field"><span class="ds-field__label">{{ i18n.t("idpa-add-as") }}</span>
-            <select class="ds-field__control" name="kind" data-access-pick-kind>
+            <select data-ds-select class="ds-field__control" name="kind" data-access-pick-kind>
               <option value="auto">{{ i18n.t("idpa-kind-auto") }}</option>
               <option value="patient">{{ i18n.t("idpa-kind-patient") }}</option>
               <option value="fhirUser">{{ i18n.t("idpa-kind-fhiruser") }}</option>
@@ -165,7 +165,7 @@
           <div class="ds-access-paste__opts">
             {% if access.endpoints.len() > 1 %}
             <label class="ds-field ds-access-pick__field"><span class="ds-field__label">{{ i18n.t("idpa-default-endpoint") }}</span>
-              <select class="ds-field__control" name="ep">{% for e in access.endpoints %}<option value="{{ e }}"{% if access.is_default_ep(e) %} selected{% endif %}>{{ e }}</option>{% endfor %}</select>
+              <select data-ds-select class="ds-field__control" name="ep">{% for e in access.endpoints %}<option value="{{ e }}"{% if access.is_default_ep(e) %} selected{% endif %}>{{ e }}</option>{% endfor %}</select>
               <span class="ds-field__hint">{{ i18n.t("idpa-default-endpoint-hint") }}</span></label>
             {% else %}
             {% for e in access.endpoints %}<input type="hidden" name="ep" value="{{ e }}">{% endfor %}

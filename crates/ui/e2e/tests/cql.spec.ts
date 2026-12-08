@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { dsSelect, dsSelectTrigger } from "../pages/ds-select";
 import { join } from "node:path";
 import { test, expect } from "../pages/fixtures";
 import { createResource, deleteResources } from "../pages/api";
@@ -60,7 +61,7 @@ test("the library page draws the define graph and the logic tree", async ({ page
   const graph = page.locator("#cql-define-graph");
   await expect(graph.locator(".ds-cql-node--define").first()).toBeVisible();
   await expect(graph.locator(".ds-cql-node--retrieve").first()).toBeVisible();
-  await page.locator("#cql-define-select").selectOption({ label: "Initial Population" });
+  await dsSelect(page.locator("#cql-define-select"), { label: "Initial Population" });
   const tree = page.locator("#cql-tree");
   await expect(tree.locator(".ds-cql-group--and").first()).toBeVisible();
   await expect(tree).toContainText("Patient.gender = 'female'");

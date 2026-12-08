@@ -72,20 +72,9 @@
   {% call ds::search("q", self.search_label(), q.clone(), self.search_label(), "pkg-q") %}{% endcall %}
   <span data-pkg-pane="installed"{% if view != "installed" %} hidden{% endif %}>{% call ds::filter_select("status", i18n.t("packages-filter-status"), self.status_options(), "pkg-installed-status") %}{% endcall %}</span>
   <span data-pkg-pane="jobs"{% if view != "jobs" %} hidden{% endif %}>{% call ds::filter_select("kind", i18n.t("packages-jobs-filter-kind"), self.kind_options(), "pkg-jobs-kind") %}{% endcall %}</span>
-  {#- The marketplace facets (FHIR version, country, category, publisher,
-      with counts) behind one "Filters" button (ds::more_filters markup,
-      with the hooks the script needs); open, they take a row of their own
-      under the toolbar. -#}
-  <details class="ds-more" id="pkg-market-filters" data-pkg-pane="market"{% if view != "market" %} hidden{% endif %}>
-    <summary class="ds-btn ds-btn--ghost ds-more__toggle">{% call ds::icon("sliders") %}{% endcall %}<span>{{ i18n.t("packages-facets") }}</span><span class="ds-count" id="pkg-market-filter-count" hidden></span></summary>
-    <div class="ds-more__body">
-      {% call ds::filter_select("fhir", i18n.t("packages-filter-fhir"), self.fhir_options(), "pkg-market-fhir") %}{% endcall %}
-      {% call ds::filter_select("country", i18n.t("packages-filter-country"), self.facet_placeholder("packages-market-all-countries"), "pkg-market-country") %}{% endcall %}
-      {% call ds::filter_select("category", i18n.t("packages-filter-category"), self.facet_placeholder("packages-market-all-categories"), "pkg-market-category") %}{% endcall %}
-      {% call ds::filter_select("publisher", i18n.t("packages-filter-authority"), self.facet_placeholder("packages-market-all-publishers"), "pkg-market-publisher") %}{% endcall %}
-      <button type="button" class="ds-btn ds-btn--ghost" id="pkg-market-clear" hidden>{% call ds::icon("x") %}{% endcall %}<span>{{ i18n.t("packages-filter-clear") }}</span></button>
-    </div>
-  </details>
+  {#- The marketplace facets are a rail inside the card (below); on phones
+      it folds into this "Filters (n)" button, which opens it as a sheet. -#}
+  <span class="ds-facets-toggle" data-pkg-pane="market"{% if view != "market" %} hidden{% endif %}>{% call ds::dialog_trigger(i18n.t("packages-facets"), "pkg-facet-sheet", "ghost", "sliders", false, "pkg-market-filters") %}{% endcall %}</span>
   {% call ds::toolbar_spacer() %}{% endcall %}
   <button type="button" class="ds-btn ds-btn--ghost" id="pkg-jobs-discard-all" hidden><span></span></button>
   <span class="ds-card__sub" id="pkg-count" aria-live="polite"></span>
@@ -108,9 +97,20 @@
   </div>
   </div>
   <div data-pkg-pane="market"{% if view != "market" %} hidden{% endif %}>
+  {#- The facet rail (FHIR version, country, category, publisher with
+      counts) left of the results, inside the one card: same toolbar, same
+      card in every view. packages.js fills it (and the phone sheet). -#}
+  <div class="ds-facet-split">
+  <aside class="ds-facets" id="pkg-facets" aria-label="{{ i18n.t("packages-facets") }}"><div class="ds-facets__list" id="pkg-facet-list"></div></aside>
+  <div class="ds-facet-split__main">
   <div id="pkg-market-error" hidden></div>
   {% let mcols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-name")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-publisher")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-latest")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-status")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-col-actions"))] %}
   {% call ds::table_live(mcols, i18n.t("packages-tab-market"), "pkg-market-rows", false, true) %}{% endcall %}
+  </div>
+  </div>
+  {% call ds::dialog("pkg-facet-sheet", i18n.t("packages-facets"), i18n.t("packages-close"), false, "", "sm") %}
+  <div class="ds-facets__list" id="pkg-facet-sheet-list"></div>
+  {% endcall %}
   </div>
   <div data-pkg-pane="jobs"{% if view != "jobs" %} hidden{% endif %}>
   {% let jcols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-package")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-kind")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-status")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-progress")), helios_ui_chrome::ds::Col::num(i18n.t("packages-jobs-col-resources")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-when")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-duration")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-errors")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-jobs-col-actions"))] %}
@@ -177,7 +177,7 @@
       <div class="ds-cluster ds-gap-md ds-align-end">
         <div class="ds-field">
           <label class="ds-field__label" for="pkg-wz-version">{{ i18n.t("packages-install-version") }}</label>
-          <select class="ds-field__control ds-field__select" id="pkg-wz-version"></select>
+          {% call ds::select("", "", "pkg-wz-version") %}{% endcall %}
         </div>
         <p class="ds-card__sub ds-grow" id="pkg-wz-totals" aria-live="polite"></p>
       </div>
@@ -203,6 +203,11 @@
       {% let ccols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-package")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-action")), helios_ui_chrome::ds::Col::num(i18n.t("packages-col-resources"))] %}
       {% call ds::table_live(ccols, i18n.t("packages-step-confirm"), "pkg-wz-confirm-rows", true, true) %}{% endcall %}
     </div>
+
+    <details class="ds-details-log" id="pkg-wz-planstep" hidden>
+      <summary id="pkg-wz-planstep-title"></summary>
+      <ul class="ds-stack ds-gap-xs" id="pkg-wz-planstep-list"></ul>
+    </details>
 
     <div class="ds-stack ds-gap-md" id="pkg-wz-progress" hidden>
       <p class="ds-subhead" id="pkg-wz-phase" role="status" aria-live="polite"></p>

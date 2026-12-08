@@ -80,7 +80,7 @@
 {% macro fixed_select(id, name, label, selected, values, labels) %}
 <div id="{{ id }}" class="ds-field ds-combobox ds-combobox--fixed" data-combobox data-combobox-mode="fixed">
   <span id="{{ id }}-label" class="ds-field__label">{{ label }}</span>
-  <select class="ds-field__input" name="{{ name }}" aria-labelledby="{{ id }}-label" data-combobox-native>
+  <select class="ds-field__input" name="{{ name }}" aria-labelledby="{{ id }}-label" data-combobox-native data-ds-select>
     {% for value in values %}
     <option value="{{ value }}"{% if selected == *value %} selected{% endif %}>{{ labels[loop.index0] }}</option>
     {% endfor %}

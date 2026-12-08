@@ -14,7 +14,15 @@
 //!
 //! An install that continues a preview names it (`planJob` in the request);
 //! one that continues a discarded preview is refused with `409` and the
-//! explained code `preview_discarded`.
+//! explained code `preview_discarded`. An install records the preview it
+//! continues (`planJob`); that preview becomes *consumed* (`consumedBy`,
+//! `consumedAt`), a re-plan naming its predecessor (`planJob` on a dry run)
+//! *supersedes* it (`supersededBy`, `supersededAt`), and so does an install
+//! for every other open preview of the same package. Continuing a consumed or
+//! superseded preview is refused with `409` (`preview_consumed`,
+//! `preview_superseded`). The job list reads previews left over from before
+//! this link (a later finished install of the same package version, or that
+//! version installed now) as consumed.
 //! | `GET /admin/packages/registry/search?q=&fhirversion=` | registry catalog search (marketplace metadata merged, Taiwan first) |
 //! | `GET /admin/packages/registry/marketplace?q=&category=&country=&authority=` | IG marketplace index |
 //! | `GET /admin/packages/registry/versions/{name}` | published versions |
@@ -370,8 +378,7 @@ pub async fn jobs_handler(State(manager): State<Manager>) -> Response {
     }
     // The list omits per-job plans/logs to stay small.
     let jobs: Vec<Value> = manager
-        .jobs()
-        .list_shared()
+        .jobs_listed()
         .await
         .into_iter()
         .map(|v| {
@@ -385,6 +392,9 @@ pub async fn jobs_handler(State(manager): State<Manager>) -> Response {
                 "fhirVersion": v.fhir_version, "retryOf": v.retry_of,
                 "createdAt": v.created_at, "finishedAt": v.finished_at,
                 "discardedAt": v.discarded_at,
+                "planJob": v.plan_job, "consumedBy": v.consumed_by,
+                "consumedAt": v.consumed_at, "supersededBy": v.superseded_by,
+                "supersededAt": v.superseded_at,
             })
         })
         .collect();
