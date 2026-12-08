@@ -573,7 +573,7 @@
           : { comparator: "", value: wire };
     var wrap = document.createElement("span");
     wrap.className = "ds-builder-row__orvalue";
-    var comparator = document.createElement("select");
+    var comparator = window.HfsSelect.create({ className: "" });
     comparator.className = "ds-builder-row__comparator";
     comparator.setAttribute("aria-label", sections.dataset.msgMatchIs);
     option(comparator, "", sections.dataset.msgMatchIs, !parsed.comparator);
@@ -1120,7 +1120,7 @@
   function appendTail(row, part) {
     var value = part.value;
     var selectedMod = part.modifier;
-    var modifier = document.createElement("select");
+    var modifier = window.HfsSelect.create({ className: "" });
     modifier.className = "ds-builder-row__modifier";
     modifier.setAttribute("aria-label", sections.dataset.msgModifyHeading);
     option(modifier, "", sections.dataset.msgMatchIs, !selectedMod);
@@ -1311,7 +1311,7 @@
 
       seg.appendChild(chainLabel("›"));
 
-      var typeSel = document.createElement("select");
+      var typeSel = window.HfsSelect.create({ className: "" });
       typeSel.className = "ds-builder-row__ctype";
       typeSel.setAttribute("aria-label", sections.dataset.msgHasType);
       seg.appendChild(typeSel);
@@ -1464,7 +1464,7 @@
     var target = null;
     if (!reverse) {
       row.appendChild(chainLabel(":"));
-      target = document.createElement("select");
+      target = window.HfsSelect.create({ className: "" });
       target.className = "ds-builder-row__itarget";
       target.setAttribute("aria-label", sections.dataset.msgHasType);
       row.appendChild(target);
@@ -1889,7 +1889,7 @@
       key.placeholder = sections.dataset.msgParam;
       key.spellcheck = false;
     } else {
-      key = document.createElement("select");
+      key = window.HfsSelect.create({ className: "" });
       key.setAttribute("aria-label", sections.dataset.msgParam);
       var keys = kind === "include" ? INCLUDE_KEYS : CONTROL_KEYS;
       keys.forEach(function (k) {
@@ -1920,7 +1920,7 @@
     var selectedMod = part.modifier;
 
     if (kind !== "control") {
-      var modifier = document.createElement("select");
+      var modifier = window.HfsSelect.create({ className: "" });
       modifier.className = "ds-builder-row__modifier";
       modifier.setAttribute("aria-label", sections.dataset.msgModifyHeading);
       option(modifier, "", sections.dataset.msgMatchIs, !selectedMod);

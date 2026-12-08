@@ -133,6 +133,39 @@ fn fields_wire_labels_hints_and_errors() {
 #[template(
     ext = "html",
     source = r#"{% import "ds/macros.html" as ds %}
+{%- call ds::select("type", "Resource type", "rt", "field", true, false, true, "f1", "rt-hint") %}<optgroup label="Clinical"><option>Observation</option></optgroup>{% endcall %}
+{%- call ds::select("sort", "Sort", "", "filter") %}<option value="a">A</option>{% endcall %}
+{%- call ds::filter_select("s", "State", opts) %}{% endcall %}"#
+)]
+struct Selects {
+    opts: Vec<Opt>,
+}
+
+/// Every select the macros render is the design-system select (marked for
+/// ds-select.js and the `tpl-select` lint), with its look, its ARIA and its
+/// body of options / option groups.
+#[test]
+fn selects_are_the_design_system_select() {
+    let html = Selects {
+        opts: vec![Opt::new("", "Any").selected(true)],
+    }
+    .render()
+    .unwrap();
+    assert!(html.contains(
+        r#"<select class="ds-field__control ds-field__select" data-ds-select name="type" id="rt" aria-label="Resource type" required aria-required="true" data-ds-select-search form="f1" aria-describedby="rt-hint"><optgroup label="Clinical">"#
+    ));
+    assert!(html.contains(r#"<select class="ds-filter__select" data-ds-select name="sort" aria-label="Sort"><option value="a">A</option></select>"#));
+    assert!(html.contains(r#"<select class="ds-filter__select" name="s" data-ds-select>"#));
+    assert_eq!(
+        html.matches("<select").count(),
+        html.matches("data-ds-select").count() - 1
+    );
+}
+
+#[derive(Template)]
+#[template(
+    ext = "html",
+    source = r#"{% import "ds/macros.html" as ds %}
 {%- call ds::badge("ok", "P") %}{% endcall %}{% call ds::badge("warn", "P") %}{% endcall %}{% call ds::badge("danger", "P") %}{% endcall %}{% call ds::badge("info", "P") %}{% endcall %}{% call ds::badge("accent", "P") %}{% endcall %}{% call ds::badge("muted", "P") %}{% endcall %}
 {%- call ds::alert("danger", "Failed", "Boom") %}{% endcall %}
 {%- call ds::alert("ok", "", "Done") %}{% endcall %}

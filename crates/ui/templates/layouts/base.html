@@ -52,6 +52,9 @@
        current item and fade only an edge that continues; dialogs move focus
        in and trap it; empty stacked-table cells are marked. -->
   <script src="{{ status.assets() }}/ds.js" defer></script>
+  <!-- The design-system select (DESIGN.md § Select): every SELECT shows as
+       a button + listbox popup; the native control stays the form value. -->
+  <script src="{{ status.assets() }}/ds-select.js" defer></script>
   <!-- The shared busy states (#679); ahead of every page script by defer's
        document order, because page scripts call into window.hfsBusy. -->
   <script src="{{ status.assets() }}/busy.js" defer></script>

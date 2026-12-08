@@ -71,7 +71,7 @@
   <div class="ds-cluster ds-gap-md ds-align-end ds-cql-graph-tools">
     <div class="ds-field">
       <label class="ds-field__label" for="cql-define-select">{{ i18n.t("cql-define-pick") }}</label>
-      <select class="ds-field__control ds-field__select" id="cql-define-select" disabled><option value="">{{ i18n.t("cql-define-pick-placeholder") }}</option></select>
+      {% call ds::select("", "", "cql-define-select", "field", false, true) %}<option value="">{{ i18n.t("cql-define-pick-placeholder") }}</option>{% endcall %}
     </div>
     <ul class="ds-cql-legend" aria-label="{{ i18n.t("cql-legend") }}">
       <li><span class="ds-cql-swatch ds-cql-swatch--define" aria-hidden="true"></span>{{ i18n.t("cql-js-kind-define") }}</li>

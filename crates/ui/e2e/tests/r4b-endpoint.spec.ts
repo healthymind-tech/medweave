@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { dsSelect, dsSelectTrigger } from "../pages/ds-select";
 import { BASE, signIn } from "../pages/manager-routes";
 
 // An R4B endpoint next to the R4 default (manager leg, a build with R4 and
@@ -24,7 +25,7 @@ test("create an R4B endpoint in the wizard and use it", async ({ page }) => {
 
   await page.locator('input[name="display_name"]').fill("R4B sandbox");
   await page.locator('input[name="name"]').fill(NAME);
-  await version.selectOption("R4B");
+  await dsSelect(version, "R4B");
   // Through the steps to the review, then create.
   const next = page.locator("[data-wizard-next]");
   for (let i = 0; i < 6 && (await next.isVisible()); i++) await next.click();

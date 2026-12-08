@@ -234,10 +234,36 @@
 </label>
 {% endmacro %}
 
+{#- ================================================================== Select
+    The design-system select (ds-select.js, DESIGN.md § Select): a button
+    with the value and a chevron opening a listbox popup (type-ahead, a
+    filter box for long lists, option groups, a bottom sheet on phones);
+    the native SELECT it renders stays the form control. Never write a raw
+    <select> (ds_lint `tpl-select`): use filter_select / field_select, or
+    select(…) with the <option>s (and <optgroup>s) as its body:
+    select(name, label="", id="", look="field", required=false,
+           disabled=false, search=false, form="", describedby="")
+      look: "field" (full width, form) | "filter" (toolbar, compact);
+      label: the accessible name when no <label for> names it;
+      search: a filter box even for a short list (> 10 options get one).
+    Page scripts build one with HfsSelect.create({…}) (ds-select.js).
+-#}
+{% macro select(name, label="", id="", look="field", required=false, disabled=false, search=false, form="", describedby="") %}
+<select class="{% if look == "filter" %}ds-filter__select{% else %}ds-field__control ds-field__select{% endif %}" data-ds-select
+  {%- if !name.is_empty() %} name="{{ name }}"{% endif %}
+  {%- if !id.is_empty() %} id="{{ id }}"{% endif %}
+  {%- if !label.is_empty() %} aria-label="{{ label }}"{% endif %}
+  {%- if required %} required aria-required="true"{% endif %}
+  {%- if disabled %} disabled{% endif %}
+  {%- if search %} data-ds-select-search{% endif %}
+  {%- if !form.is_empty() %} form="{{ form }}"{% endif %}
+  {%- if !describedby.is_empty() %} aria-describedby="{{ describedby }}"{% endif %}>{{ caller() }}</select>
+{%- endmacro %}
+
 {% macro filter_select(name, label, options, id="") %}
 <label class="ds-filter">
   <span class="ds-visually-hidden">{{ label }}</span>
-  <select class="ds-filter__select" name="{{ name }}"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>
+  <select class="ds-filter__select" name="{{ name }}"{% if !id.is_empty() %} id="{{ id }}"{% endif %} data-ds-select>
     {%- for o in options.iter() %}
     <option value="{{ o.value }}"{% if o.selected %} selected{% endif %}{% if o.disabled %} disabled{% endif %}>{{ o.label }}</option>
     {%- endfor %}
@@ -500,7 +526,7 @@
 {%- let fid = helios_ui_chrome::ds::field_id(id, name) -%}
 <div class="ds-field{% if !error.is_empty() %} ds-field--error{% endif %}">
   <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="ds-field__req" aria-hidden="true">*</span>{% endif %}</label>
-  <select class="ds-field__control ds-field__select" id="{{ fid }}" name="{{ name }}"
+  <select class="ds-field__control ds-field__select" id="{{ fid }}" name="{{ name }}" data-ds-select
     {%- if required %} required aria-required="true"{% endif %}
     {%- if disabled %} disabled{% endif %}
     {%- if !error.is_empty() %} aria-invalid="true"{% endif %}

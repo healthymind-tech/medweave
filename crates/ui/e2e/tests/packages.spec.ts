@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
+import { dsSelect, dsSelectTrigger } from "../pages/ds-select";
 import { BASE, signIn } from "../pages/manager-routes";
 
 // IG Packages, the package manager (DESIGN.md list template): the views as
@@ -68,7 +69,8 @@ class FakeApi {
 
   summary(j: Job) {
     const { id, kind, package: p, tenant, status, phase, packagesTotal, packagesDone, resourcesTotal, resourcesDone, createdAt, finishedAt } = j;
-    return { id, kind, package: p, tenant, status, phase, packagesTotal, packagesDone, resourcesTotal, resourcesDone, errors: (j.errors || []).length, createdAt, finishedAt, discardedAt: j.discardedAt };
+    return { id, kind, package: p, tenant, status, phase, packagesTotal, packagesDone, resourcesTotal, resourcesDone, errors: (j.errors || []).length, createdAt, finishedAt, discardedAt: j.discardedAt,
+      planJob: j.planJob, consumedBy: j.consumedBy, consumedAt: j.consumedAt, supersededBy: j.supersededBy, supersededAt: j.supersededAt };
   }
 
   // The plan of name#version: the package and its dependencies.
@@ -211,7 +213,7 @@ class FakeApi {
         extension: [{ url: "https://medweave.healthymind.tech/fhir/StructureDefinition/error-detail", extension: Object.entries(details).map(([url, v]) => ({ url, valueString: v })) }] }] }),
     });
     if (path === "/jobs/discard-previews" && method === "POST") {
-      const open = this.jobs.filter((j) => j.kind === "plan" && j.status !== "running" && !j.discardedAt);
+      const open = this.jobs.filter((j) => j.kind === "plan" && j.status !== "running" && !j.discardedAt && !j.consumedAt && !j.supersededAt);
       for (const j of open) j.discardedAt = new Date().toISOString();
       return json({ discarded: open.length, jobs: open.map((j) => j.id) });
     }
@@ -279,14 +281,25 @@ class FakeApi {
       if (!body.dryRun && from && from.discardedAt) {
         return coded(409, "preview_discarded", `the preview of ${from.package} (job ${from.id}) was discarded`, { package: from.package });
       }
+      if (!body.dryRun && from && (from.consumedAt || from.supersededAt)) {
+        const code = from.consumedAt ? "preview_consumed" : "preview_superseded";
+        return coded(409, code, `the preview of ${from.package} (job ${from.id}) is over`, { package: from.package });
+      }
       const [name, version] = String(body.package).split("#");
       const plan = this.plan(name, version || null, body.options || {});
+      const now = new Date().toISOString();
       if (body.dryRun) {
-        return json(this.job("plan", body.package, { status: "succeeded", finishedAt: new Date().toISOString(), packagesTotal: plan.plan.installOrder.length, packagesDone: plan.plan.installOrder.length, result: plan, request: body }), 202);
+        const j = this.job("plan", body.package, { status: "succeeded", finishedAt: now, packagesTotal: plan.plan.installOrder.length, packagesDone: plan.plan.installOrder.length, result: plan, request: body, planJob: body.planJob });
+        // Like the server: a re-plan supersedes the preview it names.
+        if (from && from.kind === "plan" && !from.discardedAt && !from.consumedAt && !from.supersededAt) Object.assign(from, { supersededBy: j.id, supersededAt: now });
+        return json(j, 202);
       }
       const outcome = this.nextOutcome;
       this.nextOutcome = null;
-      return json(this.job("install", plan.plan.root, { _plan: plan, _order: plan.plan.installOrder, _root: plan.plan.root, request: body, _outcome: outcome }), 202);
+      const j = this.job("install", plan.plan.root, { _plan: plan, _order: plan.plan.installOrder, _root: plan.plan.root, request: body, _outcome: outcome, planJob: body.planJob });
+      // …and an install consumes the preview it continues.
+      if (from && from.kind === "plan") Object.assign(from, { consumedBy: j.id, consumedAt: now });
+      return json(j, 202);
     }
     m = path.match(/^\/([^/]+)\/([^/]+)$/);
     if (m) {
@@ -360,7 +373,7 @@ test("empty Installed view: the empty state's one action opens the install dialo
   await expect(empty).toBeVisible();
   // The Installed view has its own controls only.
   await expect(page.locator("#pkg-q")).toBeVisible();
-  await expect(page.locator("#pkg-installed-status")).toBeVisible();
+  await expect(dsSelectTrigger(page.locator("#pkg-installed-status"))).toBeVisible();
   await expect(page.locator("#pkg-market-filters")).toBeHidden();
   await empty.getByRole("button", { name: "Install package" }).click();
   await expect(page.locator("#pkg-install-dialog")).toBeVisible();
@@ -449,10 +462,10 @@ test("upgrade and remove: newer versions offer Upgrade; removing a dependency na
   const guide = page.locator("#pkg-installed-rows tr").filter({ hasText: "example.guide" });
   await expect(guide.locator('.ds-badge[data-kind="update"]')).toContainText("1.1.0");
   // The status filter narrows to updates (and replaces the URL).
-  await page.locator("#pkg-installed-status").selectOption("update");
+  await dsSelect(page.locator("#pkg-installed-status"), "update");
   await expect(page).toHaveURL(/status=update/);
   await expect(page.locator("#pkg-installed-rows tr")).toHaveCount(1);
-  await page.locator("#pkg-installed-status").selectOption("");
+  await dsSelect(page.locator("#pkg-installed-status"), "");
 
   // Removing the dependency is refused while the guide needs it.
   const base = page.locator("#pkg-installed-rows tr").filter({ hasText: "example.base" });
@@ -479,7 +492,7 @@ test("upgrade and remove: newer versions offer Upgrade; removing a dependency na
   await expect(page.locator("#pkg-installed-rows tr")).toHaveCount(1);
 });
 
-test("marketplace: facets as toolbar filters with counts, paging in place, the guide's detail panel", async ({ page }) => {
+test("marketplace: a facet rail with counts inside the card, paging in place, the guide's detail panel", async ({ page }) => {
   const api = new FakeApi();
   await open(page, api, EP + "?view=market");
   const rows = page.locator("#pkg-market-rows tr");
@@ -489,19 +502,35 @@ test("marketplace: facets as toolbar filters with counts, paging in place, the g
   await page.locator(".ds-pg-foot").getByRole("button", { name: /Next/ }).click();
   await expect(page).toHaveURL(/page=2/);
   await expect(rows).toHaveCount(13);
-  // A facet narrows and resets the page.
-  await page.locator("#pkg-market-filters summary").click();
-  const category = page.locator("#pkg-market-category");
-  await expect(category.locator("option", { hasText: "Financial (11)" })).toHaveCount(1);
-  await category.selectOption("Financial");
+  // The rail sits inside the card, left of the table, below the toolbar.
+  const rail = page.locator("#pkg-facets");
+  await expect(rail).toBeVisible();
+  const [railBox, tableBox, toolbarBox] = await Promise.all([rail.boundingBox(), page.locator("#pkg-market-rows").boundingBox(), page.locator("#page-card .ds-pg-toolbar").boundingBox()]);
+  expect(railBox!.x + railBox!.width).toBeLessThanOrEqual(tableBox!.x + 1);
+  expect(railBox!.y).toBeGreaterThanOrEqual(toolbarBox!.y + toolbarBox!.height - 1);
+  // A facet narrows and resets the page; its count is right-aligned.
+  const financial = rail.locator('[data-facet="category"][data-value="Financial"]');
+  await expect(financial.locator(".count")).toHaveText("11");
+  await financial.click();
   await expect(page).toHaveURL(/category=Financial/);
   await expect(page).not.toHaveURL(/page=2/);
   await expect(rows).toHaveCount(11);
-  await expect(category).toHaveValue("Financial");
-  await expect(page.locator("#pkg-market-filter-count")).toHaveText("1");
+  await expect(rail.locator('[data-facet="category"][data-value="Financial"]')).toHaveAttribute("aria-current", "true");
+  // A second facet; both in the address.
+  await rail.locator('[data-facet="country"][data-value="tw"]').click();
+  await expect(page).toHaveURL(/country=tw/);
+  await expect(page).toHaveURL(/category=Financial/);
+  // A group folds.
+  const countryHead = rail.locator('[data-facet-group="country"] .ds-facets__head');
+  await countryHead.click();
+  await expect(countryHead).toHaveAttribute("aria-expanded", "false");
+  await expect(rail.locator('[data-facet="country"]').first()).toBeHidden();
+  await countryHead.click();
   // Clearing the filters and searching in the toolbar.
   await page.locator("#pkg-market-clear").click();
   await expect(page).not.toHaveURL(/category=/);
+  await expect(page).not.toHaveURL(/country=/);
+  await expect(page.locator("#pkg-market-clear")).toHaveCount(0);
   await page.locator("#pkg-q").fill("example guide");
   await page.locator("#pkg-q").fill("Example Guide");
   await expect(rows).toHaveCount(1);
@@ -689,7 +718,7 @@ test("a preview is discarded from its Jobs row: it leaves the list and the notic
   await expect(page.locator("#pkg-jobs-rows")).toContainText("No package jobs");
   await expect(page.locator("#pkg-preview-notice")).toBeHidden();
   // The "Discarded previews" filter shows it, muted, with no way to continue.
-  await page.locator("#pkg-jobs-kind").selectOption("discarded");
+  await dsSelect(page.locator("#pkg-jobs-kind"), "discarded");
   const kept = page.locator("#pkg-jobs-rows tr").first();
   await expect(kept.locator('.ds-badge[data-kind="discarded"]')).toHaveText("discarded");
   await expect(kept.locator('.ds-badge[data-kind="discarded"]')).toHaveClass(/ds-badge--muted/);
@@ -902,7 +931,7 @@ for (const width of [1440, 1920, 390]) {
       await expect(seg.getByRole("link", { name: label })).toBeFocused();
       seen[view] = await boxes(page);
     }
-    // The market's facets are toolbar filters with counts — no rail.
+    // The market's facet rail is inside the card — no rail beside it.
     for (const v of ["market", "jobs", "installed"]) {
       expect(seen[v].toolbar, v).toEqual(seen.installed.toolbar);
       expect(seen[v].segmented, v).toEqual(seen.installed.segmented);
@@ -934,10 +963,8 @@ test("each view keeps its own filters in the address; Back / Forward restore vie
   await page.locator(".ds-pg-foot").getByRole("button", { name: /Next/ }).click();
   await expect(page).toHaveURL(/page=2/);
   // A facet replaces that entry and resets the page.
-  await page.locator("#pkg-market-filters summary").click();
-  const country = page.locator("#pkg-market-country");
-  await expect(country.locator("option")).not.toHaveCount(1);
-  await country.selectOption("tw");
+  const country = page.locator('#pkg-facet-list [data-facet="country"][data-value="tw"]');
+  await country.click();
   await expect(page).toHaveURL(/country=tw/);
   await expect(page).not.toHaveURL(/page=2/);
   await expect(page.locator("#pkg-count")).toContainText(/Guides: \d+/);
@@ -949,7 +976,7 @@ test("each view keeps its own filters in the address; Back / Forward restore vie
   await page.goBack();
   await expect(page).toHaveURL(/country=tw/);
   await expect(seg.getByRole("link", { name: "Marketplace" })).toHaveAttribute("aria-current", "true");
-  await expect(page.locator("#pkg-market-country")).toHaveValue("tw");
+  await expect(page.locator('#pkg-facet-list [data-facet="country"][data-value="tw"]')).toHaveAttribute("aria-current", "true");
   await page.goBack();
   await expect(page).toHaveURL(/view=market$/);
   await page.goBack();
@@ -958,11 +985,81 @@ test("each view keeps its own filters in the address; Back / Forward restore vie
   await expect(page.locator("#pkg-installed-rows tr")).toHaveCount(1);
   await page.goForward();
   await page.goForward();
-  await expect(page.locator("#pkg-market-country")).toHaveValue("tw");
+  await expect(page.locator('#pkg-facet-list [data-facet="country"][data-value="tw"]')).toHaveAttribute("aria-current", "true");
   expect(await page.evaluate(() => (window as any).__pkgMarker)).toBe("kept");
 
   // A deep link opens the view with its filters.
   await page.goto(BASE + EP + "?view=market&country=tw");
-  await expect(page.locator("#pkg-market-country")).toHaveValue("tw");
+  await expect(page.locator('#pkg-facet-list [data-facet="country"][data-value="tw"]')).toHaveAttribute("aria-current", "true");
   await expect(seg.getByRole("link", { name: "Marketplace" })).toHaveAttribute("aria-current", "true");
+});
+
+test("one wizard run leaves one job: a re-plan supersedes, the install consumes its preview; the install shows its plan step", async ({ page }) => {
+  const api = new FakeApi();
+  await open(page, api);
+  await page.locator("#pkg-install-trigger").click();
+  await page.locator('[data-pkg-way="name"]').click();
+  await page.locator("#pkg-byname-name").fill("example.guide");
+  await page.locator("#pkg-byname-version").fill("1.0.0");
+  await page.locator("#pkg-install-submit").click();
+  const wizard = page.locator("#pkg-wizard");
+  await expect(wizard.locator("#pkg-wz-tree tr")).not.toHaveCount(0);
+  await wizard.locator("#pkg-wz-next").click();
+  await expect(wizard.locator("#pkg-wz-options")).toBeVisible();
+  // An options change: the confirm step plans again.
+  await wizard.locator("#pkg-opt-examples").check();
+  await wizard.locator("#pkg-wz-next").click();
+  await expect(wizard.locator("#pkg-wz-confirm")).toBeVisible();
+  await expect(wizard.locator("#pkg-wz-next")).toHaveText(/Install 2 packages/);
+  await expect.poll(() => api.jobs.filter((j) => j.kind === "plan").length).toBe(2);
+  await wizard.locator("#pkg-wz-next").click();
+  await expect(wizard.locator("#pkg-wz-result")).toBeVisible({ timeout: 10_000 });
+  // The install's detail starts with the preview it came from.
+  const planStep = wizard.locator("#pkg-wz-planstep");
+  await expect(planStep).toBeVisible();
+  await expect(planStep.locator("summary")).toContainText("Step 1");
+  await planStep.locator("summary").click();
+  await expect(planStep.locator("li")).toHaveCount(2);
+  await wizard.locator("#pkg-wz-next").click();
+  await expect(wizard).toBeHidden();
+
+  const plans = api.jobs.filter((j) => j.kind === "plan");
+  const install = api.jobs.find((j) => j.kind === "install")!;
+  expect(install.planJob).toBe(plans[0].id);
+  expect(plans[0].consumedBy).toBe(install.id);
+  expect(plans[1].supersededBy).toBe(plans[0].id);
+
+  await page.locator('a.ds-segmented__item[href="?view=jobs"]').click();
+  await expect(page).toHaveURL(/view=jobs/);
+  await expect(page.locator("#pkg-jobs-rows tr")).toHaveCount(1);
+  await expect(page.locator('#pkg-jobs-rows .ds-badge[data-kind="install"]')).toHaveCount(1);
+  await expect(page.locator("#pkg-preview-notice")).toBeHidden();
+  // The ended previews are one filter away, each saying how it ended.
+  await dsSelect(page.locator("#pkg-jobs-kind"), "discarded");
+  await expect(page.locator("#pkg-jobs-rows tr")).toHaveCount(2);
+  await expect(page.locator('#pkg-jobs-rows .ds-badge[data-kind="consumed"]')).toHaveCount(1);
+  await expect(page.locator('#pkg-jobs-rows .ds-badge[data-kind="superseded"]')).toHaveCount(1);
+  // The install row opens on the result with its plan step.
+  await dsSelect(page.locator("#pkg-jobs-kind"), "");
+  await page.locator("#pkg-jobs-rows tr").first().locator("a.ds-row-link").click();
+  await expect(wizard.locator("#pkg-wz-planstep")).toBeVisible();
+});
+
+test("marketplace on a phone: the facets fold into a Filters (n) button that opens them as a sheet", async ({ page }) => {
+  const api = new FakeApi();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, api, EP + "?view=market&category=Financial");
+  await expect(page.locator("#pkg-market-rows tr")).toHaveCount(11);
+  await expect(page.locator("#pkg-facets")).toBeHidden();
+  const button = page.locator("#pkg-market-filters");
+  await expect(button).toBeVisible();
+  await expect(button).toContainText("(1)");
+  await button.click();
+  const sheet = page.locator("#pkg-facet-sheet");
+  await expect(sheet).toBeVisible();
+  await sheet.locator('[data-facet="country"][data-value="tw"]').click();
+  await expect(sheet).toBeHidden();
+  await expect(page).toHaveURL(/country=tw/);
+  await expect(button).toContainText("(2)");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

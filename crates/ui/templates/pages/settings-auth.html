@@ -39,7 +39,7 @@
     {% call ds::grid(2) %}
       <div class="ds-field">
         <label class="ds-field__label" for="cs-anonymousRole">{{ i18n.t("mgr-cs-anonymous-role") }}</label>
-        <select class="ds-field__control ds-field__select" id="cs-anonymousRole" name="anonymousRole" aria-describedby="cs-anonymousRole-hint"{% if self.pinned("anonymousRole") || form.mode != "none" %} disabled{% endif %}>
+        <select data-ds-select class="ds-field__control ds-field__select" id="cs-anonymousRole" name="anonymousRole" aria-describedby="cs-anonymousRole-hint"{% if self.pinned("anonymousRole") || form.mode != "none" %} disabled{% endif %}>
           {% for o in self.anonymous_roles() %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
         </select>
         <p class="ds-field__hint" id="cs-anonymousRole-hint">{% if self.pinned("anonymousRole") %}{{ i18n.t("console-settings-pinned") }} HFS_CONSOLE_ANONYMOUS_ROLE{% else %}{{ i18n.t("mgr-cs-anonymous-role-hint") }}{% endif %}</p>
@@ -85,7 +85,7 @@
         </div>
         <div class="ds-field">
           <label class="ds-field__label" for="cs-oidc.defaultRole">{{ i18n.t("console-settings-oidc-default-role") }}</label>
-          <select class="ds-field__control ds-field__select" id="cs-oidc.defaultRole" name="oidc.defaultRole"{% if self.pinned("oidc.defaultRole") %} disabled{% endif %}>
+          <select data-ds-select class="ds-field__control ds-field__select" id="cs-oidc.defaultRole" name="oidc.defaultRole"{% if self.pinned("oidc.defaultRole") %} disabled{% endif %}>
             {% for o in self.default_roles() %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
           </select>
           {% if self.pinned("oidc.defaultRole") %}<p class="ds-field__hint">{{ i18n.t("console-settings-pinned") }} HFS_CONSOLE_OIDC_DEFAULT_ROLE</p>{% endif %}

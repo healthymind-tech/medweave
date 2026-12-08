@@ -18,7 +18,7 @@
     <span class="ds-badge ds-badge--muted" id="query-results-previous" hidden>{{ i18n.t("queries-results-previous") }}</span>
     <div class="ds-query-results__sort">
       <span id="query-results-sort-label">{{ i18n.t("queries-sort-label") }}</span>
-      <select id="query-results-sort" aria-labelledby="query-results-sort-label" data-combobox-select>
+      <select data-ds-select id="query-results-sort" aria-labelledby="query-results-sort-label" data-combobox-select>
         <option value="">{{ i18n.t("queries-sort-default") }}</option>
         <option value="-_lastUpdated">{{ i18n.t("queries-sort-recent") }}</option>
         <option value="_lastUpdated">{{ i18n.t("queries-sort-oldest") }}</option>

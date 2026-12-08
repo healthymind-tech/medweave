@@ -24,7 +24,7 @@
   </div>
   <div class="ds-field idp-provider__realm" data-idp-internal{% if current.is_empty() %} hidden{% endif %}>
     <label class="ds-field__label" for="f-auth_realm">{{ i18n.t("idpc-sec-realm") }}</label>
-    <select class="ds-field__control" id="f-auth_realm" name="auth_realm">
+    <select data-ds-select class="ds-field__control" id="f-auth_realm" name="auth_realm">
       {% for r in choices.iter() %}<option value="{{ r.name }}"{% if r.name == current %} selected{% endif %}>{{ r.display }} — {{ r.issuer }}</option>{% endfor %}
     </select>
     <p class="ds-field__hint">{{ i18n.t("idpc-sec-realm-hint") }} <a href="/ui/idp">{{ i18n.t("idpc-sec-manage") }}</a></p>

@@ -34,6 +34,15 @@ Rules
                        of the page-type layouts (ds/pages/*.html) or an auth
                        layout — zero baseline (DESIGN.md § 6)
 
+  tpl-select           a <select> that is not the design-system select: every
+                       one is written with ds::select / ds::field_select /
+                       ds::filter_select, or (a page hook the macros cannot
+                       carry) marked `data-ds-select` — zero baseline
+  js-select            a page script that builds a SELECT itself
+                       (createElement("select") / h("select", …)) instead of
+                       HfsSelect.create (crates/ui/assets/ds-select.js) — zero
+                       baseline
+
 ds.css and ds/ templates have a zero baseline: any finding there fails.
 
 Metric (NO_GROWTH, baseline.json "metrics"):
@@ -84,6 +93,8 @@ RULES = {
     "tpl-inline-style": "inline style attribute — use a ds macro or class",
     "tpl-script-swap": "page <script src> without data-swap-safe — make the script lifecycle-clean (HM.page) and mark it",
     "tpl-page-layout": "page template must extend a page-type layout (ds/pages/*.html) or an auth layout (DESIGN.md § 6)",
+    "tpl-select": "raw <select> — use ds::select / ds::field_select / ds::filter_select (the design-system select, DESIGN.md § Select)",
+    "js-select": "a script builds a <select> itself — use HfsSelect.create (ds-select.js)",
     "css-vendor-list": "a vendor pseudo (::-webkit-* / ::-moz-* / :-ms-*) shares a selector list with another engine's or a plain selector — browsers drop the whole rule; give each engine its own rule",
 }
 
@@ -259,6 +270,9 @@ def scan_css(rel: str, text: str, out: list):
 
 CLASS_ATTR_RE = re.compile(r"""\bclass\s*=\s*(["'])(.*?)\1""", re.S)
 TABLE_RE = re.compile(r"<table\b", re.I)
+SELECT_TAG_RE = re.compile(r"<select\b[^>]*>", re.I | re.S)
+JS_SELECT_RE = re.compile(r"""createElement\(\s*["']select["']\s*\)|\bh\(\s*["']select["']""")
+JS_SELECT_OWNER = "crates/ui/assets/ds-select.js"
 TABLIST_RE = re.compile(r"""role\s*=\s*["']tablist["']""")
 STYLE_RE = re.compile(r"""\sstyle\s*=\s*["']""")
 CARD_TOKEN_RE = re.compile(r"(?<![\w-])card(?![\w-])")
@@ -280,6 +294,9 @@ def scan_template(rel: str, text: str, out: list):
 
     for m in TABLE_RE.finditer(text):
         out.append((rel, "tpl-table", "<table>", line_at(m.start())))
+    for m in SELECT_TAG_RE.finditer(text):
+        if not re.search(r"\sdata-ds-select(?=[\s>=/])", m.group(0)):
+            out.append((rel, "tpl-select", "<select>", line_at(m.start())))
     for m in TABLIST_RE.finditer(text):
         out.append((rel, "tpl-tabs", 'role="tablist"', line_at(m.start())))
     for m in STYLE_RE.finditer(text):
@@ -313,6 +330,13 @@ def collect() -> list:
                 if rel.startswith(TEMPLATE_EXCLUDE):
                     continue
                 scan_template(rel, (Path(dirpath) / name).read_text(encoding="utf-8"), out)
+    for p in sorted(ROOT.glob("crates/*/assets/**/*.js")):
+        rel = str(p.relative_to(ROOT))
+        if "vendor" in p.parts or rel == JS_SELECT_OWNER or p.is_symlink():
+            continue
+        text = p.read_text(encoding="utf-8", errors="replace")
+        for m in JS_SELECT_RE.finditer(text):
+            out.append((rel, "js-select", m.group(0), text.count("\n", 0, m.start()) + 1))
     return out
 
 

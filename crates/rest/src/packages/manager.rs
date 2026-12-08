@@ -47,7 +47,7 @@ use serde_json::{Value, json};
 use tracing::{info, warn};
 
 use super::hts::{HtsClient, ImportOutcome};
-use super::jobs::{DiscardRefusal, Job, JobKind, JobStatus, JobTable, JobView};
+use super::jobs::{DiscardRefusal, Job, JobKind, JobStatus, JobTable, JobView, PreviewEnd};
 use super::registry::{Registry, RegistrySource};
 use super::resolver::{InstallMode, NodeAction, Plan, PlanNode, PlanRequest, resolve};
 use super::tarball::{Limits, Manifest, PackageEntry, ParsedPackage, parse_package};
@@ -228,6 +228,82 @@ impl std::fmt::Display for ManagerError {
             | Self::Internal(m) => f.write_str(m),
         }
     }
+}
+
+/// The refusal for continuing or retrying the preview `view` that is over:
+/// discarded, installed from (consumed) or replaced (superseded).
+fn closed_error(view: &JobView) -> ManagerError {
+    let (code, by_key, by, at) = if let Some(by) = &view.consumed_by {
+        (
+            ErrorCode::PreviewConsumed,
+            "consumedBy",
+            by,
+            view.consumed_at,
+        )
+    } else if let Some(by) = &view.superseded_by {
+        (
+            ErrorCode::PreviewSuperseded,
+            "supersededBy",
+            by,
+            view.superseded_at,
+        )
+    } else {
+        return discarded_error(view);
+    };
+    let mut explained = Explained::new(code)
+        .with("package", view.package.as_str())
+        .with(by_key, by.as_str());
+    if let Some(at) = at {
+        explained = explained.with(
+            "at",
+            at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+                .as_str(),
+        );
+    }
+    let what = if code == ErrorCode::PreviewConsumed {
+        "was already installed from (install job"
+    } else {
+        "was replaced by a newer preview (job"
+    };
+    ManagerError::Refused(
+        format!(
+            "the preview of {} (job {}) {what} {by}); nothing more can be installed from it — \
+             start a new preview instead",
+            view.package, view.id
+        ),
+        explained,
+    )
+}
+
+/// `name#version` (or `name`) → (name, version).
+fn split_label(label: &str) -> (&str, Option<&str>) {
+    match label.split_once('#') {
+        Some((n, v)) if !v.is_empty() => (n, Some(v)),
+        Some((n, _)) => (n, None),
+        None => (label, None),
+    }
+}
+
+/// The package a plan resolved to: its root (`result.plan.root`) when known,
+/// else its label.
+fn plan_target(view: &JobView) -> (String, Option<String>) {
+    let root = view
+        .result
+        .as_ref()
+        .and_then(|r| r.pointer("/plan/root"))
+        .and_then(Value::as_str)
+        .unwrap_or(view.package.as_str());
+    let (n, v) = split_label(root);
+    let (ln, lv) = split_label(&view.package);
+    let name = if n.is_empty() { ln } else { n };
+    (name.to_string(), v.or(lv).map(str::to_string))
+}
+
+/// Whether the plan `plan` previews an install of `name` (`version`, when
+/// both sides know it).
+fn plan_matches(plan: &JobView, name: &str, version: Option<&str>) -> bool {
+    let (n, v) = plan_target(plan);
+    n == name && (v.is_none() || version.is_none() || v.as_deref() == version)
 }
 
 /// The refusal for continuing or retrying the discarded preview `view`.
@@ -627,11 +703,63 @@ impl PackageManager {
             requested_by.clone(),
         );
         let fhir = self.fhir_version_for(tenant);
-        job.update(|s| s.fhir_version = Some(fhir.as_str().to_string()));
+        let plan_job = request.plan_job.clone().filter(|id| !id.is_empty());
+        job.update(|s| {
+            s.fhir_version = Some(fhir.as_str().to_string());
+            s.plan_job = plan_job.clone();
+        });
+        // The previews this job ends: a re-plan replaces the preview it
+        // names; an install consumes the preview it continues and replaces
+        // every other open preview of the same package of the tenant.
+        let mut ends: Vec<(String, PreviewEnd)> = Vec::new();
+        if let Some(id) = &plan_job {
+            ends.push((
+                id.clone(),
+                if kind == JobKind::Plan {
+                    PreviewEnd::Superseded
+                } else {
+                    PreviewEnd::Consumed
+                },
+            ));
+        }
+        if kind == JobKind::Install {
+            let me = job.view().id;
+            for other in self.jobs.list() {
+                if other.kind == JobKind::Plan
+                    && other.id != me
+                    && other.tenant == tenant
+                    && other.status.is_terminal()
+                    && !other.preview_closed()
+                    && plan_job.as_deref() != Some(other.id.as_str())
+                    && plan_matches(&other, &name, version.as_deref())
+                {
+                    ends.push((other.id, PreviewEnd::Superseded));
+                }
+            }
+        }
+        let me = job.view().id;
+        let mut remote = Vec::new();
+        for (id, end) in ends {
+            // Superseded by the preview this install continues, when there
+            // is one; else by the new job itself.
+            let by = match (end, &plan_job) {
+                (PreviewEnd::Superseded, Some(p)) if kind == JobKind::Install => p.clone(),
+                _ => me.clone(),
+            };
+            match self.jobs.get(&id) {
+                Some(local) => {
+                    local.end_preview(end, &by);
+                }
+                None => remote.push((id, end, by)),
+            }
+        }
         let this = Arc::clone(self);
         let tenant = tenant.to_string();
         let handle = Arc::clone(&job);
         tokio::spawn(async move {
+            for (id, end, by) in remote {
+                this.jobs.end_preview_shared(&id, end, &by).await;
+            }
             if kind == JobKind::Plan {
                 this.run_plan(&handle, &tenant, fhir, &name, version, &request.options)
                     .await;
@@ -669,8 +797,8 @@ impl PackageManager {
                 "package job {id} is still running"
             )));
         }
-        if previous.discarded_at.is_some() {
-            return Err(discarded_error(&previous));
+        if previous.preview_closed() {
+            return Err(closed_error(&previous));
         }
         let mut request: InstallRequest = serde_json::from_value(previous.request.clone())
             .map_err(|e| ManagerError::Invalid(format!("job {id} cannot be retried: {e}")))?;
@@ -697,6 +825,59 @@ impl PackageManager {
         Ok(job)
     }
 
+    /// Every job (as [`JobTable::list_shared`]), with the previews left
+    /// over from before plans were linked to their installs read as over: a
+    /// finished, open preview whose package version a later install of the
+    /// same tenant finished (succeeded or with errors), or that is installed
+    /// now, reads as consumed. Read time only; nothing is rewritten.
+    pub async fn jobs_listed(&self) -> Vec<JobView> {
+        let mut views = self.jobs.list_shared().await;
+        let mut installed: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        let installs: Vec<JobView> = views
+            .iter()
+            .filter(|v| {
+                v.kind == JobKind::Install
+                    && matches!(
+                        v.status,
+                        JobStatus::Succeeded | JobStatus::CompletedWithErrors
+                    )
+            })
+            .cloned()
+            .collect();
+        for view in views.iter_mut() {
+            if view.kind != JobKind::Plan || !view.status.is_terminal() || view.preview_closed() {
+                continue;
+            }
+            let (name, version) = plan_target(view);
+            let later = installs.iter().filter(|i| {
+                i.tenant == view.tenant && i.created_at > view.created_at && {
+                    let (n, v) = split_label(&i.package);
+                    n == name && (version.is_none() || v.is_none() || v == version.as_deref())
+                }
+            });
+            // The earliest such install is the one that followed it.
+            if let Some(install) = later.min_by_key(|i| i.created_at) {
+                view.consumed_by = Some(install.id.clone());
+                view.consumed_at = Some(install.created_at);
+                continue;
+            }
+            let Some(version) = version else { continue };
+            if !installed.contains_key(&view.tenant) {
+                let pairs = self.installed_pairs(&view.tenant).await.unwrap_or_default();
+                installed.insert(view.tenant.clone(), pairs);
+            }
+            if installed[&view.tenant]
+                .iter()
+                .any(|(n, v)| *n == name && *v == version)
+            {
+                // Installed, by a job this server no longer lists.
+                view.consumed_by = Some(String::new());
+                view.consumed_at = view.finished_at.or(Some(view.created_at));
+            }
+        }
+        views
+    }
+
     /// Refuses an install that continues a discarded preview
     /// (`request.planJob`). A preview this server no longer knows (evicted,
     /// or from before a restart) does not block: the request names the
@@ -712,7 +893,7 @@ impl PackageManager {
             Some(view) if view.kind != JobKind::Plan => Err(ManagerError::Invalid(format!(
                 "planJob {id} is not a preview (plan job)"
             ))),
-            Some(view) if view.discarded_at.is_some() => Err(discarded_error(&view)),
+            Some(view) if view.preview_closed() => Err(closed_error(&view)),
             _ => Ok(()),
         }
     }
@@ -779,7 +960,7 @@ impl PackageManager {
         for view in self.jobs.list_shared().await {
             if view.kind != JobKind::Plan
                 || !view.status.is_terminal()
-                || view.discarded_at.is_some()
+                || view.preview_closed()
                 || tenant.is_some_and(|t| t != view.tenant)
             {
                 continue;

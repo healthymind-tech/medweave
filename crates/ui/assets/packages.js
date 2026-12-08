@@ -190,9 +190,17 @@
   }
 
   var JOB_TONES = { queued: "muted", running: "info", succeeded: "ok", "completed-with-errors": "warn", failed: "danger", cancelled: "muted" };
+  // A preview that is over: discarded, installed from (consumed) or
+  // replaced by a newer preview (superseded). Never continued or offered.
+  function closedPreview(job) {
+    return !!(job && (job.discardedAt || job.consumedAt || job.supersededAt));
+  }
   function jobBadge(status, job) {
-    // A discarded preview reads "discarded" (muted), whatever its plan's outcome.
+    // A preview that is over reads how it ended (muted), whatever its
+    // plan's outcome.
     if (job && job.discardedAt) return badge("muted", M("job-discarded"), "discarded");
+    if (job && job.consumedAt) return badge("muted", M("job-consumed"), "consumed");
+    if (job && job.supersededAt) return badge("muted", M("job-superseded"), "superseded");
     return badge(JOB_TONES[status] || "muted", M("job-" + status), status);
   }
   function kindBadge(kind) {
@@ -727,6 +735,7 @@
 
     function step(name) {
       current = name;
+      if (name !== "progress" && name !== "result") planStep(null);
       var cur = STEPS.indexOf(name);
       STEPS.forEach(function (s, idx) {
         show($("pkg-wz-" + s), s === name);
@@ -843,7 +852,7 @@
           context: "package",
           version: job && job.fhirVersion,
           actions: function (g) {
-            if (g.code === "preview_discarded") return [previewAgainButton()];
+            if (/^preview_(discarded|consumed|superseded)$/.test(g.code)) return [previewAgainButton()];
             return g.retryable ? [button(window.HfsExplain.message("retry-plan"), { icon: "arrow-right", onclick: function () { runPlan(); } })] : [];
           },
         });
@@ -896,7 +905,11 @@
       }
       show($("pkg-wz-plan-error"), false);
       buttons();
-      api("?wait=50", { method: "POST", json: { package: spec(), dryRun: true, options: options() } }).then(function (res) {
+      // A re-plan names the preview it replaces: the server marks that one
+      // superseded, so one wizard run leaves one open preview at most.
+      var planBody = { package: spec(), dryRun: true, options: options() };
+      if (state.planJob && state.planJob.id && finished(state.planJob) && !closedPreview(state.planJob)) planBody.planJob = state.planJob.id;
+      api("?wait=50", { method: "POST", json: planBody }).then(function (res) {
         if (token !== state.planSeq) return;
         if (!res.body || !res.body.id) {
           planError(failure(res));
@@ -931,7 +944,7 @@
       state.planned = key || optionsKey();
       var rootKey = result.plan.root || "";
       state.planJob = job;
-      state.discarded = !!job.discardedAt;
+      state.discarded = closedPreview(job);
       if (!state.version && rootKey.indexOf("#") > 0) {
         state.version = splitSpec(rootKey)[1];
         state.planned = optionsKey();
@@ -953,7 +966,8 @@
     }
 
     function discardedNotice(job) {
-      planError("", null, [{ code: "preview_discarded", details: { package: job.package }, package: job.package, resource: "", message: "" }]);
+      var code = job.consumedAt ? "preview_consumed" : job.supersededAt ? "preview_superseded" : "preview_discarded";
+      planError("", null, [{ code: code, details: { package: job.package }, package: job.package, resource: "", message: "" }]);
     }
 
     function actionBadge(action) {
@@ -1117,7 +1131,43 @@
       });
     }
 
+    // An install started from a preview shows that preview as its first
+    // step (what was planned), above its progress / result.
+    var planStepFor = null;
+    function planStep(job) {
+      var box = $("pkg-wz-planstep");
+      if (!box) return;
+      var id = job && job.kind === "install" ? job.planJob : null;
+      if (!id) {
+        planStepFor = null;
+        show(box, false);
+        return;
+      }
+      if (planStepFor === id) {
+        show(box, true);
+        return;
+      }
+      planStepFor = id;
+      api("/jobs/" + encodeURIComponent(id)).then(function (res) {
+        if (planStepFor !== id) return;
+        var plan = res.ok && res.body ? res.body : null;
+        var list = clear($("pkg-wz-planstep-list"));
+        var result = (plan && plan.result) || {};
+        var totals = result.totals || {};
+        var nodes = (result.plan && result.plan.nodes) || [];
+        $("pkg-wz-planstep-title").textContent = plan
+          ? M("plan-step", { when: when(plan.createdAt), packages: num(nodes.filter(function (n) { return installs(n.action); }).length), hfs: num(totals.hfs || 0), hts: num(totals.hts || 0) })
+          : M("plan-step-gone");
+        nodes.forEach(function (n) {
+          var key = n.version ? n.name + "#" + n.version : n.name;
+          list.appendChild(h("li", { class: "ds-cluster ds-gap-sm" }, [h("code", { class: "ds-mono", text: key }), actionBadge(n.action)]));
+        });
+        show(box, true);
+      });
+    }
+
     function renderProgress(job) {
+      planStep(job);
       $("pkg-wz-phase").textContent = (job.current ? job.current + " — " : "") + (job.phase || "");
       var pkgDone = Math.min(job.packagesDone + (finished(job) ? 0 : 1), job.packagesTotal || 0);
       setMeter($("pkg-wz-meter-packages"), job.packagesDone, job.packagesTotal, M("progress-packages", { done: num(pkgDone), total: num(job.packagesTotal || 0) }));
@@ -1287,7 +1337,7 @@
           var problems = res.body && res.body.resourceType === "OperationOutcome" && window.HfsExplain
             ? window.HfsExplain.fromOutcome(res.body, res.status).filter(function (p) { return p.code !== "unknown"; })
             : [];
-          if (problems.some(function (p) { return p.code === "preview_discarded"; })) state.discarded = true;
+          if (problems.some(function (p) { return /^preview_(discarded|consumed|superseded)$/.test(p.code); })) state.discarded = true;
           planError(failure(res), null, problems.length ? problems : null);
           return;
         }
@@ -1397,7 +1447,7 @@
             step("plan");
             loadVersions();
             show($("pkg-wz-plan-busy"), !finished(job));
-            planInto(job, null, finished(job) && job.status !== "failed" && !job.discardedAt ? function () { goConfirm(); } : null);
+            planInto(job, null, finished(job) && job.status !== "failed" && !closedPreview(job) ? function () { goConfirm(); } : null);
             return;
           }
           state.uninstall = job.kind === "uninstall";
@@ -1735,7 +1785,7 @@
     // A plan (preview) that was never followed by an install: the owner
     // previewed and thought it was installed. Offer to continue.
     function continuable(job) {
-      if (!job || job.kind !== "plan" || job.status !== "succeeded" || job.discardedAt || !installed || !jobs) return false;
+      if (!job || job.kind !== "plan" || job.status !== "succeeded" || closedPreview(job) || !installed || !jobs) return false;
       if (isInstalled(job.package)) return false;
       var name = splitSpec(job.package)[0];
       return !jobs.some(function (j) {
@@ -1921,7 +1971,7 @@
       var jpage = 0;
       // A finished preview not discarded yet (whether or not it was followed
       // by an install): what "Clear finished previews" discards.
-      var openPreview = function (j) { return j.kind === "plan" && finished(j) && !j.discardedAt; };
+      var openPreview = function (j) { return j.kind === "plan" && finished(j) && !closedPreview(j); };
       if (discardAll) {
         discardAll.addEventListener("click", function () {
           discardAll.disabled = true;
@@ -1938,15 +1988,16 @@
         render: function (list, err) {
           var want = kindSel.value;
           var text = current("jobs") ? (jq.value || "").trim().toLowerCase() : "";
-          // Discarded previews leave the default list; the "Discarded
-          // previews" filter shows them (muted, "discarded").
+          // Previews that are over (discarded, installed from, replaced)
+          // leave the default list; the "Ended previews" filter shows them
+          // (muted, how each ended).
           var shown = list.filter(function (j) {
             if (text && String(j.package || "").toLowerCase().indexOf(text) < 0) return false;
-            if (want === "discarded") return !!j.discardedAt;
-            if (j.discardedAt) return false;
+            if (want === "discarded") return closedPreview(j);
+            if (closedPreview(j)) return false;
             return !want || j.kind === want;
           });
-          var visible = list.filter(function (j) { return !j.discardedAt; });
+          var visible = list.filter(function (j) { return !closedPreview(j); });
           if (count && current("jobs")) count.textContent = M("jobs-count", { count: num(want === "discarded" ? shown.length : visible.length) });
           if (discardAll) {
             var openCount = list.filter(openPreview).length;
@@ -2177,15 +2228,21 @@
   function initMarket(root, ctx) {
     var rows = $("pkg-market-rows");
     var q = $("pkg-q");
-    var filters = $("pkg-market-filters");
-    var filterCount = $("pkg-market-filter-count");
     var errorBox = $("pkg-market-error");
-    var sel = { fhir: $("pkg-market-fhir"), country: $("pkg-market-country"), category: $("pkg-market-category"), publisher: $("pkg-market-publisher") };
-    var clearBtn = $("pkg-market-clear");
+    // The facet rail (inside the card) and, on phones, the same facets in
+    // a sheet opened by the toolbar's "Filters (n)" button.
+    var lists = [$("pkg-facet-list"), $("pkg-facet-sheet-list")].filter(Boolean);
+    var sheet = $("pkg-facet-sheet");
+    var sheetBtn = $("pkg-market-filters");
     var cache = {};
     var seq = 0;
     var timer = null;
+    var lastFacets = null;
+    var lastConfig = null;
+    var expanded = {};
+    var folded = {};
     messageRow(rows, M("detail-loading"), true);
+    renderFacets();
 
     function state() {
       var p = params();
@@ -2215,35 +2272,94 @@
       });
     }
 
-    // The facets are the toolbar's filters: "All …" then each value with
-    // its count (the chosen one always listed, even at 0).
-    function fillSelect(el, allLabel, entries, value, fmt) {
-      if (!el) return;
-      clear(el);
-      el.appendChild(h("option", { value: "", text: allLabel }));
-      var seen = false;
-      entries.forEach(function (e) {
-        if (e[0] === value) seen = true;
-        el.appendChild(h("option", { value: e[0], text: fmt(e[0]) + " (" + num(e[1]) + ")" }));
+    // One facet: a row per value (count right-aligned; the chosen one marked
+    // and always listed), "Show all (n)" past six; a click toggles the value.
+    function facetItem(key, value, labelText, count, on) {
+      var c = {};
+      c[key] = on ? null : value;
+      var a = h("a", { class: "ds-filter-rail__item", href: hrefWith(c), "aria-current": on ? "true" : null, title: labelText, "data-facet": key, "data-value": value, "hx-boost": "false" }, [
+        h("span", { class: "ds-filter-rail__label", text: labelText }),
+        count != null ? h("span", { class: "count", text: num(count) }) : null,
+      ]);
+      a.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        if (sheet && sheet.open && window.HfsDialog) window.HfsDialog.close(sheet, { force: true });
+        change(c);
       });
-      if (value && !seen) el.appendChild(h("option", { value: value, text: fmt(value) }));
-      el.value = value || "";
+      return a;
+    }
+    function facetGroup(title, key, items) {
+      var open = !folded[key];
+      var body = h("div", { class: "ds-facets__items" }, items);
+      body.hidden = !open;
+      var head = h("button", { type: "button", class: "ds-facets__head", "aria-expanded": open ? "true" : "false" }, [
+        h("span", { text: title }), icon("chevron-down"),
+      ]);
+      head.addEventListener("click", function () {
+        folded[key] = !folded[key];
+        renderFacets();
+      });
+      return h("section", { class: "ds-facets__group", "data-facet-group": key }, [head, body]);
+    }
+    function valueGroup(title, key, entries, current, fmt) {
+      var limit = expanded[key] ? entries.length : 6;
+      var shown = entries.slice(0, limit);
+      if (current && !shown.some(function (e) { return e[0] === current; })) {
+        shown.push(entries.filter(function (e) { return e[0] === current; })[0] || [current, null]);
+      }
+      var items = shown.map(function (e) { return facetItem(key, e[0], fmt(e[0]), e[1], e[0] === current); });
+      if (entries.length > 6) {
+        items.push(button(expanded[key] ? M("facet-less") : M("facet-more", { count: num(entries.length) }), { variant: "ghost", onclick: function () {
+          expanded[key] = !expanded[key];
+          renderFacets();
+        } }));
+      }
+      return facetGroup(title, key, items);
     }
 
-    function renderFacets(facets, s) {
-      var f = facets || {};
-      if (sel.fhir) sel.fhir.value = s.fhir || "";
-      fillSelect(sel.country, M("market-all-countries"), sorted(f.countries), s.country, countryName);
-      fillSelect(sel.category, M("market-all-categories"), sorted(f.categories), s.category, function (v) { return v; });
-      fillSelect(sel.publisher, M("market-all-publishers"), sorted(f.authorities), s.publisher, function (v) { return v; });
-      show(clearBtn, !!(s.country || s.category || s.publisher || s.q || s.fhir));
-      // The "Filters" button counts the facets applied (open when any is).
-      var applied = [s.fhir, s.country, s.category, s.publisher].filter(Boolean).length;
-      if (filterCount) {
-        filterCount.textContent = applied ? num(applied) : "";
-        show(filterCount, applied > 0);
+    function applied(s) {
+      return [s.fhir, s.country, s.category, s.publisher].filter(Boolean).length;
+    }
+
+    function renderFacets(facets, config) {
+      if (facets) lastFacets = facets;
+      if (config) lastConfig = config;
+      var f = lastFacets || {};
+      var s = state();
+      var fhir = fhirOf(s, lastConfig || ctx.config);
+      var n = applied(s);
+      lists.forEach(function (list) {
+        var nodes = [];
+        if (n) {
+          var clearAll = h("a", { class: "ds-btn ds-btn--ghost ds-facets__clear", id: list.id === "pkg-facet-list" ? "pkg-market-clear" : null, href: hrefWith({ fhir: null, country: null, category: null, publisher: null, page: null, pkg: null }), "hx-boost": "false" }, [icon("x"), h("span", { text: M("filter-clear") })]);
+          clearAll.addEventListener("click", function (ev) {
+            ev.preventDefault();
+            if (sheet && sheet.open && window.HfsDialog) window.HfsDialog.close(sheet, { force: true });
+            change({ fhir: null, country: null, category: null, publisher: null });
+          });
+          nodes.push(clearAll);
+        }
+        nodes.push(facetGroup(M("filter-fhir"), "fhir", [["R4", "FHIR R4"], ["R4B", "FHIR R4B"], ["R5", "FHIR R5"], ["all", M("market-all-fhir")]].map(function (e) {
+          var on = e[0] === "all" ? !fhir : fhir === e[0];
+          var c = { fhir: e[0] };
+          var a = facetItem("fhir", e[0], e[1], null, on);
+          // A FHIR version is chosen, never toggled off (one always applies).
+          a.setAttribute("href", hrefWith(c));
+          a.onclick = function (ev) { ev.preventDefault(); ev.stopImmediatePropagation(); if (sheet && sheet.open && window.HfsDialog) window.HfsDialog.close(sheet, { force: true }); change(c); };
+          return a;
+        })));
+        nodes.push(valueGroup(M("filter-country"), "country", sorted(f.countries), s.country, countryName));
+        nodes.push(valueGroup(M("filter-category"), "category", sorted(f.categories), s.category, function (v) { return v; }));
+        nodes.push(valueGroup(M("filter-authority"), "publisher", sorted(f.authorities), s.publisher, function (v) { return v; }));
+        clear(list);
+        nodes.forEach(function (node) { list.appendChild(node); });
+      });
+      // The phone button counts the facets applied.
+      if (sheetBtn) {
+        var label = sheetBtn.querySelector("span");
+        if (label) label.textContent = n ? M("facets") + " (" + num(n) + ")" : M("facets");
+        sheetBtn.setAttribute("data-count", String(n));
       }
-      if (filters && applied && !filters.open) filters.open = true;
     }
 
     // A filter change replaces the entry (DESIGN.md § 6b); paging pushes.
@@ -2258,22 +2374,8 @@
           /* ignore */
         }
       } else replaceParams(changes);
+      renderFacets();
       load();
-    }
-    Object.keys(sel).forEach(function (key) {
-      if (!sel[key]) return;
-      sel[key].addEventListener("change", function () {
-        var c = {};
-        c[key] = sel[key].value || null;
-        change(c);
-      });
-    });
-    if (clearBtn) {
-      clearBtn.addEventListener("click", function () {
-        q.value = "";
-        change({ q: null, fhir: null, country: null, category: null, publisher: null });
-        q.focus();
-      });
     }
 
     function load() {
@@ -2282,7 +2384,6 @@
       if (q.value !== s.q) q.value = s.q;
       return ctx.configReady.then(function (config) {
         ctx.config = config;
-        if (sel.fhir && sel.fhir.options[0]) sel.fhir.options[0].text = M("market-fhir-endpoint") + " (" + fhirOf({}, config) + ")";
         var query = new URLSearchParams();
         if (s.q) query.set("q", s.q);
         var fhir = fhirOf(s, config);
@@ -2300,7 +2401,7 @@
             errorBox.appendChild(alertBox("warn", M("market-unavailable", { detail: body.error || failure(res) }), ""));
             show(errorBox, true);
           } else show(errorBox, false);
-          renderFacets(body.facets, s);
+          renderFacets(body.facets || {}, config);
           var results = body.results || [];
           var total = body.total || 0;
           if (ctx.count) ctx.count.textContent = body.available === false ? "" : M("market-count", { count: num(total) });

@@ -1243,14 +1243,15 @@ async fn a_discarded_preview_cannot_be_continued_or_retried() {
     let r = server.post("/admin/packages/jobs/discard-previews").await;
     r.assert_status(StatusCode::OK);
     let bulk: Value = r.json();
-    assert_eq!(bulk["discarded"], 2, "{bulk}");
+    // (`other` was installed from — consumed, not open any more.)
+    assert_eq!(bulk["discarded"], 1, "{bulk}");
     let ids: Vec<&str> = bulk["jobs"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    assert!(ids.contains(&other_id.as_str()));
+    assert!(!ids.contains(&other_id.as_str()));
     assert!(ids.contains(&third["id"].as_str().unwrap()));
     let bulk: Value = server
         .post("/admin/packages/jobs/discard-previews")
@@ -1354,4 +1355,107 @@ async fn installed_list(server: &TestServer) -> Vec<Value> {
         .as_array()
         .cloned()
         .unwrap_or_default()
+}
+
+fn listed_job(jobs: &Value, id: &str) -> Value {
+    jobs["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["id"] == id)
+        .cloned()
+        .unwrap_or_else(|| panic!("job {id} not listed: {jobs}"))
+}
+
+/// One wizard run leaves one record of its preview: a re-plan naming the
+/// previous preview supersedes it, the install continuing the last preview
+/// records it (`planJob`) and consumes it; continuing either is refused,
+/// explained; a preview of a version installed meanwhile reads as consumed.
+#[tokio::test]
+async fn an_install_consumes_its_preview_and_a_replan_supersedes_the_previous_one() {
+    let (server, _cache) = server(true);
+    let first: Value = upload(&server, base_v1(), "").await.json();
+    assert_eq!(first["kind"], "plan");
+    let first_id = first["id"].as_str().unwrap().to_string();
+
+    // The wizard re-plans (other options) naming the preview it replaces.
+    let r = server
+        .post("/admin/packages?wait=30")
+        .json(&json!({"package": "acme.base#1.0.0", "dryRun": true,
+                      "options": {"includeExamples": true}, "planJob": first_id}))
+        .await;
+    r.assert_status(StatusCode::OK);
+    let second: Value = r.json();
+    assert_eq!(second["kind"], "plan", "{second}");
+    let second_id = second["id"].as_str().unwrap().to_string();
+    let jobs: Value = server.get("/admin/packages/jobs").await.json();
+    let listed = listed_job(&jobs, &first_id);
+    assert_eq!(listed["supersededBy"], second_id.as_str(), "{listed}");
+    assert!(listed["supersededAt"].is_string(), "{listed}");
+    assert!(listed_job(&jobs, &second_id)["supersededAt"].is_null());
+
+    // Continuing the replaced preview is refused, explained.
+    let r = server
+        .post("/admin/packages?wait=30")
+        .json(&json!({"package": "acme.base#1.0.0", "planJob": first_id}))
+        .await;
+    r.assert_status(StatusCode::CONFLICT);
+    assert_eq!(
+        outcome_code(&r.json()).as_deref(),
+        Some("preview_superseded")
+    );
+
+    // The install continues the last preview: recorded and consumed.
+    let r = server
+        .post("/admin/packages?wait=30")
+        .json(&json!({"package": "acme.base#1.0.0", "planJob": second_id}))
+        .await;
+    r.assert_status(StatusCode::OK);
+    let install: Value = r.json();
+    assert_eq!(install["kind"], "install");
+    assert_eq!(install["status"], "succeeded", "{install}");
+    assert_eq!(install["planJob"], second_id.as_str(), "{install}");
+    let install_id = install["id"].as_str().unwrap();
+    let jobs: Value = server.get("/admin/packages/jobs").await.json();
+    assert_eq!(listed_job(&jobs, install_id)["planJob"], second_id.as_str());
+    let consumed = listed_job(&jobs, &second_id);
+    assert_eq!(consumed["consumedBy"], install_id, "{consumed}");
+    assert!(consumed["consumedAt"].is_string(), "{consumed}");
+    // Exactly one job of the run is not over: the install.
+    let open: Vec<&Value> = jobs["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|j| {
+            j["discardedAt"].is_null() && j["consumedAt"].is_null() && j["supersededAt"].is_null()
+        })
+        .collect();
+    assert_eq!(open.len(), 1, "{jobs}");
+    assert_eq!(open[0]["id"], install_id);
+
+    // Continuing (or retrying) the consumed preview is refused, explained.
+    let r = server
+        .post("/admin/packages?wait=30")
+        .json(&json!({"package": "acme.base#1.0.0", "planJob": second_id}))
+        .await;
+    r.assert_status(StatusCode::CONFLICT);
+    let outcome: Value = r.json();
+    assert_eq!(outcome_code(&outcome).as_deref(), Some("preview_consumed"));
+    assert!(outcome.to_string().contains(install_id), "{outcome}");
+    server
+        .post(&format!("/admin/packages/jobs/{second_id}/retry"))
+        .await
+        .assert_status(StatusCode::CONFLICT);
+
+    // A leftover preview with no link to an install: its version is
+    // installed, so the list reads it as consumed (read time only).
+    let r = server
+        .post("/admin/packages?wait=30")
+        .json(&json!({"package": "acme.base#1.0.0", "dryRun": true}))
+        .await;
+    let leftover: Value = r.json();
+    let leftover_id = leftover["id"].as_str().unwrap();
+    let jobs: Value = server.get("/admin/packages/jobs").await.json();
+    let listed = listed_job(&jobs, leftover_id);
+    assert!(listed["consumedAt"].is_string(), "{listed}");
 }
