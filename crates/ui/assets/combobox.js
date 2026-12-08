@@ -109,14 +109,17 @@
   var installedScopes = new WeakSet();
   var Select = (typeof window !== "undefined" && window.HfsSelect) ||
     (typeof require === "function" ? require("./ds-select.js") : null);
-  var fixedPlacement = Select.fixedPlacement;
-  function adopt(native, config) { return Select.adopt(native, config); }
-  function refreshFixed(native, config) { return Select.refresh(native, config); }
-  function destroyFixed(scope) { return Select.destroy(scope); }
+  // Without ds-select.js the native SELECTs simply stay in use.
+  var fixedPlacement = Select ? Select.fixedPlacement : function () { return null; };
+  function adopt(native, config) { return Select ? Select.adopt(native, config) : null; }
+  function refreshFixed(native, config) { return Select ? Select.refresh(native, config) : null; }
+  function destroyFixed(scope) { return Select ? Select.destroy(scope) : undefined; }
 
   function initialize(root) {
     if (root.getAttribute("data-combobox-mode") === "fixed") {
-      return adopt(root.querySelector("[data-combobox-native]"));
+      // Not a SELECT whose mount failed or that was given back (ds-select.js
+      // retries those on an htmx swap of their own).
+      return Select ? Select.adoptAuto(root.querySelector("[data-combobox-native]")) : null;
     }
     if (root.getAttribute("data-combobox-ready") === "true") return;
 

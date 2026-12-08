@@ -659,6 +659,11 @@
     });
   }
 
+  // adopt(), except for a SELECT given back to the page (released).
+  function adoptAuto(native) {
+    return native && released && released.has(native) ? null : adopt(native);
+  }
+
   function adoptAll(scope) {
     if (!scope || !scope.querySelectorAll) return;
     var all = scope.tagName === "SELECT" ? [scope] : Array.prototype.slice.call(scope.querySelectorAll("select"));
@@ -732,6 +737,13 @@
       });
     });
     doc.addEventListener("htmx:beforeCleanupElement", function (event) { destroy(event.target); });
+    // A swap brings its SELECTs back into play, a once-failed mount included.
+    doc.addEventListener("htmx:afterSwap", function (event) {
+      var t = event.target;
+      if (!t || !t.querySelectorAll) return;
+      var all = t.tagName === "SELECT" ? [t] : Array.prototype.slice.call(t.querySelectorAll("select"));
+      all.forEach(function (s) { if (released) released.delete(s); adopt(s); });
+    });
     // A label of the native control focuses (and on click opens) the button.
     doc.addEventListener("click", function (event) {
       var lab = event.target.closest && event.target.closest("label");
@@ -743,6 +755,6 @@
     });
   }
 
-  return { adopt: adopt, refresh: refresh, destroy: destroy, create: create, start: start,
+  return { adopt: adopt, adoptAuto: adoptAuto, refresh: refresh, destroy: destroy, create: create, start: start,
     adoptAll: adoptAll, fixedPlacement: fixedPlacement };
 });

@@ -175,7 +175,10 @@ export function fixedSinceTests(kind: Kind): void {
 
   for (const failure of ["missing asset", "partial mount"]) {
     test(`Since native fallback survives ${failure}`, async ({ page, request }) => {
-      if (failure === "missing asset") await page.route("**/ui/assets/combobox.js", route => route.abort());
+      if (failure === "missing asset") {
+        await page.route("**/ui/assets/combobox.js", route => route.abort());
+        await page.route("**/ds-select.js", route => route.abort());
+      }
       else await page.addInitScript(() => {
         const add = EventTarget.prototype.addEventListener;
         let failed = false;
