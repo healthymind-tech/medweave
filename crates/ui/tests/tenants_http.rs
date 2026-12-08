@@ -975,7 +975,7 @@ async fn delete_asks_for_the_typed_id_in_a_dialog() {
         "{html}"
     );
     assert!(
-        html.contains(r#"<dialog class="ds-dialog" id="tenant-delete-acme""#),
+        html.contains(r#"<dialog class="ds-dialog ds-dialog--sm" id="tenant-delete-acme""#),
         "{html}"
     );
     // Merged with upstream #1851: the dialog's form is not an htmx element;

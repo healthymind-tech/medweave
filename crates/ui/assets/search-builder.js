@@ -3136,7 +3136,7 @@
   function cell(row, text, mono) {
     var td = document.createElement("td");
     var span = document.createElement("span");
-    span.className = mono ? "ds-result-cell ds-url" : "ds-result-cell";
+    span.className = (mono ? "ds-result-cell ds-url" : "ds-result-cell") + (text && text.length > 16 ? " ds-cell-shrink" : "");
     span.textContent = text;
     td.appendChild(span);
     row.appendChild(td);

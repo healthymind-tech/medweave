@@ -69,6 +69,9 @@
 
   function isClipped(label) {
     if (label.scrollWidth > label.clientWidth) return true;
+    /* A shrinkable result cell clamps to one line: what does not fit wraps
+       below it (DESIGN.md § 4c). */
+    if (label.scrollHeight > label.clientHeight + 1) return true;
 
     /* scrollWidth/clientWidth are integer-rounded in Chromium, while the
        ellipsis decision is made from fractional layout geometry. Measure the

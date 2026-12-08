@@ -9,7 +9,7 @@
     {% call ds::link_button(i18n.t("vscan-validate-one"), validate_href, "secondary", "check-circle") %}{% endcall %}
     {% if available %}
     {% call ds::dialog_trigger(i18n.t("vscan-start"), "vscan-start-dialog", "primary", "check", false, "vscan-new") %}{% endcall %}
-    {% call ds::dialog("vscan-start-dialog", i18n.t("vscan-start-title"), i18n.t("ui-close"), false, "", true) %}
+    {% call ds::dialog("vscan-start-dialog", i18n.t("vscan-start-title"), i18n.t("ui-close"), false, "", "md") %}
         <form class="ds-vscan-start__form" method="post" action="{{ start_action }}" id="vscan-start-form">
           {% if let Some(token) = csrf %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
           <fieldset class="ds-vscan-group-field">
