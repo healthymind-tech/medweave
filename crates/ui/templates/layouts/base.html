@@ -363,7 +363,14 @@
          here, so no page has to fail with the API's 401 text to show it. -->
     <p class="shell-notice" id="auth-bearer-only">{{ i18n.t("auth-bearer-only") }}</p>
     {% endif %}
-    <main class="content{% block content_class %}{% endblock %}" id="main" tabindex="-1" hx-history-elt data-nav-key="{{ status.nav_key() }}" data-active-page="{{ active_page }}">
+    {#- The history snapshot is <main> itself, not its children: everything
+        that describes the page (its type and width — ds-pg--<type>,
+        data-page-type — the active entry, the nav key, the body classes)
+        sits on <main>, so Back / Forward restore it with the page instead
+        of leaving the previous page's (DESIGN.md § 4c, shell.js). The host
+        has no box of its own (display: contents). -#}
+    <div class="main-host" id="main-host" hx-history-elt>
+    <main class="content{% block content_class %}{% endblock %}" id="main" tabindex="-1" data-nav-key="{{ status.nav_key() }}" data-active-page="{{ active_page }}">
       {#- The page head (ds::page_head) comes first, then the section's route
           tabs, then the page (DESIGN.md § Page templates, audit X9): one
           order on every sectioned page. -#}
@@ -385,6 +392,7 @@
       {% block content %}{% endblock %}
 {{ status.site_footer(i18n)?|safe }}{# markup: crates/ui-chrome/templates/partials/site-footer.html #}
     </main>
+    </div>
   </div>
 </body>
 </html>

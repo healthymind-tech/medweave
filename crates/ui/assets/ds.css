@@ -31,8 +31,7 @@
     --ds-page-head-min-h: 56px;
     /* Layout (DESIGN.md § Layout). */
     --ds-measure: 72ch;
-    /* Large monitors (§ 4c): reading column, grid track, cell range, dialogs. */
-    --ds-page-read-max: 1344px;
+    /* Large monitors (§ 4c): grid track, cell range, dialogs. */
     --ds-grid-track-max: 560px;
     --ds-cell-min: 12ch;
     --ds-cell-max: 480px;
@@ -1423,6 +1422,7 @@
 
   .ds-settings__desc {
     margin: 0;
+    max-width: var(--ds-measure);
     color: var(--text-2);
     font-size: var(--fs-sm);
     line-height: 1.5;
@@ -1433,29 +1433,30 @@
      Narrower sections give short fields 3 (two to a row) and then stack
      everything; so no field sits alone on a row it leaves two thirds empty
      (DESIGN.md § 4b). The breakpoints are the widths three and two
-     --ds-settings-field-min columns need. */
-  .ds-settings__body {
+     --ds-settings-field-min columns need. A wizard step's card body is
+     the same grid (§ 4c: forms add columns on a wide page, they do not
+     narrow it); a fieldset that groups the fields (the inherit target)
+     lays them out on the same tracks (it spans the body; a fieldset cannot
+     be a subgrid). The container queries below only change the spans
+     (--ds-f-short, --ds-f-text, --ds-f-pair). */
+  :is(.ds-settings__body, .ds-pg-wizard .ds-card__body),
+  :is(.ds-settings__body, .ds-pg-wizard .ds-card__body) > .ds-fieldset:not(:disabled) {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: var(--ds-section-gap-dense) var(--s4);
     align-content: start;
     min-width: 0;
-    padding: var(--ds-card-pad-roomy);
+  }
+
+  :is(.ds-settings__body, .ds-pg-wizard .ds-card__body) {
     container: ds-settings / inline-size;
   }
 
-  /* A fieldset that groups the section's fields (the inherit target) lays
-     them out on the same six tracks (it spans the body; a fieldset cannot
-     be a subgrid). */
-  .ds-settings__body > .ds-fieldset:not(:disabled) {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: var(--ds-section-gap-dense) var(--s4);
-    align-content: start;
+  .ds-settings__body {
+    padding: var(--ds-card-pad-roomy);
   }
 
-  .ds-settings__body > *,
-  .ds-settings__body > .ds-fieldset > * {
+  :where(.ds-settings__body, .ds-pg-wizard .ds-card__body, .ds-settings__body > .ds-fieldset, .ds-pg-wizard .ds-card__body > .ds-fieldset) > * {
     grid-column: 1 / -1;
     min-width: 0;
   }
@@ -1463,17 +1464,10 @@
   /* Short items: a field that is not a textarea, a checkbox, a small group
      of checks or radios (no fields, table, textarea or radio cards in it),
      a lone hint line, and anything a ds::grid of fields brings in. */
-  .ds-settings__body > .ds-field:has(> .ds-field__control:not(textarea)),
-  .ds-settings__body > .ds-fieldset > .ds-field:has(> .ds-field__control:not(textarea)),
-  .ds-settings__body > .ds-check,
-  .ds-settings__body > .ds-fieldset > .ds-check,
-  .ds-settings__body > fieldset:not(.ds-fieldset):not(:has(.ds-field)):not(:has(table)):not(:has(textarea)):not(:has(.ds-radio-card)),
-  .ds-settings__body > p.ds-field__hint,
-  .ds-settings__body > .ds-settings__checks,
-  .ds-settings__body > .ds-grid > *,
-  .ds-settings__body > .ds-fieldset > .ds-grid > * {
-    grid-column: span 2;
-    min-width: 0;
+  :where(.ds-settings__body, .ds-pg-wizard .ds-card__body, .ds-settings__body > .ds-fieldset, .ds-pg-wizard .ds-card__body > .ds-fieldset) > :where(.ds-field:has(> .ds-field__control:not(textarea)), .ds-check, fieldset:not(.ds-fieldset):not(:has(.ds-field)):not(:has(table)):not(:has(textarea)):not(:has(.ds-radio-card))),
+  :where(.ds-settings__body, .ds-pg-wizard .ds-card__body, .ds-settings__body > .ds-fieldset, .ds-pg-wizard .ds-card__body > .ds-fieldset) > :where(.ds-grid) > *,
+  .ds-settings__body > :where(p.ds-field__hint, .ds-settings__checks) {
+    grid-column: var(--ds-f-short, span 2);
   }
 
   /* Related checkboxes stacked in one short cell (ds-settings__checks). */
@@ -1484,16 +1478,12 @@
   }
 
   /* Textarea fields: half the row (field_textarea(wide=true): the full row). */
-  .ds-settings__body > .ds-field:has(> textarea.ds-field__control),
-  .ds-settings__body > .ds-fieldset > .ds-field:has(> textarea.ds-field__control),
-  .ds-settings__body > .ds-grid > .ds-field:has(> textarea.ds-field__control),
-  .ds-settings__body > .ds-fieldset > .ds-grid > .ds-field:has(> textarea.ds-field__control) {
-    grid-column: span 3;
+  :is(.ds-settings__body, .ds-pg-wizard .ds-card__body, .ds-settings__body > .ds-fieldset, .ds-pg-wizard .ds-card__body > .ds-fieldset) > .ds-field:has(> textarea.ds-field__control),
+  :is(.ds-settings__body, .ds-pg-wizard .ds-card__body, .ds-settings__body > .ds-fieldset, .ds-pg-wizard .ds-card__body > .ds-fieldset) > .ds-grid > .ds-field:has(> textarea.ds-field__control) {
+    grid-column: var(--ds-f-text, span 3);
   }
 
-  .ds-settings__body > .ds-field.ds-field--wide:has(> .ds-field__control),
-  .ds-settings__body > .ds-fieldset > .ds-field.ds-field--wide:has(> .ds-field__control),
-  .ds-settings__body > .ds-grid > .ds-field.ds-field--wide:has(> .ds-field__control) {
+  :is(.ds-settings__body, .ds-pg-wizard .ds-card__body, .ds-settings__body > .ds-fieldset, .ds-pg-wizard .ds-card__body > .ds-fieldset) .ds-field.ds-field--wide:has(> .ds-field__control) {
     grid-column: 1 / -1;
   }
 
@@ -1507,12 +1497,12 @@
   }
 
   .ds-settings__pair > :first-child {
-    grid-column: 1 / span 2;
+    grid-column: 1 / var(--ds-f-pair, 3);
     min-width: 0;
   }
 
   .ds-settings__pair > :not(:first-child) {
-    grid-column: 3 / -1;
+    grid-column: var(--ds-f-pair, 3) / -1;
     min-width: 0;
   }
 
@@ -1526,52 +1516,27 @@
 
   /* Two columns (three need 3 × --ds-settings-field-min + 2 gaps). */
   @container ds-settings (max-width: 991px) {
-    .ds-settings__body > .ds-field:has(> .ds-field__control:not(textarea)),
-    .ds-settings__body > .ds-fieldset > .ds-field:has(> .ds-field__control:not(textarea)),
-    .ds-settings__body > .ds-check,
-    .ds-settings__body > .ds-fieldset > .ds-check,
-    .ds-settings__body > fieldset:not(.ds-fieldset):not(:has(.ds-field)):not(:has(table)):not(:has(textarea)):not(:has(.ds-radio-card)),
-    .ds-settings__body > p.ds-field__hint,
-    .ds-settings__body > .ds-settings__checks,
-    .ds-settings__body > .ds-grid > *,
-    .ds-settings__body > .ds-fieldset > .ds-grid > * {
-      grid-column: span 3;
-    }
-
-    .ds-settings__pair > :first-child {
-      grid-column: 1 / span 3;
-    }
-
-    .ds-settings__pair > :not(:first-child) {
-      grid-column: 4 / -1;
+    :is(.ds-settings__body, .ds-pg-wizard .ds-card__body) > * {
+      --ds-f-short: span 3;
+      --ds-f-pair: 4;
     }
   }
 
   /* One column (two need 2 × --ds-settings-field-min + the gap): stacked. */
   @container ds-settings (max-width: 655px) {
-    .ds-settings__body > .ds-field:has(> .ds-field__control:not(textarea)),
-    .ds-settings__body > .ds-fieldset > .ds-field:has(> .ds-field__control:not(textarea)),
-    .ds-settings__body > .ds-check,
-    .ds-settings__body > .ds-fieldset > .ds-check,
-    .ds-settings__body > fieldset:not(.ds-fieldset):not(:has(.ds-field)):not(:has(table)):not(:has(textarea)):not(:has(.ds-radio-card)),
-    .ds-settings__body > p.ds-field__hint,
-    .ds-settings__body > .ds-settings__checks,
-    .ds-settings__body > .ds-grid > *,
-    .ds-settings__body > .ds-fieldset > .ds-grid > *,
-    .ds-settings__body > .ds-field:has(> textarea.ds-field__control),
-    .ds-settings__body > .ds-fieldset > .ds-field:has(> textarea.ds-field__control),
-    .ds-settings__body > .ds-grid > .ds-field:has(> textarea.ds-field__control),
-    .ds-settings__body > .ds-fieldset > .ds-grid > .ds-field:has(> textarea.ds-field__control),
-    .ds-settings__pair > :first-child,
-    .ds-settings__pair > :not(:first-child) {
+    :is(.ds-settings__body, .ds-pg-wizard .ds-card__body) > * {
+      --ds-f-short: 1 / -1;
+      --ds-f-text: 1 / -1;
+    }
+
+    .ds-settings__pair > :nth-child(n) {
       grid-column: 1 / -1;
     }
   }
 
   /* A ds::grid of fields inside a section joins the section's grid (one
      column scale on every settings page, not a 2-up island). */
-  .ds-settings__body > .ds-grid,
-  .ds-settings__body > .ds-fieldset > .ds-grid {
+  :where(.ds-settings__body, .ds-pg-wizard .ds-card__body, .ds-settings__body > .ds-fieldset, .ds-pg-wizard .ds-card__body > .ds-fieldset) > .ds-grid {
     display: contents;
   }
 
@@ -1580,7 +1545,7 @@
   .ds-settings__body > .ds-grid:has(> .ds-checks) {
     display: block;
     grid-column: 1 / -1;
-    columns: var(--ds-settings-field-min);
+    columns: var(--ds-settings-field-min) 3;
     column-gap: var(--s4);
   }
 
@@ -3009,16 +2974,20 @@
     min-width: 0;
   }
 
-  /* Width by page type (DESIGN.md § 4c): List / Detail / Dashboard are
-     fluid (the whole column between the .content gutters, no cap); the
-     reading types keep the reading column at the same left edge. Head,
-     tabs and body always share main's width; slot cards never overflow it. */
-  :is(.ds-pg--list, .ds-pg--detail, .ds-pg--settings, .ds-pg--dashboard, .ds-pg--wizard, .ds-pg--message) > :not(.site-footer) {
+  /* Width by page type (DESIGN.md § 4c): every console page is fluid (the
+     whole column between the .content gutters, no cap) — settings and
+     wizard forms lay their fields out in the settings grid instead of
+     narrowing the page. A message is one centred card under its head.
+     Head, tabs and body always share their column; slot cards never
+     overflow it. */
+  :is(.ds-pg--list, .ds-pg--detail, .ds-pg--settings, .ds-pg--dashboard, .ds-pg--wizard) > :not(.site-footer) {
     max-width: none;
   }
 
-  .content:is(.ds-pg--settings, .ds-pg--wizard, .ds-pg--message) {
-    max-width: var(--ds-page-read-max);
+  .ds-pg--message > :not(.site-footer) {
+    width: 100%;
+    max-width: var(--ds-dialog-md);
+    margin-inline: auto;
   }
 
   .ds-pg-card {
@@ -7182,6 +7151,7 @@
   .ds-idp-flash { display: flex; gap: var(--s2); align-items: center; }
   .ds-idp-errors ul { margin: calc(var(--s1) + var(--ds-gap-2xs)) 0 0; padding-left: calc(var(--s4) + var(--ds-gap-2xs)); }
   .ds-idp-errors a { color: inherit; text-decoration: underline; }
+  .ds-idp-preview { align-self: center; }
   .ds-idp-preview code { overflow-wrap: anywhere; }
   .ds-idp-preview-pane .ds-json-preview {
     max-height: 420px;

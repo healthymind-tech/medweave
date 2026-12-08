@@ -25,6 +25,8 @@ import { WHITESPACE, measureWhitespace } from "../pages/whitespace";
 const ALLOW: Record<string, string> = {
   "/ui/idp/main/clients|empty-region":
     "the new-app scope builder is a per-type table whose Scope column shows a dash until a permission is picked; the room is the column's, filled by interaction",
+  "/ui/idp/main/settings|empty-region":
+    "the SMART capability groups (five fieldsets of two to four checks) flow in balanced columns and a group never splits across columns, so on a fluid 1920 / 2560 settings page the shortest column ends early; the room belongs to the groups, not to the layout",
 };
 
 // Local iteration only: WS_ONLY=<regex> limits the sweep to matching paths.

@@ -134,7 +134,7 @@ column (24 / 32 px gutters from `.content`).
 
 | Width | Content | Grids |
 |---|---|---|
-| ≥ 1600 (large monitors) | Data pages (List, Detail, Dashboard, workspaces) use every pixel between the gutters, with no cap (§ 4c); reading pages (Settings, Wizard, Message) keep the 1344 px column at the same left edge. | dashboard four up from 1800 px of content · `grid(3/4)` and the facts grid add columns · rails keep their width |
+| ≥ 1600 (large monitors) | Every console page (List, Detail, Dashboard, workspaces, Settings, Wizard) uses every pixel between the gutters, with no cap (§ 4c); forms keep three field columns with capped field widths; a Message is one centred card. | dashboard four up from 1800 px of content · `grid(3/4)` and the facts grid add columns · rails keep their width |
 | 1440 | ~1128 px between gutters. Every page type uses the full width (x 280 → 1408, § 6); inside a settings section the fields sit in a responsive grid (3 columns for short fields at 1440, 2 at 1024, 1 on phones); prose at 72 ch. | KPI row 4 · card grid 3–4 · `ds::split` main + 320 px aside |
 | 834 (tablet) | Drawer nav, full-width content. | KPI 2 · grids 2 · split stacks (below 1100) · settings sections: header row over the fields at every width |
 | 390 (phone) | 16 px gutters, no horizontal page scroll. Tables scroll inside their wrapper or become stacked cards (`stack=true`). | everything 1 column |
@@ -250,19 +250,45 @@ route of the inventory, 1440 and 1024, and 1920 / 2560 for large monitors,
 column: 240 px of the 1128 px column at 1440); exceptions live in its
 `ALLOW` list with a reason.
 
-## 4c. Large monitors: data pages are fluid, reading pages keep a measure
+## 4c. Large monitors: every console page is fluid, forms add columns
 
 The content width is a rule of the page type, never of a page.
 
 | Page type | Width at ≥ 1600 px | Why |
 |---|---|---|
 | List, Detail, Dashboard (and the workspaces built on List / Detail: Resources, SQL on FHIR, CQL, terminology, validation scan) | **Fluid**: the whole column between the shell's gutters (sidebar 248 px, 24 / 32 px gutters), no cap | These are tools for scanning data. A cap brings back the defect this rule fixes (a results table scrolling sideways next to 500 px of blank margin on a 2560 / 3440 monitor). Prose inside them is still held to `--ds-measure` (72 ch), tables stretch their columns, and grids add columns instead of stretching cards, so a very wide window never yields one absurdly wide card or line. |
-| Settings, Wizard, Message | **Reading column**: `--ds-page-read-max` (1344 px including the gutters, 1280 px of content — the console's width before this rule), left-aligned at the same x as every other page | Forms and messages read top to bottom; a 3000 px row of fields is harder to scan, not easier. Left-aligned (not centred) so the title, the crumbs and the route tabs stay put when a route tab switches between a fluid page and a reading page (endpoint home → settings). |
+| Settings, Wizard | **Fluid**, the same column as a List page. The form fills it with the settings grid (below), not with stretched inputs | A left-aligned 1344 px column on a 2560 monitor reads as a broken page, and the width jumped when a route tab moved between endpoint home and its settings. |
+| Message | Main is fluid; the head and the one card are a **centred column** of `--ds-dialog-md` (720 px) | One short statement and a way on: a card, not a page of columns. |
 | Auth (sign-in, consent) | Centred card, unchanged | A single card is not a page column. |
 
 The head, route tabs and body of a page share its width: a fluid page has a
-fluid head (actions at the table's right edge), a reading page's head is
-the reading column.
+fluid head (actions at the table's right edge), a message's head sits over
+its card.
+
+**Forms on a wide page.** Settings sections and wizard steps use one grid
+(`.ds-settings__body`; a wizard step's `ds::card_body` joins it): six
+tracks, a short field (one input or select) spans two — three to a row from
+992 px of section width, two below, one on phones — a textarea spans
+three, everything that needs width (radio cards, groups, tables, notices,
+verify panels, action rows) the whole row, and a `ds::grid` of fields
+flows into the same tracks instead of forming a 2-up island. A field fills
+its grid cell (the grid, not a per-field cap, sets its width), so the
+column edges line up on every width; capping inputs inside wider cells left
+a ragged gap after each field on large monitors (owner feedback 2026-12-09).
+Prose (page ledes, settings section descriptions) stays at `--ds-measure`
+(72 ch). The wizard's step bar and
+its footer (Cancel · Back · Continue / Create at the right edge) span the
+card, so the actions sit where the eye ends the row.
+
+**The page type travels with the page.** `ds-pg--<type>` and
+`data-page-type` sit on `<main>`, and the history snapshot htmx keeps for
+Back / Forward is `<main>` itself (its host `#main-host` carries
+`hx-history-elt`), so a restored page brings its own type, width, active
+entry and nav key; shell.js writes the body classes onto `<main>` when the
+snapshot is taken and puts them back on restore, and a back/forward-cache
+restore (`pageshow` with `persisted`) clears any half-finished navigation.
+Nothing that describes a page may live outside `<main>` unless shell.js
+carries it the same way. Guarded by `tests/nav-state-guard.spec.ts`.
 
 **Workspaces give the width to the data.** The rail (`--ds-pg-rail-w`,
 260 px) and asides (`--ds-aside-w`, 320 px) keep their widths; the work
@@ -305,9 +331,9 @@ tables and `pre` blocks inside take the dialog's full width.
 
 Guarded by `tests/wide-guard.spec.ts` (manager leg, must pass): at 1920
 and 2560 (3440 for the Resources workspace and the overview) every List /
-Detail / Dashboard route's head and body fill main's content box, which
-fills the viewport minus the sidebar; every Settings / Wizard / Message
-route is the reading column at main's left edge; no `.ds-table-wrap`
+Detail / Dashboard / Settings / Wizard route's head and body fill main's
+content box, which fills the viewport minus the sidebar; every Message
+route's head is the centred 720 px column; no `.ds-table-wrap`
 scrolls sideways unless its `ALLOW` entry says why (the Resources results
 table never may); and an `lg` / `xl` dialog is wider than `md` at 1920.
 
@@ -490,10 +516,9 @@ route tab names the page.
   `head_context`, the situation as the title, one card with a
   `ds::empty_state` (its slot: the way on).
 
-Every type uses the same content width up to 1440: the whole column
-between the `.content` gutters (x 280 → 1408 at 1440). On larger monitors
-List / Detail / Dashboard stay fluid and Settings / Wizard / Message keep
-the 1344 px reading column at the same left edge (§ 4c). A page needing an extra class on
+Every type uses the same content width at every window size: the whole
+column between the `.content` gutters (x 280 → 1408 at 1440), with no cap
+on larger monitors; a Message centres its head and card in it (§ 4c). A page needing an extra class on
 `<main>` fills `content_extra`; a List page whose rail and card share a
 master-detail / workspace container puts its data hooks in `list_attrs`
 (attributes only) and the card's in `card_attrs`; a Detail page with a
@@ -600,7 +625,8 @@ Playwright guards; existing violations are baselined, new ones fail.
 | Phones and touch (§ 4a): 360 px coarse pointer on every route — no horizontal scroll, 16 px inputs, 40 px targets, 12 px text | manager leg, then `HFS_E2E_MANAGER_BASE_URL=http://127.0.0.1:8090 npx playwright test tests/mobile-guard.spec.ts --project=chromium` | job "browser checks" (must pass) |
 | Geometry: no clipped text, centred segmented / tab / badge / button children, progress inside its box (1440 / 768 / 390) | same, `tests/geometry-guard.spec.ts` | job "browser checks" (must pass) |
 | Whitespace (§ 4b): no sparse columns, no empty region ≥ 240 × 240 px inside main (1440 / 1024; 1920 / 2560 with the bound scaled to the column) | same, `tests/whitespace-guard.spec.ts` | job "browser checks" (must pass) |
-| Large monitors (§ 4c): fluid data pages, the reading column, no sideways table scroll, dialog sizes (1920 / 2560 / 3440) | same, `tests/wide-guard.spec.ts` | job "browser checks" (must pass) |
+| Large monitors (§ 4c): fluid pages, the centred message card, no sideways table scroll, dialog sizes (1920 / 2560 / 3440) | same, `tests/wide-guard.spec.ts` | job "browser checks" (must pass) |
+| Navigation state (§ 4c): after in-place steps, Back / Forward and a back/forward-cache restore, main's box, the page head, `data-page-type`, the active entry, the title and the body classes equal a fresh load of the URL (1440 / 1920 / 2560) | same, `tests/nav-state-guard.spec.ts` | job "browser checks" (must pass) |
 | Back goes to the origin (§ 6b): back link + Back / Forward return to the exact origin with its state; tabs push, live filters replace; hostile `return_to` refused (1440 / 390) | same, `tests/navigation-matrix.spec.ts` | job "browser checks" (must pass) |
 | Macro rendering, density tokens | `cargo test -p helios-ui-chrome` | HealthyMind CI |
 | Gallery route + locales | `cargo test -p helios-ui design_gallery` | HealthyMind CI |

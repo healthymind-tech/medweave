@@ -138,9 +138,11 @@ test.describe("page templates", () => {
       } else if (!near(m.body.y - m.head.bottom, G.toBody)) {
         at(`head→body ${(m.body.y - m.head.bottom).toFixed(1)}`);
       }
-      // One content width for every type.
-      const left = m.main.x + m.main.padL;
-      const width = m.main.w - m.main.padL - m.main.padR;
+      // One content width for every type; a message centres its head and
+      // card in it at --ds-dialog-md (DESIGN.md § 4c).
+      const inner = m.main.w - m.main.padL - m.main.padR;
+      const width = want === "message" ? Math.min(720, inner) : inner;
+      const left = m.main.x + m.main.padL + (inner - width) / 2;
       if (!near(m.head.x, left) || !near(m.body.x, left)) at(`content x ${m.body.x} ≠ ${left}`);
       if (!near(m.body.w, width) || !near(m.head.w, width)) at(`content width ${m.body.w} ≠ ${width}`);
       if (m.hscroll > 0) at(`horizontal scroll ${m.hscroll}`);

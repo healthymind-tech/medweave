@@ -1389,26 +1389,22 @@
     panel(data.msgNavOffline || "The server could not be reached.", cfg.path || location.href);
   });
 
-  // What belongs to a page but is not inside the #main snapshot htmx keeps:
-  // body classes, the active entry, the sidebar context. And form values,
-  // which innerHTML does not carry: written into attributes first, so Back
-  // shows the filter the list was filtered by.
-  var pageState = {};
+  // The history snapshot is <main> itself (its host carries hx-history-elt):
+  // the page type and width (ds-pg--<type>, data-page-type), the active
+  // entry and the nav key come back with the page. The body classes live
+  // outside it, so they are written onto <main> when the snapshot is taken.
+  // And form values, which the markup does not carry: written into
+  // attributes first, so Back shows the filter the list was filtered by.
   var shownUrl = location.href;
   function rememberPage() {
     shownUrl = location.href;
-    var main = document.getElementById("main");
-    pageState[location.href] = {
-      bodyClass: document.body.getAttribute("class") || "",
-      active: main ? main.getAttribute("data-active-page") || "" : "",
-      navKey: document.body.getAttribute("data-nav-key") || "",
-    };
   }
   document.addEventListener("htmx:beforeHistorySave", function () {
     var main = document.getElementById("main");
     // A snapshot names the page's scripts but never runs them again.
     if (main && !needsFreshDocument(main)) markScripts(main);
     if (main) {
+      main.setAttribute("data-body-class", bodyClass());
       var fields = main.querySelectorAll("input, select, textarea");
       for (var i = 0; i < fields.length; i++) {
         var el = fields[i];
@@ -1439,21 +1435,30 @@
     // `location` already names the page being restored.
   });
 
+  // Page-level body classes (`app-shell` on full-height workspaces), without
+  // the drawer's open state (that belongs to the moment, not the page).
+  function bodyClass() {
+    return Array.prototype.filter.call(document.body.classList, function (c) { return c !== "nav-open"; }).join(" ");
+  }
+
   document.addEventListener("htmx:historyRestore", function () {
-    var state = pageState[location.href];
     var main = document.getElementById("main");
-    if (state) {
-      document.body.setAttribute("class", state.bodyClass);
-      if (main) main.setAttribute("data-active-page", state.active);
-      if (state.navKey && state.navKey !== document.body.getAttribute("data-nav-key")) {
-        // The page belongs to another sidebar (another endpoint or role).
-        location.reload();
-        return;
-      }
-    } else if (main) {
-      // Restored from the server: its own active entry is unknown here.
-      main.removeAttribute("data-active-page");
+    var key = main ? main.getAttribute("data-nav-key") : null;
+    if (key && key !== document.body.getAttribute("data-nav-key")) {
+      // The page belongs to another sidebar (another endpoint or role).
+      location.reload();
+      return;
     }
+    if (main) {
+      // A snapshot taken while the request for the next page ran.
+      main.classList.remove("is-navigating", "page-enter");
+      main.removeAttribute("aria-busy");
+    }
+    if (main && main.hasAttribute("data-body-class")) {
+      var keep = document.body.classList.contains("nav-open") ? " nav-open" : "";
+      document.body.setAttribute("class", (main.getAttribute("data-body-class") + keep).trim());
+    }
+    rememberPage();
     markActive();
     var seq = ++navSeq;
     ensureScripts(main, function () {
@@ -1461,6 +1466,17 @@
       initPages(main);
       document.dispatchEvent(new CustomEvent("hm:navigated", { detail: { main: main } }));
     });
+  });
+
+  // Back / Forward from another document (the back/forward cache): the page
+  // comes back as it was left, but never mid-navigation — no busy column,
+  // no progress bar, the active entry re-marked.
+  window.addEventListener("pageshow", function (event) {
+    if (!event.persisted) return;
+    stopProgress();
+    navigated = false;
+    rememberPage();
+    markActive();
   });
 
   window.addEventListener("pagehide", saveSidebarScroll);
