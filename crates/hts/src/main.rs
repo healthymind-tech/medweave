@@ -72,6 +72,27 @@ async fn run() -> anyhow::Result<()> {
                 env!("CARGO_PKG_VERSION"),
                 option_env!("HFS_GIT_SHA").unwrap_or("unknown"),
             );
+            // The release HTS answers in (metadata fhirVersion, $translate and
+            // $expand shapes). A build compiled with several releases (the
+            // production image builds HTS together with an R4+R4B+R5 HFS)
+            // would otherwise answer in the newest one; pin it to the
+            // deployment's FHIR release instead.
+            let wire_label = std::env::var("HTS_FHIR_VERSION")
+                .or_else(|_| std::env::var("HFS_DEFAULT_FHIR_VERSION"))
+                .ok()
+                .filter(|v| !v.trim().is_empty());
+            if let Some(label) = wire_label {
+                let release = helios_hts::wire::WireRelease::parse(&label).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "HTS_FHIR_VERSION / HFS_DEFAULT_FHIR_VERSION is {label:?}; expected R4, R4B, R5 or R6"
+                    )
+                })?;
+                helios_hts::wire::pin(Some(release));
+            }
+            info!(
+                fhir_version = helios_hts::wire::current().fhir_version(),
+                "terminology answers in this FHIR release"
+            );
             info!(
                 port = config.port,
                 host = %config.host,

@@ -27,16 +27,12 @@
 name: HealthyMind UI
 
 on:
+  # Every PR runs this workflow: its jobs are required checks on main, and a
+  # path-filtered trigger never reported them for PRs without UI changes
+  # (PR #55, hts only, could not merge). The `changes` job below skips the
+  # heavy jobs when no UI path changed; skipped jobs satisfy required checks.
   pull_request:
     branches: [main, hm/main]
-    paths:
-      - "crates/ui/**"
-      - "crates/ui-chrome/**"
-      - "crates/hts-ui/**"
-      - "locales/**"
-      - "scripts/ui-lint/**"
-      - "DESIGN.md"
-      - ".github/workflows/hm-ui.yml"
   push:
     # hm/design-system: bootstrap only — a workflow_dispatch workflow must
     # exist on the default branch before it can be dispatched, so the branch
@@ -77,8 +73,34 @@ env:
   PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.49.1-noble
 
 jobs:
+  changes:
+    name: UI paths changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ui: ${{ steps.diff.outputs.ui }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: diff
+        name: Compare with the base branch
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "ui=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          base="${{ github.event.pull_request.base.sha }}"
+          if git diff --name-only "$base"...HEAD | grep -E -q '^(crates/ui/|crates/ui-chrome/|crates/hts-ui/|locales/|scripts/ui-lint/|DESIGN\.md$|\.github/workflows/hm-ui\.yml$)'; then
+            echo "ui=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ui=false" >> "$GITHUB_OUTPUT"
+            echo "No UI paths changed: the UI jobs are skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   lint:
     name: design lint (ratchet)
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -98,6 +120,8 @@ jobs:
 
   build:
     name: build hfs
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
