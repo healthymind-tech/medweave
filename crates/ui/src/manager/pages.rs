@@ -796,18 +796,7 @@ pub(crate) fn audit_rows(bundle: &serde_json::Value) -> Vec<AuditRow> {
                             }
                         })
                         .unwrap_or_default();
-                    let what = r["entity"]
-                        .as_array()
-                        .and_then(|a| a.first())
-                        .map(|e| {
-                            let w = s(e["what"].get("reference"));
-                            if w.is_empty() {
-                                s(e.get("description"))
-                            } else {
-                                w
-                            }
-                        })
-                        .unwrap_or_default();
+                    let what = audit_what(r);
                     let code = r["subtype"]
                         .as_array()
                         .and_then(|a| a.first())
@@ -849,6 +838,88 @@ pub(crate) fn audit_rows(bundle: &serde_json::Value) -> Vec<AuditRow> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// What an AuditEvent is about, for the one-line "resource" column: the first
+/// entity reference, else an entity description, a named object (a signing
+/// key), a detail naming a package or an operation, and finally the event's
+/// outcome description. Empty only when the event names nothing at all (the
+/// row then shows a dash).
+fn audit_what(r: &serde_json::Value) -> String {
+    let s =
+        |v: Option<&serde_json::Value>| v.and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let entities = r["entity"].as_array().cloned().unwrap_or_default();
+    for e in &entities {
+        let w = s(e["what"].get("reference"));
+        if !w.is_empty() {
+            return w;
+        }
+    }
+    for e in &entities {
+        for v in [
+            s(e.get("description")),
+            s(e["what"].get("display")),
+            s(e.get("name")),
+        ] {
+            if !v.is_empty() {
+                return v;
+            }
+        }
+    }
+    for e in &entities {
+        if let Some(details) = e["detail"].as_array() {
+            for key in ["package", "resource", "audit-operation", "operation"] {
+                if let Some(d) = details.iter().find(|d| s(d.get("type")) == key) {
+                    let v = s(d.get("valueString"));
+                    if !v.is_empty() {
+                        return if key == "package" {
+                            format!("package {v}")
+                        } else {
+                            v
+                        };
+                    }
+                }
+            }
+        }
+    }
+    s(r.get("outcomeDesc"))
+}
+
+#[cfg(test)]
+mod audit_what_tests {
+    use super::audit_what;
+    use serde_json::json;
+
+    #[test]
+    fn falls_back_through_entity_fields_and_outcome() {
+        let pkg = json!({"entity": [{"detail": [{"type": "package", "valueString": "tw.gov.mohw.twcore#1.0.0"}]}], "outcomeDesc": "Installed"});
+        assert_eq!(
+            audit_what(
+                &json!({"entity": [{"description": "GET /metadata"}, {"what": {"reference": "Patient/1"}}]})
+            ),
+            "Patient/1"
+        );
+        assert_eq!(
+            audit_what(&json!({"entity": [{"description": "GET /metadata"}]})),
+            "GET /metadata"
+        );
+        assert_eq!(
+            audit_what(&json!({"entity": [{"what": {"display": "kid-1"}}]})),
+            "kid-1"
+        );
+        assert_eq!(audit_what(&pkg), "package tw.gov.mohw.twcore#1.0.0");
+        assert_eq!(
+            audit_what(
+                &json!({"entity": [{"detail": [{"type": "audit-operation", "valueString": "lifecycle-startup"}]}]})
+            ),
+            "lifecycle-startup"
+        );
+        assert_eq!(
+            audit_what(&json!({"entity": [], "outcomeDesc": "console sign-in"})),
+            "console sign-in"
+        );
+        assert_eq!(audit_what(&json!({})), "");
+    }
 }
 
 /// A request URL of an audit entity as its path and query, so every
