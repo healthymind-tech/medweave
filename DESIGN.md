@@ -240,9 +240,10 @@ Space on a console page is for content. At 1440 (and 1024) px:
   column beside a tall field area.
 - **No orphan rows.** In a form grid of two or more columns a row of fields
   fills at least half its width: the settings grid has six tracks, a short
-  field spans two (three to a row), a textarea spans the whole row (a half
+  field spans two (three to a row), a textarea spans four (two thirds: its
+  edge lands on a third, and a short field beside it fills the row; a half
   row ended mid-column next to rows of thirds), and narrower sections go to
-  two and then one column.
+  two columns (short fields and textareas each half) and then one.
 
 Content is measured, not boxes: a stretched card or panel background is not
 content. Guarded by `tests/whitespace-guard.spec.ts` (manager leg, every
@@ -269,8 +270,8 @@ its card.
 **Forms on a wide page.** Settings sections and wizard steps use one grid
 (`.ds-settings__body`; a wizard step's `ds::card_body` joins it): six
 tracks, a short field (one input or select) spans two — three to a row from
-992 px of section width, two below, one on phones — and a textarea and
-everything that needs width (radio cards, groups, tables, notices,
+992 px of section width, two below, one on phones — a textarea spans
+four (two thirds; half in two columns), everything that needs width (radio cards, groups, tables, notices,
 verify panels, action rows) the whole row, and a `ds::grid` of fields
 flows into the same tracks instead of forming a 2-up island. A field fills
 its grid cell (the grid, not a per-field cap, sets its width), so the
