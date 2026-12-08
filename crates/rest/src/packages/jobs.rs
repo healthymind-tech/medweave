@@ -252,7 +252,11 @@ fn end_view(view: &mut JobView, end: PreviewEnd, by: &str) -> bool {
     view.log.push_back(format!(
         "{} preview {} by job {by}",
         now.format("%H:%M:%S"),
-        if end == PreviewEnd::Consumed { "installed" } else { "replaced" }
+        if end == PreviewEnd::Consumed {
+            "installed"
+        } else {
+            "replaced"
+        }
     ));
     while view.log.len() > MAX_LOG {
         view.log.pop_front();

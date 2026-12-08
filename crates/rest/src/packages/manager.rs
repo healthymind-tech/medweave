@@ -234,9 +234,19 @@ impl std::fmt::Display for ManagerError {
 /// discarded, installed from (consumed) or replaced (superseded).
 fn closed_error(view: &JobView) -> ManagerError {
     let (code, by_key, by, at) = if let Some(by) = &view.consumed_by {
-        (ErrorCode::PreviewConsumed, "consumedBy", by, view.consumed_at)
+        (
+            ErrorCode::PreviewConsumed,
+            "consumedBy",
+            by,
+            view.consumed_at,
+        )
     } else if let Some(by) = &view.superseded_by {
-        (ErrorCode::PreviewSuperseded, "supersededBy", by, view.superseded_at)
+        (
+            ErrorCode::PreviewSuperseded,
+            "supersededBy",
+            by,
+            view.superseded_at,
+        )
     } else {
         return discarded_error(view);
     };
@@ -246,7 +256,8 @@ fn closed_error(view: &JobView) -> ManagerError {
     if let Some(at) = at {
         explained = explained.with(
             "at",
-            at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true).as_str(),
+            at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+                .as_str(),
         );
     }
     let what = if code == ErrorCode::PreviewConsumed {

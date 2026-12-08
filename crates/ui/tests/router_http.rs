@@ -9811,16 +9811,22 @@ async fn packages_page_serves_tabs_wizard_and_nav_entry() {
     assert!(html.contains(r#"href="?view=market""#));
     assert!(html.contains(r#"href="?view=jobs""#));
     // One card holds all three views; only the Installed one shows. One
-    // search box, the marketplace facets as toolbar filters — no rail.
+    // search box; the marketplace's facet rail lives inside the card (no
+    // rail beside it), its phone button in the toolbar.
     assert!(html.contains(r#"id="pkg-q""#));
     assert!(html.contains(r#"id="pkg-installed-status""#));
     assert!(html.contains(r#"id="pkg-installed-rows""#));
     assert!(html.contains(r#"<div data-pkg-pane="installed">"#));
     assert!(html.contains(r#"<div data-pkg-pane="market" hidden>"#));
     assert!(html.contains(r#"<div data-pkg-pane="jobs" hidden>"#));
-    assert!(html.contains(r#"id="pkg-market-filters" data-pkg-pane="market" hidden"#));
-    assert!(!html.contains(r#"id="pkg-facets""#));
-    assert!(!html.contains("ds-filter-rail"));
+    assert!(html.contains(r#"<span class="ds-facets-toggle" data-pkg-pane="market" hidden>"#));
+    assert!(html.contains(r#"id="pkg-market-filters""#));
+    assert!(html.contains(r#"<div class="ds-facet-split">"#));
+    assert!(html.contains(r#"<aside class="ds-facets" id="pkg-facets""#));
+    assert!(html.contains(r#"id="pkg-facet-sheet""#));
+    assert!(!html.contains(r#"class="ds-pg-list__rail"><aside"#));
+    // No native dropdown: every SELECT is the design-system select.
+    assert!(html.contains(r#"id="pkg-installed-status" data-ds-select"#));
     // The empty state's one action opens the install dialog.
     assert!(html.contains(r#"id="pkg-installed-empty" hidden"#));
     // One primary action in the head opens the one install dialog …
@@ -9862,7 +9868,7 @@ async fn packages_page_serves_tabs_wizard_and_nav_entry() {
     // No hand-written tables left on the page.
     assert!(!html.contains("ds-pkg-table"));
 
-    // The marketplace view: the facet filters, the paged result rows and
+    // The marketplace view: the facet rail, the paged result rows and
     // the guide's detail panel; the installed panes are hidden.
     let response = app()
         .oneshot(
@@ -9875,8 +9881,8 @@ async fn packages_page_serves_tabs_wizard_and_nav_entry() {
     let market = body_text(response).await;
     assert!(market.contains(r#"id="pkg-app" data-view="market""#));
     assert!(market.contains(r#"href="?view=market" aria-current="true""#));
-    assert!(market.contains(r#"id="pkg-market-filters" data-pkg-pane="market">"#));
-    assert!(market.contains(r#"id="pkg-market-country""#));
+    assert!(market.contains(r#"<span class="ds-facets-toggle" data-pkg-pane="market">"#));
+    assert!(market.contains(r#"id="pkg-facet-list""#));
     assert!(market.contains(r#"id="pkg-market-rows""#));
     assert!(market.contains(r#"id="pkg-market-detail""#));
     assert!(market.contains(r#"name="q" value="core""#));
@@ -9896,7 +9902,7 @@ async fn packages_page_serves_tabs_wizard_and_nav_entry() {
     assert!(jobs.contains(r#"id="pkg-app" data-view="jobs""#));
     assert!(jobs.contains(r#"id="pkg-jobs-rows""#));
     assert!(jobs.contains(r#"<option value="plan" selected>preview (not installed)</option>"#));
-    assert!(jobs.contains(r#"<option value="discarded">Discarded previews</option>"#));
+    assert!(jobs.contains(r#"<option value="discarded">Ended previews</option>"#));
     assert!(jobs.contains(r#"<div data-pkg-pane="jobs">"#));
 
     // Every other page links it.

@@ -1400,7 +1400,10 @@ async fn an_install_consumes_its_preview_and_a_replan_supersedes_the_previous_on
         .json(&json!({"package": "acme.base#1.0.0", "planJob": first_id}))
         .await;
     r.assert_status(StatusCode::CONFLICT);
-    assert_eq!(outcome_code(&r.json()).as_deref(), Some("preview_superseded"));
+    assert_eq!(
+        outcome_code(&r.json()).as_deref(),
+        Some("preview_superseded")
+    );
 
     // The install continues the last preview: recorded and consumed.
     let r = server
