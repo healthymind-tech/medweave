@@ -271,11 +271,12 @@ tracks, a short field (one input or select) spans two — three to a row from
 992 px of section width, two below, one on phones — a textarea spans
 three, everything that needs width (radio cards, groups, tables, notices,
 verify panels, action rows) the whole row, and a `ds::grid` of fields
-flows into the same tracks instead of forming a 2-up island. No field is
-wider than `--ds-grid-track-max` (560 px): on a 2560 monitor a URL input is
-a readable line, not a 700 px bar. Prose (page ledes, settings section
-descriptions) stays at `--ds-measure` (72 ch); a hint stays inside its
-capped field. The wizard's step bar and
+flows into the same tracks instead of forming a 2-up island. A field fills
+its grid cell (the grid, not a per-field cap, sets its width), so the
+column edges line up on every width; capping inputs inside wider cells left
+a ragged gap after each field on large monitors (owner feedback 2026-12-09).
+Prose (page ledes, settings section descriptions) stays at `--ds-measure`
+(72 ch). The wizard's step bar and
 its footer (Cancel · Back · Continue / Create at the right edge) span the
 card, so the actions sit where the eye ends the row.
 

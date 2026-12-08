@@ -31,7 +31,7 @@
     --ds-page-head-min-h: 56px;
     /* Layout (DESIGN.md § Layout). */
     --ds-measure: 72ch;
-    /* Large monitors (§ 4c): grid track (and form field cap), cell range, dialogs. */
+    /* Large monitors (§ 4c): grid track, cell range, dialogs. */
     --ds-grid-track-max: 560px;
     --ds-cell-min: 12ch;
     --ds-cell-max: 480px;
@@ -1487,12 +1487,6 @@
 
   :is(.ds-settings__body, .ds-pg-wizard .ds-card__body, .ds-settings__body > .ds-fieldset, .ds-pg-wizard .ds-card__body > .ds-fieldset) .ds-field.ds-field--wide:has(> .ds-field__control) {
     grid-column: 1 / -1;
-  }
-
-  /* No input or select wider than a readable line (§ 4c): on a wide page
-     the field keeps --ds-grid-track-max and its cell the rest. */
-  :is(.ds-settings__body, .ds-pg-wizard .ds-card__body) .ds-field:not(.ds-field--wide):has(> :is(input, select).ds-field__control) {
-    max-width: var(--ds-grid-track-max);
   }
 
   /* A pair: a switch or checkbox in the first column, the options it
