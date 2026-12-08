@@ -16,7 +16,8 @@
 #             - page-templates.spec.ts against a second, manager-mode server
 #               (console sign-in, IdP, embedded terminology): every route's page
 #               type and its geometry (DESIGN.md § 6) — must pass; plus the
-#               in-place-nav, mobile/geometry and workspace rail/split guards;
+#               in-place-nav, navigation-state, mobile/geometry and workspace
+#               rail/split guards;
 #             - the full Playwright suite on demand (input `full_suite`),
 #               informational only.
 #
@@ -287,10 +288,10 @@ jobs:
         env:
           HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
         run: npx playwright test tests/whitespace-guard.spec.ts --project=chromium --retries=1 --reporter=list
-      # Large monitors (DESIGN.md § 4c): at 1920 / 2560 / 3440 data pages
-      # are fluid, reading pages keep the 1344 px column at the same left
-      # edge, no table scrolls sideways (the Resources results never) and
-      # lg / xl dialogs grow — must pass.
+      # Large monitors (DESIGN.md § 4c): at 1920 / 2560 / 3440 every console
+      # page is fluid (settings and wizards lay their fields out in columns),
+      # a message is one centred card, no table scrolls sideways (the
+      # Resources results never) and lg / xl dialogs grow — must pass.
       - name: Wide-screen guard (manager leg)
         if: ${{ !cancelled() }}
         working-directory: crates/ui/e2e
@@ -307,6 +308,17 @@ jobs:
         env:
           HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
         run: npx playwright test tests/navigation-matrix.spec.ts --project=chromium --retries=1 --reporter=list
+      # The page type travels with the page (DESIGN.md § 4c): after in-place
+      # steps, Back / Forward and a back/forward-cache restore across every
+      # pair of page types, main's box, the page head, data-page-type, the
+      # active entry, the title and the body classes equal a fresh load of
+      # the URL, at 1440 / 1920 / 2560 — must pass.
+      - name: Navigation state guard (manager leg)
+        if: ${{ !cancelled() }}
+        working-directory: crates/ui/e2e
+        env:
+          HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
+        run: npx playwright test tests/nav-state-guard.spec.ts --project=chromium --retries=1 --reporter=list
       # R4B next to R4 (the build has both): the new-endpoint wizard offers
       # the server's releases, an R4B endpoint serves 4.3.0 and its R4B-only
       # types, the R4 endpoint refuses them explained. Last on the manager

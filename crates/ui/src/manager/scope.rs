@@ -163,10 +163,20 @@ fn referring_endpoint(headers: &HeaderMap) -> Option<String> {
     None
 }
 
-/// Whether the request is a top-level page navigation (not htmx, not a
-/// script fetch, not a form post).
+/// Whether the request is a top-level page navigation (not an htmx
+/// fragment, not a script fetch, not a form post). The shell's in-place
+/// navigation (`HX-Boosted`) is one: it lands on the same canonical address
+/// a full load would (htmx follows the redirect and pushes where it ended),
+/// so the address bar, the sidebar's active entry and Back match a fresh
+/// load of the page (DESIGN.md § 4c).
 fn is_navigation(method: &Method, headers: &HeaderMap) -> bool {
-    if method != Method::GET || headers.contains_key("hx-request") {
+    if method != Method::GET {
+        return false;
+    }
+    if headers.contains_key("hx-boosted") {
+        return true;
+    }
+    if headers.contains_key("hx-request") {
         return false;
     }
     match headers.get("sec-fetch-mode").and_then(|v| v.to_str().ok()) {
@@ -415,6 +425,19 @@ mod tests {
         assert_eq!(
             decide_for(Method::GET, "/ui/batch", &from_gone),
             Decision::Redirect("/ui/e/default/data/batch".into())
+        );
+    }
+
+    #[test]
+    fn in_place_navigation_redirects_like_a_full_load() {
+        let boosted = [
+            ("hx-request", "true"),
+            ("hx-boosted", "true"),
+            ("hx-current-url", "http://x/ui/e/twcore/data/resources"),
+        ];
+        assert_eq!(
+            decide_for(Method::GET, "/ui/batch", &boosted),
+            Decision::Redirect("/ui/e/twcore/data/batch".into())
         );
     }
 

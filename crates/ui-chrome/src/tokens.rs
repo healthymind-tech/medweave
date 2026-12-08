@@ -154,7 +154,6 @@ pub const DENSITY: &[(&str, &str)] = &[
     ("--ds-page-head-min-h", "56px"),
     ("--ds-measure", "72ch"),
     // Large monitors (DESIGN.md § 4c).
-    ("--ds-page-read-max", "1344px"),
     ("--ds-grid-track-max", "560px"),
     ("--ds-cell-min", "12ch"),
     ("--ds-cell-max", "480px"),

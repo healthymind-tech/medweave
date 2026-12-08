@@ -43,8 +43,8 @@
     {% call ds::grid(2) %}
       {% call ds::field_input(i18n.t("idpc-field-display-name"), "display_name", self.v("display_name"), hint=i18n.t("idpc-field-display-name-hint"), error=self.err("display_name"), required=true, placeholder="Patient apps") %}{% endcall %}
       {% call ds::field_input(i18n.t("idpc-field-name"), "name", self.v("name"), hint=i18n.t("idpc-field-name-hint"), error=self.err("name"), required=true, placeholder="patients", mono=true) %}{% endcall %}
+      <p class="ds-idp-preview ds-field__hint" data-idp-issuer-preview data-base="{{ public_base }}/idp/">{{ i18n.t("idpc-issuer-preview") }} <code data-idp-issuer>{{ public_base }}/idp/{% if self.v("name").is_empty() %}…{% else %}{{ self.v("name") }}{% endif %}</code></p>
     {% endcall %}
-    <p class="ds-idp-preview ds-field__hint" data-idp-issuer-preview data-base="{{ public_base }}/idp/">{{ i18n.t("idpc-issuer-preview") }} <code data-idp-issuer>{{ public_base }}/idp/{% if self.v("name").is_empty() %}…{% else %}{{ self.v("name") }}{% endif %}</code></p>
     <fieldset class="ds-radio-cards">
       <legend class="ds-field__label">{{ i18n.t("idpc-template") }}</legend>
       <div class="ds-radio-cards__grid">
