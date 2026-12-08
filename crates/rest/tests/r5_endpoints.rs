@@ -328,7 +328,7 @@ async fn r5_endpoint_crud_search_and_bundle_of_an_r5_only_type() {
     ] {
         assert_eq!(
             h.ids(&format!("/r5/ActorDefinition?{q}")).await,
-            [id.clone()],
+            std::slice::from_ref(&id),
             "{q}"
         );
     }
