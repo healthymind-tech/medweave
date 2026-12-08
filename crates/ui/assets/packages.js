@@ -1890,7 +1890,7 @@
               td(L[5], [
                 h("span", { text: num(deps.length) }),
                 p.dependents && p.dependents.length ? h("span", { class: "ds-cell-sub", text: M("required-by", { count: num(p.dependents.length) }) }) : null,
-              ]),
+              ], "ds-nowrap"),
               td(L[6], [h("span", { class: "ds-cluster ds-gap-xs" }, badges)]),
               td(L[7], [h("div", { class: "ds-row-actions" }, actions)], "ds-actions-cell"),
             ]));
