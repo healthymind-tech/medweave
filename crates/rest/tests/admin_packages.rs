@@ -1128,3 +1128,230 @@ async fn a_newer_major_dependency_does_not_overwrite_the_older_one_still_needed(
     .await;
     assert!(has_error(&issues), "2.0.0 requires gender: {issues:?}");
 }
+
+/// The explained code on an OperationOutcome's first issue.
+fn outcome_code(outcome: &Value) -> Option<String> {
+    outcome["issue"][0]["details"]["coding"]
+        .as_array()?
+        .iter()
+        .find(|c| c["system"] == helios_rest::explain::CODE_SYSTEM)
+        .and_then(|c| c["code"].as_str())
+        .map(str::to_string)
+}
+
+/// A preview (plan job) can be discarded: it stays listed with
+/// `discardedAt`, an install continuing it and a retry of it are refused
+/// with the explained `preview_discarded`, discarding is idempotent and
+/// audited, real install jobs cannot be discarded, and the bulk action
+/// discards every remaining preview.
+#[tokio::test]
+async fn a_discarded_preview_cannot_be_continued_or_retried() {
+    let (server, _cache) = server(true);
+    let r = upload(&server, base_v1(), "").await;
+    r.assert_status(StatusCode::OK);
+    let plan: Value = r.json();
+    assert_eq!(plan["kind"], "plan");
+    assert_eq!(plan["status"], "succeeded", "{plan}");
+    let id = plan["id"].as_str().unwrap().to_string();
+    assert!(plan.get("discardedAt").is_none());
+
+    // Discard it.
+    let r = server
+        .post(&format!("/admin/packages/jobs/{id}/discard"))
+        .await;
+    r.assert_status(StatusCode::OK);
+    let discarded: Value = r.json();
+    assert!(discarded["discardedAt"].is_string(), "{discarded}");
+    assert_eq!(discarded["status"], "succeeded", "the plan's outcome stays");
+    // Listed, marked discarded.
+    let jobs: Value = server.get("/admin/packages/jobs").await.json();
+    let listed = jobs["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["id"] == id.as_str())
+        .unwrap();
+    assert!(listed["discardedAt"].is_string(), "{listed}");
+    // Again: a no-op, same timestamp.
+    let again: Value = server
+        .post(&format!("/admin/packages/jobs/{id}/discard"))
+        .await
+        .json();
+    assert_eq!(again["discardedAt"], discarded["discardedAt"]);
+
+    // Continue (an install naming the preview) is refused, explained.
+    let r = server
+        .post("/admin/packages?wait=30")
+        .json(&json!({"package": "acme.base#1.0.0", "planJob": id}))
+        .await;
+    r.assert_status(StatusCode::CONFLICT);
+    let outcome: Value = r.json();
+    assert_eq!(
+        outcome_code(&outcome).as_deref(),
+        Some("preview_discarded"),
+        "{outcome}"
+    );
+    let diagnostics = outcome["issue"][0]["diagnostics"].as_str().unwrap();
+    assert!(diagnostics.contains("was discarded"), "{diagnostics}");
+    assert!(outcome.to_string().contains("acme.base#1.0.0"), "{outcome}");
+    // So is a retry.
+    let r = server
+        .post(&format!("/admin/packages/jobs/{id}/retry"))
+        .await;
+    r.assert_status(StatusCode::CONFLICT);
+    assert_eq!(
+        outcome_code(&r.json()).as_deref(),
+        Some("preview_discarded")
+    );
+    let installed: Value = server.get("/admin/packages").await.json();
+    assert_eq!(installed["packages"].as_array().unwrap().len(), 0);
+
+    // A fresh install without the discarded preview works, and an install
+    // job cannot be discarded.
+    let job = install(&server, "acme.base#1.0.0").await;
+    assert_eq!(job["status"], "succeeded", "{job}");
+    let r = server
+        .post(&format!(
+            "/admin/packages/jobs/{}/discard",
+            job["id"].as_str().unwrap()
+        ))
+        .await;
+    r.assert_status(StatusCode::CONFLICT);
+    assert!(r.text().contains("only a preview"), "{}", r.text());
+    // Cancelling a finished job is still a conflict (DELETE is unchanged).
+    server
+        .delete(&format!("/admin/packages/jobs/{id}"))
+        .await
+        .assert_status(StatusCode::CONFLICT);
+    server
+        .post("/admin/packages/jobs/no-such-job/discard")
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+
+    // An install from a preview that is not discarded is fine.
+    let other: Value = upload(&server, ext_v1(), "").await.json();
+    let other_id = other["id"].as_str().unwrap().to_string();
+    let r = server
+        .post("/admin/packages?wait=30")
+        .json(&json!({"package": "acme.ext#1.0.0", "planJob": other_id}))
+        .await;
+    r.assert_status(StatusCode::OK);
+    assert_eq!(r.json::<Value>()["kind"], "install");
+
+    // Bulk: every finished preview not yet discarded.
+    let third: Value = upload(&server, base_v2(), "").await.json();
+    let r = server.post("/admin/packages/jobs/discard-previews").await;
+    r.assert_status(StatusCode::OK);
+    let bulk: Value = r.json();
+    assert_eq!(bulk["discarded"], 2, "{bulk}");
+    let ids: Vec<&str> = bulk["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(ids.contains(&other_id.as_str()));
+    assert!(ids.contains(&third["id"].as_str().unwrap()));
+    let bulk: Value = server
+        .post("/admin/packages/jobs/discard-previews")
+        .await
+        .json();
+    assert_eq!(bulk["discarded"], 0);
+
+    // Audited (no audit pipeline here: stored AuditEvents).
+    let events: Value = server.get("/AuditEvent?_count=100").await.json();
+    let text = events.to_string();
+    assert!(
+        text.contains("Discarded the install preview of FHIR package acme.base#1.0.0"),
+        "{text}"
+    );
+}
+
+/// Cancelling an install leaves a consistent, reported state whenever the
+/// cancel lands: the job ends `cancelled`, `result.cancelled.written` equals
+/// what the counters say was written, every package that kept resources has
+/// an explained `install_cancelled` warning, and those resources are
+/// recorded against the package (so removing it cleans up).
+#[tokio::test]
+async fn a_cancelled_install_reports_what_it_already_wrote() {
+    let (server, _cache) = server(true);
+    let resources: Vec<(String, Value)> = (0..400)
+        .map(|i| {
+            let id = format!("big-{i}");
+            (
+                format!("StructureDefinition-{id}.json"),
+                profile(&id, "1.0.0", "birthDate"),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, Value)> = resources
+        .iter()
+        .map(|(p, r)| (p.as_str(), r.clone()))
+        .collect();
+    let big = package(
+        "acme.big",
+        "1.0.0",
+        json!({"hl7.fhir.r4.core": "4.0.1"}),
+        &refs,
+    );
+    upload(&server, big, "").await.assert_status(StatusCode::OK);
+    let r = server
+        .post("/admin/packages")
+        .json(&json!({"package": "acme.big#1.0.0"}))
+        .await;
+    let job: Value = r.json();
+    let id = job["id"].as_str().unwrap().to_string();
+    let cancel = server.delete(&format!("/admin/packages/jobs/{id}")).await;
+    let accepted = cancel.status_code() == StatusCode::ACCEPTED;
+    let done: Value = server
+        .get(&format!("/admin/packages/jobs/{id}?wait=60"))
+        .await
+        .json();
+    if !accepted {
+        // It had already finished: nothing to report.
+        assert_eq!(done["status"], "succeeded", "{done}");
+        return;
+    }
+    assert_eq!(done["status"], "cancelled", "{done}");
+    let written: u64 = done["counts"]
+        .as_object()
+        .map(|pkgs| {
+            pkgs.values()
+                .flat_map(|types| types.as_object().unwrap().values())
+                .map(|c| c["written"].as_u64().unwrap_or(0))
+                .sum()
+        })
+        .unwrap_or(0);
+    assert_eq!(
+        done["result"]["cancelled"]["written"].as_u64(),
+        Some(written),
+        "{done}"
+    );
+    let warnings: Vec<&Value> = done["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["code"] == "install_cancelled")
+        .collect();
+    let packages = installed_list(&server).await;
+    if written == 0 {
+        assert!(warnings.is_empty(), "{done}");
+    } else {
+        assert_eq!(warnings.len(), 1, "{done}");
+        assert_eq!(warnings[0]["details"]["written"].as_u64(), Some(written));
+        assert_eq!(warnings[0]["package"], "acme.big#1.0.0");
+        let big = packages
+            .iter()
+            .find(|p| p["name"] == "acme.big")
+            .expect("the written resources are recorded against the package");
+        assert_eq!(big["resourceCount"].as_u64(), Some(written), "{big}");
+    }
+}
+
+async fn installed_list(server: &TestServer) -> Vec<Value> {
+    let installed: Value = server.get("/admin/packages").await.json();
+    installed["packages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}

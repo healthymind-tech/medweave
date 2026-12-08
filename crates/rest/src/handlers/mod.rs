@@ -104,7 +104,8 @@ pub use patch::{conditional_patch_handler, patch_handler};
 pub use purge::{purge_instance_handler, purge_type_handler};
 pub use read::{head_read_handler, read_handler};
 pub use reindex::{
-    reindex_cancel_handler, reindex_status_handler, reindex_system_handler, reindex_type_handler,
+    reindex_cancel_handler, reindex_current_handler, reindex_status_handler,
+    reindex_system_handler, reindex_type_handler,
 };
 pub use search::{search_get_handler, search_post_handler, search_system_not_supported_handler};
 pub use update::{conditional_update_handler, update_handler};

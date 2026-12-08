@@ -1797,8 +1797,10 @@ struct ValidatePage {
 
 /// FHIR package (IG) management (/ui/packages): a package manager whose
 /// packages.js drives the admin API (`/admin/packages`). Three views, each a
-/// URL (`?view=`): the Installed list, the marketplace (facet rail, paged
-/// result rows, a detail panel) and the package jobs. One "Install package"
+/// URL (`?view=`): the Installed list, the marketplace (facet filters in the
+/// toolbar, paged result rows, a detail panel) and the package jobs. All
+/// three are rendered into the one list card (the others hidden) so the
+/// script switches views in place, without a navigation. One "Install package"
 /// dialog (registry search, name + version, `.tgz` upload) leads every way
 /// into one install wizard dialog: plan (a preview, nothing installed) →
 /// options → explicit confirmation → live progress → result.
@@ -1816,6 +1818,8 @@ struct PackagesPage {
     q: String,
     /// The Installed status filter (`?status=`) or the Jobs kind (`?kind=`).
     filter: String,
+    /// The marketplace FHIR filter (`?fhir=`; empty = the endpoint's release).
+    fhir: String,
 }
 
 /// `?view=` and the view's filters (the script reads the rest — facets,
@@ -1826,9 +1830,48 @@ struct PackagesQuery {
     q: Option<String>,
     status: Option<String>,
     kind: Option<String>,
+    fhir: Option<String>,
 }
 
 impl PackagesPage {
+    /// The one search box's label / placeholder for the view on screen
+    /// (packages.js swaps it with the view).
+    fn search_label(&self) -> String {
+        self.i18n.t(match self.view {
+            "market" => "packages-market-search",
+            "jobs" => "packages-jobs-search",
+            _ => "packages-installed-search",
+        })
+    }
+
+    /// The marketplace FHIR filter. The script picks the endpoint's release
+    /// when none is in the address.
+    fn fhir_options(&self) -> Vec<helios_ui_chrome::ds::Opt> {
+        [
+            ("", "packages-market-fhir-endpoint"),
+            ("R4", ""),
+            ("R4B", ""),
+            ("R5", ""),
+            ("all", "packages-market-all-fhir"),
+        ]
+        .into_iter()
+        .map(|(value, key)| {
+            let label = if key.is_empty() {
+                format!("FHIR {value}")
+            } else {
+                self.i18n.t(key)
+            };
+            helios_ui_chrome::ds::Opt::new(value, label).selected(self.fhir == value)
+        })
+        .collect()
+    }
+
+    /// A facet filter before the marketplace answered: only "All …" (the
+    /// script adds the values with their counts).
+    fn facet_placeholder(&self, key: &str) -> Vec<helios_ui_chrome::ds::Opt> {
+        vec![helios_ui_chrome::ds::Opt::new("", self.i18n.t(key)).selected(true)]
+    }
+
     /// The view switch (ds::segmented links: in-place navigation pushes).
     fn view_tabs(&self) -> Vec<helios_ui_chrome::ds::Tab> {
         [
@@ -1862,6 +1905,7 @@ impl PackagesPage {
             ("install", "packages-job-install"),
             ("plan", "packages-job-plan"),
             ("uninstall", "packages-job-uninstall"),
+            ("discarded", "packages-kind-discarded"),
         ])
     }
 
@@ -4571,6 +4615,10 @@ async fn packages_page(
         view,
         q: query.q.unwrap_or_default().chars().take(200).collect(),
         filter: filter.chars().take(40).collect(),
+        fhir: query
+            .fhir
+            .filter(|f| ["R4", "R4B", "R5", "all"].contains(&f.as_str()))
+            .unwrap_or_default(),
     })
 }
 
@@ -13083,6 +13131,7 @@ mod user_summary_tests {
             view: "installed",
             q: String::new(),
             filter: String::new(),
+            fhir: String::new(),
         }
         .render()
         .unwrap();

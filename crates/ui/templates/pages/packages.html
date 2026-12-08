@@ -12,11 +12,17 @@
   same install wizard dialog: plan (a preview — nothing installed) →
   options → explicit confirmation → live progress → result.
 
-  Views are URLs (?view=, ds::segmented links): Installed (table with
-  status filter, upgrade / remove), Marketplace (facet rail, paged result
-  rows, a detail panel per guide) and Jobs (live progress; a preview job
-  offers "Continue install"). A preview that was never installed is also
-  named in the notices with the same action.
+  Views are URLs (?view=, ds::segmented links) but switch in place: all
+  three are rendered into the one list card and toolbar (the others hidden)
+  and packages.js swaps them with history.pushState, no navigation.
+  Installed (table with status filter, upgrade / remove), Marketplace (the
+  facets as toolbar filters with counts, paged result rows, a detail panel
+  per guide) and Jobs (live progress; a preview job
+  offers "Continue install" and "Discard preview", a running install
+  "Cancel install"). A preview that was never installed is also named in
+  the notices with the same two actions; discarding is server state
+  (POST /admin/packages/jobs/{id}/discard), so the notice is gone for
+  every browser.
 #}
 
 {% block title %}{{ i18n.t("packages-title") }} — {{ i18n.t("app-title") }}{% endblock %}
@@ -41,41 +47,47 @@
 <div id="pkg-preview-notice" hidden>
   {% call ds::alert("warn", i18n.t("packages-preview-notice-title")) %}
     <p class="ds-alert__text" id="pkg-preview-notice-text"></p>
+    <p class="ds-alert__text ds-muted">{{ i18n.t("packages-discard-hint") }}</p>
     <div class="ds-cluster ds-gap-sm">
       <button type="button" class="ds-btn ds-btn--primary" id="pkg-preview-continue"><span>{{ i18n.t("packages-continue-install") }}</span></button>
-      <button type="button" class="ds-btn ds-btn--ghost" id="pkg-preview-dismiss"><span>{{ i18n.t("packages-dismiss") }}</span></button>
+      <button type="button" class="ds-btn ds-btn--ghost" id="pkg-preview-discard"><span>{{ i18n.t("packages-discard-preview") }}</span></button>
     </div>
   {% endcall %}
 </div>
 {% endif %}
 {% endblock %}
 
-{% block rail %}
-{% if enabled && view == "market" %}
-<aside class="ds-filter-rail ds-rail" id="pkg-facets" aria-label="{{ i18n.t("packages-facets") }}">
-  <div class="ds-filter-rail__top ds-cluster ds-gap-sm ds-justify-between">
-    <div class="ds-filter-rail__heading">{{ i18n.t("packages-facets") }}</div>
-    <button type="button" class="ds-btn ds-btn--ghost ds-btn--icon" id="pkg-facets-toggle" aria-controls="pkg-facet-list" aria-expanded="true" aria-label="{{ i18n.t("packages-facets-hide") }}" title="{{ i18n.t("packages-facets-hide") }}">{% call ds::icon("sliders") %}{% endcall %}</button>
-  </div>
-  <div class="ds-filter-rail__list" id="pkg-facet-list"></div>
-</aside>
-{% endif %}
-{% endblock %}
 
 {% block toolbar %}
 {% if enabled %}
+{#- One toolbar for the three views: the segmented switch, then the current
+    view's search and filters (the other views' are rendered hidden, so a
+    switch swaps them in place without moving anything), the count on the
+    right. packages.js switches views without a navigation (pushState). -#}
 {% call ds::toolbar(i18n.t("packages-toolbar-label"), "", "get", "pkg-toolbar") %}
-  <input type="hidden" name="view" value="{{ view }}">
+  <input type="hidden" name="view" value="{{ view }}" id="pkg-view">
   {% call ds::segmented(self.view_tabs(), i18n.t("packages-tabs-label")) %}{% endcall %}
-  {% if view == "installed" %}
-    {% call ds::search("q", i18n.t("packages-installed-search"), q.clone(), i18n.t("packages-installed-search"), "pkg-installed-q") %}{% endcall %}
-    {% call ds::filter_select("status", i18n.t("packages-filter-status"), self.status_options(), "pkg-installed-status") %}{% endcall %}
-  {% else if view == "market" %}
-    {% call ds::search("q", i18n.t("packages-market-search"), q.clone(), i18n.t("packages-market-search"), "pkg-market-q") %}{% endcall %}
-  {% else %}
-    {% call ds::filter_select("kind", i18n.t("packages-jobs-filter-kind"), self.kind_options(), "pkg-jobs-kind") %}{% endcall %}
-  {% endif %}
+  {#- One search box for the three views (same place, same width); its
+      placeholder and the address's q follow the view. -#}
+  {% call ds::search("q", self.search_label(), q.clone(), self.search_label(), "pkg-q") %}{% endcall %}
+  <span data-pkg-pane="installed"{% if view != "installed" %} hidden{% endif %}>{% call ds::filter_select("status", i18n.t("packages-filter-status"), self.status_options(), "pkg-installed-status") %}{% endcall %}</span>
+  <span data-pkg-pane="jobs"{% if view != "jobs" %} hidden{% endif %}>{% call ds::filter_select("kind", i18n.t("packages-jobs-filter-kind"), self.kind_options(), "pkg-jobs-kind") %}{% endcall %}</span>
+  {#- The marketplace facets (FHIR version, country, category, publisher,
+      with counts) behind one "Filters" button (ds::more_filters markup,
+      with the hooks the script needs); open, they take a row of their own
+      under the toolbar. -#}
+  <details class="ds-more" id="pkg-market-filters" data-pkg-pane="market"{% if view != "market" %} hidden{% endif %}>
+    <summary class="ds-btn ds-btn--ghost ds-more__toggle">{% call ds::icon("sliders") %}{% endcall %}<span>{{ i18n.t("packages-facets") }}</span><span class="ds-count" id="pkg-market-filter-count" hidden></span></summary>
+    <div class="ds-more__body">
+      {% call ds::filter_select("fhir", i18n.t("packages-filter-fhir"), self.fhir_options(), "pkg-market-fhir") %}{% endcall %}
+      {% call ds::filter_select("country", i18n.t("packages-filter-country"), self.facet_placeholder("packages-market-all-countries"), "pkg-market-country") %}{% endcall %}
+      {% call ds::filter_select("category", i18n.t("packages-filter-category"), self.facet_placeholder("packages-market-all-categories"), "pkg-market-category") %}{% endcall %}
+      {% call ds::filter_select("publisher", i18n.t("packages-filter-authority"), self.facet_placeholder("packages-market-all-publishers"), "pkg-market-publisher") %}{% endcall %}
+      <button type="button" class="ds-btn ds-btn--ghost" id="pkg-market-clear" hidden>{% call ds::icon("x") %}{% endcall %}<span>{{ i18n.t("packages-filter-clear") }}</span></button>
+    </div>
+  </details>
   {% call ds::toolbar_spacer() %}{% endcall %}
+  <button type="button" class="ds-btn ds-btn--ghost" id="pkg-jobs-discard-all" hidden><span></span></button>
   <span class="ds-card__sub" id="pkg-count" aria-live="polite"></span>
 {% endcall %}
 {% endif %}
@@ -86,7 +98,7 @@
 <div id="pkg-disabled">{% call ds::empty_state(i18n.t("packages-disabled"), "", "info") %}{% endcall %}</div>
 {% else %}
 <div id="pkg-app" data-view="{{ view }}">
-  {% if view == "installed" %}
+  <div data-pkg-pane="installed"{% if view != "installed" %} hidden{% endif %}>
   {% let cols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-name")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-version")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-fhir")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-installed")), helios_ui_chrome::ds::Col::num(i18n.t("packages-col-resources")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-dependencies")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-status")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-col-actions"))] %}
   {% call ds::table_live(cols, i18n.t("packages-tab-installed"), "pkg-installed-rows", false, true) %}{% endcall %}
   <div id="pkg-installed-empty" hidden>
@@ -94,14 +106,16 @@
       {% call ds::dialog_trigger(i18n.t("packages-install-open"), "pkg-install-dialog", "primary", "plus") %}{% endcall %}
     {% endcall %}
   </div>
-  {% else if view == "market" %}
+  </div>
+  <div data-pkg-pane="market"{% if view != "market" %} hidden{% endif %}>
   <div id="pkg-market-error" hidden></div>
-  {% let cols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-name")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-publisher")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-latest")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-status")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-col-actions"))] %}
-  {% call ds::table_live(cols, i18n.t("packages-tab-market"), "pkg-market-rows", false, true) %}{% endcall %}
-  {% else %}
-  {% let cols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-package")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-kind")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-status")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-progress")), helios_ui_chrome::ds::Col::num(i18n.t("packages-jobs-col-resources")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-when")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-duration")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-errors")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-jobs-col-actions"))] %}
-  {% call ds::table_live(cols, i18n.t("packages-tab-jobs"), "pkg-jobs-rows", false, true) %}{% endcall %}
-  {% endif %}
+  {% let mcols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-col-name")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-publisher")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-latest")), helios_ui_chrome::ds::Col::new(i18n.t("packages-col-status")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-col-actions"))] %}
+  {% call ds::table_live(mcols, i18n.t("packages-tab-market"), "pkg-market-rows", false, true) %}{% endcall %}
+  </div>
+  <div data-pkg-pane="jobs"{% if view != "jobs" %} hidden{% endif %}>
+  {% let jcols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-package")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-kind")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-status")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-progress")), helios_ui_chrome::ds::Col::num(i18n.t("packages-jobs-col-resources")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-when")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-duration")), helios_ui_chrome::ds::Col::new(i18n.t("packages-jobs-col-errors")), helios_ui_chrome::ds::Col::actions(i18n.t("packages-jobs-col-actions"))] %}
+  {% call ds::table_live(jcols, i18n.t("packages-tab-jobs"), "pkg-jobs-rows", false, true) %}{% endcall %}
+  </div>
 
   {# ============ Install package: the three ways in ============ #}
   {% call ds::dialog("pkg-install-dialog", i18n.t("packages-install-title"), i18n.t("packages-close"), false, "", "lg") %}
@@ -216,6 +230,7 @@
 
     <div class="ds-addbox__actions">
       <button type="button" class="ds-btn" id="pkg-wz-cancel" data-ds-dialog-close><span>{{ i18n.t("packages-cancel") }}</span></button>
+      <button type="button" class="ds-btn ds-btn--ghost" id="pkg-wz-discard" hidden><span>{{ i18n.t("packages-discard-preview") }}</span></button>
       <button type="button" class="ds-btn" id="pkg-wz-back" hidden><span>{{ i18n.t("packages-back-step") }}</span></button>
       <button type="button" class="ds-btn ds-btn--danger" id="pkg-wz-stop" hidden><span>{{ i18n.t("packages-stop") }}</span></button>
       <button type="button" class="ds-btn" id="pkg-wz-report" hidden><span>{{ i18n.t("packages-download-report") }}</span></button>
@@ -224,7 +239,6 @@
   </form>
   {% endcall %}
 
-  {% if view == "market" %}
   {# ============ One guide of the marketplace ============ #}
   {% call ds::dialog("pkg-market-detail", i18n.t("packages-tab-market"), i18n.t("packages-close"), false, "", "lg") %}
   <form class="ds-stack ds-gap-md" method="dialog" novalidate>
@@ -241,7 +255,6 @@
     </div>
   </form>
   {% endcall %}
-  {% endif %}
 
   {% include "partials/packages-remove-dialog.html" %}
   {% include "partials/packages-messages.html" %}

@@ -69,6 +69,17 @@ pub enum ErrorCode {
     StorageError,
     /// Not allowed (401 / 403).
     PermissionDenied,
+    /// The install preview (plan job) was discarded, so nothing can be
+    /// installed from it any more (continue / retry refused).
+    PreviewDiscarded,
+    /// An install was cancelled on request after it had written resources:
+    /// they stay recorded against the package (a warning, not a failure).
+    InstallCancelled,
+    /// A `$reindex` of the whole tenant was refused because a rebuild of the
+    /// tenant is already running (`details.jobId` names it: follow it).
+    ReindexRunning,
+    /// A `$reindex` job failed (the console reports it from the job status).
+    ReindexFailed,
     /// Anything else.
     Unknown,
 }
@@ -94,6 +105,10 @@ impl ErrorCode {
             Self::VersionConflict => "version_conflict",
             Self::StorageError => "storage_error",
             Self::PermissionDenied => "permission_denied",
+            Self::PreviewDiscarded => "preview_discarded",
+            Self::InstallCancelled => "install_cancelled",
+            Self::ReindexRunning => "reindex_running",
+            Self::ReindexFailed => "reindex_failed",
             Self::Unknown => "unknown",
         }
     }

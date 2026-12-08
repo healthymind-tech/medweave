@@ -7,8 +7,14 @@
 //! | `GET /admin/packages/{name}/{version}` | one package, resources by type |
 //! | `DELETE /admin/packages/{name}/{version}` | uninstall job (`409` when another package depends on it) |
 //! | `GET /admin/packages/jobs`, `GET /admin/packages/jobs/{id}` | job progress and result |
-//! | `DELETE /admin/packages/jobs/{id}` | cancel |
+//! | `DELETE /admin/packages/jobs/{id}` | cancel a queued or running job (`409` once it is over) |
 //! | `POST /admin/packages/jobs/{id}/retry` | a new job for the failed items another attempt can fix (outages); a plan is planned again |
+//! | `POST /admin/packages/jobs/{id}/discard` | discard a finished preview (plan job): kept in the list with `discardedAt`, never continued or retried again (`409` for install/uninstall jobs and running plans) |
+//! | `POST /admin/packages/jobs/discard-previews` | discard every finished preview (of `?tenant=`, when given) |
+//!
+//! An install that continues a preview names it (`planJob` in the request);
+//! one that continues a discarded preview is refused with `409` and the
+//! explained code `preview_discarded`.
 //! | `GET /admin/packages/registry/search?q=&fhirversion=` | registry catalog search (marketplace metadata merged, Taiwan first) |
 //! | `GET /admin/packages/registry/marketplace?q=&category=&country=&authority=` | IG marketplace index |
 //! | `GET /admin/packages/registry/versions/{name}` | published versions |
@@ -62,6 +68,19 @@ fn manager_error(e: ManagerError) -> Response {
         ManagerError::Invalid(m) => outcome(StatusCode::BAD_REQUEST, "invalid", m),
         ManagerError::NotFound(m) => outcome(StatusCode::NOT_FOUND, "not-found", m),
         ManagerError::Conflict(m) => outcome(StatusCode::CONFLICT, "conflict", m),
+        ManagerError::Refused(m, explained) => {
+            let mut body = json!({
+                "resourceType": "OperationOutcome",
+                "issue": [{"severity": "error", "code": "conflict", "diagnostics": m}],
+            });
+            explained.annotate_outcome(&mut body);
+            (
+                StatusCode::CONFLICT,
+                [(header::CONTENT_TYPE, "application/fhir+json")],
+                Json(body),
+            )
+                .into_response()
+        }
         ManagerError::Internal(m) => outcome(StatusCode::INTERNAL_SERVER_ERROR, "exception", m),
     }
 }
@@ -253,6 +272,9 @@ pub(crate) async fn install_in(
             }
         }
     };
+    if let Err(e) = manager.ensure_continuable(&request).await {
+        return manager_error(e);
+    }
     match manager.start_install(tenant, request, requested_by) {
         Ok(job) => job_response(job, wait).await,
         Err(e) => manager_error(e),
@@ -362,6 +384,7 @@ pub async fn jobs_handler(State(manager): State<Manager>) -> Response {
                 "retryable": v.errors.iter().filter(|e| e.retryable).count() as u64,
                 "fhirVersion": v.fhir_version, "retryOf": v.retry_of,
                 "createdAt": v.created_at, "finishedAt": v.finished_at,
+                "discardedAt": v.discarded_at,
             })
         })
         .collect();
@@ -454,6 +477,55 @@ pub async fn retry_handler(
         Ok(job) => job_response(job, query.wait).await,
         Err(e) => manager_error(e),
     }
+}
+
+/// `POST /admin/packages/jobs/{id}/discard` — discard a finished preview
+/// (plan job). `200` with the job (`discardedAt` set; discarding again is a
+/// no-op), `409` for an install/uninstall job or a plan still running,
+/// `404` for an unknown job.
+pub async fn discard_handler(
+    State(manager): State<Manager>,
+    Path(id): Path<String>,
+    principal: Option<axum::Extension<Principal>>,
+) -> Response {
+    if let Some(r) = gate(&manager) {
+        return r;
+    }
+    match manager
+        .discard_preview(&id, who(principal.as_deref()))
+        .await
+    {
+        Ok(view) => Json(view).into_response(),
+        Err(e) => manager_error(e),
+    }
+}
+
+/// `POST /admin/packages/jobs/discard-previews` — discard every finished
+/// preview not discarded yet (of `?tenant=` / `X-Tenant-ID` when given).
+/// `200` with `{"discarded": n, "jobs": [ids]}`.
+pub async fn discard_previews_handler(
+    State(manager): State<Manager>,
+    headers: HeaderMap,
+    Query(query): Query<CommonQuery>,
+    principal: Option<axum::Extension<Principal>>,
+) -> Response {
+    if let Some(r) = gate(&manager) {
+        return r;
+    }
+    let scoped = query.tenant.is_some() || headers.contains_key("x-tenant-id");
+    let tenant = if scoped {
+        match tenant_of(&manager, &headers, &query) {
+            Ok(t) => Some(t),
+            Err(r) => return *r,
+        }
+    } else {
+        None
+    };
+    let views = manager
+        .discard_previews(tenant.as_deref(), who(principal.as_deref()))
+        .await;
+    let ids: Vec<&str> = views.iter().map(|v| v.id.as_str()).collect();
+    Json(json!({"discarded": ids.len(), "jobs": ids})).into_response()
 }
 
 /// Registry query parameters.

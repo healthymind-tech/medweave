@@ -190,7 +190,9 @@
   }
 
   var JOB_TONES = { queued: "muted", running: "info", succeeded: "ok", "completed-with-errors": "warn", failed: "danger", cancelled: "muted" };
-  function jobBadge(status) {
+  function jobBadge(status, job) {
+    // A discarded preview reads "discarded" (muted), whatever its plan's outcome.
+    if (job && job.discardedAt) return badge("muted", M("job-discarded"), "discarded");
     return badge(JOB_TONES[status] || "muted", M("job-" + status), status);
   }
   function kindBadge(kind) {
@@ -411,6 +413,158 @@
     if (value) value.textContent = text;
   }
 
+  /* ------------------------------------------------- search index rebuild */
+
+  // After SearchParameters are installed: "Start $reindex", then the
+  // rebuild's progress (ds::meter, processed / total from
+  // GET $reindex-status/{id}) until it ends — done ("rebuilt: N resources
+  // (duration)") or an explained failure with "Rebuild again". The state is
+  // the server's: on every render the endpoint's current rebuild
+  // (GET $reindex-status) is asked first, so a running one shows its progress
+  // instead of the button after a reload, in another browser or for another
+  // user; a second whole-endpoint rebuild is refused by the server (409
+  // reindex_running), and the panel then follows the running one.
+  function fhirFetch(path, method) {
+    var headers = { Accept: "application/fhir+json" };
+    if (method === "POST") headers.Prefer = "respond-async";
+    if (TENANT) headers["X-Tenant-ID"] = TENANT;
+    return fetch(FHIR_BASE + path, { method: method || "GET", headers: headers, credentials: "same-origin" }).then(function (r) {
+      return r.text().then(function (text) {
+        var body = null;
+        try { body = text ? JSON.parse(text) : null; } catch (e) { body = null; }
+        return { ok: r.ok, status: r.status, body: body };
+      });
+    }, function (e) {
+      return { ok: false, status: 0, body: null, error: String(e) };
+    });
+  }
+
+  function param(body, name) {
+    var p = ((body && body.parameter) || []).filter(function (x) { return x && x.name === name; })[0];
+    if (!p) return null;
+    var keys = ["valueString", "valueCode", "valueInteger", "valueDecimal", "valueDateTime", "valueBoolean"];
+    for (var i = 0; i < keys.length; i++) if (p[keys[i]] != null) return p[keys[i]];
+    return null;
+  }
+
+  function progressOf(body) {
+    var errors = ((body && body.parameter) || []).filter(function (x) { return x && x.name === "error"; }).map(function (x) {
+      var part = function (n) { var q = (x.part || []).filter(function (y) { return y.name === n; })[0]; return q ? (q.valueString || q.valueCode || q.valueId || q.valueBoolean) : null; };
+      return { retryable: part("retryable") === true, message: part("message") };
+    });
+    return {
+      id: param(body, "jobId"), status: param(body, "status"), total: Number(param(body, "total") || 0),
+      processed: Number(param(body, "processed") || 0), errorCount: Number(param(body, "errorCount") || 0),
+      startedAt: param(body, "startedAt"), completedAt: param(body, "completedAt"), errorMessage: param(body, "errorMessage"),
+      errors: errors,
+    };
+  }
+
+  function reindexPanel(container, count, since) {
+    var box = h("div", { class: "ds-stack ds-gap-sm", "data-reindex": "" });
+    container.appendChild(box);
+    var timer = null;
+    var label = M("reindex-label");
+
+    function alive() {
+      return box.isConnected;
+    }
+    function idle() {
+      clear(box);
+      var start = button(M("reindex"), { onclick: function () { kickoff(); } });
+      start.setAttribute("data-reindex-start", "");
+      box.appendChild(alertBox("info", "", "", [
+        h("p", { class: "ds-alert__text", text: M("reindex-hint", { count: num(count) }) }),
+        h("div", { class: "ds-cluster ds-gap-sm" }, [start]),
+      ]));
+    }
+    function meter(p, note) {
+      clear(box);
+      var known = p && p.total > 0 && p.status !== "queued";
+      var bar = known
+        ? h("progress", { class: "ds-meter__bar", max: "100", value: String(Math.min(100, Math.round((p.processed / p.total) * 100))), "aria-label": label })
+        : h("progress", { class: "ds-meter__bar ds-meter__bar--busy", max: "100", "aria-label": label });
+      var text = known ? M("reindex-progress", { done: num(p.processed), total: num(p.total) }) : M("reindex-queued");
+      var node = h("div", { class: "ds-meter", "aria-live": "polite", "data-reindex-progress": "" }, [
+        h("div", { class: "ds-meter__line" }, [h("span", { class: "ds-meter__label", text: label }), h("span", { class: "ds-meter__value", text: text })]),
+        bar,
+      ]);
+      if (note) box.appendChild(alertBox("info", "", note));
+      box.appendChild(node);
+    }
+    function again() {
+      return button(window.HfsExplain ? window.HfsExplain.message("reindex-again") : M("reindex"), { icon: "arrow-right", onclick: function () { kickoff(); } });
+    }
+    function failed(problem, retry) {
+      clear(box);
+      if (window.HfsExplain) {
+        window.HfsExplain.render(box, [problem], { context: "rest", actions: function () { return retry ? [again()] : []; } });
+      } else {
+        box.appendChild(alertBox("danger", problem.message || "", ""));
+      }
+    }
+    function done(p) {
+      clear(box);
+      var extra = [];
+      if (p.errorCount) extra.push(h("p", { class: "ds-alert__text", text: M("reindex-done-errors", { errors: num(p.errorCount) }) }));
+      var retry = p.errors.some(function (e) { return e.retryable; });
+      if (p.errorCount && retry) extra.push(h("div", { class: "ds-cluster ds-gap-sm" }, [again()]));
+      var node = alertBox(p.errorCount ? "warn" : "ok", M("reindex-done", { count: num(p.processed), duration: duration(p.startedAt, p.completedAt) }), "", extra);
+      node.setAttribute("data-reindex-done", "");
+      box.appendChild(node);
+    }
+    function settle(p) {
+      if (p.status === "completed") done(p);
+      else if (p.status === "cancelled") {
+        clear(box);
+        box.appendChild(alertBox("warn", M("reindex-cancelled", { done: num(p.processed), total: num(p.total) }), "", [h("div", { class: "ds-cluster ds-gap-sm" }, [again()])]));
+      } else {
+        // Failed: an outage (busy / timeout / database) is worth another go;
+        // so is any job whose failed resources were transient.
+        var transient = /timeout|timed out|busy|unavailable|locked|connection|temporar/i.test(p.errorMessage || "") || p.errors.some(function (e) { return e.retryable; });
+        failed({ code: "reindex_failed", details: {}, message: p.errorMessage || "", package: "", resource: "" }, transient);
+      }
+    }
+    function follow(id, note) {
+      clearTimeout(timer);
+      if (!alive()) return;
+      fhirFetch("/$reindex-status/" + encodeURIComponent(id)).then(function (res) {
+        if (!alive()) return;
+        if (!res.ok || !res.body) {
+          failed({ code: "unknown", details: {}, message: M("request-failed", { detail: res.error || "HTTP " + res.status }), package: "", resource: "" }, true);
+          return;
+        }
+        var p = progressOf(res.body);
+        if (p.status === "queued" || p.status === "inprogress") {
+          meter(p, note);
+          timer = setTimeout(function () { follow(id, note); }, 1000);
+        } else settle(p);
+      });
+    }
+    function kickoff() {
+      meter(null);
+      fhirFetch("/$reindex", "POST").then(function (res) {
+        if (!alive()) return;
+        var id = res.body && param(res.body, "jobId");
+        if (res.ok && id) return follow(id);
+        var problems = res.body && res.body.resourceType === "OperationOutcome" && window.HfsExplain ? window.HfsExplain.fromOutcome(res.body, res.status) : [];
+        var running = problems.filter(function (p) { return p.code === "reindex_running"; })[0];
+        if (running && running.details && running.details.jobId) return follow(running.details.jobId, M("reindex-running-elsewhere"));
+        var problem = problems[0] || { code: "unknown", details: {}, message: M("request-failed", { detail: res.error || "HTTP " + res.status }) };
+        failed(Object.assign({ package: "", resource: "" }, problem), res.status === 0 || res.status >= 500 || window.HfsExplain && window.HfsExplain.retryable(problem.code));
+      });
+    }
+    // Resume: the endpoint's current rebuild decides what shows.
+    meter(null);
+    fhirFetch("/$reindex-status").then(function (res) {
+      if (!alive()) return;
+      var p = res.ok && res.body ? progressOf(res.body) : null;
+      if (p && p.id && (p.status === "queued" || p.status === "inprogress")) follow(p.id);
+      else if (p && p.id && p.status === "completed" && since && p.startedAt && Date.parse(p.startedAt) >= Date.parse(since)) done(p);
+      else idle();
+    });
+  }
+
   /* --------------------------------------------------------- remove */
 
   // The shared remove dialog (partials/packages-remove-dialog.html): names
@@ -516,6 +670,7 @@
     var stepsNav = dialog.querySelector("[data-wizard-steps]");
     var btn = {
       cancel: $("pkg-wz-cancel"),
+      discard: $("pkg-wz-discard"),
       back: $("pkg-wz-back"),
       stop: $("pkg-wz-stop"),
       report: $("pkg-wz-report"),
@@ -527,7 +682,7 @@
     var current = "plan";
 
     function fresh() {
-      return { name: null, version: null, plan: null, planned: null, skip: {}, job: null, stop: null, report: null, mode: "install", busy: false, uninstall: false, planSeq: 0 };
+      return { name: null, version: null, plan: null, planned: null, skip: {}, job: null, stop: null, report: null, mode: "install", busy: false, uninstall: false, planSeq: 0, resumed: false, discarded: false, planJob: null };
     }
 
     function spec() {
@@ -596,13 +751,19 @@
       var running = state.job && !finished(state.job);
       show(btn.back, current === "options" || current === "confirm");
       show(btn.stop, current === "progress" && !!running && !state.uninstall);
+      // A preview opened from the Jobs view / the notice can be discarded
+      // from any step before the install starts.
+      if (btn.discard) {
+        show(btn.discard, state.resumed && !state.discarded && !!state.planJob && finished(state.planJob) && (current === "plan" || current === "options" || current === "confirm"));
+        btn.discard.disabled = state.busy;
+      }
       show(btn.report, current === "result" && !!state.report);
       btn.cancel.querySelector("span").textContent = current === "progress" || current === "result" ? M("close") : M("cancel");
       var label = "";
       var enabled = !state.busy;
       if (current === "plan") {
         label = M("next-options");
-        enabled = enabled && !!(state.plan && state.plan.plan) && !state.plan.blocked;
+        enabled = enabled && !!(state.plan && state.plan.plan) && !state.plan.blocked && !state.discarded;
       } else if (current === "options") {
         label = M("next-confirm");
       } else if (current === "confirm") {
@@ -660,19 +821,29 @@
       title.textContent = M(key, { package: spec() || "" });
     }
 
-    function planError(text, job) {
+    // "Preview again": a new plan job (the discarded one stays discarded).
+    function previewAgainButton() {
+      return button(window.HfsExplain.message("preview-again"), { icon: "arrow-right", onclick: function () {
+        state.discarded = false;
+        state.resumed = false;
+        runPlan();
+      } });
+    }
+
+    function planError(text, job, problems) {
       state.busy = false;
       show($("pkg-wz-plan-busy"), false);
       show($("pkg-wz-confirm-busy"), false);
       var box = clear($("pkg-wz-plan-error"));
-      var coded = job && (job.errors || []).filter(function (e) { return e.code; });
+      var coded = problems || (job && (job.errors || []).filter(function (e) { return e.code; }));
       if (coded && coded.length && window.HfsExplain) {
         // Explained: what failed, why, what to do — and "Try again" when the
         // cause is an outage.
         window.HfsExplain.render(box, coded, {
           context: "package",
-          version: job.fhirVersion,
+          version: job && job.fhirVersion,
           actions: function (g) {
+            if (g.code === "preview_discarded") return [previewAgainButton()];
             return g.retryable ? [button(window.HfsExplain.message("retry-plan"), { icon: "arrow-right", onclick: function () { runPlan(); } })] : [];
           },
         });
@@ -760,6 +931,7 @@
       state.planned = key || optionsKey();
       var rootKey = result.plan.root || "";
       state.planJob = job;
+      state.discarded = !!job.discardedAt;
       if (!state.version && rootKey.indexOf("#") > 0) {
         state.version = splitSpec(rootKey)[1];
         state.planned = optionsKey();
@@ -771,8 +943,17 @@
       }
       show($("pkg-wz-plan-busy"), false);
       renderTree(result);
+      if (state.discarded) {
+        // Kept for reference, never continued: explained, with "Preview again".
+        discardedNotice(job);
+        return;
+      }
       if (then) then();
       else buttons();
+    }
+
+    function discardedNotice(job) {
+      planError("", null, [{ code: "preview_discarded", details: { package: job.package }, package: job.package, resource: "", message: "" }]);
     }
 
     function actionBadge(action) {
@@ -981,7 +1162,8 @@
           : M("result-ok", { count: num(installed.length) });
         tone = warnings.length ? "warn" : "ok";
       } else if (job.status === "cancelled") {
-        text = M("result-cancelled");
+        var kept = result.cancelled && result.cancelled.written;
+        text = kept === 0 ? M("result-cancelled-none") : M("result-cancelled");
         tone = "warn";
       } else if (job.status === "failed") {
         text = M("result-failed", { detail: result.error || (job.errors && job.errors[0] && job.errors[0].message) || "" });
@@ -1005,17 +1187,7 @@
         notes.appendChild(h("p", { class: "ds-muted", text: M("result-retry", { job: job.retryOf, count: num(job.packagesTotal || 0) }) }));
       }
       if (result.searchParameters) {
-        var reindex = button(M("reindex"));
-        var line = h("p", { text: M("reindex-hint", { count: num(result.searchParameters) }) });
-        reindex.addEventListener("click", function () {
-          reindex.disabled = true;
-          var headers = { Accept: "application/fhir+json", Prefer: "respond-async" };
-          if (TENANT) headers["X-Tenant-ID"] = TENANT;
-          fetch(FHIR_BASE + "/$reindex", { method: "POST", headers: headers, credentials: "same-origin" }).then(function (r) {
-            notes.appendChild(h("p", { class: "ds-muted", text: r.ok ? M("reindex-started") : M("request-failed", { detail: "HTTP " + r.status }) }));
-          });
-        });
-        notes.appendChild(alertBox("info", "", "", [line, h("div", { class: "ds-cluster ds-gap-sm" }, [reindex])]));
+        reindexPanel(notes, result.searchParameters, job.finishedAt);
       }
       show(notes, !!notes.firstChild);
 
@@ -1107,10 +1279,16 @@
     function startInstall() {
       btn.next.disabled = true;
       state.busy = true;
-      api("", { method: "POST", json: { package: spec(), options: options() } }).then(function (res) {
+      var body = { package: spec(), options: options() };
+      if (state.planJob && state.planJob.id) body.planJob = state.planJob.id;
+      api("", { method: "POST", json: body }).then(function (res) {
         state.busy = false;
         if (!res.body || !res.body.id) {
-          planError(failure(res));
+          var problems = res.body && res.body.resourceType === "OperationOutcome" && window.HfsExplain
+            ? window.HfsExplain.fromOutcome(res.body, res.status).filter(function (p) { return p.code !== "unknown"; })
+            : [];
+          if (problems.some(function (p) { return p.code === "preview_discarded"; })) state.discarded = true;
+          planError(failure(res), null, problems.length ? problems : null);
           return;
         }
         if (hooks.onStarted) hooks.onStarted();
@@ -1135,10 +1313,23 @@
     btn.stop.addEventListener("click", function () {
       if (!state.job) return;
       btn.stop.disabled = true;
-      api("/jobs/" + encodeURIComponent(state.job.id), { method: "DELETE" }).then(function () {
+      var job = state.job;
+      (hooks.cancel ? hooks.cancel(job) : Promise.resolve()).then(function () {
         btn.stop.disabled = false;
       });
     });
+    if (btn.discard) {
+      btn.discard.addEventListener("click", function () {
+        if (!state.planJob || !hooks.discard) return;
+        btn.discard.disabled = true;
+        hooks.discard(state.planJob).then(function (ok) {
+          btn.discard.disabled = false;
+          if (!ok) return;
+          if (window.HfsDialog) window.HfsDialog.close(dialog, { force: true });
+          else dialog.close();
+        });
+      });
+    }
     btn.report.addEventListener("click", function () {
       if (!state.report) return;
       var blob = new Blob([JSON.stringify(state.report, null, 2)], { type: "application/json" });
@@ -1202,10 +1393,11 @@
           if (job.kind === "plan") {
             var opts = (job.result && job.result.options) || (job.request && job.request.options);
             setOptions(opts);
+            state.resumed = true;
             step("plan");
             loadVersions();
             show($("pkg-wz-plan-busy"), !finished(job));
-            planInto(job, null, finished(job) && job.status !== "failed" ? function () { goConfirm(); } : null);
+            planInto(job, null, finished(job) && job.status !== "failed" && !job.discardedAt ? function () { goConfirm(); } : null);
             return;
           }
           state.uninstall = job.kind === "uninstall";
@@ -1456,17 +1648,48 @@
       loadJobs();
     }
 
+    function toast(text) {
+      if (window.HM && window.HM.toast) window.HM.toast(text, 4000);
+    }
+
+    // Discard a preview (server state: gone from the notice and the Jobs
+    // list for every browser). Nothing was installed, so no confirmation;
+    // the words say it cannot be undone. Resolves true when discarded.
+    function discardPreview(job) {
+      return api("/jobs/" + encodeURIComponent(job.id) + "/discard", { method: "POST" }).then(function (res) {
+        if (!res.ok) {
+          toast(M("discard-failed", { detail: failure(res) }));
+          return false;
+        }
+        toast(M("discarded-toast", { package: job.package }));
+        refresh();
+        return true;
+      });
+    }
+
+    // Cancel a queued or running install. What it already wrote stays,
+    // recorded against the package; the result says so (explained).
+    function cancelJob(job) {
+      return api("/jobs/" + encodeURIComponent(job.id), { method: "DELETE" }).then(function (res) {
+        if (res.ok) toast(M("cancel-requested", { package: job.package }));
+        else if (res.status !== 409) toast(M("cancel-failed", { detail: failure(res) }));
+        loadJobs();
+        return res.ok;
+      });
+    }
+
     var wizard = makeWizard({
       onClose: refresh,
       onStarted: refresh,
       onFinished: refresh,
+      discard: discardPreview,
+      cancel: cancelJob,
       onViewInstalled: function () {
         if (view !== "installed") {
-          var a = h("a", { href: hrefWith({ view: null, q: null, page: null, pkg: null, fhir: null, country: null, category: null, publisher: null, status: null, kind: null, install: null, version: null }), hidden: true });
-          root.appendChild(a);
-          a.click();
-          a.remove();
-        } else refresh();
+          lastSearch.installed = "";
+          switchView("installed");
+        }
+        refresh();
       },
     });
     var remover = makeRemove({ onRemoved: refresh });
@@ -1512,7 +1735,7 @@
     // A plan (preview) that was never followed by an install: the owner
     // previewed and thought it was installed. Offer to continue.
     function continuable(job) {
-      if (!job || job.kind !== "plan" || job.status !== "succeeded" || !installed || !jobs) return false;
+      if (!job || job.kind !== "plan" || job.status !== "succeeded" || job.discardedAt || !installed || !jobs) return false;
       if (isInstalled(job.package)) return false;
       var name = splitSpec(job.package)[0];
       return !jobs.some(function (j) {
@@ -1520,19 +1743,11 @@
       });
     }
 
-    function dismissed(id) {
-      try {
-        return sessionStorage.getItem("hfs-pkg-preview-dismissed") === id;
-      } catch (e) {
-        return false;
-      }
-    }
-
     function notice() {
       var box = $("pkg-preview-notice");
       if (!box || !installed || !jobs) return;
       var job = jobs.filter(continuable)[0];
-      if (!job || dismissed(job.id)) {
+      if (!job) {
         show(box, false);
         return;
       }
@@ -1540,13 +1755,14 @@
       $("pkg-preview-continue").onclick = function () {
         wizard.fromJob(job.id);
       };
-      $("pkg-preview-dismiss").onclick = function () {
-        try {
-          sessionStorage.setItem("hfs-pkg-preview-dismissed", job.id);
-        } catch (e) {
-          /* ignore */
-        }
-        show(box, false);
+      var discard = $("pkg-preview-discard");
+      discard.disabled = false;
+      discard.onclick = function () {
+        discard.disabled = true;
+        discardPreview(job).then(function (ok) {
+          if (ok) show(box, false);
+          discard.disabled = false;
+        });
       };
       show(box, true);
     }
@@ -1559,10 +1775,22 @@
       });
     }
 
+    // The current view's page number (?page=, 1-based) and whether `v` is
+    // the view on screen: only it writes the shared count and card foot.
+    function pageParam() {
+      return Math.max(0, (parseInt(params().get("page") || "1", 10) || 1) - 1);
+    }
+    function current(v) {
+      return view === v;
+    }
+    function footFor(v) {
+      return current(v) ? footOf(root) : null;
+    }
+
     /* ---- Installed */
-    if (view === "installed") {
+    {
       var rows = $("pkg-installed-rows");
-      var q = $("pkg-installed-q");
+      var q = $("pkg-q");
       var statusSel = $("pkg-installed-status");
       var empty = $("pkg-installed-empty");
       var table = rows.closest(".ds-table-wrap");
@@ -1611,14 +1839,14 @@
           messageRow(rows, M("request-failed", { detail: text }));
         },
         render: function (list) {
-          var text = (q.value || "").trim().toLowerCase();
+          var text = current("installed") ? (q.value || "").trim().toLowerCase() : "";
           var want = statusSel.value;
           var shown = list.filter(function (p) {
             if (text && (p.name + " " + (p.title || "") + " " + (p.canonical || "")).toLowerCase().indexOf(text) < 0) return false;
             return !want || kindOf(p) === want;
           });
-          if (count) count.textContent = M("installed-count", { count: num(list.length) });
-          var foot = footOf(root);
+          if (count && current("installed")) count.textContent = M("installed-count", { count: num(list.length) });
+          var foot = footFor("installed");
           clear(foot);
           // Nothing installed at all: the empty state with the one action.
           show(empty, list.length === 0);
@@ -1629,13 +1857,14 @@
             return;
           }
           var pages = Math.ceil(shown.length / PAGE);
+          if (current("installed")) page = pageParam();
           page = Math.max(0, Math.min(page, pages - 1));
           var start = page * PAGE;
           var end = Math.min(start + PAGE, shown.length);
           if (pages > 1 && foot) {
             foot.appendChild(pager(M("page-summary", { from: num(start + 1), to: num(end), total: num(shown.length) }),
-              page > 0 ? function () { page -= 1; installedView.render(installed); } : null,
-              page < pages - 1 ? function () { page += 1; installedView.render(installed); } : null));
+              page > 0 ? function () { replaceParams({ page: page > 1 ? String(page) : null }); installedView.render(installed); } : null,
+              page < pages - 1 ? function () { replaceParams({ page: String(page + 2) }); installedView.render(installed); } : null));
           }
           clear(rows);
           var L = labelsOf(rows);
@@ -1670,51 +1899,79 @@
         },
       };
       q.addEventListener("input", function () {
-        page = 0;
-        replaceParams({ q: q.value.trim() || null });
+        if (!current("installed")) return;
+        replaceParams({ q: q.value.trim() || null, page: null });
         if (installed) installedView.render(installed);
       });
       statusSel.addEventListener("change", function () {
-        page = 0;
-        replaceParams({ status: statusSel.value || null });
+        replaceParams({ status: statusSel.value || null, page: null });
         if (installed) installedView.render(installed);
       });
     }
 
-    /* ---- Marketplace */
-    if (view === "market") {
-      marketView = initMarket(root, { configReady: configReady, wizard: wizard, count: count });
-    }
+    /* ---- Marketplace (started the first time it is shown) */
+    var marketCtx = { configReady: configReady, wizard: wizard, count: count, current: function () { return current("market"); } };
 
     /* ---- Jobs */
-    if (view === "jobs") {
+    {
       var jrows = $("pkg-jobs-rows");
       var kindSel = $("pkg-jobs-kind");
+      var jq = $("pkg-q");
+      var discardAll = $("pkg-jobs-discard-all");
       var jpage = 0;
+      // A finished preview not discarded yet (whether or not it was followed
+      // by an install): what "Clear finished previews" discards.
+      var openPreview = function (j) { return j.kind === "plan" && finished(j) && !j.discardedAt; };
+      if (discardAll) {
+        discardAll.addEventListener("click", function () {
+          discardAll.disabled = true;
+          api("/jobs/discard-previews" + (TENANT ? "?tenant=" + encodeURIComponent(TENANT) : ""), { method: "POST" }).then(function (res) {
+            discardAll.disabled = false;
+            if (!res.ok) toast(M("discard-failed", { detail: failure(res) }));
+            else toast(M("discard-all-toast", { count: num((res.body && res.body.discarded) || 0) }));
+            refresh();
+          });
+        });
+      }
       messageRow(jrows, M("detail-loading"), true);
       jobsView = {
         render: function (list, err) {
           var want = kindSel.value;
-          var shown = list.filter(function (j) { return !want || j.kind === want; });
-          if (count) count.textContent = M("jobs-count", { count: num(list.length) });
-          var foot = footOf(root);
+          var text = current("jobs") ? (jq.value || "").trim().toLowerCase() : "";
+          // Discarded previews leave the default list; the "Discarded
+          // previews" filter shows them (muted, "discarded").
+          var shown = list.filter(function (j) {
+            if (text && String(j.package || "").toLowerCase().indexOf(text) < 0) return false;
+            if (want === "discarded") return !!j.discardedAt;
+            if (j.discardedAt) return false;
+            return !want || j.kind === want;
+          });
+          var visible = list.filter(function (j) { return !j.discardedAt; });
+          if (count && current("jobs")) count.textContent = M("jobs-count", { count: num(want === "discarded" ? shown.length : visible.length) });
+          if (discardAll) {
+            var openCount = list.filter(openPreview).length;
+            discardAll.querySelector("span").textContent = M("discard-all", { count: num(openCount) });
+            show(discardAll, current("jobs") && openCount > 1 && want !== "discarded");
+          }
+          var foot = footFor("jobs");
           clear(foot);
           if (err && !list.length) {
             messageRow(jrows, M("request-failed", { detail: err }));
             return;
           }
           if (!shown.length) {
-            messageRow(jrows, list.length ? M("jobs-none-match") : M("jobs-empty"));
+            messageRow(jrows, visible.length || want === "discarded" ? M("jobs-none-match") : M("jobs-empty"));
             return;
           }
           var pages = Math.ceil(shown.length / PAGE);
+          if (current("jobs")) jpage = pageParam();
           jpage = Math.max(0, Math.min(jpage, pages - 1));
           var start = jpage * PAGE;
           var end = Math.min(start + PAGE, shown.length);
           if (pages > 1 && foot) {
             foot.appendChild(pager(M("page-summary", { from: num(start + 1), to: num(end), total: num(shown.length) }),
-              jpage > 0 ? function () { jpage -= 1; jobsView.render(jobs); } : null,
-              jpage < pages - 1 ? function () { jpage += 1; jobsView.render(jobs); } : null));
+              jpage > 0 ? function () { replaceParams({ page: jpage > 1 ? String(jpage) : null }); jobsView.render(jobs); } : null,
+              jpage < pages - 1 ? function () { replaceParams({ page: String(jpage + 2) }); jobsView.render(jobs); } : null));
           }
           clear(jrows);
           var L = labelsOf(jrows);
@@ -1735,11 +1992,23 @@
             var actions = [];
             if (continuable(j)) actions.push(button(M("continue-install"), { variant: "primary", onclick: function () { wizard.fromJob(j.id); } }));
             else actions.push(button(running ? M("step-progress") : M("job-view"), { variant: "ghost", onclick: function () { wizard.fromJob(j.id); } }));
+            if (openPreview(j)) {
+              actions.push(button(M("discard-preview"), { variant: "ghost", onclick: function (e) {
+                e.currentTarget.disabled = true;
+                discardPreview(j);
+              } }));
+            }
+            if (running && j.kind === "install") {
+              actions.push(button(M("stop"), { variant: "ghost", onclick: function (e) {
+                e.currentTarget.disabled = true;
+                cancelJob(j);
+              } }));
+            }
             jrows.appendChild(h("tr", null, [
               primaryCell(L[0], open, []),
               td(L[1], [kindBadge(j.kind)]),
-              td(L[2], [jobBadge(j.status)]),
-              td(L[3], progressCell),
+              td(L[2], [jobBadge(j.status, j)]),
+              td(L[3], progressCell, "ds-nowrap"),
               td(L[4], [h("span", { text: j.kind === "plan" ? "—" : num(j.resourcesDone || 0) + " / " + num(j.resourcesTotal || 0) })], "num ds-num"),
               td(L[5], [h("span", { text: when(j.createdAt) })], "ds-nowrap"),
               td(L[6], [h("span", { text: duration(j.createdAt, j.finishedAt) })], "ds-nowrap"),
@@ -1750,13 +2019,147 @@
         },
       };
       kindSel.addEventListener("change", function () {
-        jpage = 0;
-        replaceParams({ kind: kindSel.value || null });
+        replaceParams({ kind: kindSel.value || null, page: null });
+        if (jobs) jobsView.render(jobs);
+      });
+      jq.addEventListener("input", function () {
+        if (!current("jobs")) return;
+        replaceParams({ q: jq.value.trim() || null, page: null });
         if (jobs) jobsView.render(jobs);
       });
     }
 
+    /* ---- Switching views in place (no navigation)
+       The three views live in the one card; a switch shows the view's
+       toolbar controls and table (data-pkg-pane), pushes ?view=… with that
+       view's own last filters, and re-renders it. Back / Forward between
+       entries of this page restore the view and its filters the same way;
+       any other history entry goes to the console's own handler. */
+    var segmented = root.closest(".ds-pg-list__card").querySelector(".ds-pg-toolbar .ds-segmented");
+    var viewInput = $("pkg-view");
+    var lastSearch = {};
+    lastSearch[view] = location.search;
+
+    function searchFor(v) {
+      if (lastSearch[v] != null) return lastSearch[v];
+      return v === "installed" ? "" : "?view=" + v;
+    }
+
+    // The URL's filters into the view's controls (the address is the truth).
+    function syncControls(v) {
+      var p = params();
+      var set = function (el, value) { if (el && el.value !== value) el.value = value; };
+      var search = $("pkg-q");
+      set(search, p.get("q") || "");
+      var label = M(v + "-search");
+      search.setAttribute("placeholder", label);
+      var hidden = search.closest(".ds-search").querySelector(".ds-visually-hidden");
+      if (hidden) hidden.textContent = label;
+      if (v === "installed") set($("pkg-installed-status"), p.get("status") || "");
+      else if (v === "jobs") set($("pkg-jobs-kind"), p.get("kind") || "");
+    }
+
+    function applyView(v) {
+      view = v;
+      root.setAttribute("data-view", v);
+      if (viewInput) viewInput.value = v;
+      document.querySelectorAll("#page-card [data-pkg-pane]").forEach(function (el) {
+        show(el, el.getAttribute("data-pkg-pane") === v);
+      });
+      if (segmented) {
+        Array.prototype.forEach.call(segmented.querySelectorAll("a.ds-segmented__item"), function (a) {
+          var mine = (new URL(a.href, location.href).searchParams.get("view") || "installed") === v;
+          if (mine) a.setAttribute("aria-current", "true");
+          else a.removeAttribute("aria-current");
+        });
+      }
+      if (count) count.textContent = "";
+      clear(footOf(root));
+      show($("pkg-jobs-discard-all"), false);
+      syncControls(v);
+      if (v === "installed") {
+        if (installed) installedView.render(installed);
+        else messageRow($("pkg-installed-rows"), M("detail-loading"), true);
+      } else if (v === "jobs") {
+        if (jobs) jobsView.render(jobs);
+      } else {
+        if (!marketView) marketView = initMarket(root, marketCtx);
+        else marketView.reload();
+      }
+    }
+
+    function switchView(v) {
+      if (v === view) return;
+      lastSearch[view] = location.search;
+      ensurePop();
+      try {
+        history.pushState({ htmx: true, pkgView: v }, "", location.pathname + searchFor(v));
+      } catch (e) {
+        /* ignore */
+      }
+      var y = window.scrollY;
+      applyView(v);
+      window.scrollTo(window.scrollX, y);
+    }
+
+    if (segmented) {
+      // Capture: ahead of the console's in-place navigation (htmx boost on
+      // the link itself), which would swap the whole page in.
+      segmented.addEventListener("click", function (e) {
+        var a = e.target.closest && e.target.closest("a.ds-segmented__item");
+        if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        switchView(new URL(a.href, location.href).searchParams.get("view") || "installed");
+        a.focus();
+      }, true);
+    }
+
+    // Back / Forward. htmx restores history in window.onpopstate; while this
+    // page is on screen, entries of this same page are handled here (the
+    // view and its filters, in place) and every other one is handed on.
+    var pagePath = location.pathname;
+    var previousPop = null;
+    var onPop = function (event) {
+      if (root.isConnected && location.pathname === pagePath) {
+        var v = params().get("view");
+        v = v === "market" || v === "jobs" ? v : "installed";
+        lastSearch[v] = location.search;
+        if (v !== view) applyView(v);
+        else {
+          syncControls(v);
+          if (v === "installed" && installed) installedView.render(installed);
+          else if (v === "jobs" && jobs) jobsView.render(jobs);
+          else if (v === "market" && marketView) marketView.reload();
+        }
+        return;
+      }
+      if (typeof previousPop === "function") return previousPop.call(this, event);
+    };
+    // Installed on top of whatever handles history at the moment this page
+    // first pushes an entry (htmx sets its handler when the document is
+    // ready, possibly after this script ran) — so ours runs first.
+    // Once: a wrapper put around ours later (the console's unsaved-changes
+    // guard) still calls it, and wrapping that again would loop.
+    var popInstalled = false;
+    function ensurePop() {
+      if (popInstalled) return;
+      popInstalled = true;
+      previousPop = window.onpopstate;
+      window.onpopstate = onPop;
+    }
+    marketCtx.ensurePop = ensurePop;
+    activeStops.push(function () {
+      if (window.onpopstate === onPop) window.onpopstate = previousPop;
+    });
+
+    // The one search box keeps its width whatever filters follow it: it
+    // takes the free space first (up to its max-width), the spacer the rest.
+    var searchBox = $("pkg-q") && $("pkg-q").closest(".ds-search");
+    if (searchBox) searchBox.style.flexGrow = "1000";
+
     // ---- boot
+    if (view === "market") marketView = initMarket(root, marketCtx);
     loadInstalled();
     loadJobs();
     var p = params();
@@ -1773,31 +2176,16 @@
 
   function initMarket(root, ctx) {
     var rows = $("pkg-market-rows");
-    var q = $("pkg-market-q");
+    var q = $("pkg-q");
+    var filters = $("pkg-market-filters");
+    var filterCount = $("pkg-market-filter-count");
     var errorBox = $("pkg-market-error");
-    var facetList = $("pkg-facet-list");
-    var toggle = $("pkg-facets-toggle");
+    var sel = { fhir: $("pkg-market-fhir"), country: $("pkg-market-country"), category: $("pkg-market-category"), publisher: $("pkg-market-publisher") };
+    var clearBtn = $("pkg-market-clear");
     var cache = {};
-    var lastFacets = null;
-    var expanded = {};
     var seq = 0;
     var timer = null;
     messageRow(rows, M("detail-loading"), true);
-
-    // Phones and tablets: the facets start folded under their heading.
-    if (toggle && facetList) {
-      var narrow = window.matchMedia && window.matchMedia("(max-width: 1100px)").matches;
-      var setOpen = function (open) {
-        toggle.setAttribute("aria-expanded", open ? "true" : "false");
-        toggle.setAttribute("aria-label", open ? M("facets-hide") : M("facets-show"));
-        toggle.setAttribute("title", open ? M("facets-hide") : M("facets-show"));
-        show(facetList, open);
-      };
-      setOpen(!narrow);
-      toggle.addEventListener("click", function () {
-        setOpen(toggle.getAttribute("aria-expanded") !== "true");
-      });
-    }
 
     function state() {
       var p = params();
@@ -1821,70 +2209,80 @@
       return v ? String(v).toUpperCase() : "R4";
     }
 
-    function facetGroup(title, key, entries, currentValue, fmt) {
-      var nodes = [h("div", { class: "ds-filter-rail__heading ds-filter-rail__heading--group", text: title })];
-      var limit = expanded[key] ? entries.length : 6;
-      // The selected value always shows, even beyond the first few.
-      var visible = entries.slice(0, limit);
-      if (currentValue && !visible.some(function (e) { return e[0] === currentValue; })) {
-        var cur = entries.filter(function (e) { return e[0] === currentValue; })[0] || [currentValue, null];
-        visible.push(cur);
-      }
-      visible.forEach(function (e) {
-        var on = e[0] === currentValue;
-        var change = {};
-        change[key] = on ? null : e[0];
-        change.page = null;
-        change.pkg = null;
-        nodes.push(h("a", { class: "ds-filter-rail__item", href: hrefWith(change), "aria-current": on ? "true" : null, title: fmt(e[0]) }, [
-          h("span", { class: "ds-filter-rail__label", text: fmt(e[0]) }),
-          e[1] != null ? h("span", { class: "count", text: num(e[1]) }) : null,
-        ]));
-      });
-      if (entries.length > 6) {
-        nodes.push(h("button", { type: "button", class: "ds-btn ds-btn--ghost", onclick: function () {
-          expanded[key] = !expanded[key];
-          renderFacets(lastFacets, state());
-        } }, [h("span", { text: expanded[key] ? M("facet-less") : M("facet-more", { count: num(entries.length) }) })]));
-      }
-      return nodes;
-    }
-
     function sorted(obj) {
       return Object.keys(obj || {}).filter(Boolean).map(function (k) { return [k, obj[k]]; }).sort(function (a, b) {
         return (b[1] - a[1]) || a[0].localeCompare(b[0]);
       });
     }
 
-    function renderFacets(facets, s, config) {
-      if (!facetList) return;
-      lastFacets = facets || lastFacets || {};
-      var f = lastFacets;
-      var fhir = fhirOf(s, config || ctx.config);
-      var nodes = [];
-      var fhirNodes = [h("div", { class: "ds-filter-rail__heading ds-filter-rail__heading--group", text: M("filter-fhir") })];
-      [["R4", "R4"], ["R4B", "R4B"], ["R5", "R5"], ["all", M("facet-all")]].forEach(function (e) {
-        var on = e[0] === "all" ? !fhir : fhir === e[0];
-        fhirNodes.push(h("a", { class: "ds-filter-rail__item", href: hrefWith({ fhir: e[0], page: null, pkg: null }), "aria-current": on ? "true" : null }, [
-          h("span", { class: "ds-filter-rail__label", text: e[1] }),
-        ]));
+    // The facets are the toolbar's filters: "All …" then each value with
+    // its count (the chosen one always listed, even at 0).
+    function fillSelect(el, allLabel, entries, value, fmt) {
+      if (!el) return;
+      clear(el);
+      el.appendChild(h("option", { value: "", text: allLabel }));
+      var seen = false;
+      entries.forEach(function (e) {
+        if (e[0] === value) seen = true;
+        el.appendChild(h("option", { value: e[0], text: fmt(e[0]) + " (" + num(e[1]) + ")" }));
       });
-      nodes = nodes.concat(fhirNodes);
-      nodes = nodes.concat(facetGroup(M("filter-country"), "country", sorted(f.countries), s.country, countryName));
-      nodes = nodes.concat(facetGroup(M("filter-category"), "category", sorted(f.categories), s.category, function (v) { return v; }));
-      nodes = nodes.concat(facetGroup(M("filter-authority"), "publisher", sorted(f.authorities), s.publisher, function (v) { return v; }));
-      if (s.country || s.category || s.publisher || s.q || s.fhir) {
-        nodes.push(h("a", { class: "ds-btn ds-btn--ghost", href: hrefWith({ q: null, fhir: null, country: null, category: null, publisher: null, page: null, pkg: null }) }, [icon("x"), h("span", { text: M("filter-clear") })]));
+      if (value && !seen) el.appendChild(h("option", { value: value, text: fmt(value) }));
+      el.value = value || "";
+    }
+
+    function renderFacets(facets, s) {
+      var f = facets || {};
+      if (sel.fhir) sel.fhir.value = s.fhir || "";
+      fillSelect(sel.country, M("market-all-countries"), sorted(f.countries), s.country, countryName);
+      fillSelect(sel.category, M("market-all-categories"), sorted(f.categories), s.category, function (v) { return v; });
+      fillSelect(sel.publisher, M("market-all-publishers"), sorted(f.authorities), s.publisher, function (v) { return v; });
+      show(clearBtn, !!(s.country || s.category || s.publisher || s.q || s.fhir));
+      // The "Filters" button counts the facets applied (open when any is).
+      var applied = [s.fhir, s.country, s.category, s.publisher].filter(Boolean).length;
+      if (filterCount) {
+        filterCount.textContent = applied ? num(applied) : "";
+        show(filterCount, applied > 0);
       }
-      clear(facetList);
-      nodes.forEach(function (n) { facetList.appendChild(n); });
+      if (filters && applied && !filters.open) filters.open = true;
+    }
+
+    // A filter change replaces the entry (DESIGN.md § 6b); paging pushes.
+    function change(changes, push) {
+      changes.page = changes.page || null;
+      changes.pkg = null;
+      if (push) {
+        if (ctx.ensurePop) ctx.ensurePop();
+        try {
+          history.pushState({ htmx: true, pkgView: "market" }, "", hrefWith(changes));
+        } catch (e) {
+          /* ignore */
+        }
+      } else replaceParams(changes);
+      load();
+    }
+    Object.keys(sel).forEach(function (key) {
+      if (!sel[key]) return;
+      sel[key].addEventListener("change", function () {
+        var c = {};
+        c[key] = sel[key].value || null;
+        change(c);
+      });
+    });
+    if (clearBtn) {
+      clearBtn.addEventListener("click", function () {
+        q.value = "";
+        change({ q: null, fhir: null, country: null, category: null, publisher: null });
+        q.focus();
+      });
     }
 
     function load() {
       var s = state();
       var mine = ++seq;
+      if (q.value !== s.q) q.value = s.q;
       return ctx.configReady.then(function (config) {
         ctx.config = config;
+        if (sel.fhir && sel.fhir.options[0]) sel.fhir.options[0].text = M("market-fhir-endpoint") + " (" + fhirOf({}, config) + ")";
         var query = new URLSearchParams();
         if (s.q) query.set("q", s.q);
         var fhir = fhirOf(s, config);
@@ -1895,14 +2293,14 @@
         query.set("offset", String((s.page - 1) * PAGE));
         query.set("limit", String(PAGE));
         return api("/registry/marketplace?" + query.toString()).then(function (res) {
-          if (mine !== seq || !root.isConnected) return;
+          if (mine !== seq || !root.isConnected || !ctx.current()) return;
           var body = res.body || {};
           clear(errorBox);
           if (!res.ok || body.available === false) {
             errorBox.appendChild(alertBox("warn", M("market-unavailable", { detail: body.error || failure(res) }), ""));
             show(errorBox, true);
           } else show(errorBox, false);
-          renderFacets(body.facets, s, config);
+          renderFacets(body.facets, s);
           var results = body.results || [];
           var total = body.total || 0;
           if (ctx.count) ctx.count.textContent = body.available === false ? "" : M("market-count", { count: num(total) });
@@ -1916,8 +2314,8 @@
           if (pages > 1 && foot) {
             var from = (s.page - 1) * PAGE + 1;
             foot.appendChild(pager(M("page-summary", { from: num(from), to: num(from + results.length - 1), total: num(total) }),
-              s.page > 1 ? hrefWith({ page: s.page - 1 === 1 ? null : String(s.page - 1), pkg: null }) : null,
-              s.page < pages ? hrefWith({ page: String(s.page + 1), pkg: null }) : null));
+              s.page > 1 ? function () { change({ page: s.page - 1 === 1 ? null : String(s.page - 1) }, true); } : null,
+              s.page < pages ? function () { change({ page: String(s.page + 1) }, true); } : null));
           }
           clear(rows);
           var L = labelsOf(rows);
@@ -1925,7 +2323,7 @@
             cache[e.name] = e;
             var latest = e.latest || "";
             var lastEdition = (e.editions || []).filter(function (ed) { return ed.version === latest; })[0] || (e.editions || [])[(e.editions || []).length - 1] || {};
-            var open = h("a", { class: "ds-row-link", href: hrefWith({ pkg: e.name }), "data-no-origin": "" }, [h("span", { class: "ds-trunc", title: e.title || e.name, text: e.title || e.name })]);
+            var open = h("a", { class: "ds-row-link", href: hrefWith({ pkg: e.name }), "data-no-origin": "", "hx-boost": "false" }, [h("span", { class: "ds-trunc", title: e.title || e.name, text: e.title || e.name })]);
             open.addEventListener("click", function (ev) {
               ev.preventDefault();
               detail(e.name, ev.currentTarget);
@@ -2016,10 +2414,10 @@
     }
 
     q.addEventListener("input", function () {
+      if (!ctx.current()) return;
       clearTimeout(timer);
       timer = setTimeout(function () {
-        replaceParams({ q: q.value.trim() || null, page: null, pkg: null });
-        load();
+        change({ q: q.value.trim() || null });
       }, 300);
     });
     activeStops.push(function () { clearTimeout(timer); });

@@ -9,10 +9,17 @@
 //! | `POST /$reindex` | Reindex every resource type in the tenant |
 //! | `POST /{type}/$reindex` | Reindex one resource type |
 //! | `GET /$reindex-status/{job_id}` | Poll progress |
+//! | `GET /$reindex-status` | The tenant's current job (a running one, else the latest), so a console can resume showing it; an empty `Parameters` when there is none |
 //! | `DELETE /$reindex-status/{job_id}` | Cancel a running job |
 //!
 //! Kick-off returns `202 Accepted` immediately with a job id; the rebuild runs
 //! in the background.
+//!
+//! Only one whole-tenant rebuild runs at a time: `POST /$reindex` while a job
+//! of the same tenant is queued or running answers `409` with the explained
+//! code `reindex_running` and the running job's id (`jobId` detail), which a
+//! client follows instead. Type-scoped kick-offs are not limited, so id
+//! ranges can still be started side by side.
 //!
 //! # Parameters
 //!
@@ -89,10 +96,11 @@ use axum::{
 use helios_auth::Principal;
 use helios_auth::scope::SmartPermissions;
 use helios_persistence::core::ResourceStorage;
-use helios_persistence::search::{ReindexError, ReindexOperation, ReindexRequest};
+use helios_persistence::search::{ReindexError, ReindexOperation, ReindexProgress, ReindexRequest};
 use serde_json::json;
 
 use crate::error::{RestError, RestResult};
+use crate::explain::{ErrorCode, Explained};
 use crate::extractors::TenantExtractor;
 use crate::state::AppState;
 
@@ -176,7 +184,11 @@ where
     check_reindex_scope(principal)?;
     let op = driver(state)?;
     let body = read_optional_json_body(http_request).await?;
+    let whole_tenant = resource_types.is_none();
     let request = parse_reindex_request(resource_types, body.as_ref())?;
+    if whole_tenant && let Some(running) = running_job(op, tenant.tenant_id()) {
+        return Ok(already_running(&running));
+    }
 
     // The requesting principal is threaded into the job so the terminal audit
     // event can attribute the rebuild. The job runs in the background, long
@@ -208,6 +220,67 @@ where
         })),
     )
         .into_response())
+}
+
+/// The tenant's queued or running job, if any (the oldest first).
+fn running_job(op: &ReindexOperation, tenant_id: &str) -> Option<ReindexProgress> {
+    let mut running: Vec<ReindexProgress> = op
+        .list_jobs()
+        .into_iter()
+        .filter(|p| p.tenant_id.as_deref() == Some(tenant_id) && p.status.is_running())
+        .collect();
+    running.sort_by(|a, b| a.started_at.cmp(&b.started_at));
+    running.into_iter().next()
+}
+
+/// `409`: a whole-tenant rebuild while `running` is still going, explained
+/// (`reindex_running`, with its `jobId`).
+fn already_running(running: &ReindexProgress) -> Response {
+    let message = format!(
+        "a search index rebuild of this tenant is already running (job {}, {} of {} \
+         resources); follow it at $reindex-status/{} instead of starting another",
+        running.job_id, running.processed_resources, running.total_resources, running.job_id
+    );
+    let mut body = json!({
+        "resourceType": "OperationOutcome",
+        "issue": [{"severity": "error", "code": "conflict", "diagnostics": message}],
+    });
+    Explained::new(ErrorCode::ReindexRunning)
+        .with("jobId", running.job_id.as_str())
+        .annotate_outcome(&mut body);
+    (
+        StatusCode::CONFLICT,
+        [(axum::http::header::CONTENT_TYPE, "application/fhir+json")],
+        axum::Json(body),
+    )
+        .into_response()
+}
+
+/// `GET /$reindex-status` — the tenant's current job: a queued or running
+/// one, else the most recently started; an empty `Parameters` when the
+/// tenant has none (retained statuses expire, see the module docs).
+pub async fn reindex_current_handler<S>(
+    State(state): State<AppState<S>>,
+    tenant: TenantExtractor,
+    request: Request,
+) -> RestResult<Response>
+where
+    S: ResourceStorage + Send + Sync + 'static,
+{
+    let principal = request.extensions().get::<Principal>().cloned();
+    check_reindex_scope(principal.as_ref())?;
+    let op = driver(&state)?;
+    let current = running_job(op, tenant.tenant_id()).or_else(|| {
+        op.list_jobs()
+            .into_iter()
+            .filter(|p| p.tenant_id.as_deref() == Some(tenant.tenant_id()))
+            .max_by(|a, b| a.started_at.cmp(&b.started_at))
+    });
+    let body = match current {
+        Some(progress) => progress.to_parameters(),
+        None => json!({"resourceType": "Parameters", "parameter": []}),
+    };
+    Ok((StatusCode::OK, axum::Json(body)).into_response())
 }
 
 /// Builds the request from the optional `Parameters` body (see the module

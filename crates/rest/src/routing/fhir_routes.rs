@@ -419,6 +419,10 @@ where
         // `/$reindex` is not swallowed by `/{resource_type}`.
         .route("/$reindex", post(handlers::reindex_system_handler::<S>))
         .route(
+            "/$reindex-status",
+            get(handlers::reindex_current_handler::<S>),
+        )
+        .route(
             "/$reindex-status/{job_id}",
             get(handlers::reindex_status_handler::<S>)
                 .delete(handlers::reindex_cancel_handler::<S>),

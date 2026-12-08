@@ -7,6 +7,11 @@
 //! cooperative: the running job checks the flag between resources and
 //! stops, leaving whatever it had already written recorded against the
 //! package (status `cancelled`) so an uninstall can clean it up.
+//!
+//! A finished plan job (a preview: nothing was installed) can be
+//! *discarded*: it is marked `discardedAt`, kept in the list, and can no
+//! longer be continued into an install or retried. Install and uninstall
+//! jobs cannot be discarded — what they did is in the registry.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -182,6 +187,48 @@ pub struct JobView {
     /// The job this one retries (`POST /admin/packages/jobs/{id}/retry`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_of: Option<String>,
+    /// When the preview was discarded (plan jobs only,
+    /// `POST /admin/packages/jobs/{id}/discard`): nothing can be installed
+    /// from it any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discarded_at: Option<DateTime<Utc>>,
+    /// Who discarded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discarded_by: Option<String>,
+}
+
+/// Why a job cannot be discarded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscardRefusal {
+    /// Only plan jobs (previews) can be discarded; this one is an install or
+    /// an uninstall.
+    NotAPreview(JobKind),
+    /// The plan is still running (cancel it instead).
+    Running,
+}
+
+/// Marks `view` discarded. `Ok(true)` when it was not already.
+fn discard_view(view: &mut JobView, by: Option<&str>) -> Result<bool, DiscardRefusal> {
+    if view.kind != JobKind::Plan {
+        return Err(DiscardRefusal::NotAPreview(view.kind));
+    }
+    if !view.status.is_terminal() {
+        return Err(DiscardRefusal::Running);
+    }
+    if view.discarded_at.is_some() {
+        return Ok(false);
+    }
+    view.discarded_at = Some(Utc::now());
+    view.discarded_by = by.map(str::to_string);
+    view.log.push_back(format!(
+        "{} preview discarded{}",
+        Utc::now().format("%H:%M:%S"),
+        by.map(|b| format!(" by {b}")).unwrap_or_default()
+    ));
+    while view.log.len() > MAX_LOG {
+        view.log.pop_front();
+    }
+    Ok(true)
 }
 
 /// A job handle shared between the runner and readers.
@@ -207,6 +254,19 @@ impl Job {
         }
         self.cancel.store(true, Ordering::SeqCst);
         true
+    }
+
+    /// Discards a finished preview (plan job). Returns the new state and
+    /// whether it was discarded now (`false`: it already was).
+    pub fn discard(&self, by: Option<&str>) -> Result<(JobView, bool), DiscardRefusal> {
+        let mut state = self.state.lock().expect("job state");
+        let now = discard_view(&mut state, by)?;
+        let view = state.clone();
+        drop(state);
+        if now {
+            self.version.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok((view, now))
     }
 
     /// Whether cancellation was requested.
@@ -422,6 +482,8 @@ impl JobTable {
                 request,
                 fhir_version: None,
                 retry_of: None,
+                discarded_at: None,
+                discarded_by: None,
             }),
             cancel: AtomicBool::new(false),
             version: AtomicU64::new(1),
@@ -556,6 +618,14 @@ impl JobTable {
                 Ok(records) => {
                     let known: std::collections::HashSet<String> =
                         views.iter().map(|v| v.id.clone()).collect();
+                    // A preview of ours discarded through another instance.
+                    for record in records.iter().filter(|r| known.contains(&r.id)) {
+                        if let Some(view) = self.adopt_discard(&record.view) {
+                            if let Some(v) = views.iter_mut().find(|v| v.id == view.id) {
+                                *v = view;
+                            }
+                        }
+                    }
                     views.extend(
                         records
                             .into_iter()
@@ -583,6 +653,81 @@ impl JobTable {
         let accepted = coordinator.request_cancel(id).await.unwrap_or(false);
         let view = self.view_shared(id).await?;
         Some((accepted, view))
+    }
+
+    /// Applies a discard recorded in the shared mirror (`record` = a mirrored
+    /// view) to the local job of the same id; the new local view when it
+    /// changed.
+    fn adopt_discard(&self, record: &Value) -> Option<JobView> {
+        let at: DateTime<Utc> = serde_json::from_value(record.get("discardedAt")?.clone()).ok()?;
+        let by = record
+            .get("discardedBy")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let id = record.get("id")?.as_str()?;
+        let job = self.get(id)?;
+        if job.view().discarded_at.is_some() {
+            return None;
+        }
+        job.update(|s| {
+            s.discarded_at = Some(at);
+            s.discarded_by = by;
+        });
+        Some(job.view())
+    }
+
+    /// One job's current state for a decision (may it be continued?): the
+    /// local job with any discard made through another instance applied, or
+    /// the mirrored state of a job another instance ran.
+    pub async fn view_fresh(&self, id: &str) -> Option<JobView> {
+        let local = self.get(id).map(|j| j.view());
+        match (&local, self.mirror.get()) {
+            (Some(view), Some((coordinator, _))) if view.discarded_at.is_none() => {
+                if let Ok(Some(record)) = coordinator.load_job(id).await {
+                    if let Some(view) = self.adopt_discard(&record.view) {
+                        return Some(view);
+                    }
+                }
+                local
+            }
+            (Some(_), _) => local,
+            (None, _) => self.view_shared(id).await,
+        }
+    }
+
+    /// Discards a finished preview running here or (in a cluster) mirrored
+    /// from another instance. `None` when the job is unknown; otherwise the
+    /// new state and whether it was discarded now.
+    pub async fn discard_shared(
+        &self,
+        id: &str,
+        by: Option<&str>,
+    ) -> Option<Result<(JobView, bool), DiscardRefusal>> {
+        if let Some(job) = self.get(id) {
+            return Some(job.discard(by));
+        }
+        let (coordinator, _) = self.mirror.get()?;
+        let mut record = match coordinator.load_job(id).await {
+            Ok(Some(record)) => record,
+            Ok(None) => return None,
+            Err(e) => {
+                tracing::warn!(job = %id, error = %e, "reading a mirrored package job failed");
+                return None;
+            }
+        };
+        let mut view: JobView = serde_json::from_value(record.view.clone()).ok()?;
+        let now = match discard_view(&mut view, by) {
+            Ok(now) => now,
+            Err(refusal) => return Some(Err(refusal)),
+        };
+        if now {
+            record.view = serde_json::to_value(&view).unwrap_or(Value::Null);
+            record.updated_at = Utc::now();
+            if let Err(e) = coordinator.save_job(&record).await {
+                tracing::warn!(job = %id, error = %e, "mirroring a discarded preview failed");
+            }
+        }
+        Some(Ok((view, now)))
     }
 
     /// Whether an install or uninstall is queued or running.
@@ -626,6 +771,38 @@ mod tests {
             j.finish(JobStatus::Succeeded, None);
         }
         assert_eq!(table.list().len(), MAX_JOBS);
+    }
+
+    #[test]
+    fn only_finished_previews_can_be_discarded() {
+        let table = JobTable::default();
+        let plan = table.create(JobKind::Plan, "a#1", "default", json!({}), None);
+        assert_eq!(plan.discard(None).unwrap_err(), DiscardRefusal::Running);
+        plan.finish(JobStatus::Succeeded, None);
+        let (view, now) = plan.discard(Some("alice")).unwrap();
+        assert!(now);
+        assert!(view.discarded_at.is_some());
+        assert_eq!(view.discarded_by.as_deref(), Some("alice"));
+        let (again, now) = plan.discard(Some("bob")).unwrap();
+        assert!(!now, "discarding twice is a no-op");
+        assert_eq!(again.discarded_by.as_deref(), Some("alice"));
+        assert!(
+            again
+                .log
+                .back()
+                .unwrap()
+                .contains("preview discarded by alice")
+        );
+
+        let install = table.create(JobKind::Install, "a#1", "default", json!({}), None);
+        install.finish(JobStatus::Succeeded, None);
+        assert_eq!(
+            install.discard(None).unwrap_err(),
+            DiscardRefusal::NotAPreview(JobKind::Install)
+        );
+        let json = serde_json::to_value(table.get(&plan.view().id).unwrap().view()).unwrap();
+        assert!(json["discardedAt"].is_string());
+        assert_eq!(json["discardedBy"], "alice");
     }
 
     /// In-memory stand-in for the shared database (two tables sharing one of
@@ -730,5 +907,51 @@ mod tests {
         );
         let (accepted, _) = b.cancel_shared(&id).await.unwrap();
         assert!(!accepted, "a finished job cannot be cancelled");
+    }
+
+    /// A preview A ran, discarded through B, is discarded on A too and in
+    /// every instance's list.
+    #[tokio::test]
+    async fn a_preview_discarded_through_another_instance_is_discarded_everywhere() {
+        let shared = Arc::new(FakeCoordinator::default());
+        let a = Arc::new(JobTable::default());
+        let b = Arc::new(JobTable::default());
+        a.mirror.set((shared.clone(), "a".into())).ok().unwrap();
+        b.mirror.set((shared.clone(), "b".into())).ok().unwrap();
+        let plan = a.create(JobKind::Plan, "pkg#1", "default", json!({}), None);
+        plan.finish(JobStatus::Succeeded, None);
+        let id = plan.view().id;
+        let mut written = HashMap::new();
+        a.flush_mirror(&mut written).await;
+
+        let (view, now) = b.discard_shared(&id, Some("bob")).await.unwrap().unwrap();
+        assert!(now && view.discarded_at.is_some());
+        assert!(b.list_shared().await[0].discarded_at.is_some());
+        assert!(a.view_fresh(&id).await.unwrap().discarded_at.is_some());
+        assert!(plan.view().discarded_at.is_some(), "adopted by the owner");
+        assert!(a.list_shared().await[0].discarded_at.is_some());
+        // The owner's next mirror pass keeps it discarded.
+        a.flush_mirror(&mut written).await;
+        assert!(b.view_shared(&id).await.unwrap().discarded_at.is_some());
+
+        // A restarted instance (empty memory, same database) still sees it
+        // discarded: the banner and Continue stay gone.
+        let restarted = Arc::new(JobTable::default());
+        restarted
+            .mirror
+            .set((shared.clone(), "a2".into()))
+            .ok()
+            .unwrap();
+        let listed = restarted.list_shared().await;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].discarded_by.as_deref(), Some("bob"));
+        assert!(
+            restarted
+                .view_fresh(&id)
+                .await
+                .unwrap()
+                .discarded_at
+                .is_some()
+        );
     }
 }
