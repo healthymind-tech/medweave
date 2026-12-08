@@ -94,7 +94,7 @@
       {% for a in audit %}
       <tr>
         <td data-label="{{ i18n.t("mgr-audit-col-event") }}">{% if a.outcome_ok %}{% call ds::badge("ok", self.kind_label(a)) %}{% endcall %}{% else %}{% call ds::badge("danger", self.kind_label(a)) %}{% endcall %}{% endif %}</td>
-        {% call ds::td_trunc(a.what, i18n.t("mgr-audit-col-entity"), true) %}{% endcall %}
+        {% if a.what.is_empty() %}<td data-label="{{ i18n.t("mgr-audit-col-entity") }}" class="ds-muted">—</td>{% else %}{% call ds::td_trunc(a.what, i18n.t("mgr-audit-col-entity"), true) %}{% endcall %}{% endif %}
         <td data-label="{{ i18n.t("mgr-audit-col-time") }}"><time class="ds-mono">{{ a.at }}</time><span class="ds-cell-sub ds-trunc" title="{{ a.agent }}">{{ a.agent }}</span></td>
       </tr>
       {% endfor %}
