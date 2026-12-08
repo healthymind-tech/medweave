@@ -32,7 +32,10 @@ const BY_TYPE: [string, string][] = [
   ["detail", "/ui/about"],
   ["settings", "/ui/e/twcore/config"],
   ["wizard", "/ui/endpoints/new"],
-  ["message", "/ui/this-does-not-exist"],
+  // Not an unscoped path such as /ui/nope: a full load redirects those to
+  // the referring endpoint's address and an in-place one scopes them
+  // without moving the address (manager/scope.rs), by design.
+  ["message", "/ui/e/nope"],
 ];
 
 async function snap(page: Page): Promise<Snap> {
@@ -127,9 +130,7 @@ async function waitAt(page: Page, path: string) {
   await page.waitForLoadState("networkidle");
 }
 
-/** Follow a link the way a user does: a boosted <a> in the shell. The
- *  server may answer with the page's canonical address (an unscoped data
- *  path lands on its endpoint's), as it does for a full load. */
+/** Follow a link the way a user does: a boosted <a> in the shell. */
 async function follow(page: Page, path: string) {
   const before = await here(page);
   if (before === path) return;

@@ -516,7 +516,6 @@
 
   .ds-card__sub {
     margin: 0;
-    max-width: var(--ds-measure);
     color: var(--text-2);
     font-size: var(--fs-sm);
     line-height: 1.45;
@@ -1301,7 +1300,6 @@
 
   .ds-field__hint {
     margin: 0;
-    max-width: var(--ds-measure);
     color: var(--text-2);
     font-size: var(--fs-xs);
     line-height: 1.45;
@@ -1532,15 +1530,6 @@
     }
   }
 
-  /* A wide section (a large monitor): a textarea is one column too, so a
-     description and its labels share a row with a short field instead of
-     leaving a ragged half row. */
-  @container ds-settings (min-width: 1500px) {
-    :is(.ds-settings__body, .ds-pg-wizard .ds-card__body) > * {
-      --ds-f-text: span 2;
-    }
-  }
-
   /* One column (two need 2 × --ds-settings-field-min + the gap): stacked. */
   @container ds-settings (max-width: 655px) {
     :is(.ds-settings__body, .ds-pg-wizard .ds-card__body) > * {
@@ -1564,7 +1553,7 @@
   .ds-settings__body > .ds-grid:has(> .ds-checks) {
     display: block;
     grid-column: 1 / -1;
-    columns: var(--ds-settings-field-min);
+    columns: var(--ds-settings-field-min) 3;
     column-gap: var(--s4);
   }
 

@@ -273,8 +273,9 @@ three, everything that needs width (radio cards, groups, tables, notices,
 verify panels, action rows) the whole row, and a `ds::grid` of fields
 flows into the same tracks instead of forming a 2-up island. No field is
 wider than `--ds-grid-track-max` (560 px): on a 2560 monitor a URL input is
-a readable line, not a 700 px bar. Prose (descriptions, hints, ledes,
-notices' text) stays at `--ds-measure` (72 ch). The wizard's step bar and
+a readable line, not a 700 px bar. Prose (page ledes, settings section
+descriptions) stays at `--ds-measure` (72 ch); a hint stays inside its
+capped field. The wizard's step bar and
 its footer (Cancel · Back · Continue / Create at the right edge) span the
 card, so the actions sit where the eye ends the row.
 
