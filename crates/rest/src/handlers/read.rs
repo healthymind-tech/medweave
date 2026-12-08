@@ -43,6 +43,8 @@ use crate::state::AppState;
 /// - `304 Not Modified` - Resource unchanged (conditional read)
 /// - `404 Not Found` - Resource does not exist
 /// - `410 Gone` - Resource was deleted
+/// - `403 Forbidden` - Under a `patient/` scope, the resource is outside the
+///   launch patient's compartment or was deleted
 ///
 /// # Example
 ///
@@ -81,7 +83,8 @@ where
             state
                 .storage()
                 .read(tenant.context(), &resource_type, &id)
-                .await?
+                .await
+                .map_err(|e| compartment.read_error(e, state.return_gone()))?
         }
     };
 
@@ -257,7 +260,8 @@ where
             state
                 .storage()
                 .read(tenant.context(), &resource_type, &id)
-                .await?
+                .await
+                .map_err(|e| compartment.read_error(e, state.return_gone()))?
         }
     };
 
