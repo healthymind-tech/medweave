@@ -906,3 +906,80 @@ async fn test_reindex_scope_is_checked_before_the_body() {
         .await
         .assert_status(StatusCode::FORBIDDEN);
 }
+
+/// One whole-tenant rebuild at a time: a second `POST /$reindex` while one
+/// runs is `409`, explained (`reindex_running`) with the running job's id;
+/// `GET /$reindex-status` names the running job (a console resumes it after
+/// a reload) and, once it is over, the latest; a type-scoped kick-off is not
+/// limited; after the first ends a new whole-tenant rebuild starts.
+#[tokio::test]
+async fn test_a_second_whole_tenant_reindex_is_refused_while_one_runs() {
+    let (server, backend, _sink) = server_with_ops();
+    // Nothing yet: an empty Parameters, not a 404.
+    let none: Value = server.get("/$reindex-status").await.json();
+    assert_eq!(
+        none["parameter"].as_array().map(Vec::len),
+        Some(0),
+        "{none}"
+    );
+
+    for i in 0..1500 {
+        seed(&backend, &format!("p{i}")).await;
+    }
+    let slow = reindex_parameters(json!([{ "name": "batchSize", "valueInteger": 1 }]));
+    let first = server.post("/$reindex").text(slow.clone()).await;
+    first.assert_status(StatusCode::ACCEPTED);
+    let job_id = param_string(&first.json::<Value>(), "jobId", "valueString").expect("job id");
+
+    let second = server.post("/$reindex").text(slow.clone()).await;
+    second.assert_status(StatusCode::CONFLICT);
+    let outcome: Value = second.json();
+    let coding = &outcome["issue"][0]["details"]["coding"][0];
+    assert_eq!(coding["system"], helios_rest::explain::CODE_SYSTEM);
+    assert_eq!(coding["code"], "reindex_running", "{outcome}");
+    assert!(outcome.to_string().contains(&job_id), "{outcome}");
+    assert!(
+        outcome["issue"][0]["diagnostics"]
+            .as_str()
+            .unwrap()
+            .contains("already running")
+    );
+
+    let current: Value = server.get("/$reindex-status").await.json();
+    assert_eq!(
+        param_string(&current, "jobId", "valueString"),
+        Some(job_id.clone())
+    );
+    let state = param_string(&current, "status", "valueCode").unwrap();
+    assert!(
+        ["queued", "inprogress"].contains(&state.as_str()),
+        "{current}"
+    );
+    assert!(current.to_string().contains("\"processed\""));
+
+    // Type-scoped rebuilds (id ranges side by side) are not limited.
+    let typed = server.post("/Patient/$reindex").await;
+    typed.assert_status(StatusCode::ACCEPTED);
+    let typed_id = param_string(&typed.json::<Value>(), "jobId", "valueString").unwrap();
+    wait_for_reindex(&server, &typed_id).await;
+
+    server
+        .delete(&format!("/$reindex-status/{job_id}"))
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    wait_for_reindex(&server, &job_id).await;
+    // Over: a new whole-tenant rebuild starts, and becomes the current one.
+    let third = server.post("/$reindex").await;
+    third.assert_status(StatusCode::ACCEPTED);
+    let third_id = param_string(&third.json::<Value>(), "jobId", "valueString").unwrap();
+    let done = wait_for_reindex(&server, &third_id).await;
+    assert_eq!(
+        param_string(&done, "status", "valueCode").as_deref(),
+        Some("completed")
+    );
+    let current: Value = server.get("/$reindex-status").await.json();
+    assert_eq!(
+        param_string(&current, "jobId", "valueString"),
+        Some(third_id)
+    );
+}

@@ -104,6 +104,45 @@ whole is installed again) and adds to the package's earlier counts; content
 problems are not retried. A plan that failed for an outage offers
 *Try again*.
 
+### Discarding a preview, cancelling an install
+
+A plan (preview) that was never installed is named in a notice on the page
+and on the Jobs view with *Continue install* and *Discard preview*.
+Discarding (`POST /admin/packages/jobs/{id}/discard`) is server state: the
+job keeps its plan, gets `discardedAt` / `discardedBy`, leaves the default
+Jobs list (the *Discarded previews* filter shows it) and the notice
+disappears for every user and browser. It cannot be undone, and needs no
+confirmation because a plan writes nothing. An install that names a
+discarded preview (`planJob` in the request — the console always sends it)
+and a retry of one answer `409` with the explained code `preview_discarded`.
+Install and uninstall jobs and plans still running cannot be discarded
+(`409`). *Clear finished previews*
+(`POST /admin/packages/jobs/discard-previews[?tenant=]`) discards every
+finished preview at once. Each discard is audited (AuditEvent, action `D`).
+With a shared PostgreSQL database the discard is mirrored like the job
+itself, so it survives a restart and shows on every instance.
+
+*Cancel install* (Jobs row, or the wizard's progress step) is
+`DELETE /admin/packages/jobs/{id}`. Cancelling is cooperative: the job stops
+at the next resource; what it already wrote stays recorded against the
+package (status `cancelled` when the package was not installed before), the
+result carries `cancelled: {written, packages}` and each such package gets an
+explained `install_cancelled` warning. Remove the package to delete what was
+written, or install it again to finish. A job cancelled while it was still
+queued writes nothing.
+
+### Search index rebuild after SearchParameters
+
+When an install wrote SearchParameters the result offers *Start $reindex*.
+Once started the button gives way to the rebuild's progress
+(`GET [fhir base]/$reindex-status/{id}`: processed / total), then the result
+(resources rebuilt and the duration) or an explained failure with *Rebuild
+again*. The console asks the endpoint's current rebuild first
+(`GET [fhir base]/$reindex-status`), so a running rebuild shows its progress
+after a reload and for every user. Only one whole-endpoint rebuild runs at a
+time: a second `POST /$reindex` answers `409` (`reindex_running`, with the
+running job's id).
+
 ### Ownership and removal
 
 Every written resource is recorded against its package (tables
@@ -172,6 +211,8 @@ All under the server root (behind a proxy, under the FHIR base path):
 | `DELETE /admin/packages/{name}/{version}` | uninstall job |
 | `GET /admin/packages/jobs`, `GET /admin/packages/jobs/{id}`, `DELETE /admin/packages/jobs/{id}` | jobs, progress and results; cancel |
 | `POST /admin/packages/jobs/{id}/retry` | a new job for the failed items an outage caused (`409` when there are none); a plan is planned again |
+| `POST /admin/packages/jobs/{id}/discard` | discard a finished preview (`409` for install/uninstall jobs and running plans) |
+| `POST /admin/packages/jobs/discard-previews` | discard every finished preview (of `?tenant=`) |
 | `GET /admin/packages/registry/search?q=&fhirversion=R4` | registry search (Taiwan first) |
 | `GET /admin/packages/registry/marketplace?q=&country=&category=&authority=` | marketplace index |
 | `GET /admin/packages/registry/versions/{name}` | published versions |

@@ -47,7 +47,7 @@ use serde_json::{Value, json};
 use tracing::{info, warn};
 
 use super::hts::{HtsClient, ImportOutcome};
-use super::jobs::{Job, JobKind, JobStatus, JobTable, JobView};
+use super::jobs::{DiscardRefusal, Job, JobKind, JobStatus, JobTable, JobView};
 use super::registry::{Registry, RegistrySource};
 use super::resolver::{InstallMode, NodeAction, Plan, PlanNode, PlanRequest, resolve};
 use super::tarball::{Limits, Manifest, PackageEntry, ParsedPackage, parse_package};
@@ -150,6 +150,11 @@ pub struct InstallRequest {
     /// Options.
     #[serde(default)]
     pub options: InstallOptions,
+    /// The preview (plan job) this install continues, when it came from
+    /// one: an install from a discarded preview is refused
+    /// ([`ErrorCode::PreviewDiscarded`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_job: Option<String>,
 }
 
 impl InstallRequest {
@@ -198,7 +203,7 @@ fn check_spec(name: &str, version: Option<&str>) -> Result<(), String> {
 }
 
 /// Why a request was refused before a job started.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ManagerError {
     /// Bad input (400).
     Invalid(String),
@@ -206,6 +211,9 @@ pub enum ManagerError {
     NotFound(String),
     /// Refused because of state (409): dependents, a running job.
     Conflict(String),
+    /// Refused because of state (409), with the cause explained (code and
+    /// details on the OperationOutcome issue): a discarded preview.
+    Refused(String, Explained),
     /// Storage or I/O failure (500).
     Internal(String),
 }
@@ -213,11 +221,43 @@ pub enum ManagerError {
 impl std::fmt::Display for ManagerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Invalid(m) | Self::NotFound(m) | Self::Conflict(m) | Self::Internal(m) => {
-                f.write_str(m)
-            }
+            Self::Invalid(m)
+            | Self::NotFound(m)
+            | Self::Conflict(m)
+            | Self::Refused(m, _)
+            | Self::Internal(m) => f.write_str(m),
         }
     }
+}
+
+/// The refusal for continuing or retrying the discarded preview `view`.
+fn discarded_error(view: &JobView) -> ManagerError {
+    let when = view
+        .discarded_at
+        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .unwrap_or_default();
+    let mut explained =
+        Explained::new(ErrorCode::PreviewDiscarded).with("package", view.package.as_str());
+    if !when.is_empty() {
+        explained = explained.with("discardedAt", when.as_str());
+    }
+    if let Some(by) = &view.discarded_by {
+        explained = explained.with("discardedBy", by.as_str());
+    }
+    ManagerError::Refused(
+        format!(
+            "the preview of {} (job {}) was discarded{}; nothing can be installed from it — \
+             start a new preview instead",
+            view.package,
+            view.id,
+            if when.is_empty() {
+                String::new()
+            } else {
+                format!(" at {when}")
+            }
+        ),
+        explained,
+    )
 }
 
 impl From<StorageError> for ManagerError {
@@ -629,6 +669,9 @@ impl PackageManager {
                 "package job {id} is still running"
             )));
         }
+        if previous.discarded_at.is_some() {
+            return Err(discarded_error(&previous));
+        }
         let mut request: InstallRequest = serde_json::from_value(previous.request.clone())
             .map_err(|e| ManagerError::Invalid(format!("job {id} cannot be retried: {e}")))?;
         if previous.kind == JobKind::Plan {
@@ -652,6 +695,100 @@ impl PackageManager {
         let job = self.start_install(&previous.tenant, request, requested_by)?;
         job.update(|s| s.retry_of = Some(id.to_string()));
         Ok(job)
+    }
+
+    /// Refuses an install that continues a discarded preview
+    /// (`request.planJob`). A preview this server no longer knows (evicted,
+    /// or from before a restart) does not block: the request names the
+    /// package and options itself.
+    pub async fn ensure_continuable(&self, request: &InstallRequest) -> Result<(), ManagerError> {
+        let Some(id) = request.plan_job.as_deref().filter(|id| !id.is_empty()) else {
+            return Ok(());
+        };
+        if request.dry_run {
+            return Ok(());
+        }
+        match self.jobs.view_fresh(id).await {
+            Some(view) if view.kind != JobKind::Plan => Err(ManagerError::Invalid(format!(
+                "planJob {id} is not a preview (plan job)"
+            ))),
+            Some(view) if view.discarded_at.is_some() => Err(discarded_error(&view)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Discards the finished preview (plan job) `id`: it stays in the job
+    /// list, marked `discardedAt`, and can no longer be continued or
+    /// retried. Nothing is deleted — a plan wrote nothing. Idempotent;
+    /// audited the first time. Install and uninstall jobs, and plans still
+    /// running, are refused (`409`).
+    pub async fn discard_preview(
+        &self,
+        id: &str,
+        requested_by: Option<String>,
+    ) -> Result<JobView, ManagerError> {
+        match self.jobs.discard_shared(id, requested_by.as_deref()).await {
+            None => Err(ManagerError::NotFound(format!("no package job {id}"))),
+            Some(Err(DiscardRefusal::Running)) => Err(ManagerError::Conflict(format!(
+                "the preview {id} is still being planned; cancel it (DELETE \
+                 /admin/packages/jobs/{id}) or wait for it to finish"
+            ))),
+            Some(Err(DiscardRefusal::NotAPreview(kind))) => {
+                let kind = serde_json::to_value(kind)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_default();
+                Err(ManagerError::Conflict(format!(
+                    "only a preview (plan job) can be discarded; job {id} is an {kind} job, \
+                     whose changes are in the package registry — remove the package to undo \
+                     an install"
+                )))
+            }
+            Some(Ok((view, now))) => {
+                if now {
+                    let fhir = self.fhir_version_for(&view.tenant);
+                    info!(job = %view.id, package = %view.package, "package preview discarded");
+                    self.audit(
+                        &view.tenant,
+                        fhir,
+                        AuditAction::Delete,
+                        "0",
+                        format!(
+                            "Discarded the install preview of FHIR package {} (job {}; nothing \
+                             was installed)",
+                            view.package, view.id
+                        ),
+                        &view.package,
+                        requested_by.as_deref(),
+                    )
+                    .await;
+                }
+                Ok(view)
+            }
+        }
+    }
+
+    /// Discards every finished, not yet discarded preview (of `tenant`, when
+    /// given). Returns the previews discarded now.
+    pub async fn discard_previews(
+        &self,
+        tenant: Option<&str>,
+        requested_by: Option<String>,
+    ) -> Vec<JobView> {
+        let mut out = Vec::new();
+        for view in self.jobs.list_shared().await {
+            if view.kind != JobKind::Plan
+                || !view.status.is_terminal()
+                || view.discarded_at.is_some()
+                || tenant.is_some_and(|t| t != view.tenant)
+            {
+                continue;
+            }
+            if let Ok(view) = self.discard_preview(&view.id, requested_by.clone()).await {
+                out.push(view);
+            }
+        }
+        out
     }
 
     /// Starts an uninstall job after checking dependents.
@@ -1068,6 +1205,15 @@ impl PackageManager {
         let _guard = self.install_lock.lock().await;
         let _cluster_guard = self.cluster_lock(Some(job), 0).await;
         job.start();
+        if job.cancelled() {
+            // Cancelled while it waited for another job: nothing was written.
+            job.log("cancelled before it started; nothing was written");
+            job.finish(
+                JobStatus::Cancelled,
+                Some(json!({"installed": [], "failed": [], "cancelled": {"written": 0, "packages": []}})),
+            );
+            return;
+        }
         let retrying = !options.retry_only.is_empty();
         if self.routes_terminology_to_hts(options) {
             job.phase("checking the core terminology on the terminology server");
@@ -1157,6 +1303,34 @@ impl PackageManager {
             }
             job.update(|s| s.packages_done += 1);
         }
+        let mut cancelled = Value::Null;
+        if job.cancelled() {
+            // What was written before the stop stays (recorded against each
+            // package, removable by uninstalling it): say so per package.
+            let counts = job.view().counts;
+            let mut packages = Vec::new();
+            let mut total = 0u64;
+            for (key, types) in &counts {
+                let written: u64 = types.values().map(|c| c.written).sum();
+                if written == 0 {
+                    continue;
+                }
+                total += written;
+                packages.push(json!({"package": key, "written": written}));
+                job.warn_explained(
+                    key,
+                    "package",
+                    format!(
+                        "stopped on request after writing {written} resources of {key}; they \
+                         stay recorded against the package — remove it to delete them"
+                    ),
+                    Explained::new(ErrorCode::InstallCancelled)
+                        .with("package", key.as_str())
+                        .with("written", written),
+                );
+            }
+            cancelled = json!({"written": total, "packages": packages});
+        }
         let view = job.view();
         let status = if job.cancelled() {
             JobStatus::Cancelled
@@ -1185,6 +1359,7 @@ impl PackageManager {
                 "warnings": job.view().warnings,
                 "fhirVersion": fhir.as_str(),
                 "retryable": retryable,
+                "cancelled": cancelled,
             })),
         );
     }
