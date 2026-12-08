@@ -123,11 +123,11 @@ fn closure_concept_map(
                             json!({
                                 "code": code,
                                 "target": wides.into_iter().map(|w| {
-                                    #[cfg(any(feature = "R5", feature = "R6"))]
-                                    let t = json!({"code": w, "relationship": "source-is-narrower-than-target"});
-                                    #[cfg(not(any(feature = "R5", feature = "R6")))]
-                                    let t = json!({"code": w, "equivalence": "wider"});
-                                    t
+                                    if crate::wire::current().r5_class() {
+                                        json!({"code": w, "relationship": "source-is-narrower-than-target"})
+                                    } else {
+                                        json!({"code": w, "equivalence": "wider"})
+                                    }
                                 }).collect::<Vec<_>>(),
                             })
                         }).collect::<Vec<_>>(),

@@ -1666,6 +1666,13 @@ fn build_expand_cache_key(params: &[Value]) -> Option<String> {
         }
         out.push_str(f);
     }
+    // The answer's shape depends on the release it is given in
+    // (`crate::wire`): R4 carries properties as extensions.
+    out.push_str(if crate::wire::current().r5_class() {
+        "|wire=r5"
+    } else {
+        "|wire=r4"
+    });
     Some(out)
 }
 
@@ -2476,7 +2483,12 @@ async fn process_expand_inner<B: TerminologyBackend>(
         count: count.unwrap_or(u32::MAX),
         offset: offset.unwrap_or(0),
         hierarchical: hierarchical.unwrap_or(false),
-        extra_params,
+        // The stored bytes are in the wire release's shape (`crate::wire`).
+        extra_params: if crate::wire::current().r5_class() {
+            format!("{extra_params}|wire=r5")
+        } else {
+            extra_params
+        },
     };
 
     if let Ok(cache) = state.expand_cache.read() {
@@ -4895,10 +4907,7 @@ async fn process_expand_inner<B: TerminologyBackend>(
     //
     // Only applied on R4-class builds (R4 or R4B; neither R5 nor R6
     // enabled). R5/R6 builds emit the typed fields as-is.
-    if (cfg!(feature = "R4") || cfg!(feature = "R4B"))
-        && !cfg!(feature = "R5")
-        && !cfg!(feature = "R6")
-    {
+    if !crate::wire::current().r5_class() {
         downconvert_property_to_r4_extension(&mut response);
     }
 
@@ -5484,10 +5493,7 @@ mod tests {
         // cross-version extensions. Reverse the transform here so tests can
         // assert on a uniform `property[]` shape regardless of the active
         // FHIR feature.
-        if (cfg!(feature = "R4") || cfg!(feature = "R4B"))
-            && !cfg!(feature = "R5")
-            && !cfg!(feature = "R6")
-        {
+        if !crate::wire::current().r5_class() {
             lift_property_extension_for_tests(&mut value);
         }
         value

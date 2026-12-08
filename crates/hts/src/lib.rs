@@ -86,4 +86,5 @@ pub(crate) mod ucum;
 pub(crate) mod ucum_validate;
 pub mod vcl;
 pub mod version_order;
+pub mod wire;
 pub mod write_guard;

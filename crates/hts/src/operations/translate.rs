@@ -468,6 +468,12 @@ fn relationship_to_equivalence(rel: &str) -> &'static str {
 }
 
 fn match_parts(m: &MapMatch) -> Vec<Value> {
+    match_parts_for(m, crate::wire::current().r5_class())
+}
+
+/// One `match` of a `$translate` answer, in R5 shape (`relationship`) or R4
+/// shape (`equivalence`, and the map named `source` too).
+fn match_parts_for(m: &MapMatch, r5: bool) -> Vec<Value> {
     let mut parts: Vec<Value> = Vec::new();
     if m.no_map {
         parts.push(json!({"name": "noMap", "valueBoolean": true}));
@@ -475,10 +481,9 @@ fn match_parts(m: &MapMatch) -> Vec<Value> {
         if let Some(c) = &m.concept {
             parts.push(json!({"name": "concept", "valueCoding": c}));
         }
-        #[cfg(any(feature = "R5", feature = "R6"))]
-        parts.push(json!({"name": "relationship", "valueCode": m.relationship}));
-        #[cfg(not(any(feature = "R5", feature = "R6")))]
-        {
+        if r5 {
+            parts.push(json!({"name": "relationship", "valueCode": m.relationship}));
+        } else {
             let eq = m
                 .equivalence
                 .clone()
@@ -488,8 +493,9 @@ fn match_parts(m: &MapMatch) -> Vec<Value> {
     }
     parts.push(json!({"name": "originMap", "valueCanonical": m.origin}));
     // R4 names the map a mapping comes from `source`.
-    #[cfg(not(any(feature = "R5", feature = "R6")))]
-    parts.push(json!({"name": "source", "valueCanonical": m.origin}));
+    if !r5 {
+        parts.push(json!({"name": "source", "valueCanonical": m.origin}));
+    }
     if let Some(c) = &m.source_comment {
         parts.push(json!({"name": "sourceComment", "valueString": c}));
     }
@@ -937,6 +943,38 @@ pub async fn get_translate_by_id<B: TerminologyBackend>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `$translate` match in R4 shape (`equivalence`, `source`) whatever
+    /// releases are compiled in, and in R5 shape (`relationship`) when the
+    /// answer is R5 — the shape follows `crate::wire`, not the features.
+    #[test]
+    fn a_match_is_r4_or_r5_shaped_by_the_wire_release() {
+        let m = MapMatch {
+            concept: Some(json!({"system": "http://x", "code": "b"})),
+            relationship: "source-is-narrower-than-target".into(),
+            equivalence: None,
+            no_map: false,
+            origin: "http://x/cm".into(),
+            source_concept: json!({"system": "http://y", "code": "a"}),
+            source_comment: None,
+            target_comment: None,
+        };
+        let names = |parts: &[Value]| -> Vec<String> {
+            parts
+                .iter()
+                .map(|p| p["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let r4 = match_parts_for(&m, false);
+        assert!(names(&r4).contains(&"equivalence".to_string()), "{r4:?}");
+        assert!(names(&r4).contains(&"source".to_string()));
+        assert!(!names(&r4).contains(&"relationship".to_string()));
+        let eq = r4.iter().find(|p| p["name"] == "equivalence").unwrap();
+        assert_eq!(eq["valueCode"], "wider");
+        let r5 = match_parts_for(&m, true);
+        assert!(names(&r5).contains(&"relationship".to_string()));
+        assert!(!names(&r5).contains(&"equivalence".to_string()));
+    }
     use axum::{Router, body::Body, http::Request, routing::post};
     use tower::ServiceExt;
 
@@ -1090,7 +1128,7 @@ mod tests {
 
         // The build emits `equivalence` for R4/R4B and `relationship` for R5/R6;
         // either name carries the same valueCode.
-        let key = if cfg!(any(feature = "R5", feature = "R6")) {
+        let key = if crate::wire::current().r5_class() {
             "relationship"
         } else {
             "equivalence"
@@ -1465,12 +1503,12 @@ mod tests {
         let parts = m["part"].as_array().unwrap();
 
         let names: Vec<&str> = parts.iter().filter_map(|p| p["name"].as_str()).collect();
-        let equiv_or_rel = if cfg!(any(feature = "R5", feature = "R6")) {
+        let equiv_or_rel = if crate::wire::current().r5_class() {
             "relationship"
         } else {
             "equivalence"
         };
-        let expected: Vec<&str> = if cfg!(any(feature = "R5", feature = "R6")) {
+        let expected: Vec<&str> = if crate::wire::current().r5_class() {
             vec!["concept", equiv_or_rel, "originMap", "sourceConcept"]
         } else {
             vec![
@@ -1536,7 +1574,7 @@ mod tests {
             .unwrap()
             .clone();
 
-        if cfg!(any(feature = "R5", feature = "R6")) {
+        if crate::wire::current().r5_class() {
             let rel = parts.iter().find(|p| p["name"] == "relationship").unwrap();
             assert_eq!(rel["valueCode"], "equivalent");
             assert!(parts.iter().all(|p| p["name"] != "equivalence"));

@@ -80,14 +80,16 @@ R4 default:
   endpoint prefix) and `$sql-run` / `$sql-export` read and evaluate in R5
   (`medication.concept.coding.code` on an R5 endpoint).
 * **Terminology.** CodeSystem/ValueSet/ConceptMap operations are served by
-  the embedded terminology service at `/tx`, which stays an R4-class server
-  in a build with R5 (R4 endpoints get R4 `$translate`/`$expand` answers).
-  It stores terminology JSON as sent, so R5 elements
-  (`versionAlgorithm[x]`, `designation.additionalUse`, `ValueSet.scope`,
+  the embedded terminology service at `/tx`, which answers in
+  `HFS_DEFAULT_FHIR_VERSION` whichever releases the binary also has: with
+  the R4 default, `/tx/metadata` says 4.0.1, `$translate` answers
+  `equivalence` (not R5's `relationship`) and `$expand` carries properties
+  as R4 extensions, for R4, R4B and R5 endpoints alike. It stores
+  terminology JSON as sent, so R5 elements (`versionAlgorithm[x]`,
+  `designation.additionalUse`, `ValueSet.scope`,
   `compose.include.copyright`, …) round-trip losslessly and `$expand`,
-  `$lookup` and `$validate-code` work over R5 CodeSystems and ValueSets;
-  responses use the R4 parameter names (`$translate` answers `equivalence`,
-  not R5's `relationship`).
+  `$lookup` and `$validate-code` work over R5 CodeSystems and ValueSets.
+  A standalone `hts` answers in the release it is built for.
 * **CQL.** The CQL console visualizes ELM and compiles CQL through the
   optional `HFS_CQL_ENGINE_URL` sidecar; HFS itself does not evaluate CQL in
   any release.

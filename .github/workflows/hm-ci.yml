@@ -146,12 +146,14 @@ jobs:
           # R5 next to R4 and R4B (production builds all three): R5
           # endpoints (R5-only types, the R5 SearchParameter registry,
           # native topic-based Subscriptions incl. after a restart, package
-          # installs; tests/r5_endpoints.rs), and the R5 unit tests of the
-          # crates involved.
+          # installs; tests/r5_endpoints.rs), the embedded terminology
+          # service answering in the default release with R4B and R5 built in
+          # (helios-hts tests/wire_release_pin.rs), and the R5 unit tests of
+          # the crates involved.
           - name: r5
-            packages: -p helios-rest -p helios-subscriptions -p helios-persistence
-            features: helios-rest/R5,helios-rest/subscriptions,helios-subscriptions/R5,helios-persistence/R5
-            select: printf '%s\n' --lib --test r5_endpoints
+            packages: -p helios-rest -p helios-subscriptions -p helios-persistence -p helios-hts
+            features: helios-rest/R5,helios-rest/subscriptions,helios-subscriptions/R5,helios-persistence/R5,helios-hts/R4B,helios-hts/R5
+            select: printf '%s\n' --lib --test r5_endpoints --test wire_release_pin
           - name: rest-postgres
             packages: -p helios-rest
             features: helios-rest/postgres
