@@ -9906,6 +9906,10 @@
     .ds-version-switch__n { display: none; }
   }
 
+  .ds-table td.col-name > .ds-versions-toggle { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ds-table .col-name .ds-url {
+    display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ds-table .col-name > div, .ds-table .col-name > p { overflow: hidden; text-overflow: ellipsis; }
   .ds-cap-interaction-tags > .ds-badge,
   .ds-cap-resource-card .ds-table .ds-badge {
     background: var(--surface-2);
@@ -15525,9 +15529,6 @@
       font-size: var(--fs-sm);
     }
     
-    .ds-card > .ds-batch-tabs {
-      margin: var(--s3) calc(var(--s3) + var(--ds-gap-2xs)) var(--s2);
-    }
     .ds-card > .ds-batch-rows,
     .ds-card > .ds-batch-json {
       margin: 0 calc(var(--s3) + var(--ds-gap-2xs)) var(--s3);
@@ -16041,23 +16042,6 @@
     pre.ds-log.ds-log--nowrap {
       white-space: pre;
       overflow-wrap: normal;
-    }
-    .ds-batch-tabs {
-      margin-bottom: var(--s2);
-      display: inline-flex;
-      flex-wrap: nowrap;
-      align-items: stretch;
-      gap: var(--ds-gap-2xs);
-      max-width: 100%;
-      height: auto;
-      margin-left: 0;
-      padding: var(--ds-track-pad);
-      border: 0;
-      border-radius: 6px;
-      background: var(--surface-2);
-      box-shadow: none;
-      overflow-x: auto;
-      scrollbar-width: none;
     }
 
     [data-md-detail].ds-md-pending > * {
