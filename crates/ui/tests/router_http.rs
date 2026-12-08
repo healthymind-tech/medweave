@@ -9819,7 +9819,7 @@ async fn packages_page_serves_tabs_wizard_and_nav_entry() {
     assert!(html.contains(r#"id="pkg-installed-empty" hidden"#));
     // One primary action in the head opens the one install dialog …
     assert!(html.contains(r#"data-ds-dialog-open="pkg-install-dialog" id="pkg-install-trigger""#));
-    assert!(html.contains(r#"<dialog class="ds-dialog ds-dialog--wide" id="pkg-install-dialog""#));
+    assert!(html.contains(r#"<dialog class="ds-dialog ds-dialog--lg" id="pkg-install-dialog""#));
     for way in ["search", "name", "upload"] {
         assert!(
             html.contains(&format!(r#"data-pkg-way="{way}""#)),
@@ -9833,7 +9833,7 @@ async fn packages_page_serves_tabs_wizard_and_nav_entry() {
     assert!(html.contains(r#"accept=".tgz,.tar.gz,application/gzip,application/x-gzip""#));
     // … which leads into the wizard: plan (a preview) → options → confirm
     // → progress → result.
-    assert!(html.contains(r#"<dialog class="ds-dialog ds-dialog--wide" id="pkg-wizard""#));
+    assert!(html.contains(r#"<dialog class="ds-dialog ds-dialog--xl" id="pkg-wizard""#));
     for step in ["plan", "options", "confirm", "progress", "result"] {
         assert!(
             html.contains(&format!(r#"id="pkg-wz-{step}""#)),
@@ -9846,7 +9846,7 @@ async fn packages_page_serves_tabs_wizard_and_nav_entry() {
     assert!(html.contains(r#"name="mode" value="upgrade" checked"#));
     assert!(html.contains(r#"name="terminology" value="auto" checked"#));
     assert!(html.contains(r#"name="includeDependencies" value="on" checked"#));
-    assert!(html.contains(r#"<dialog class="ds-dialog" id="pkg-remove-dialog""#));
+    assert!(html.contains(r#"<dialog class="ds-dialog ds-dialog--lg" id="pkg-remove-dialog""#));
     assert!(html.contains(r#"src="/ui/assets/packages.js""#));
     // Rendered copy, not just the attribute name.
     assert!(html.contains(r#"data-m-action-embedded="built into the server""#));
@@ -9933,7 +9933,7 @@ async fn package_detail_page_carries_the_package_and_rejects_odd_names() {
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
     assert!(html.contains(r#"data-name="tw.gov.mohw.twcore" data-version="1.0.0""#));
-    assert!(html.contains(r#"<dialog class="ds-dialog" id="pkg-remove-dialog""#));
+    assert!(html.contains(r#"<dialog class="ds-dialog ds-dialog--lg" id="pkg-remove-dialog""#));
     assert!(html.contains(r#"id="pkg-remove-submit" disabled"#));
     // Resources by type, dependencies / dependents, installed vs available
     // versions; upgrade and remove in the head.

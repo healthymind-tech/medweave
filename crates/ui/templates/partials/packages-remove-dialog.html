@@ -5,7 +5,7 @@
   (removal is refused while any exist), asks for the typed name and then
   follows the uninstall job.
 #}
-{% call ds::dialog("pkg-remove-dialog", i18n.t("packages-remove"), i18n.t("packages-close")) %}
+{% call ds::dialog("pkg-remove-dialog", i18n.t("packages-remove"), i18n.t("packages-close"), false, "", "lg") %}
 <form id="pkg-remove-form" novalidate>
   <p>{{ i18n.t("packages-remove-lede") }}</p>
   <div id="pkg-remove-blocked" hidden></div>

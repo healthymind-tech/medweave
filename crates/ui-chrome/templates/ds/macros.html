@@ -879,15 +879,18 @@
       it is, unchanged, while the dialog is open. It is a link to `#id`, so
       without JavaScript the dialog still opens (CSS `:target`); with
       JavaScript ds.js opens it with showModal(). Never busy: it only opens.
-    dialog(id, title, close_label, open=false, marker="", wide=false)
+    dialog(id, title, close_label, open=false, marker="", size="sm")
       A native modal <dialog> (top layer, ::backdrop scrim, inert page,
       Esc, focus moved in and trapped, returned to the trigger on close).
       Slot: the content — normally one form whose last child is the
       `addbox__actions` row. The head and the action row stay put and only
       the body scrolls; below 480 px it is a full-screen sheet. `open`
       renders it opened (a submit that failed validation); `marker` stamps
-      one boolean data-attribute for scripts and tests; `wide` for content
-      that needs columns (a type grid). -#}
+      one boolean data-attribute for scripts and tests; `size` by content
+      (DESIGN.md § 4c): "sm" a confirmation or short form (480 px), "md" a
+      form with several groups (720), "lg" a table or list (min(76vw,
+      1280)), "xl" a multi-step task with trees, tables and logs
+      (min(90vw, 1760)). -#}
 {% macro dialog_trigger(label, id, variant="primary", icon_name="plus", icon_only=false, trigger_id="") %}
 <a class="ds-btn{% if variant == "primary" %} ds-btn--primary{% else if variant == "danger" %} ds-btn--danger{% else if variant == "ghost" %} ds-btn--ghost{% endif %}{% if icon_only %} ds-btn--icon{% endif %} ds-dialog-trigger" href="#{{ id }}" role="button" aria-haspopup="dialog" aria-controls="{{ id }}" data-ds-dialog-open="{{ id }}"
   {%- if !trigger_id.is_empty() %} id="{{ trigger_id }}"{% endif %}
@@ -897,8 +900,8 @@
 </a>
 {%- endmacro %}
 
-{% macro dialog(id, title, close_label, open=false, marker="", wide=false) %}
-<dialog class="ds-dialog{% if wide %} ds-dialog--wide{% endif %}" id="{{ id }}" aria-labelledby="{{ id }}-title"
+{% macro dialog(id, title, close_label, open=false, marker="", size="sm") %}
+<dialog class="ds-dialog{% if size != "sm" %} ds-dialog--{{ size }}{% endif %}" id="{{ id }}" aria-labelledby="{{ id }}-title"
   {%- if !marker.is_empty() %} {{ marker }}{% endif %}{% if open %} open data-ds-dialog-autoopen{% endif %}>
   <div class="ds-dialog__head">
     <h2 class="ds-dialog__title" id="{{ id }}-title">{{ title }}</h2>

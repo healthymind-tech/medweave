@@ -104,7 +104,7 @@
   {% endif %}
 
   {# ============ Install package: the three ways in ============ #}
-  {% call ds::dialog("pkg-install-dialog", i18n.t("packages-install-title"), i18n.t("packages-close"), false, "", true) %}
+  {% call ds::dialog("pkg-install-dialog", i18n.t("packages-install-title"), i18n.t("packages-close"), false, "", "lg") %}
   <form id="pkg-install-form" novalidate>
     {% call ds::segmented_tabs(i18n.t("packages-install-ways"), "pkg-install-tabs") %}
       {% call ds::segmented_tab(i18n.t("packages-way-search"), "pkg-way-search-tab", "pkg-way-search", true, "pkg-way", "search") %}{% endcall %}
@@ -154,7 +154,7 @@
   {% endcall %}
 
   {# ============ Install wizard ============ #}
-  {% call ds::dialog("pkg-wizard", i18n.t("packages-title"), i18n.t("packages-close"), false, "", true) %}
+  {% call ds::dialog("pkg-wizard", i18n.t("packages-title"), i18n.t("packages-close"), false, "", "xl") %}
   <form id="pkg-wizard-form" novalidate>
     {% call ds::wizard_steps(self.wizard_steps(), i18n.t("packages-wizard-steps")) %}{% endcall %}
 
@@ -226,7 +226,7 @@
 
   {% if view == "market" %}
   {# ============ One guide of the marketplace ============ #}
-  {% call ds::dialog("pkg-market-detail", i18n.t("packages-tab-market"), i18n.t("packages-close"), false, "", true) %}
+  {% call ds::dialog("pkg-market-detail", i18n.t("packages-tab-market"), i18n.t("packages-close"), false, "", "lg") %}
   <form class="ds-stack ds-gap-md" method="dialog" novalidate>
     <code class="ds-mono" id="pkg-md-id"></code>
     <p id="pkg-md-desc"></p>
