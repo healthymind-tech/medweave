@@ -142,7 +142,7 @@ test.describe("wide-screen guard", () => {
         d.showModal();
         const w = d.getBoundingClientRect().width;
         d.close();
-        return { w, size: (d.className.match(/ds-dialog--(sm|md|lg|xl)/) || [])[1] || "" };
+        return { w, size: (d.className.match(/ds-dialog--(md|lg|xl)/) || [])[1] || "sm" };
       }, id);
     };
     const packages = "/ui/e/default/data/packages";

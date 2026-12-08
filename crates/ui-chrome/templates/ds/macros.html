@@ -901,7 +901,7 @@
 {%- endmacro %}
 
 {% macro dialog(id, title, close_label, open=false, marker="", size="sm") %}
-<dialog class="ds-dialog ds-dialog--{{ size }}" id="{{ id }}" aria-labelledby="{{ id }}-title"
+<dialog class="ds-dialog{% if size != "sm" %} ds-dialog--{{ size }}{% endif %}" id="{{ id }}" aria-labelledby="{{ id }}-title"
   {%- if !marker.is_empty() %} {{ marker }}{% endif %}{% if open %} open data-ds-dialog-autoopen{% endif %}>
   <div class="ds-dialog__head">
     <h2 class="ds-dialog__title" id="{{ id }}-title">{{ title }}</h2>
