@@ -1477,10 +1477,10 @@
     align-content: start;
   }
 
-  /* Textarea fields: half the row (field_textarea(wide=true): the full row). */
+  /* Textarea fields: the whole row, so their edges line up with rows of thirds. */
   :is(.ds-settings__body, .ds-pg-wizard .ds-card__body, .ds-settings__body > .ds-fieldset, .ds-pg-wizard .ds-card__body > .ds-fieldset) > .ds-field:has(> textarea.ds-field__control),
   :is(.ds-settings__body, .ds-pg-wizard .ds-card__body, .ds-settings__body > .ds-fieldset, .ds-pg-wizard .ds-card__body > .ds-fieldset) > .ds-grid > .ds-field:has(> textarea.ds-field__control) {
-    grid-column: var(--ds-f-text, span 3);
+    grid-column: var(--ds-f-text, 1 / -1);
   }
 
   :is(.ds-settings__body, .ds-pg-wizard .ds-card__body, .ds-settings__body > .ds-fieldset, .ds-pg-wizard .ds-card__body > .ds-fieldset) .ds-field.ds-field--wide:has(> .ds-field__control) {
