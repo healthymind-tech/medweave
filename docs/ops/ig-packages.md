@@ -69,7 +69,7 @@ change the installed IGs, and use `HFS_PACKAGES` instead.
    *Side by side* keeps both; ids already taken by the other version get a
    `-<version>` suffix.
 
-### FHIR releases (R4 / R4B)
+### FHIR releases (R4 / R4B / R5)
 
 A package installs into the FHIR release of the **endpoint** that owns the
 tenant (an R4B endpoint gets R4B resources; a tenant no endpoint owns uses
@@ -80,7 +80,10 @@ package's `fhirVersions` are compared with that release:
 |---|---|
 | same release (or no `fhirVersions`) | installs |
 | R4 package on an R4B endpoint, or R4B on R4 | installs, with a `package_fhir_version_mismatch` warning in the plan: R4 and R4B conformance resources (profiles, ValueSets, CodeSystems, SearchParameters) are largely interchangeable, and R4B guides depend on R4-published packages such as `hl7.terminology.r4` |
-| any other mismatch (an R5 guide on an R4 endpoint) | the requested package is refused (`package_fhir_version_incompatible`, the plan shows it and *Next* stays disabled); such a dependency is left out of the plan |
+| R5 package on an R5 endpoint | installs; `hl7.fhir.r5.core` is embedded (never imported), its `.examples`/`.expansions` are skipped |
+| R4 or R4B package on an R5 endpoint | refused (`package_fhir_version_incompatible`): R5 changed many resources (`MedicationRequest.medication`, `Encounter.class`, `Subscription`, …), so R4 profiles and SearchParameters describe elements R5 resources do not have. Use the package's R5 edition (`hl7.terminology.r5`, `hl7.fhir.uv.extensions.r5`, …) |
+| R5 package on an R4 or R4B endpoint | refused (`package_fhir_version_incompatible`): install it into an R5 endpoint |
+| any other mismatch | the requested package is refused (`package_fhir_version_incompatible`, the plan shows it and *Next* stays disabled); such a dependency is left out of the plan with a warning |
 
 A resource whose type the endpoint's release does not have — typically an
 example or comparison artifact for another release, such as the R4B

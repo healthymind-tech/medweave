@@ -542,6 +542,18 @@ impl SqliteBackend {
             );
         }
 
+        // Endpoints of another release (an R5 endpoint next to the R4
+        // default) index and search with their own release's definitions.
+        registries.set_release_builder(
+            config.fhir_version,
+            crate::search::release_base_builder(
+                config
+                    .data_dir
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("./data")),
+            ),
+        );
+
         let wal_path = (!is_memory).then(|| {
             let mut wal = path.as_ref().as_os_str().to_owned();
             wal.push("-wal");

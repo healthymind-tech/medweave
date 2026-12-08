@@ -56,6 +56,13 @@ explain-package_fhir_version_mismatch-action = 若有發布 FHIR %version% 版�
 explain-package_fhir_version_incompatible-title = 套件屬於其他 FHIR 版本
 explain-package_fhir_version_incompatible-cause = %package% 是為 FHIR %packageversions% 製作的；此端點是 FHIR %version%，無法使用它的定義，因此不會安裝。
 explain-package_fhir_version_incompatible-action = 請安裝到 FHIR %packageversions% 的端點，或選擇該套件的 FHIR %version% 版。
+explain-package_fhir_version_incompatible-cause-to-r5 = %package% 是為 FHIR %packageversions% 製作的；此端點是 FHIR R5。R5 改動了許多資源（MedicationRequest.medication、Encounter.class、Subscription 等），套件中的設定檔與搜尋參數會描述 R5 資源沒有的元素，因此不會安裝。
+explain-package_fhir_version_incompatible-action-to-r5 = 若有發布，請改用該套件的 FHIR R5 版（名稱常為 ….r5），或將它安裝到 R4 或 R4B 端點。
+explain-package_fhir_version_incompatible-cause-from-r5 = %package% 是為 FHIR %packageversions% 製作的；此端點是 FHIR %version%。其設定檔與搜尋參數描述的是 R5 資源，FHIR %version% 端點無法儲存，因此不會安裝。
+explain-package_fhir_version_incompatible-action-from-r5 = 請安裝到 FHIR R5 端點（可在「FHIR 端點」建立），或改用該套件的 FHIR %version% 版。
+explain-package_fhir_version_incompatible-title-dependency = 已略過屬於其他 FHIR 版本的相依套件（%count%）
+explain-package_fhir_version_incompatible-cause-dependency = %dependency% 是為 FHIR %packageversions% 製作的；此端點是 FHIR %version%，因此不會隨套件一起安裝。以它為基礎的設定檔可能無法驗證。
+explain-package_fhir_version_incompatible-action-dependency = 若有發布，請安裝該相依套件的 FHIR %version% 版，或將套件安裝到 FHIR %packageversions% 的端點。
 
 explain-registry_unreachable-title = 無法連線到套件登錄庫
 explain-registry_unreachable-cause = 登錄庫沒有回應（網路、逾時或伺服器錯誤），所以下載失敗。套件本身沒有問題。

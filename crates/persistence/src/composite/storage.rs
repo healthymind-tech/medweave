@@ -1794,6 +1794,12 @@ impl SearchProvider for CompositeStorage {
         }
     }
 
+    fn set_tenant_release_resolver(&self, resolver: crate::search::TenantReleaseResolver) {
+        for provider in self.search_providers.values() {
+            provider.set_tenant_release_resolver(resolver.clone());
+        }
+    }
+
     fn search_param_registry(
         &self,
         tenant: &crate::tenant::TenantContext,

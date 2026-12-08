@@ -14,6 +14,17 @@
 //!   precedence. Cloning the base is cheap (both indexes hold
 //!   `Arc<SearchParameterDefinition>`).
 //!
+//! **FHIR releases.** A deployment serving endpoints of several releases (an
+//! R5 endpoint next to the R4 default, FHIR server manager) resolves each
+//! tenant in its endpoint's release: a tenant the
+//! [release resolver](TenantSearchRegistries::set_release_resolver) maps to
+//! another release than the default overlays a base of *that* release's
+//! spec SearchParameters (built lazily on first use by the
+//! [release builder](TenantSearchRegistries::set_release_builder)), so an R5
+//! endpoint indexes and searches `MedicationRequest.medication.concept`, not
+//! R4's `medication as CodeableConcept`. Every other tenant keeps the default
+//! base, exactly as before.
+//!
 //! Per-tenant registries are built lazily on first use and cached for the
 //! process lifetime; a tenant's registry is dropped (rebuilt on next access)
 //! when that tenant writes a `SearchParameter` or the TTL refresh fires. The
@@ -25,6 +36,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use helios_fhir::FhirVersion;
 use parking_lot::RwLock;
 
 use crate::search::{SearchParameterDefinition, SearchParameterRegistry};
@@ -39,6 +51,13 @@ use crate::search::{SearchParameterDefinition, SearchParameterRegistry};
 /// poisons the tenant with an empty overlay (#787).
 pub type StoredParamLoader =
     Arc<dyn Fn(&str) -> Option<Vec<SearchParameterDefinition>> + Send + Sync>;
+
+/// The FHIR release a tenant's endpoint serves (`None`: no endpoint owns the
+/// tenant, or it serves the default release).
+pub type TenantReleaseResolver = Arc<dyn Fn(&str) -> Option<FhirVersion> + Send + Sync>;
+
+/// Builds the base registry (embedded + spec + custom) of one release.
+pub type ReleaseBaseBuilder = Arc<dyn Fn(FhirVersion) -> SearchParameterRegistry + Send + Sync>;
 
 /// One [`TenantSearchRegistries::cache_authoritative`] entry.
 struct AuthoritativeEntry {
@@ -69,6 +88,15 @@ pub struct TenantSearchRegistries {
     authoritative: RwLock<HashMap<String, AuthoritativeEntry>>,
     /// Reads a tenant's stored active params from storage.
     loader: StoredParamLoader,
+    /// The release `base` was loaded for, and how to load another one.
+    release_builder: RwLock<Option<(FhirVersion, ReleaseBaseBuilder)>>,
+    /// Which release each tenant's endpoint serves.
+    release_of: RwLock<Option<TenantReleaseResolver>>,
+    /// Bases of the other releases, built on first use.
+    release_bases: RwLock<HashMap<FhirVersion, Arc<RwLock<SearchParameterRegistry>>>>,
+    /// The release each cached tenant registry was built on (`None`: the
+    /// default), so a tenant whose endpoint changes release is rebuilt.
+    built_on: RwLock<HashMap<String, Option<FhirVersion>>>,
 }
 
 impl TenantSearchRegistries {
@@ -80,7 +108,71 @@ impl TenantSearchRegistries {
             per_tenant: RwLock::new(HashMap::new()),
             authoritative: RwLock::new(HashMap::new()),
             loader,
+            release_builder: RwLock::new(None),
+            release_of: RwLock::new(None),
+            release_bases: RwLock::new(HashMap::new()),
+            built_on: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// Declares the release `base` holds (`default`) and how to build the
+    /// base of another release, for tenants whose endpoint serves one.
+    pub fn set_release_builder(&self, default: FhirVersion, builder: ReleaseBaseBuilder) {
+        *self.release_builder.write() = Some((default, builder));
+    }
+
+    /// Installs the tenant → release map (the endpoint registry) and drops
+    /// every cached tenant registry so each is rebuilt on its release.
+    pub fn set_release_resolver(&self, resolver: TenantReleaseResolver) {
+        *self.release_of.write() = Some(resolver);
+        self.invalidate_all();
+    }
+
+    /// The release `tenant_id` resolves in, when it differs from the default
+    /// release and a base of it can be built.
+    fn other_release(&self, tenant_id: &str) -> Option<FhirVersion> {
+        let resolver = self.release_of.read().clone()?;
+        let wanted = resolver(tenant_id)?;
+        let default = self.release_builder.read().as_ref().map(|(d, _)| *d)?;
+        (wanted != default).then_some(wanted)
+    }
+
+    /// The shared base `tenant_id` overlays: its release's (built on first
+    /// use) when its endpoint serves another release than the default, else
+    /// [`base`](Self::base).
+    pub fn base_for(&self, tenant_id: &str) -> Arc<RwLock<SearchParameterRegistry>> {
+        match self.other_release(tenant_id) {
+            Some(version) => self.release_base(version),
+            None => self.base.clone(),
+        }
+    }
+
+    /// The base of `version` (the default base for the default release).
+    pub fn release_base(&self, version: FhirVersion) -> Arc<RwLock<SearchParameterRegistry>> {
+        let builder = match self.release_builder.read().as_ref() {
+            Some((default, _)) if *default == version => return self.base.clone(),
+            Some((_, builder)) => builder.clone(),
+            None => return self.base.clone(),
+        };
+        if let Some(reg) = self.release_bases.read().get(&version) {
+            return reg.clone();
+        }
+        // Loading a release's spec bundle parses a few MB of JSON (deeply
+        // nested, and recursive in debug builds): do it on a thread with a
+        // generous stack rather than on whichever async worker asked first.
+        let built = std::thread::Builder::new()
+            .name(format!("sp-registry-{version}"))
+            .stack_size(64 * 1024 * 1024)
+            .spawn(move || builder(version))
+            .ok()
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        let built = Arc::new(RwLock::new(built));
+        self.release_bases
+            .write()
+            .entry(version)
+            .or_insert(built)
+            .clone()
     }
 
     /// Creates a container whose tenants never have stored overlays — every
@@ -110,7 +202,7 @@ impl TenantSearchRegistries {
         // Build outside the map lock. A concurrent builder for the same tenant
         // is harmless — the last writer wins and both hold equivalent content.
         let Some(stored) = (self.loader)(tenant_id) else {
-            return Arc::new(RwLock::new(self.base.read().clone()));
+            return Arc::new(RwLock::new(self.base_for(tenant_id).read().clone()));
         };
         self.build_and_cache(tenant_id, stored)
     }
@@ -122,7 +214,14 @@ impl TenantSearchRegistries {
     /// the two-simultaneous-connections hazard behind #787) and wants to
     /// check the fast path first via [`build_and_cache`](Self::build_and_cache).
     pub fn cached(&self, tenant_id: &str) -> Option<Arc<RwLock<SearchParameterRegistry>>> {
-        self.per_tenant.read().get(tenant_id).cloned()
+        let reg = self.per_tenant.read().get(tenant_id).cloned()?;
+        if self.release_of.read().is_some() {
+            let now = self.other_release(tenant_id);
+            if self.built_on.read().get(tenant_id).copied().flatten() != now {
+                return None;
+            }
+        }
+        Some(reg)
     }
 
     /// Builds and caches `tenant_id`'s registry from an already-loaded set of
@@ -134,7 +233,13 @@ impl TenantSearchRegistries {
         tenant_id: &str,
         stored: Vec<SearchParameterDefinition>,
     ) -> Arc<RwLock<SearchParameterRegistry>> {
-        let mut reg = self.base.read().clone();
+        let release = self.other_release(tenant_id);
+        let mut reg = match release {
+            Some(version) => self.release_base(version),
+            None => self.base.clone(),
+        }
+        .read()
+        .clone();
         for def in stored {
             // A stored param may legitimately shadow a base spec param; ignore
             // duplicate-url rejections (already-registered canonical URLs).
@@ -144,6 +249,7 @@ impl TenantSearchRegistries {
         self.per_tenant
             .write()
             .insert(tenant_id.to_string(), arc.clone());
+        self.built_on.write().insert(tenant_id.to_string(), release);
         arc
     }
 
@@ -162,7 +268,14 @@ impl TenantSearchRegistries {
             return false;
         }
         match resource.get("url").and_then(|u| u.as_str()) {
-            Some(url) => self.base.read().get_by_url(url).is_none(),
+            Some(url) => {
+                self.base.read().get_by_url(url).is_none()
+                    && !self
+                        .release_bases
+                        .read()
+                        .values()
+                        .any(|b| b.read().get_by_url(url).is_some())
+            }
             None => true,
         }
     }
@@ -259,6 +372,79 @@ mod tests {
             ))
             .unwrap();
         regs
+    }
+
+    /// A tenant whose endpoint serves another release overlays that
+    /// release's base (built once, on first use); every other tenant keeps
+    /// the default base, and a tenant whose endpoint changes release is
+    /// rebuilt on the new one.
+    #[cfg(all(feature = "R4", feature = "R5"))]
+    #[test]
+    fn a_tenant_of_another_release_overlays_that_releases_base() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let regs = registries_with(HashMap::new());
+        let builds = Arc::new(AtomicUsize::new(0));
+        let counter = builds.clone();
+        regs.set_release_builder(
+            FhirVersion::R4,
+            Arc::new(move |version| {
+                counter.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(version, FhirVersion::R5);
+                let mut reg = SearchParameterRegistry::new();
+                reg.register(def(
+                    "http://hl7.org/fhir/SearchParameter/ActorDefinition-type",
+                    "ActorDefinition",
+                    "type",
+                    SearchParameterSource::Embedded,
+                ))
+                .unwrap();
+                reg
+            }),
+        );
+        // No resolver yet: every tenant is on the default base.
+        assert!(
+            regs.for_tenant("r5")
+                .read()
+                .get_param("Patient", "name")
+                .is_some()
+        );
+
+        let releases: Arc<RwLock<HashMap<String, FhirVersion>>> = Arc::new(RwLock::new(
+            [
+                ("r5".to_string(), FhirVersion::R5),
+                ("r4".to_string(), FhirVersion::R4),
+            ]
+            .into(),
+        ));
+        let map = releases.clone();
+        regs.set_release_resolver(Arc::new(move |t: &str| map.read().get(t).copied()));
+
+        let r5 = regs.for_tenant("r5");
+        assert!(r5.read().get_param("ActorDefinition", "type").is_some());
+        assert!(
+            r5.read().get_param("Patient", "name").is_none(),
+            "R5 base only"
+        );
+        for t in ["r4", "default"] {
+            let reg = regs.for_tenant(t);
+            assert!(reg.read().get_param("Patient", "name").is_some(), "{t}");
+            assert!(
+                reg.read().get_param("ActorDefinition", "type").is_none(),
+                "{t}"
+            );
+        }
+        regs.invalidate("r5");
+        let _ = regs.for_tenant("r5");
+        assert_eq!(builds.load(Ordering::SeqCst), 1, "built once");
+
+        // The endpoint moves to R4: the cached R5 registry is not served.
+        releases.write().insert("r5".to_string(), FhirVersion::R4);
+        assert!(
+            regs.for_tenant("r5")
+                .read()
+                .get_param("Patient", "name")
+                .is_some()
+        );
     }
 
     #[test]

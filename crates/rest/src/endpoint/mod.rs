@@ -166,6 +166,34 @@ pub fn pin_to_endpoint(
     }
 }
 
+/// Whether two releases search with one SearchParameter registry: R4 and
+/// R4B do (their definitions are near-identical, and an R4B endpoint has
+/// always used the R4 default's with R4B-only types added); R5 and R6 each
+/// need their own (`MedicationRequest.medication` is a CodeableReference).
+pub fn same_search_family(a: FhirVersion, b: FhirVersion) -> bool {
+    let family = |v: FhirVersion| match v.as_str() {
+        "R4" | "R4B" => "R4",
+        other => other,
+    };
+    a == b || family(a) == family(b)
+}
+
+/// The release a version-sensitive run of this request (SQL on FHIR
+/// `$sql-run` / `$sql-export`) reads and parses resources in: the
+/// `fhirVersion` MIME parameter (an endpoint's own release only, see
+/// [`pin_to_endpoint`]), else the endpoint's release when it is not the
+/// server default — an R5 endpoint runs `medication.concept` against R5
+/// resources. `None` keeps the version-blind run of the default release.
+pub fn run_release(
+    negotiated: Option<FhirVersion>,
+    server_default: FhirVersion,
+) -> Option<FhirVersion> {
+    let endpoint_release =
+        with_current(|r| fhir_version_of(r.endpoint.spec.fhir_version)).flatten();
+    pin_to_endpoint(negotiated, endpoint_release)
+        .or(endpoint_release.filter(|v| *v != server_default))
+}
+
 /// The default FHIR version of the request running on this task (see
 /// [`current`]): its endpoint's release when the binary has it, else
 /// `server_default`.

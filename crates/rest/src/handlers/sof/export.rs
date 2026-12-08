@@ -248,8 +248,10 @@ where
     let mut inputs = merge_export_inputs(&params, Some(&body))?;
     // As `$sql-run` (#2254): a `fhirVersion` named on `Content-Type`, else on
     // `Accept`, restricts the export to resources stored under that version.
-    inputs.fhir_version =
-        get_content_type_fhir_version(&headers).or_else(|| get_accept_fhir_version(&headers));
+    inputs.fhir_version = crate::endpoint::run_release(
+        get_content_type_fhir_version(&headers).or_else(|| get_accept_fhir_version(&headers)),
+        state.config().default_fhir_version,
+    );
 
     let work = extract_subjects_from_body(&state, &tenant, principal.as_ref(), &body).await?;
     if work.is_empty() {

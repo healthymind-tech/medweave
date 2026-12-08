@@ -735,6 +735,43 @@ where
     .with_write_observability(observability.clone());
     if let Some(runtime) = &endpoints {
         state = state.with_endpoints(runtime.clone());
+        // A tenant whose endpoint serves a release outside the default's
+        // family (an R5 endpoint next to R4) indexes and searches with that
+        // release's SearchParameters, not the default release's. R4 and R4B
+        // share the default registry (R4B-only types added), as before.
+        let registry = Arc::clone(&runtime.registry);
+        let default_version = config.default_fhir_version;
+        storage_arc.set_tenant_release_resolver(Arc::new(move |tenant: &str| {
+            registry
+                .snapshot()
+                .by_tenant(tenant)
+                .and_then(|e| endpoint::fhir_version_of(e.spec.fhir_version))
+                .filter(|v| !endpoint::same_search_family(*v, default_version))
+        }));
+        // Build those registries now, not on the endpoint's first request.
+        let other_release_tenants: Vec<String> = runtime
+            .registry
+            .snapshot()
+            .endpoints()
+            .iter()
+            .filter(|e| {
+                endpoint::fhir_version_of(e.spec.fhir_version)
+                    .is_some_and(|v| !endpoint::same_search_family(v, default_version))
+            })
+            .map(|e| e.tenant_id().to_string())
+            .collect();
+        if !other_release_tenants.is_empty() && tokio::runtime::Handle::try_current().is_ok() {
+            let storage = Arc::clone(&storage_arc);
+            tokio::task::spawn_blocking(move || {
+                for tenant in other_release_tenants {
+                    let ctx = helios_persistence::tenant::TenantContext::new(
+                        helios_persistence::tenant::TenantId::new(&tenant),
+                        helios_persistence::tenant::TenantPermissions::full_access(),
+                    );
+                    let _ = storage.search_param_registry(&ctx);
+                }
+            });
+        }
     }
     if let Some(reader) = audit_state.as_ref().and_then(|audit| audit.reader.clone()) {
         state = state.with_audit_reader(reader);
@@ -1114,10 +1151,27 @@ where
                     hydrating.hydrate().await;
                 });
             } else {
+                // Each endpoint's tenant comes back in its endpoint's release.
+                let releases = endpoints
+                    .as_ref()
+                    .map(|runtime| {
+                        runtime
+                            .registry
+                            .snapshot()
+                            .endpoints()
+                            .iter()
+                            .filter_map(|e| {
+                                endpoint::fhir_version_of(e.spec.fhir_version)
+                                    .map(|v| (e.tenant_id().to_string(), v))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 spawn_subscription_rehydration(
                     Arc::clone(&engine),
                     Arc::clone(&storage_arc),
                     &config,
+                    releases,
                 );
             }
             // The operator page's read path (#580): a plain-data snapshot of the
@@ -1569,6 +1623,7 @@ fn spawn_subscription_rehydration<S>(
     engine: Arc<helios_subscriptions::SubscriptionEngine>,
     storage: Arc<S>,
     config: &ServerConfig,
+    releases: std::collections::HashMap<String, helios_fhir::FhirVersion>,
 ) where
     S: ResourceStorage + helios_persistence::core::ExportDataProvider + Send + Sync + 'static,
 {
@@ -1593,10 +1648,11 @@ fn spawn_subscription_rehydration<S>(
     let default_version = config.default_fhir_version;
     tokio::spawn(async move {
         engine
-            .rehydrate(
+            .rehydrate_with_releases(
                 storage.as_ref(),
                 &default_tenant,
                 default_version,
+                &releases,
                 &rehydrate_config,
             )
             .await;

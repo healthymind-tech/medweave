@@ -76,7 +76,7 @@
 //! smaller than it used to be: with status write-back enabled, a subscription
 //! the server activated now reads back `active` and is not handshaken again.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use helios_fhir::FhirVersion;
@@ -348,13 +348,47 @@ impl SubscriptionEngine {
     where
         S: ResourceStorage + ExportDataProvider,
     {
+        self.rehydrate_with_releases(
+            storage,
+            default_tenant,
+            default_version,
+            &HashMap::new(),
+            config,
+        )
+        .await
+    }
+
+    /// [`rehydrate`](Self::rehydrate) for a server whose tenants serve
+    /// different FHIR releases (FHIR server manager endpoints): `releases`
+    /// maps each endpoint's tenant to its release, which — not the shape of
+    /// the stored resource — decides how a stored `Subscription` is read
+    /// (an R5 endpoint's subscriptions come back as R5, an R4B endpoint's as
+    /// R4B). Those tenants are scanned even when the backend has no tenant
+    /// registry. A tenant not in `releases` falls back to
+    /// [`infer_fhir_version`].
+    pub async fn rehydrate_with_releases<S>(
+        &self,
+        storage: &S,
+        default_tenant: &str,
+        default_version: FhirVersion,
+        releases: &HashMap<String, FhirVersion>,
+        config: &RehydrationConfig,
+    ) -> RehydrationReport
+    where
+        S: ResourceStorage + ExportDataProvider,
+    {
         let mut report = RehydrationReport::default();
         if !config.enabled {
             debug!("Subscription rehydration is disabled");
             return report;
         }
 
-        let tenants = tenants_to_scan(storage, default_tenant).await;
+        let mut tenants = tenants_to_scan(storage, default_tenant).await;
+        for tenant in releases.keys() {
+            if !tenants.contains(tenant) {
+                tenants.push(tenant.clone());
+            }
+        }
         info!(
             tenants = tenants.len(),
             "Rehydrating subscription engine from storage"
@@ -367,7 +401,14 @@ impl SubscriptionEngine {
 
         for tenant_id in &tenants {
             let tenant_report = self
-                .rehydrate_tenant(storage, tenant_id, default_version, config, &mut pending)
+                .rehydrate_tenant(
+                    storage,
+                    tenant_id,
+                    default_version,
+                    releases.get(tenant_id).copied(),
+                    config,
+                    &mut pending,
+                )
                 .await;
             report.merge(tenant_report);
         }
@@ -406,6 +447,7 @@ impl SubscriptionEngine {
         storage: &S,
         tenant_id: &str,
         default_version: FhirVersion,
+        release: Option<FhirVersion>,
         config: &RehydrationConfig,
         pending: &mut Vec<ActiveSubscription>,
     ) -> RehydrationReport
@@ -426,8 +468,9 @@ impl SubscriptionEngine {
         .await;
 
         // 2. R4 backport topics, stored as `Basic`. Skipped when R4 is not
-        //    compiled in, since nothing can then produce or consume them.
-        if cfg!(feature = "R4") {
+        //    compiled in, since nothing can then produce or consume them,
+        //    and for a tenant whose endpoint serves another release.
+        if cfg!(feature = "R4") && release.is_none_or(is_r4) {
             self.rehydrate_topics(storage, &tenant, TYPE_BASIC, config, &mut report)
                 .await;
         }
@@ -438,6 +481,7 @@ impl SubscriptionEngine {
             &tenant,
             tenant_id,
             default_version,
+            release,
             config,
             pending,
             &mut report,
@@ -552,6 +596,7 @@ impl SubscriptionEngine {
         tenant: &TenantContext,
         tenant_id: &str,
         default_version: FhirVersion,
+        release: Option<FhirVersion>,
         config: &RehydrationConfig,
         pending: &mut Vec<ActiveSubscription>,
         report: &mut RehydrationReport,
@@ -606,7 +651,10 @@ impl SubscriptionEngine {
                     continue;
                 };
 
-                let fhir_version = infer_fhir_version(resource, default_version);
+                // The tenant's endpoint release decides; only a tenant no
+                // endpoint declares falls back to the resource's shape.
+                let fhir_version =
+                    release.unwrap_or_else(|| infer_fhir_version(resource, default_version));
                 match self
                     .manager()
                     .register(tenant_id, id, resource, fhir_version)

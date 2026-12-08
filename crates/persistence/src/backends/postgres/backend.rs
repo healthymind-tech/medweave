@@ -1003,6 +1003,15 @@ impl PostgresBackend {
             },
         )));
         Self::initialize_search_registry(registries.base(), &config);
+        registries.set_release_builder(
+            config.fhir_version,
+            crate::search::release_base_builder(
+                config
+                    .data_dir
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("./data")),
+            ),
+        );
 
         Ok(Self {
             pool,
@@ -1704,7 +1713,8 @@ impl PostgresBackend {
             })?;
 
         let overlays: Vec<serde_json::Value> = {
-            let registry = self.registries.base().read();
+            let base = self.registries.base_for(tenant_id);
+            let registry = base.read();
             rows.into_iter()
                 .filter_map(|row| {
                     let data: serde_json::Value = row.get(0);
@@ -1734,11 +1744,12 @@ impl PostgresBackend {
     /// resource — otherwise a clone of the base with the overlay registered.
     fn overlay_registry(
         &self,
+        tenant_id: &str,
         definitions: &[SearchParameterDefinition],
     ) -> Arc<RwLock<SearchParameterRegistry>> {
-        let base = self.registries.base();
+        let base = self.registries.base_for(tenant_id);
         if definitions.is_empty() {
-            return base.clone();
+            return base;
         }
         let mut registry = base.read().clone();
         for definition in definitions {
@@ -1833,7 +1844,7 @@ impl PostgresBackend {
             return Ok(SearchParameterExtractor::new(registry));
         }
         let definitions = self.read_stored_overlay(client, tenant_id).await?;
-        let registry = self.overlay_registry(&definitions);
+        let registry = self.overlay_registry(tenant_id, &definitions);
         self.registries
             .cache_authoritative(tenant_id, fingerprint, registry.clone());
         Ok(SearchParameterExtractor::new(registry))
@@ -1901,7 +1912,7 @@ impl PostgresBackend {
     {
         if !extracts {
             return Ok(SearchParameterExtractor::new(
-                self.registries.base().clone(),
+                self.registries.base_for(tenant_id),
             ));
         }
         // Fast path: this overlay was validated moments ago and this
@@ -1937,7 +1948,7 @@ impl PostgresBackend {
             return Ok(SearchParameterExtractor::new(registry));
         }
         let definitions = self.read_stored_overlay(client, tenant_id).await?;
-        let registry = self.overlay_registry(&definitions);
+        let registry = self.overlay_registry(tenant_id, &definitions);
         if !pending_search_parameter {
             self.stored_by_tenant.write().insert(
                 tenant_id.to_string(),

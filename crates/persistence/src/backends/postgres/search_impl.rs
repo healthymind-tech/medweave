@@ -1767,6 +1767,10 @@ impl SearchProvider for PostgresBackend {
 
     /// Returns the query-resolution cache. Guarded index writes derive their
     /// definitions from persisted SearchParameters under the tenant gate.
+    fn set_tenant_release_resolver(&self, resolver: crate::search::TenantReleaseResolver) {
+        self.tenant_registries().set_release_resolver(resolver);
+    }
+
     fn search_param_registry(
         &self,
         tenant: &crate::tenant::TenantContext,
