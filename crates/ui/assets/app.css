@@ -59,12 +59,6 @@ a {
   color: var(--accent-text);
 }
 
-body {
-  margin: 0;
-  min-height: 100vh;
-  display: grid;
-}
-
 svg {
   display: block;
 }
@@ -114,8 +108,9 @@ svg {
   --bg-content: #f4f6fa;
   /* Raised surfaces (cards, active nav, controls) */
   --surface: #ffffff;
-  --surface-border: #e2e7ef;
-  --surface-shadow: none;
+  /* #d1d8e3 — 1.33:1 on --bg-content, so a card's edge reads (#1759). */
+  --surface-border: #d1d8e3;
+  --surface-shadow: 0 1px 2px rgb(14 23 38 / 6%);
   /* Floating panels that open over a card: one step above --surface. */
   --popover: #ffffff;
   --popover-border: #e2e7ef;
@@ -368,7 +363,7 @@ svg {
   --border: rgb(148 163 184 / 14%);
   --border-strong: rgb(148 163 184 / 26%);
   --text-2: #a3b0c3;
-  --text-3: #8592a7;
+  --text-3: #8996ab;
   --on-accent: #0b1320;
   --accent-hover: #7cc6ff;
   --shadow-1: 0 12px 32px -8px rgb(0 0 0 / 60%), 0 0 0 1px rgb(148 163 184 / 14%);
@@ -416,6 +411,7 @@ svg {
   overflow-y: auto;
   overflow-x: hidden;
   transition: width 0.15s ease;
+  view-transition-name: hm-sidebar;
 }
 
 /* Expanded (hover / keyboard focus): overlay the content with a lift shadow. */
@@ -476,12 +472,6 @@ a.nav-item:not([aria-current]):hover {
   background: var(--input-bg);
 }
 
-.nav-item[aria-current="page"],
-.nav-item[aria-current="true"] {
-  border-color: var(--surface-border);
-  box-shadow: var(--surface-shadow);
-}
-
 /* Placeholder entries for pages that don't exist yet. */
 .nav-item--soon {
   cursor: default;
@@ -512,6 +502,8 @@ a.nav-item:not([aria-current]):hover {
   bottom: calc(100% + 8px);
 }
 
+/* Floating things are the only shadows: menus and popovers (elevation 1),
+   dialogs (elevation 2). */
 .menu__panel {
   position: absolute;
   z-index: 10;
@@ -520,7 +512,9 @@ a.nav-item:not([aria-current]):hover {
   width: 246px;
   padding: 12px;
   background: var(--surface);
-  border: 1px solid var(--surface-border);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-1);
 }
 
 .selector {
@@ -574,10 +568,6 @@ a.nav-item:not([aria-current]):hover {
 }
 
 /* Tenant dropdown panel */
-.menu__heading {
-  margin: 12px 4px 8px;
-}
-
 .menu__option {
   display: flex;
   align-items: center;
@@ -618,10 +608,6 @@ button.menu__option {
   color: var(--accent);
 }
 
-.sidebar__foot {
-  margin-top: auto;
-}
-
 /* ---------- Top bar + content pane ---------- */
 .pane {
   grid-column: 2;
@@ -629,24 +615,6 @@ button.menu__option {
   flex-direction: column;
   background: var(--bg-content);
   min-width: 0;
-}
-
-.topbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  height: var(--topbar-h);
-  padding: 0 32px;
-  /* Same surface as the sidebar (the body background), not the content
-     pane's — the header and the left menu read as one frame. */
-  background: var(--bg);
-  border-bottom: 1px solid var(--divider);
-  box-shadow: 0 1px 0 var(--divider-glint);
-}
-
-.topbar__tools {
-  display: flex;
-  align-items: center;
 }
 
 /* The product switcher (shared markup: helios-ui-chrome
@@ -726,14 +694,6 @@ html.theme-fade *::after {
     fill 0.25s ease, box-shadow 0.25s ease !important;
 }
 
-.topbar__avatar {
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--surface-border);
-  box-shadow: var(--surface-shadow);
-  overflow: hidden;
-}
-
 /* The user menu (#725): the avatar doubles as the disclosure summary; the
    panel hangs off the topbar's right edge at a width for a name + email —
    never wider than the screen it is on (at 375px it used to overflow the
@@ -803,19 +763,6 @@ html.theme-fade *::after {
   white-space: nowrap;
 }
 
-.user-menu__seg {
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  margin: 2px 2px 4px;
-  background: var(--accent-soft);
-  border-radius: 999px;
-}
-
-.user-menu__seg a {
-  text-align: center;
-}
-
 /* Sign out is a POST form (#1449, #738): a `<button>` styled as the row the
    anchor used to draw, so the resets below keep it looking identical. */
 .user-menu__out-form {
@@ -860,10 +807,6 @@ html.theme-fade *::after {
   display: contents;
 }
 
-.content {
-  flex: 1;
-}
-
 /* ---------- Navigation drawer (phones and tablets) ----------
    Below 1024px the sidebar is an off-canvas drawer with full labels, opened
    from the topbar hamburger (nav.js: open state, Escape, scrim, focus trap).
@@ -890,11 +833,6 @@ html.theme-fade *::after {
     transition: transform 0.2s ease, visibility 0s linear 0.2s;
   }
 
-  body.nav-open .sidebar {
-    transform: none;
-    visibility: visible;
-  }
-
   /* Keep the page under the drawer from scrolling behind it. */
   body.nav-open {
     overflow: hidden;
@@ -907,6 +845,7 @@ html.theme-fade *::after {
     z-index: 39;
     opacity: 0;
     pointer-events: none;
+    background: var(--scrim);
     transition: opacity 0.2s ease;
   }
 
@@ -919,14 +858,15 @@ html.theme-fade *::after {
   .nav-toggle {
     display: grid;
     place-items: center;
+    width: 34px;
+    height: 34px;
+    margin-left: 0;
     padding: 0;
+    border: 0;
+    border-radius: var(--r-sm);
     background: none;
     color: var(--text-strong);
     cursor: pointer;
-  }
-
-  .nav-toggle:hover {
-    border-color: var(--surface-border);
   }
 
   .nav-toggle:focus-visible {
@@ -970,10 +910,6 @@ html.theme-fade *::after {
   .sidebar__close svg {
     width: 18px;
     height: 18px;
-  }
-
-  .topbar {
-    justify-content: space-between;
   }
 
   /* No JavaScript, no drawer: the whole sidebar sits above the content as
@@ -1458,11 +1394,6 @@ html.js .reveal:not(.is-shown) {
   padding: 0 17px;
 }
 
-.brand__mark {
-  display: block;
-  flex: none;
-}
-
 .brand__wordmark {
   display: block;
   width: auto;
@@ -1492,16 +1423,6 @@ html.js .reveal:not(.is-shown) {
   min-width: 0;
 }
 
-.brand__name {
-  white-space: nowrap;
-}
-
-.brand__product {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .topbar__brand {
   display: none;
   margin: 0 auto 0 4px;
@@ -1514,9 +1435,6 @@ html.js .reveal:not(.is-shown) {
 }
 
 @media (max-width: 900px) {
-  .topbar__brand {
-    display: flex;
-  }
 
   /* Room for the drawer's close control at the brand row's right. */
   .brand {
@@ -1540,6 +1458,8 @@ html.js .reveal:not(.is-shown) {
 .nav-item[aria-current="page"],
 .nav-item[aria-current="true"] {
   position: relative;
+  border-color: var(--surface-border);
+  box-shadow: var(--surface-shadow);
   background: var(--surface);
   color: var(--accent-text);
 }
@@ -1674,6 +1594,9 @@ html.js .reveal:not(.is-shown) {
 }
 
 body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   font-size: var(--fs-md);
   line-height: 1.45;
@@ -1708,11 +1631,14 @@ svg.i {
 }
 
 .brand__mark {
+  display: block;
+  flex: none;
   width: auto;
   height: 28px;
 }
 
 .brand__name {
+  white-space: nowrap;
   font-size: 14.5px;
   font-weight: 700;
   line-height: 1.15;
@@ -1721,6 +1647,9 @@ svg.i {
 }
 
 .brand__product {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: var(--fs-xs);
   line-height: 1.2;
   color: var(--text-3);
@@ -1896,6 +1825,8 @@ html:not(.js) .sidebar .nav-item[aria-current="page"],
   position: sticky;
   top: 0;
   z-index: 30;
+  display: flex;
+  align-items: center;
   height: var(--topbar-h);
   gap: var(--s3);
   padding: 0 var(--s5);
@@ -1905,9 +1836,12 @@ html:not(.js) .sidebar .nav-item[aria-current="page"],
   backdrop-filter: saturate(160%) blur(10px);
   border-bottom: 1px solid var(--border);
   box-shadow: none;
+  view-transition-name: hm-topbar;
 }
 
 .topbar__tools {
+  display: flex;
+  align-items: center;
   gap: 6px;
   margin-left: auto;
 }
@@ -1939,6 +1873,9 @@ html:not(.js) .sidebar .nav-item[aria-current="page"],
 }
 
 .topbar__avatar {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
   width: 30px;
   height: 30px;
   border-radius: 50%;
@@ -1955,6 +1892,7 @@ html:not(.js) .sidebar .nav-item[aria-current="page"],
 
 /* ---- content: fluid; reading page types cap it (ds.css, DESIGN.md § 4c) ---- */
 .content {
+  flex: 1;
   width: 100%;
   padding: var(--s6) var(--s6) var(--s7);
 }
@@ -1974,6 +1912,8 @@ html:not(.js) .sidebar .nav-item[aria-current="page"],
   }
 
   body.nav-open .sidebar {
+    transform: none;
+    visibility: visible;
     box-shadow: var(--shadow-2);
     transition-delay: 0s;
   }
@@ -1982,21 +1922,9 @@ html:not(.js) .sidebar .nav-item[aria-current="page"],
     padding-right: 64px;
   }
 
-  .sidebar-scrim {
-    background: var(--scrim);
-  }
-
   .topbar {
     gap: 6px;
     padding: 0 var(--s3);
-  }
-
-  .nav-toggle {
-    width: 34px;
-    height: 34px;
-    margin-left: 0;
-    border: 0;
-    border-radius: var(--r-sm);
   }
 
   .nav-toggle:hover {
@@ -2010,6 +1938,7 @@ html:not(.js) .sidebar .nav-item[aria-current="page"],
   }
 
   .topbar__brand {
+    display: flex;
     margin: 0 auto 0 0;
     padding: 4px;
   }
@@ -2041,15 +1970,8 @@ html:not(.js) .sidebar .nav-item[aria-current="page"],
      A header never wraps — not mid-word, not per CJK character ("資/源/數"):
      its column is at least as wide as its label, in every locale. */
 /* Notices: a quiet inset, never a coloured box. */
-/* Floating things are the only shadows: menus and popovers (elevation 1),
-     dialogs (elevation 2). */
-.menu__panel {
-  border-color: var(--border);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow-1);
-}
-
 .menu__heading {
+  margin: var(--s3) var(--s1) var(--s2);
   font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-3);
@@ -2505,7 +2427,7 @@ tr[data-older] > td {
   /* Geometry rule (DESIGN.md § 3): a track has no height of its own; it is
      its items' height plus its padding, so items always sit centred. */
   height: auto;
-  margin-left: 0;
+  margin: var(--ds-gap-2xs) var(--ds-gap-2xs) var(--s1) 0;
   padding: var(--ds-track-pad);
   border: 0;
   border-radius: 6px;
@@ -2524,6 +2446,7 @@ tr[data-older] > td {
   gap: 6px;
   height: auto;
   min-height: var(--ds-segment-h);
+  text-align: center;
   margin: 0;
   padding: 0 12px;
   border: 0;
@@ -2944,14 +2867,8 @@ tr[data-older] > td {
 /* ---------- Persistent shell (unified-server design §9.4) ---------- */
 /* Full loads keep the shell on screen (cross-document view transition), only with JS: without it <html> swallowed clicks for seconds after a load (C9). */
 @media (scripting: enabled) { @view-transition { navigation: auto; } }
-
-.sidebar {
-  view-transition-name: hm-sidebar;
-}
-
-.topbar {
-  view-transition-name: hm-topbar;
-}
+/* The shell's snapshot names (hm-sidebar, hm-topbar) sit on the .sidebar and
+   .topbar rules above. */
 
 /* Only the shell holds still (REDESIGN.md §7): the content column is its
    own snapshot and rises in — out 120ms up 3px, in 240ms from 6px below —

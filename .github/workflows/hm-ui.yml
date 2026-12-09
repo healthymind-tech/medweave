@@ -11,8 +11,8 @@
 #             - design gallery (/ui/_design): structure + visual regression
 #               (toHaveScreenshot, Linux baselines committed under
 #               crates/ui/e2e/tests/design-gallery.spec.ts-snapshots) — must pass;
-#             - design-system.spec.ts + a11y.spec.ts, ratcheted against
-#               crates/ui/e2e/ratchet-baseline.json by scripts/ui-lint/pw_ratchet.py;
+#             - design-system.spec.ts + a11y.spec.ts, both themes — must pass
+#               (crates/ui/e2e/ratchet-baseline.json is empty and stays so);
 #             - page-templates.spec.ts against a second, manager-mode server
 #               (console sign-in, IdP, embedded terminology): every route's page
 #               type and its geometry (DESIGN.md § 6) — must pass; plus the
@@ -227,12 +227,11 @@ jobs:
         working-directory: crates/ui/e2e
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/ratchet-report.json
-        # Failing tests are expected while the baseline lists them; the
-        # ratchet step below decides. One retry absorbs timing flakes; the last
-        # attempt's findings are what the ratchet compares.
+        # Must pass: the ratchet baseline was emptied, so a failure here is a
+        # regression, not a known gap. One retry absorbs timing flakes.
         run: |
           npx playwright test tests/design-system.spec.ts tests/a11y.spec.ts \
-            --project=chromium --retries=1 --reporter=json,list || true
+            --project=chromium --retries=1 --reporter=json,list
       # Phase C: every route declares its page type and keeps the type's
       # geometry (DESIGN.md § 6) — must pass, no ratchet.
       - name: Page-template guard (manager leg)
@@ -338,6 +337,8 @@ jobs:
         env:
           HFS_E2E_MANAGER_BASE_URL: http://127.0.0.1:8090
         run: npx playwright test tests/r5-endpoint.spec.ts --project=chromium --retries=1 --reporter=list
+      # Reports the guards' failures by id; with the empty baseline every
+      # failure is NEW (the guards step above already failed the job).
       - name: Ratchet against crates/ui/e2e/ratchet-baseline.json
         if: ${{ !cancelled() && steps.guards.outcome != 'skipped' }}
         run: python3 scripts/ui-lint/pw_ratchet.py ratchet-report.json

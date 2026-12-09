@@ -60,6 +60,10 @@ pub struct Theme {
     pub surface_2: &'static str,
     /// Captions, table headers, meta (`--text-3`).
     pub text_3: &'static str,
+    /// A selected or hovered row (`--accent-soft`, translucent) as painted
+    /// over `--surface` — the filter rail's current item, menu hover. Not a
+    /// stylesheet literal: the composite of the two.
+    pub selected: &'static str,
 }
 
 /// Light theme.
@@ -84,6 +88,8 @@ pub const LIGHT: Theme = Theme {
     focus: "#1a8cff",
     surface_2: "#f1f4f9",
     text_3: "#5f6b7d",
+    // rgb(47 91 224 / 9%) over #ffffff.
+    selected: "#ecf0fc",
 };
 
 /// Dark theme.
@@ -107,7 +113,10 @@ pub const DARK: Theme = Theme {
     muted_pill: ("#162133", "#b4bfd0"),
     focus: "#49c6ff",
     surface_2: "#162133",
-    text_3: "#8592a7",
+    // #8592a7 cleared only 4.45:1 on `selected` (a rail item's count).
+    text_3: "#8996ab",
+    // rgb(92 184 255 / 12%) over #111a28.
+    selected: "#1a2d42",
 };
 
 /// The console redesign's scale (REDESIGN.md §4): every value below must be
@@ -227,6 +236,9 @@ pub fn text_pairs(t: &Theme) -> Vec<(&'static str, &'static str, &'static str)> 
     }
     for bg in [t.surface, t.bg, t.frame] {
         v.push(("text-3", t.text_3, bg));
+    }
+    for (label, fg) in [("text", t.text), ("muted", t.muted), ("text-3", t.text_3)] {
+        v.push((label, fg, t.selected));
     }
     v.push(("info", t.info, t.surface));
     v.push(("ok", t.ok, t.surface));
