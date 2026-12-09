@@ -97,6 +97,8 @@ jobs:
           python3 .github/scripts/hm-audit-ignores.py .cargo/audit.toml "$bare/report.json"
       - name: cargo audit
         run: cargo audit --no-fetch
+
+  clippy:
     name: clippy (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
