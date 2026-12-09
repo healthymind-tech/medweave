@@ -84,11 +84,11 @@ see below). The rules it enforces are in `DESIGN.md`.
 |---|---|---|
 | design lint | `scripts/ui-lint/ds_lint.py`: raw colours, raw px spacing, `!important`, new page-layer selectors in the stylesheets; hand-written `<table>` / card / tab markup and inline styles in templates | findings not in `scripts/ui-lint/baseline.json` (anything in `ds.css` / the ds macros) |
 | build hfs | `cargo build --locked -p helios-hfs --features subscriptions` (debug, cached), uploaded as `hfs-ui-binary` | build errors |
-| browser checks | in `mcr.microsoft.com/playwright:v1.49.1-noble`: boots that binary on SQLite with `crates/ui/e2e/boot.mjs`, then (1) `tests/design-gallery.spec.ts` — `/ui/_design` structure and visual regression, (2) `design-system.spec.ts` + `a11y.spec.ts` with a JSON report checked by `scripts/ui-lint/pw_ratchet.py` against `crates/ui/e2e/ratchet-baseline.json`, (3) with the `full_suite` input, the whole Playwright suite (informational, `continue-on-error`) | (1) any failure, including a screenshot diff; (2) a failing test or finding not in the baseline |
+| browser checks | in `mcr.microsoft.com/playwright:v1.49.1-noble`: boots that binary on SQLite with `crates/ui/e2e/boot.mjs`, then (1) `tests/design-gallery.spec.ts` — `/ui/_design` structure and visual regression, (2) `design-system.spec.ts` + `a11y.spec.ts` (must pass; `scripts/ui-lint/pw_ratchet.py` names failures against the empty `crates/ui/e2e/ratchet-baseline.json`), (3) with the `full_suite` input, the whole Playwright suite (informational, `continue-on-error`) | (1) any failure, including a screenshot diff; (2) any failing test |
 
-Both ratchets print a notice when baselined entries are fixed; then shrink
+The lint ratchet prints a notice when baselined entries are fixed; then shrink
 the baseline (commands below) in the same PR. Do not grow a baseline to make
-a PR pass without review.
+a PR pass without review; the Playwright baseline stays empty.
 
 ### Run the checks locally
 
@@ -108,7 +108,7 @@ docker run --rm -it --shm-size=2g -v "$PWD:/work" -w /work/crates/ui/e2e \
     export HFS_E2E_BASE_URL=http://127.0.0.1:8080
     npx playwright test tests/design-gallery.spec.ts --project=chromium
     PLAYWRIGHT_JSON_OUTPUT_NAME=/work/ratchet-report.json npx playwright test \
-      tests/design-system.spec.ts tests/a11y.spec.ts --project=chromium --retries=1 --reporter=json,list || true'
+      tests/design-system.spec.ts tests/a11y.spec.ts --project=chromium --retries=1 --reporter=json,list'
 python3 scripts/ui-lint/pw_ratchet.py ratchet-report.json            # check
 python3 scripts/ui-lint/pw_ratchet.py ratchet-report.json --update   # rewrite ratchet-baseline.json
 ```

@@ -236,7 +236,7 @@ layer, hand-written `<table>`/card/tab markup, inline `style=`. Checks:
 `python3 scripts/ui-lint/ds_lint.py` (ratcheted against
 `scripts/ui-lint/baseline.json`), `tests/design-gallery.spec.ts` (visual
 baselines, Linux, generated in CI), and `design-system.spec.ts` + `a11y.spec.ts`
-ratcheted by `scripts/ui-lint/pw_ratchet.py` — all in `.github/workflows/hm-ui.yml`.
+(must pass, both themes) — all in `.github/workflows/hm-ui.yml`.
 
 ### CSS: one vocabulary, four layers
 
