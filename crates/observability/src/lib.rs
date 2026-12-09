@@ -71,6 +71,7 @@
 pub mod audit_metrics;
 pub mod build_info;
 pub mod composite_metrics;
+pub mod console_activity;
 pub mod dashboard;
 pub mod dashboard_counters;
 pub mod dashboard_metrics;

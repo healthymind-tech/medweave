@@ -1889,6 +1889,7 @@ impl PackagesPage {
             ("install", "packages-job-install"),
             ("plan", "packages-job-plan"),
             ("uninstall", "packages-job-uninstall"),
+            ("reindex", "packages-job-reindex"),
             ("discarded", "packages-kind-discarded"),
         ])
     }

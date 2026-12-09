@@ -42,6 +42,7 @@
     <span class="ds-meter__line"><span class="ds-meter__label">{{ i18n.t("packages-reindex-running") }}</span><span class="ds-meter__value"></span></span>
     <progress class="ds-meter__bar ds-meter__bar--busy" max="100" aria-label="{{ i18n.t("packages-reindex-label") }}"></progress>
   </span>
+  <button type="button" class="ds-btn ds-btn--ghost" id="pkg-reindex-view" hidden><span>{{ i18n.t("packages-reindex-view-job") }}</span></button>
 </span>
 <div class="ds-popover" id="pkg-reindex-pop" popover></div>
 {% call ds::dialog_trigger(i18n.t("packages-install-open"), "pkg-install-dialog", "primary", "plus", false, "pkg-install-trigger") %}{% endcall %}
@@ -273,6 +274,34 @@
     <div class="ds-addbox__actions">
       <button type="button" class="ds-btn" data-ds-dialog-close><span>{{ i18n.t("packages-close") }}</span></button>
       <button type="button" class="ds-btn ds-btn--primary" id="pkg-md-install" data-addbox-initial-focus><span>{{ i18n.t("packages-install") }}</span></button>
+    </div>
+  </form>
+  {% endcall %}
+
+  {# ============ One search index rebuild job ============ #}
+  {#- The record of a $reindex job (GET $reindex-status/{id}): its facts,
+      progress while it runs, the per-type table, what it marked up to
+      date, its errors grouped by cause (ds::explain via HfsExplain) and
+      "Cancel" while it runs. Opened from the Jobs list (?reindex=<id>) and
+      from the page head's "View job" while a rebuild runs. -#}
+  {% call ds::dialog("pkg-reindex-job", i18n.t("packages-reindex-job-title"), i18n.t("packages-close"), false, "", "lg") %}
+  <form class="ds-stack ds-gap-md" method="dialog" novalidate>
+    <div class="ds-cluster ds-gap-xs" id="pkg-rj-badges"></div>
+    <div id="pkg-rj-meter" hidden>{% call ds::meter(i18n.t("packages-reindex-label"), 0, true, "…") %}{% endcall %}</div>
+    <div id="pkg-rj-problem" hidden></div>
+    <dl class="ds-facts" id="pkg-rj-facts"></dl>
+    <h3 class="ds-subhead">{{ i18n.t("packages-reindex-types-title") }}</h3>
+    {% let rjcols = [helios_ui_chrome::ds::Col::new(i18n.t("packages-reindex-col-type")), helios_ui_chrome::ds::Col::new(i18n.t("packages-reindex-col-status")), helios_ui_chrome::ds::Col::num(i18n.t("packages-reindex-col-resources")), helios_ui_chrome::ds::Col::num(i18n.t("packages-reindex-col-entries")), helios_ui_chrome::ds::Col::num(i18n.t("packages-reindex-col-errors")), helios_ui_chrome::ds::Col::new(i18n.t("packages-reindex-col-duration"))] %}
+    {% call ds::table_live(rjcols, i18n.t("packages-reindex-types-title"), "pkg-rj-types", true, true) %}{% endcall %}
+    <h3 class="ds-subhead">{{ i18n.t("packages-reindex-cleared-title") }}</h3>
+    <div id="pkg-rj-cleared"></div>
+    <div class="ds-stack ds-gap-sm" id="pkg-rj-errors" hidden>
+      <h3 class="ds-subhead">{{ i18n.t("packages-errors-heading") }}</h3>
+      <div class="ds-stack ds-gap-sm" id="pkg-rj-explain"></div>
+    </div>
+    <div class="ds-addbox__actions">
+      <button type="button" class="ds-btn" data-ds-dialog-close><span>{{ i18n.t("packages-close") }}</span></button>
+      <button type="button" class="ds-btn ds-btn--danger" id="pkg-rj-cancel" hidden><span>{{ i18n.t("packages-reindex-cancel") }}</span></button>
     </div>
   </form>
   {% endcall %}

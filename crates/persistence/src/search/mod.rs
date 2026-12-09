@@ -141,7 +141,8 @@ pub use reindex::{
     DEFERRED_REINDEX_BATCH_SIZE, DeferredReindexLedger, MAX_AUTO_REINDEX_STREAMS, ReindexCoverage,
     ReindexIdRange, ReindexOnFinish, ReindexOperation, ReindexPageStats, ReindexProgress,
     ReindexProgressError, ReindexRequest, ReindexSource, ReindexStatus, ReindexTarget,
-    ReindexableStorage, ResourcePage, ResourceRef, SkippedResource, auto_reindex_streams,
+    ReindexTypeProgress, ReindexTypeStatus, ReindexableStorage, ResourcePage, ResourceRef,
+    SkippedResource, auto_reindex_streams, interrupted as interrupted_reindex_job,
 };
 pub use reindex_freshness::{
     IndexSignatures, PendingChange, PendingIndex, PendingType, ReindexFreshness, SpChangeKind,

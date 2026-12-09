@@ -11,6 +11,7 @@
 //! | `GET /$reindex-status/{job_id}` | Poll progress |
 //! | `GET /$reindex-status` | The tenant's current job (a running one, else the latest), so a console can resume showing it, plus what the index is missing (`pending`, see below); an empty `Parameters` when there is neither |
 //! | `DELETE /$reindex-status/{job_id}` | Cancel a running job |
+//! | `GET /$reindex-status?_history=true` | The tenant's job history, newest first (`_count`, default 50, at most 200): one `job` parameter per job |
 //!
 //! Kick-off returns `202 Accepted` immediately with a job id; the rebuild runs
 //! in the background.
@@ -84,9 +85,59 @@
 //!
 //! # Authorization
 //!
-//! Gated on the `system/reindex` operation scope, following `system/bulk-submit`
-//! — not on ordinary `Update` scope. A reindex rewrites the entire search index
-//! for a tenant, which is an administrative operation, not a resource write.
+//! Starting and cancelling are gated on the `system/reindex` operation scope,
+//! following `system/bulk-submit` — not on ordinary `Update` scope. A reindex
+//! rewrites the entire search index for a tenant, which is an administrative
+//! operation, not a resource write. Reading (`GET $reindex-status`, a job,
+//! the history) also accepts a system read scope (`system/*.r`,
+//! `system/*.rs`): a console viewer, who sees every job of the endpoint,
+//! sees its rebuilds too, but cannot start or cancel one.
+//!
+//! # Job records
+//!
+//! Every rebuild — whole tenant, pending types, named types, an id range, a
+//! time window, the automatic one after a bulk submit — is a job record:
+//! besides the progress counters, `GET /$reindex-status/{job_id}` reports
+//!
+//! | Parameter | Value |
+//! |---|---|
+//! | `jobStatus` | `queued` / `running` / `succeeded` / `completed-with-errors` / `failed` / `cancelled` (the package jobs' vocabulary; `status` keeps its codes) |
+//! | `createdAt` | when the job was accepted |
+//! | `startedBy` | the console user, token subject or client that started it (absent for the server's own rebuilds) |
+//! | `mode` | `whole`, `pending`, `types`, `resources`, `range`, `since`, `clear`, `metadata` or `automatic` |
+//! | `scopeType` (repeated) | the types the request named (absent: the whole tenant) |
+//! | `type` (repeated) | per type: `resourceType`, `status` (`pending` / `running` / `completed` / `failed` / `cancelled`), `total`, `processed`, `entries`, `errorCount`, `retryableErrors`, `startedAt`, `completedAt` |
+//! | `cleared` | what the job marked up to date in the freshness record: `tenant = true`, or the `resourceType`s |
+//! | `cancelledBy` | who asked to cancel it |
+//! | `interrupted`, `errorCode` | `true` and `reindex_interrupted` for a job whose server stopped while it ran (`status = failed`); `errorCode = reindex_failed` for a run that failed |
+//!
+//! and each listed resource `error` carries an explained `code`
+//! (`storage_error` when a rerun may fix it, `reindex_resource_rejected`
+//! when the index refused the resource).
+//!
+//! Records are kept in the database next to the freshness record (SQLite,
+//! PostgreSQL; in memory elsewhere), the newest 200 per tenant, so the
+//! history survives a restart. A job that was running when its process
+//! stopped is reported as `failed` with `interrupted` once its record has not
+//! been updated for 20 s, and recorded so; nothing it rebuilt was marked up
+//! to date, so its types stay pending.
+//!
+//! # Cancellation
+//!
+//! `DELETE /$reindex-status/{job_id}` is cooperative: the job stops at its
+//! next page boundary (`202`). The types it had worked through completely
+//! and without a resource error stop being pending (`cleared`); the type it
+//! was on and the ones it never reached stay pending. A `clearExisting` run
+//! clears nothing unless it ends, since its orphan sweep runs last. Who
+//! cancelled is recorded (`cancelledBy`) and audited.
+//!
+//! # Audit
+//!
+//! Start, cancel request and end of every job are `AuditEvent`s (DCM 110100
+//! Application Activity, `audit-operation = reindex`) with the requester as
+//! agent, the job's mode and scope as details and the result in words as the
+//! outcome description — in the audit sink when one is configured, else
+//! stored in the tenant itself, like package installs.
 //!
 //! # Job visibility
 //!
@@ -178,6 +229,41 @@ fn check_reindex_scope(principal: Option<&Principal>) -> RestResult<()> {
     Ok(())
 }
 
+/// Reading jobs: `system/reindex`, or a system wildcard that reads. Auth
+/// disabled → allowed.
+fn check_reindex_read_scope(principal: Option<&Principal>) -> RestResult<()> {
+    if let Some(p) = principal
+        && !p
+            .scopes
+            .grants_operation(REINDEX_SCOPE, SmartPermissions::READ)
+    {
+        return Err(RestError::Forbidden {
+            message: "the `system/reindex` scope (or a `system/*` scope with `r`) is required"
+                .to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Who a job record names as having started (or cancelled) it: a console
+/// user's display name, else the token's client, else its subject.
+fn who(principal: Option<&Principal>) -> Option<String> {
+    let p = principal?;
+    let claim = |name: &str| {
+        p.custom_claims
+            .get(name)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    let subject = Some(p.subject.trim().to_string()).filter(|s| !s.is_empty());
+    claim("name")
+        .or_else(|| claim("client_id"))
+        .or_else(|| claim("azp"))
+        .or(subject)
+}
+
 /// Returns the configured driver, or 501 when the backend has no search index.
 fn driver<S>(state: &AppState<S>) -> RestResult<&std::sync::Arc<ReindexOperation>>
 where
@@ -207,6 +293,7 @@ where
     let principal = http_request.extensions().get::<Principal>().cloned();
     let principal = principal.as_ref();
     check_reindex_scope(principal)?;
+    let headers = http_request.headers().clone();
     let op = driver(state)?;
     let body = read_optional_json_body(http_request).await?;
     let system_level = resource_types.is_none();
@@ -215,6 +302,7 @@ where
     } else {
         TypeSelection::Whole
     };
+    let pending_mode = selection == TypeSelection::Pending;
     let (resource_types, follow_running) = match selection {
         TypeSelection::Whole => {
             let whole = resource_types.is_none();
@@ -255,21 +343,27 @@ where
     // The requesting principal is threaded into the job so the terminal audit
     // event can attribute the rebuild. The job runs in the background, long
     // after this request is gone.
-    let agent = principal.map(|p| p.subject.clone());
+    let agent = match who(principal) {
+        Some(who) => Some(who),
+        None => crate::endpoint::auth::console_session_name(&headers).await,
+    };
 
-    let job_id = op
-        .start(tenant.context().clone(), request, agent)
-        .await
-        .map_err(|e| match e {
-            // A capability the backend lacks (an id range on a source
-            // without range support) is 501, as everywhere else (#1739).
-            ReindexError::Unsupported { .. } => RestError::NotImplemented {
-                feature: e.to_string(),
-            },
-            e => RestError::BadRequest {
-                message: format!("failed to start reindex: {e}"),
-            },
-        })?;
+    let started = if pending_mode {
+        op.start_with_mode(tenant.context().clone(), request, agent, "pending")
+            .await
+    } else {
+        op.start(tenant.context().clone(), request, agent).await
+    };
+    let job_id = started.map_err(|e| match e {
+        // A capability the backend lacks (an id range on a source
+        // without range support) is 501, as everywhere else (#1739).
+        ReindexError::Unsupported { .. } => RestError::NotImplemented {
+            feature: e.to_string(),
+        },
+        e => RestError::BadRequest {
+            message: format!("failed to start reindex: {e}"),
+        },
+    })?;
 
     Ok((
         StatusCode::ACCEPTED,
@@ -330,14 +424,29 @@ where
     S: ResourceStorage + Send + Sync + 'static,
 {
     let principal = request.extensions().get::<Principal>().cloned();
-    check_reindex_scope(principal.as_ref())?;
+    check_reindex_read_scope(principal.as_ref())?;
     let op = driver(&state)?;
-    let current = running_job(op, tenant.tenant_id()).or_else(|| {
+    let query = HistoryQuery::parse(request.uri().query())?;
+    if query.history {
+        let jobs = op
+            .list_jobs_for_tenant(tenant.tenant_id(), query.count)
+            .await;
+        return Ok((StatusCode::OK, axum::Json(history_parameters(&jobs))).into_response());
+    }
+    let current = match running_job(op, tenant.tenant_id()).or_else(|| {
         op.list_jobs()
             .into_iter()
             .filter(|p| p.tenant_id.as_deref() == Some(tenant.tenant_id()))
             .max_by(|a, b| a.started_at.cmp(&b.started_at))
-    });
+    }) {
+        Some(job) => Some(job),
+        // After a restart, the latest recorded job.
+        None => op
+            .list_jobs_for_tenant(tenant.tenant_id(), 1)
+            .await
+            .into_iter()
+            .next(),
+    };
     let mut body = match current {
         Some(progress) => progress.to_parameters(),
         None => json!({"resourceType": "Parameters", "parameter": []}),
@@ -352,6 +461,79 @@ where
         Err(e) => tracing::warn!(error = %e, "reading the pending reindex types failed"),
     }
     Ok((StatusCode::OK, axum::Json(body)).into_response())
+}
+
+/// Jobs listed by `_history=true` when `_count` is absent.
+const DEFAULT_HISTORY_COUNT: usize = 50;
+/// The most `_count` may ask for (the records kept per tenant).
+const MAX_HISTORY_COUNT: usize =
+    helios_persistence::core::reindex_jobs::MAX_REINDEX_JOBS_PER_TENANT;
+
+/// `GET $reindex-status` query: `_history=true` lists the jobs, `_count`
+/// caps how many.
+#[derive(Debug, PartialEq)]
+struct HistoryQuery {
+    history: bool,
+    count: usize,
+}
+
+impl HistoryQuery {
+    fn parse(query: Option<&str>) -> RestResult<Self> {
+        let mut out = Self {
+            history: false,
+            count: DEFAULT_HISTORY_COUNT,
+        };
+        for (key, value) in url::form_urlencoded::parse(query.unwrap_or("").as_bytes()) {
+            match key.as_ref() {
+                "_history" => {
+                    out.history = match value.as_ref() {
+                        "true" => true,
+                        "false" | "" => false,
+                        other => {
+                            return Err(RestError::BadRequest {
+                                message: format!("_history must be true or false, not `{other}`"),
+                            });
+                        }
+                    }
+                }
+                "_count" => {
+                    let n: usize = value.parse().map_err(|_| RestError::BadRequest {
+                        message: format!("_count must be a number, not `{value}`"),
+                    })?;
+                    out.count = n.clamp(1, MAX_HISTORY_COUNT);
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// The `_history=true` answer: one `job` parameter per job (newest first)
+/// whose parts are the job's status parameters, without the per-resource
+/// errors, warnings and per-type table (read the job for those).
+fn history_parameters(jobs: &[helios_persistence::search::ReindexProgress]) -> serde_json::Value {
+    let list: Vec<serde_json::Value> = jobs
+        .iter()
+        .map(|job| {
+            let mut body = job.to_parameters();
+            let parts: Vec<serde_json::Value> = body
+                .get_mut("parameter")
+                .and_then(|p| p.as_array_mut())
+                .map(std::mem::take)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|p| {
+                    !matches!(
+                        p.get("name").and_then(|n| n.as_str()),
+                        Some("error" | "parameterWarning" | "type")
+                    )
+                })
+                .collect();
+            json!({"name": "job", "part": parts})
+        })
+        .collect();
+    json!({"resourceType": "Parameters", "parameter": list})
 }
 
 /// Which types a system-level kick-off rebuilds.
@@ -589,7 +771,7 @@ where
     S: ResourceStorage + Send + Sync + 'static,
 {
     let principal = request.extensions().get::<Principal>().cloned();
-    check_reindex_scope(principal.as_ref())?;
+    check_reindex_read_scope(principal.as_ref())?;
     let op = driver(&state)?;
 
     // A job of another tenant is indistinguishable from an unknown id (#2281).
@@ -618,12 +800,28 @@ where
     check_reindex_scope(principal.as_ref())?;
     let op = driver(&state)?;
 
-    op.cancel_for_tenant(tenant.tenant_id(), &job_id)
+    let canceller = match who(principal.as_ref()) {
+        Some(who) => Some(who),
+        None => crate::endpoint::auth::console_session_name(request.headers()).await,
+    };
+    if op
+        .cancel_for_tenant_by(tenant.tenant_id(), &job_id, canceller)
         .await
-        .map_err(|_| RestError::NotFound {
-            resource_type: "ReindexJob".to_string(),
-            id: job_id.clone(),
-        })?;
+        .is_err()
+    {
+        // A recorded job no process here runs (one of an earlier process,
+        // already ended or interrupted) has nothing left to cancel.
+        if op
+            .get_progress_for_tenant(tenant.tenant_id(), &job_id)
+            .await
+            .is_none()
+        {
+            return Err(RestError::NotFound {
+                resource_type: "ReindexJob".to_string(),
+                id: job_id.clone(),
+            });
+        }
+    }
 
     Ok(StatusCode::ACCEPTED.into_response())
 }
@@ -693,6 +891,119 @@ mod tests {
             let p = principal(scopes);
             assert!(check_reindex_scope(Some(&p)).is_err(), "{scopes}");
         }
+    }
+
+    /// A console viewer (system read wildcard) reads jobs but cannot start
+    /// or cancel one.
+    #[test]
+    fn read_scope_lets_viewers_read_but_not_start() {
+        for scopes in [
+            "system/*.rs",
+            "system/*.r",
+            "system/reindex",
+            "system/*.cruds",
+        ] {
+            assert!(
+                check_reindex_read_scope(Some(&principal(scopes))).is_ok(),
+                "{scopes}"
+            );
+        }
+        for scopes in ["user/*.rs", "system/Patient.rs", "patient/*.rs"] {
+            assert!(
+                check_reindex_read_scope(Some(&principal(scopes))).is_err(),
+                "{scopes}"
+            );
+        }
+        assert!(check_reindex_scope(Some(&principal("system/*.rs"))).is_err());
+        assert!(check_reindex_read_scope(None).is_ok());
+    }
+
+    #[test]
+    fn who_prefers_the_console_name_then_the_client_then_the_subject() {
+        let mut p = principal("system/reindex");
+        assert_eq!(who(Some(&p)).as_deref(), Some("client-1"));
+        p.custom_claims
+            .insert("client_id".into(), serde_json::Value::String("etl".into()));
+        assert_eq!(who(Some(&p)).as_deref(), Some("etl"));
+        p.custom_claims
+            .insert("name".into(), serde_json::Value::String("Ada Admin".into()));
+        assert_eq!(who(Some(&p)).as_deref(), Some("Ada Admin"));
+        assert_eq!(who(None), None);
+    }
+
+    #[test]
+    fn history_query_parses_and_clamps() {
+        assert_eq!(
+            HistoryQuery::parse(None).unwrap(),
+            HistoryQuery {
+                history: false,
+                count: DEFAULT_HISTORY_COUNT
+            }
+        );
+        assert_eq!(
+            HistoryQuery::parse(Some("_history=true&_count=5")).unwrap(),
+            HistoryQuery {
+                history: true,
+                count: 5
+            }
+        );
+        assert_eq!(
+            HistoryQuery::parse(Some("_history=true&_count=0"))
+                .unwrap()
+                .count,
+            1
+        );
+        assert_eq!(
+            HistoryQuery::parse(Some("_count=100000")).unwrap().count,
+            MAX_HISTORY_COUNT
+        );
+        assert!(HistoryQuery::parse(Some("_history=yes")).is_err());
+        assert!(HistoryQuery::parse(Some("_count=x")).is_err());
+    }
+
+    #[test]
+    fn history_lists_jobs_without_the_heavy_parts() {
+        use helios_persistence::search::{ReindexProgress, ReindexProgressError, ReindexStatus};
+        let mut job = ReindexProgress::new("j1");
+        job.status = ReindexStatus::Completed;
+        job.mode = Some("pending".into());
+        job.scope_types = vec!["Patient".into()];
+        job.started_by = Some("Ada".into());
+        job.errors.push(ReindexProgressError {
+            resource_type: "Patient".into(),
+            resource_id: "p1".into(),
+            error: "x".into(),
+            retryable: false,
+        });
+        let body = history_parameters(&[job]);
+        let jobs = body["parameter"].as_array().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["name"], "job");
+        let names: Vec<&str> = jobs[0]["part"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        for want in [
+            "jobId",
+            "status",
+            "jobStatus",
+            "mode",
+            "scopeType",
+            "startedBy",
+            "errorCount",
+        ] {
+            assert!(names.contains(&want), "{want} in {names:?}");
+        }
+        assert!(!names.contains(&"error"));
+        let status = jobs[0]["part"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "jobStatus")
+            .unwrap();
+        assert_eq!(status["valueCode"], "completed-with-errors");
     }
 
     #[test]

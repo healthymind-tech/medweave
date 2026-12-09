@@ -6,7 +6,11 @@
  *   Views (?view=, links — in-place navigation pushes them):
  *     installed  GET /admin/packages (+ registry/versions/{name} for updates)
  *     market     GET /admin/packages/registry/marketplace (facets, paging)
- *     jobs       GET /admin/packages/jobs (polled while one runs)
+ *     jobs       GET /admin/packages/jobs + the endpoint's search index
+ *                rebuilds, GET [fhir]/$reindex-status?_history=true (one
+ *                list, kind "Index rebuild"; polled while one runs); a
+ *                rebuild opens its record (GET $reindex-status/{id}) in
+ *                #pkg-reindex-job, cancelled with DELETE $reindex-status/{id}
  *   "Install package" dialog: registry search (registry/search), name +
  *     version (registry/versions/{name}), .tgz upload (POST application/gzip).
  *   Install wizard (one dialog, every path): POST {package, dryRun: true,
@@ -204,7 +208,7 @@
     return badge(JOB_TONES[status] || "muted", M("job-" + status), status);
   }
   function kindBadge(kind) {
-    return badge(kind === "plan" ? "warn" : kind === "uninstall" ? "muted" : "accent", M("job-" + kind), kind);
+    return badge(kind === "plan" ? "warn" : kind === "uninstall" ? "muted" : kind === "reindex" ? "info" : "accent", M("job-" + kind), kind);
   }
 
   function alertBox(tone, title, text, extra) {
@@ -510,15 +514,84 @@
     return ((pending && pending.reasons) || []).filter(function (r) { return r.package === spec; }).reduce(function (a, r) { return a + r.count; }, 0);
   }
 
+  // Tells the topbar activity chip to refresh now (a job started, ended or
+  // was cancelled) instead of at its next poll.
+  function activityPing() {
+    try {
+      document.body.dispatchEvent(new CustomEvent("hm:activity", { bubbles: true }));
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  // A rebuild's scope in a few words: "Whole endpoint", "Patient,
+  // Observation" or "Patient, Observation …(+5)".
+  function reindexScope(types) {
+    if (!types || !types.length) return M("reindex-scope-all");
+    if (types.length <= 2) return types.join(", ");
+    return M("reindex-scope-more", { types: types.slice(0, 2).join(", "), more: num(types.length - 2) });
+  }
+
+  // A rebuild job (a $reindex-status Parameters body, or one `job` of the
+  // history) in the shape of a package job row, plus its own facts.
+  function reindexJobOf(body) {
+    var scope = parts(body, "scopeType").map(value);
+    var errorCount = Number(param(body, "errorCount") || 0);
+    var legacy = { queued: "queued", inprogress: "running", completed: errorCount ? "completed-with-errors" : "succeeded", failed: "failed", cancelled: "cancelled" };
+    var cleared = parts(body, "cleared")[0];
+    return {
+      id: param(body, "jobId"),
+      kind: "reindex",
+      status: param(body, "jobStatus") || legacy[param(body, "status")] || "failed",
+      mode: param(body, "mode") || (scope.length ? "types" : "whole"),
+      scopeTypes: scope,
+      package: reindexScope(scope),
+      resourcesDone: Number(param(body, "processed") || 0),
+      resourcesTotal: Number(param(body, "total") || 0),
+      entries: Number(param(body, "entriesCreated") || 0),
+      errors: errorCount,
+      omitted: Number(param(body, "errorsOmitted") || 0),
+      createdAt: param(body, "createdAt") || param(body, "startedAt"),
+      startedAt: param(body, "startedAt"),
+      finishedAt: param(body, "completedAt"),
+      startedBy: param(body, "startedBy"),
+      cancelledBy: param(body, "cancelledBy"),
+      interrupted: param(body, "interrupted") === true,
+      errorCode: param(body, "errorCode"),
+      errorMessage: param(body, "errorMessage"),
+      types: parts(body, "type").map(function (t) {
+        return {
+          type: param(t, "resourceType"), status: param(t, "status"), total: Number(param(t, "total") || 0),
+          processed: Number(param(t, "processed") || 0), entries: Number(param(t, "entries") || 0),
+          errors: Number(param(t, "errorCount") || 0), startedAt: param(t, "startedAt"), finishedAt: param(t, "completedAt"),
+        };
+      }),
+      cleared: cleared ? { tenant: param(cleared, "tenant") === true, types: parts(cleared, "resourceType").map(value) } : null,
+      problems: parts(body, "error").map(function (e) {
+        var retry = param(e, "retryable") === true;
+        var type = param(e, "resourceType");
+        return {
+          code: param(e, "code") || (retry ? "storage_error" : "reindex_resource_rejected"),
+          details: { resourceType: type }, message: param(e, "message") || "", package: "",
+          resource: type + "/" + param(e, "resourceId"), retryable: retry,
+        };
+      }),
+    };
+  }
+
   // The page head's control. `onChange(pending)` hears every new state
-  // (null when nothing is pending).
-  function makeReindexHead(onChange) {
+  // (null when nothing is pending); `hooks.openJob(id, trigger)` opens a
+  // rebuild's record ("View job" beside the progress).
+  function makeReindexHead(onChange, hooks) {
+    hooks = hooks || {};
     var wrap = $("pkg-reindex");
     var start = $("pkg-reindex-start");
     var why = $("pkg-reindex-why");
     var pop = $("pkg-reindex-pop");
     var meter = $("pkg-reindex-progress");
     var notice = $("pkg-reindex-notice");
+    var viewJob = $("pkg-reindex-view");
+    var currentId = null;
     var timer = null;
     var stopped = false;
     var last = null;
@@ -574,6 +647,8 @@
       start.title = pending.types.map(function (t) { return t.type + " · " + num(t.resources); }).join("\n");
       fillPop(pending);
       show(meter, false);
+      currentId = null;
+      show(viewJob, false);
       show(start, true);
       show(why, true);
       show(wrap, true);
@@ -596,6 +671,8 @@
       }
       meter.querySelector(".ds-meter__value").textContent = known ? M("reindex-progress", { done: num(p.processed), total: num(p.total) }) : "…";
       show(meter, true);
+      currentId = p && p.id ? p.id : null;
+      show(viewJob, !!currentId && !!hooks.openJob);
       show(wrap, true);
     }
 
@@ -625,6 +702,10 @@
         // is what a retry rebuilds).
         failed({ code: "reindex_failed", details: {}, message: p.errorMessage || "", package: "", resource: "" }, true);
       }
+      currentId = null;
+      show(viewJob, false);
+      activityPing();
+      if (hooks.onEnded) hooks.onEnded(p);
       refresh();
     }
 
@@ -652,7 +733,11 @@
       fhirFetch("/$reindex", "POST", { resourceType: "Parameters", parameter: [{ name: "pending", valueBoolean: true }] }).then(function (res) {
         if (!alive()) return;
         var id = res.body && param(res.body, "jobId");
-        if (res.ok && id) return follow(id);
+        if (res.ok && id) {
+          activityPing();
+          if (hooks.onStarted) hooks.onStarted(id);
+          return follow(id);
+        }
         if (res.ok) return refresh();
         var problems = res.body && res.body.resourceType === "OperationOutcome" && window.HfsExplain ? window.HfsExplain.fromOutcome(res.body, res.status) : [];
         var other = problems.filter(function (p) { return p.code === "reindex_running"; })[0];
@@ -697,6 +782,11 @@
       });
     }
     if (start) start.addEventListener("click", kickoff);
+    if (viewJob) {
+      viewJob.addEventListener("click", function () {
+        if (currentId && hooks.openJob) hooks.openJob(currentId, viewJob);
+      });
+    }
 
     if (wrap) refresh();
     return {
@@ -746,6 +836,172 @@
       slot.hidden = false;
       container.hidden = false;
     });
+  }
+
+  /* ------------------------------------------------- one rebuild job */
+
+  // The record of one $reindex job (#pkg-reindex-job): badges, facts,
+  // progress while it runs (polled), the per-type table, what it marked up
+  // to date, its errors grouped by cause and "Cancel" while it runs.
+  function makeReindexJob(hooks) {
+    var dialog = $("pkg-reindex-job");
+    if (!dialog) return { open: function () {}, cancel: function () { return Promise.resolve(false); } };
+    var badges = $("pkg-rj-badges");
+    var meterBox = $("pkg-rj-meter");
+    var problem = $("pkg-rj-problem");
+    var facts = $("pkg-rj-facts");
+    var types = $("pkg-rj-types");
+    var cleared = $("pkg-rj-cleared");
+    var errorsBox = $("pkg-rj-errors");
+    var explain = $("pkg-rj-explain");
+    var cancelBtn = $("pkg-rj-cancel");
+    var shown = null;
+    var timer = null;
+    var token = 0;
+
+    function modeLabel(mode) {
+      var text = M("reindex-mode-" + mode);
+      return text === "reindex-mode-" + mode ? mode : text;
+    }
+
+    function typeBadge(status) {
+      var tones = { pending: "muted", running: "info", completed: "ok", failed: "danger", cancelled: "muted" };
+      return badge(tones[status] || "muted", M("reindex-type-" + status), status);
+    }
+
+    function clearedText(job) {
+      if (!finished(job)) return M("reindex-cleared-running");
+      if (job.cleared && job.cleared.tenant) return M("reindex-cleared-all");
+      if (job.cleared && job.cleared.types.length) return M("reindex-cleared-types", { types: job.cleared.types.join(", ") });
+      if (["range", "since", "resources", "clear", "metadata"].indexOf(job.mode) >= 0) return M("reindex-cleared-partial");
+      return M("reindex-cleared-none");
+    }
+
+    function render(job) {
+      shown = job;
+      var running = !finished(job);
+      clear(badges).appendChild(kindBadge("reindex"));
+      badges.appendChild(jobBadge(job.status, job));
+      if (job.interrupted) badges.appendChild(badge("warn", M("job-interrupted"), "interrupted"));
+
+      setMeter(meterBox, job.resourcesDone, job.resourcesTotal, job.resourcesTotal ? M("reindex-progress", { done: num(job.resourcesDone), total: num(job.resourcesTotal) }) : "…");
+      show(meterBox, running);
+
+      clear(problem);
+      if (job.status === "failed") {
+        var code = job.errorCode || (job.interrupted ? "reindex_interrupted" : "reindex_failed");
+        var p = { code: code, details: {}, message: job.errorMessage || "", package: "", resource: "" };
+        if (window.HfsExplain) window.HfsExplain.render(problem, [p], { context: "rest" });
+        else problem.appendChild(alertBox("danger", job.errorMessage || "", ""));
+      }
+      show(problem, job.status === "failed");
+
+      fillFacts(facts, [
+        [M("reindex-fact-scope"), h("span", { text: job.scopeTypes.length ? job.scopeTypes.join(", ") : M("reindex-scope-all") })],
+        [M("reindex-fact-mode"), h("span", { text: modeLabel(job.mode) })],
+        [M("reindex-fact-started-by"), h("span", { text: job.startedBy || M("reindex-by-server") })],
+        [M("reindex-fact-created"), h("span", { text: when(job.createdAt) })],
+        [M("reindex-fact-finished"), job.finishedAt ? h("span", { text: when(job.finishedAt) }) : null],
+        [M("reindex-fact-duration"), h("span", { text: duration(job.startedAt || job.createdAt, job.finishedAt) || "—" })],
+        [M("reindex-fact-resources"), h("span", { class: "ds-num", text: num(job.resourcesDone) + " / " + num(job.resourcesTotal) })],
+        [M("reindex-fact-entries"), h("span", { class: "ds-num", text: num(job.entries) })],
+        [M("reindex-fact-errors"), h("span", { class: "ds-num", text: num(job.errors) })],
+        [M("reindex-fact-cancelled-by"), job.cancelledBy ? h("span", { text: job.cancelledBy }) : null],
+        [M("reindex-fact-id"), h("code", { class: "ds-mono", text: job.id })],
+      ]);
+
+      clear(types);
+      var L = labelsOf(types);
+      if (!job.types.length) messageRow(types, running ? M("detail-loading") : "—", running);
+      job.types.forEach(function (t) {
+        types.appendChild(h("tr", { "data-type": t.type }, [
+          td(L[0], [h("code", { class: "ds-mono", text: t.type })], "ds-primary-cell"),
+          td(L[1], [typeBadge(t.status)]),
+          td(L[2], [h("span", { text: num(t.processed) + " / " + num(t.total) })], "num ds-num"),
+          td(L[3], [h("span", { text: num(t.entries) })], "num ds-num"),
+          td(L[4], [t.errors ? badge("danger", num(t.errors), "errors") : h("span", { class: "ds-muted", text: "0" })], "num ds-num"),
+          td(L[5], [h("span", { text: t.startedAt ? duration(t.startedAt, t.finishedAt) : "—" })], "ds-nowrap"),
+        ]));
+      });
+
+      clear(cleared).appendChild(h("p", { class: "ds-muted", "data-reindex-cleared": "", text: clearedText(job) }));
+
+      clear(explain);
+      if (job.problems.length) {
+        if (window.HfsExplain) window.HfsExplain.render(explain, job.problems, { context: "rest" });
+        else job.problems.forEach(function (p) { explain.appendChild(alertBox("danger", p.resource, p.message)); });
+        if (job.omitted) explain.appendChild(h("p", { class: "ds-field__hint", text: M("reindex-errors-omitted", { count: num(job.omitted) }) }));
+      }
+      show(errorsBox, job.problems.length > 0);
+
+      cancelBtn.disabled = false;
+      show(cancelBtn, running);
+    }
+
+    function load(id, mine) {
+      clearTimeout(timer);
+      fhirFetch("/$reindex-status/" + encodeURIComponent(id)).then(function (res) {
+        if (mine !== token || !dialog.open) return;
+        if (!res.ok || !res.body) {
+          clear(problem).appendChild(alertBox("danger", res.status === 404 ? M("reindex-not-found") : M("request-failed", { detail: res.error || "HTTP " + res.status }), ""));
+          show(problem, true);
+          return;
+        }
+        var job = reindexJobOf(res.body);
+        var was = shown && !finished(shown);
+        render(job);
+        if (!finished(job)) timer = setTimeout(function () { load(id, mine); }, 1000);
+        else if (was && hooks.onChanged) hooks.onChanged();
+      });
+    }
+
+    function cancel(job) {
+      return fhirFetch("/$reindex-status/" + encodeURIComponent(job.id), "DELETE").then(function (res) {
+        if (res.ok) toast(M("reindex-cancel-requested"));
+        else toast(M("reindex-cancel-failed", { detail: failure(res) }));
+        activityPing();
+        if (hooks.onChanged) hooks.onChanged();
+        return res.ok;
+      });
+    }
+
+    cancelBtn.addEventListener("click", function () {
+      if (!shown) return;
+      cancelBtn.disabled = true;
+      cancel(shown).then(function () {
+        if (shown) load(shown.id, token);
+      });
+    });
+    dialog.addEventListener("close", function () {
+      token++;
+      clearTimeout(timer);
+      shown = null;
+      replaceParams({ reindex: null });
+    });
+    activeStops.push(function () { token++; clearTimeout(timer); });
+
+    return {
+      open: function (id, trigger) {
+        token++;
+        shown = null;
+        clear(badges);
+        clear(facts);
+        clear(explain);
+        clear(cleared);
+        show(errorsBox, false);
+        show(problem, false);
+        show(meterBox, false);
+        show(cancelBtn, false);
+        messageRow(types, M("detail-loading"), true);
+        replaceParams({ reindex: id });
+        if (!dialog.open) {
+          if (window.HfsDialog) window.HfsDialog.open(dialog, trigger || null);
+          else if (dialog.showModal) dialog.showModal();
+        }
+        load(id, token);
+      },
+      cancel: cancel,
+    };
   }
 
   /* --------------------------------------------------------- remove */
@@ -1877,8 +2133,15 @@
       head.refresh();
     }
 
+    // One rebuild's record (from the Jobs list and the head's "View job").
+    var reindexJob = makeReindexJob({ onChanged: function () { loadJobs(); } });
+
     // "Rebuild index" in the page head, while something is pending.
-    var head = makeReindexHead();
+    var head = makeReindexHead(null, {
+      openJob: function (id, trigger) { reindexJob.open(id, trigger); },
+      onStarted: function () { loadJobs(); },
+      onEnded: function () { loadJobs(); },
+    });
 
     // Discard a preview (server state: gone from the notice and the Jobs
     // list for every browser). Nothing was installed, so no confirmation;
@@ -1901,6 +2164,7 @@
       return api("/jobs/" + encodeURIComponent(job.id), { method: "DELETE" }).then(function (res) {
         if (res.ok) toast(M("cancel-requested", { package: job.package }));
         else if (res.status !== 409) toast(M("cancel-failed", { detail: failure(res) }));
+        activityPing();
         loadJobs();
         return res.ok;
       });
@@ -1939,16 +2203,30 @@
       });
     }
 
+    // Package jobs (the admin API) and the endpoint's search index
+    // rebuilds (its $reindex history; absent where the endpoint has no
+    // search index or the user may not read it) in one list, newest first.
     var jobsTimer = null;
+    var lastRunning = null;
+    function stamp(at) {
+      var t = new Date(at || 0).getTime();
+      return isNaN(t) ? 0 : t;
+    }
     function loadJobs() {
       clearTimeout(jobsTimer);
       if (!root.isConnected) return Promise.resolve();
-      return api("/jobs").then(function (res) {
+      return Promise.all([api("/jobs"), fhirFetch("/$reindex-status?_history=true&_count=100")]).then(function (both) {
         if (!root.isConnected) return;
+        var res = both[0];
         var list = (res.body && res.body.jobs) || [];
         if (TENANT) list = list.filter(function (j) { return !j.tenant || j.tenant === TENANT; });
-        list.sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+        var rebuilds = both[1].ok && both[1].body ? parts(both[1].body, "job").map(reindexJobOf) : [];
+        list = list.concat(rebuilds);
+        list.sort(function (a, b) { return stamp(b.createdAt) - stamp(a.createdAt); });
         jobs = list;
+        var runningNow = list.filter(function (j) { return !finished(j) && j.kind !== "plan"; }).length;
+        if (lastRunning !== null && runningNow !== lastRunning) activityPing();
+        lastRunning = runningNow;
         if (list.some(function (j) { return !finished(j); })) jobsTimer = setTimeout(loadJobs, 2000);
         if (jobsView) jobsView.render(list, res.ok ? null : failure(res));
         notice();
@@ -2208,6 +2486,10 @@
           clear(jrows);
           var L = labelsOf(jrows);
           shown.slice(start, end).forEach(function (j) {
+            if (j.kind === "reindex") {
+              jrows.appendChild(reindexRow(j, L));
+              return;
+            }
             var running = !finished(j);
             var pct = j.resourcesTotal ? Math.round((j.resourcesDone / j.resourcesTotal) * 100) : finished(j) && j.status === "succeeded" ? 100 : 0;
             var progressCell = j.kind === "plan"
@@ -2249,6 +2531,43 @@
             ]));
           });
         },
+      };
+      // A search index rebuild in the list: its scope where a package goes
+      // (who started it below), progress, "View" (its record) and "Cancel"
+      // while it runs.
+      var reindexRow = function (j, L) {
+        var running = !finished(j);
+        var pct = j.resourcesTotal ? Math.min(100, Math.round((j.resourcesDone / j.resourcesTotal) * 100)) : j.status === "succeeded" ? 100 : 0;
+        var open = h("a", { class: "ds-row-link", href: hrefWith({ reindex: j.id }), "data-no-origin": "", "data-reindex-job": j.id }, [
+          h("span", { class: "ds-trunc", title: j.scopeTypes.length ? j.scopeTypes.join(", ") : j.package, text: j.package }),
+        ]);
+        open.addEventListener("click", function (e) {
+          e.preventDefault();
+          reindexJob.open(j.id, open);
+        });
+        var actions = [button(M("job-view"), { variant: "ghost", onclick: function (e) { reindexJob.open(j.id, e.currentTarget); } })];
+        if (running) {
+          actions.push(button(M("reindex-cancel"), { variant: "ghost", onclick: function (e) {
+            e.currentTarget.disabled = true;
+            reindexJob.cancel(j);
+          } }));
+        }
+        var status = [jobBadge(j.status, j)];
+        if (j.interrupted) status.push(badge("warn", M("job-interrupted"), "interrupted"));
+        return h("tr", { "data-kind": "reindex" }, [
+          primaryCell(L[0], open, [j.startedBy ? M("reindex-started-by", { who: j.startedBy }) : M("reindex-by-server")]),
+          td(L[1], [kindBadge("reindex")]),
+          td(L[2], [h("span", { class: "ds-cluster ds-gap-xs" }, status)]),
+          td(L[3], [
+            h("progress", { class: "ds-progress" + (j.status === "failed" ? " ds-progress--danger" : j.status === "succeeded" ? " ds-progress--ok" : ""), max: "100", value: String(pct), "aria-label": M("jobs-col-progress") }),
+            h("span", { class: "ds-cell-sub", text: num(pct) + "%" }),
+          ], "ds-nowrap"),
+          td(L[4], [h("span", { text: num(j.resourcesDone) + " / " + num(j.resourcesTotal) })], "num ds-num"),
+          td(L[5], [h("span", { text: when(j.createdAt) })], "ds-nowrap"),
+          td(L[6], [h("span", { text: duration(j.startedAt || j.createdAt, j.finishedAt) })], "ds-nowrap"),
+          td(L[7], [j.errors ? badge("danger", num(j.errors), "errors") : h("span", { class: "ds-muted", text: "0" })]),
+          td(L[8], [h("div", { class: "ds-row-actions" }, actions)], "ds-actions-cell"),
+        ]);
       };
       kindSel.addEventListener("change", function () {
         replaceParams({ kind: kindSel.value || null, page: null });
@@ -2401,6 +2720,8 @@
     } else if (p.get("job")) {
       wizard.fromJob(p.get("job"));
       replaceParams({ job: null });
+    } else if (p.get("reindex")) {
+      reindexJob.open(p.get("reindex"));
     }
   }
 

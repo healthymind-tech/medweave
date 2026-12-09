@@ -34,7 +34,8 @@
     package_fhir_version_incompatible: true, registry_unreachable: true, registry_off: true,
     terminology_unreachable: true, terminology_rejected: true, version_conflict: true,
     storage_error: true, permission_denied: true, preview_discarded: true, preview_consumed: true, preview_superseded: true,
-    install_cancelled: true, reindex_running: true, reindex_failed: true, unknown: true,
+    install_cancelled: true, reindex_running: true, reindex_failed: true, reindex_interrupted: true,
+    reindex_resource_rejected: true, unknown: true,
   };
   var MAX_LINES = 200;
 

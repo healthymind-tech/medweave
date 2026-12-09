@@ -358,3 +358,104 @@ async fn index_revisions_follow_the_data_the_database_held_at_startup() {
         pending.changes
     );
 }
+
+/// `$reindex` job records in `hfs_reindex_jobs`: stored per tenant, listed
+/// newest first, unfinished ones found for interruption, pruned; and the
+/// driver's own record of a run survives a new process.
+#[tokio::test]
+async fn reindex_job_records_round_trip_and_survive_a_new_driver() {
+    use helios_persistence::search::{ReindexOperation, ReindexRequest};
+    use helios_persistence::tenant::{TenantContext, TenantId, TenantPermissions};
+
+    let Some(b) = backend("reindexjobs").await else {
+        eprintln!("skipped: HFS_TEST_PG_HOST is not set");
+        return;
+    };
+    let store = b
+        .reindex_job_store()
+        .expect("PostgreSQL keeps reindex jobs");
+    for (id, tenant, at, status) in [
+        ("a", "t1", "2026-01-01T00:00:00Z", "completed"),
+        ("b", "t1", "2026-01-02T00:00:00Z", "inprogress"),
+        ("c", "t2", "2026-01-03T00:00:00Z", "queued"),
+    ] {
+        store
+            .save_reindex_job(tenant, id, status, at, &json!({"job_id": id}))
+            .await
+            .unwrap();
+    }
+    // In place: a second save of `a` replaces it.
+    store
+        .save_reindex_job(
+            "t1",
+            "a",
+            "completed",
+            "2026-01-01T00:00:00Z",
+            &json!({"job_id": "a", "v": 2}),
+        )
+        .await
+        .unwrap();
+    let ids = |jobs: Vec<helios_persistence::core::StoredReindexJob>| {
+        jobs.into_iter().map(|j| j.job_id).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(store.list_reindex_jobs("t1", 10).await.unwrap()),
+        ["b", "a"]
+    );
+    let a = store.load_reindex_job("t1", "a").await.unwrap().unwrap();
+    assert_eq!(a.document["v"], 2);
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(&a.updated_at).is_ok(),
+        "{}",
+        a.updated_at
+    );
+    assert!(store.load_reindex_job("t2", "a").await.unwrap().is_none());
+    let mut unfinished = ids(store.unfinished_reindex_jobs().await.unwrap());
+    unfinished.sort();
+    assert_eq!(unfinished, ["b", "c"]);
+    store.prune_reindex_jobs("t1", 1).await.unwrap();
+    assert_eq!(ids(store.list_reindex_jobs("t1", 10).await.unwrap()), ["b"]);
+    assert_eq!(ids(store.list_reindex_jobs("t2", 10).await.unwrap()), ["c"]);
+
+    // The driver over PostgreSQL records a real run.
+    let tenant = TenantContext::new(TenantId::new("t3"), TenantPermissions::full_access());
+    b.create(
+        &tenant,
+        "Patient",
+        json!({"resourceType": "Patient", "id": "p1"}),
+        helios_fhir::FhirVersion::default(),
+    )
+    .await
+    .unwrap();
+    let op = ReindexOperation::new(b.clone(), b.tenant_registries().clone())
+        .with_job_store(b.reindex_job_store());
+    let id = op
+        .start(
+            tenant.clone(),
+            ReindexRequest::default(),
+            Some("ada".into()),
+        )
+        .await
+        .unwrap();
+    let mut done = false;
+    for _ in 0..500 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if store
+            .load_reindex_job("t3", &id)
+            .await
+            .unwrap()
+            .is_some_and(|r| r.document["status"] == "completed")
+        {
+            done = true;
+            break;
+        }
+    }
+    assert!(done, "the run's final record was written");
+    let later = ReindexOperation::new(b.clone(), b.tenant_registries().clone())
+        .with_job_store(b.reindex_job_store());
+    let jobs = later.list_jobs_for_tenant("t3", 10).await;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].job_status(), "succeeded");
+    assert_eq!(jobs[0].started_by.as_deref(), Some("ada"));
+    assert_eq!(jobs[0].types.len(), 1);
+}
