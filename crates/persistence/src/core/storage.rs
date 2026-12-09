@@ -841,6 +841,16 @@ pub trait ResourceStorage: Send + Sync {
         None
     }
 
+    /// Returns where this backend persists `$reindex` job records (see
+    /// [`crate::core::reindex_jobs`]), if it can.
+    ///
+    /// SQLite and PostgreSQL keep them in their own database; composites
+    /// delegate to their primary. The default `None` keeps them in memory,
+    /// forgotten on restart.
+    fn reindex_job_store(&self) -> Option<Arc<dyn crate::core::reindex_jobs::ReindexJobStore>> {
+        None
+    }
+
     /// Returns the cluster coordinator for IG package jobs (see
     /// [`crate::core::package_jobs`]), if this backend can back one. The
     /// default `None` keeps package jobs and their lock in process.

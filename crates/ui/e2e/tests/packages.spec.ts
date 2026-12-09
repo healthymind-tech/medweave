@@ -35,6 +35,15 @@ type Pkg = {
 
 type Job = Record<string, any>;
 
+// One $reindex job of the fake: per-type totals advance in order; a cancel
+// stops it on the type it is on.
+type RxType = { type: string; total: number; processed: number; status: string };
+type RxJob = {
+  id: string; status: string; total: number; processed: number; startedAt: string; completedAt?: string;
+  mode?: string; scope?: string[]; startedBy?: string; cancelledBy?: string; interrupted?: boolean;
+  types?: RxType[]; cleared?: string[]; errors?: { type: string; id: string; message: string; retryable: boolean }[];
+};
+
 // The registry the fake knows: a guide with one dependency, the dependency,
 // and a guide with an older and a newer version (for upgrade).
 const CATALOG: Record<string, { title: string; versions: string[]; deps: Record<string, string>; country: string; category: string; authority: string; resources: number }> = {
@@ -63,7 +72,8 @@ class FakeApi {
   searchParameters = 0;
   // The endpoint's search index rebuilds ($reindex fake): each status poll
   // moves the running one on by `reindexStep` unless `reindexHold`.
-  reindexJobs: { id: string; status: string; total: number; processed: number; startedAt: string; completedAt?: string }[] = [];
+  reindexJobs: RxJob[] = [];
+  reindexCancels: string[] = [];
   reindexHold = false;
   reindexStep = 40;
   reindexStarts = 0;
@@ -335,13 +345,53 @@ class FakeApi {
     ] }];
   }
 
+  // Spreads a job's processed count over its types, in order.
+  syncTypes(r: RxJob, stop?: string) {
+    let left = r.processed;
+    for (const t of r.types || []) {
+      t.processed = Math.min(t.total, left);
+      left -= t.processed;
+      t.status = t.processed >= t.total ? "completed" : t.processed > 0 ? (stop || "running") : stop ? "cancelled" : "pending";
+    }
+  }
+
+  // A finished rebuild already in the history.
+  pastRebuild(extra: Partial<RxJob>): RxJob {
+    const n = this.reindexJobs.length + 1;
+    const r: RxJob = { id: `rx-past-${n}`, status: "completed", total: 0, processed: 0, mode: "pending", startedBy: "Ada Admin",
+      startedAt: new Date(Date.now() - 3_600_000 * (10 - n)).toISOString(), ...extra };
+    r.completedAt = r.completedAt || new Date(Date.parse(r.startedAt) + 42_000).toISOString();
+    this.reindexJobs.push(r);
+    return r;
+  }
+
   reindex = async (route: Route) => {
     const req = route.request();
     const url = new URL(req.url());
-    const params = (r: any) => ({ resourceType: "Parameters", parameter: [
+    const jobStatus = (r: RxJob) => ({ inprogress: "running", queued: "queued", completed: r.errors?.length ? "completed-with-errors" : "succeeded", failed: "failed", cancelled: "cancelled" } as any)[r.status];
+    const params = (r: RxJob) => ({ resourceType: "Parameters", parameter: [
       { name: "jobId", valueString: r.id }, { name: "status", valueCode: r.status }, { name: "total", valueInteger: r.total },
-      { name: "processed", valueInteger: r.processed }, { name: "errorCount", valueInteger: 0 }, { name: "startedAt", valueDateTime: r.startedAt },
+      { name: "processed", valueInteger: r.processed }, { name: "entriesCreated", valueInteger: r.processed * 3 }, { name: "errorCount", valueInteger: (r.errors || []).length }, { name: "startedAt", valueDateTime: r.startedAt },
       ...(r.completedAt ? [{ name: "completedAt", valueDateTime: r.completedAt }] : []),
+      ...(r.interrupted ? [{ name: "errorMessage", valueString: "The server stopped while this rebuild was running." }] : []),
+      ...(r.errors || []).map((e) => ({ name: "error", part: [
+        { name: "resourceType", valueCode: e.type }, { name: "resourceId", valueId: e.id }, { name: "message", valueString: e.message },
+        { name: "retryable", valueBoolean: e.retryable }, { name: "code", valueCode: e.retryable ? "storage_error" : "reindex_resource_rejected" },
+      ] })),
+      { name: "jobStatus", valueCode: jobStatus(r) }, { name: "createdAt", valueDateTime: r.startedAt },
+      ...(r.startedBy ? [{ name: "startedBy", valueString: r.startedBy }] : []),
+      { name: "mode", valueCode: r.mode || "pending" },
+      ...(r.scope || []).map((t) => ({ name: "scopeType", valueCode: t })),
+      ...(r.cancelledBy ? [{ name: "cancelledBy", valueString: r.cancelledBy }] : []),
+      ...(r.interrupted ? [{ name: "interrupted", valueBoolean: true }, { name: "errorCode", valueCode: "reindex_interrupted" }] : []),
+      ...(r.types || []).map((t) => ({ name: "type", part: [
+        { name: "resourceType", valueCode: t.type }, { name: "status", valueCode: t.status }, { name: "total", valueInteger: t.total },
+        { name: "processed", valueInteger: t.processed }, { name: "entries", valueInteger: t.processed * 3 },
+        { name: "errorCount", valueInteger: (r.errors || []).filter((e) => e.type === t.type).length }, { name: "retryableErrors", valueInteger: 0 },
+        ...(t.status !== "pending" ? [{ name: "startedAt", valueDateTime: r.startedAt }] : []),
+        ...(["completed", "cancelled", "failed"].includes(t.status) && t.processed ? [{ name: "completedAt", valueDateTime: r.completedAt || r.startedAt }] : []),
+      ] })),
+      ...(r.cleared && r.cleared.length ? [{ name: "cleared", part: r.cleared.map((t) => ({ name: "resourceType", valueCode: t })) }] : []),
     ] });
     const json = (body: any, status = 200) => route.fulfill({ status, contentType: "application/fhir+json", body: JSON.stringify(body) });
     const running = this.reindexJobs.find((r) => r.status === "inprogress");
@@ -355,18 +405,38 @@ class FakeApi {
       if (!this.pending.length) return json({ resourceType: "Parameters", parameter: [{ name: "status", valueString: "nothing-pending" }] });
       this.reindexStarts += 1;
       const total = this.pending.reduce((a, t) => a + t.resources, 0);
-      const r = { id: `rx-${this.reindexStarts}`, status: "inprogress", total, processed: 0, startedAt: new Date().toISOString() };
+      const r: RxJob = { id: `rx-${this.reindexStarts}`, status: "inprogress", total, processed: 0, startedAt: new Date().toISOString(),
+        mode: "pending", scope: this.pending.map((t) => t.type), startedBy: "Ada Admin",
+        types: this.pending.map((t) => ({ type: t.type, total: t.resources, processed: 0, status: "pending" })) };
       this.reindexJobs.push(r);
       return json({ resourceType: "Parameters", parameter: [{ name: "jobId", valueString: r.id }, { name: "status", valueString: "queued" }] }, 202);
     }
     const m = url.pathname.match(/\/\$reindex-status(?:\/([^/]+))?$/);
+    if (m && !m[1] && url.searchParams.get("_history") === "true") {
+      const light = (r: RxJob) => params(r).parameter.filter((p: any) => p.name !== "type" && p.name !== "error");
+      const list = [...this.reindexJobs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+      return json({ resourceType: "Parameters", parameter: list.map((r) => ({ name: "job", part: light(r) })) });
+    }
+    if (m && m[1] && req.method() === "DELETE") {
+      const r = this.reindexJobs.find((x) => x.id === m[1]);
+      if (!r) return json({ resourceType: "OperationOutcome", issue: [] }, 404);
+      this.reindexCancels.push(r.id);
+      if (r.status === "inprogress") {
+        Object.assign(r, { status: "cancelled", completedAt: new Date(Date.parse(r.startedAt) + 5000).toISOString(), cancelledBy: "Ada Admin" });
+        this.syncTypes(r, "cancelled");
+        r.cleared = (r.types || []).filter((t) => t.status === "completed").map((t) => t.type);
+        this.pending = this.pending.filter((t) => !(r.cleared || []).includes(t.type));
+      }
+      return route.fulfill({ status: 202, body: "" });
+    }
     if (m) {
       const r = m[1] ? this.reindexJobs.find((x) => x.id === m[1]) : running || this.reindexJobs[this.reindexJobs.length - 1];
       if (!r) return m[1] ? json({ resourceType: "OperationOutcome", issue: [] }, 404) : json({ resourceType: "Parameters", parameter: this.pendingParam() });
       if (m[1] && r.status === "inprogress" && !this.reindexHold) {
         r.processed = Math.min(r.total, r.processed + this.reindexStep);
+        this.syncTypes(r);
         if (r.processed >= r.total) {
-          Object.assign(r, { status: "completed", completedAt: new Date(Date.parse(r.startedAt) + 3000).toISOString() });
+          Object.assign(r, { status: "completed", completedAt: new Date(Date.parse(r.startedAt) + 3000).toISOString(), cleared: r.scope });
           this.pending = [];
           this.pendingReasons = [];
         }
@@ -974,6 +1044,153 @@ test("zh-Hant: the head reads 重建索引（3 種類型） and the install noti
   );
 });
 
+// ---------------------------------------------------------------- rebuilds are jobs
+
+function rebuildHistory(api: FakeApi) {
+  api.pastRebuild({ mode: "whole", total: 1200, processed: 1200, cleared: [],
+    types: [{ type: "Patient", total: 700, processed: 700, status: "completed" }, { type: "Observation", total: 500, processed: 500, status: "completed" }] });
+  api.pastRebuild({ id: "rx-errors", mode: "types", scope: ["Observation", "Patient", "Condition", "Encounter", "Procedure"], total: 300, processed: 300,
+    types: [{ type: "Observation", total: 200, processed: 200, status: "completed" }, { type: "Patient", total: 100, processed: 100, status: "completed" }],
+    cleared: ["Patient"],
+    errors: [
+      { type: "Observation", id: "obs-17", message: "document has more than 10000 nested objects", retryable: false },
+      { type: "Observation", id: "obs-18", message: "document has more than 10000 nested objects", retryable: false },
+    ] });
+  api.pastRebuild({ id: "rx-stopped", status: "failed", mode: "pending", scope: ["Encounter"], total: 80, processed: 30, interrupted: true,
+    types: [{ type: "Encounter", total: 80, processed: 30, status: "failed" }] });
+}
+
+test("Jobs: a running rebuild sits beside package jobs with its kind, scope, progress and actions; the kind filter keeps only rebuilds", async ({ page }) => {
+  const api = new FakeApi();
+  rebuildHistory(api);
+  api.pending = [{ type: "Observation", resources: 60 }, { type: "Patient", resources: 40 }, { type: "Condition", resources: 20 }];
+  api.reindexHold = true;
+  const install = api.job("install", "example.guide#1.1.0", { _hold: true, packagesTotal: 2, packagesDone: 0, resourcesTotal: 17, resourcesDone: 6 });
+  await open(page, api);
+  await page.getByRole("button", { name: "Rebuild index (3 types)" }).click();
+  await expect(page.locator("#pkg-reindex-progress")).toBeVisible();
+  api.reindexJobs[api.reindexJobs.length - 1].processed = 70;
+  api.syncTypes(api.reindexJobs[api.reindexJobs.length - 1]);
+  await page.locator(".ds-segmented").getByRole("link", { name: "Jobs" }).click();
+  const rows = page.locator("#pkg-jobs-rows");
+  const rebuilds = rows.locator('tr[data-kind="reindex"]');
+  await expect(rebuilds).toHaveCount(4);
+  const live = rebuilds.first();
+  await expect(live).toContainText("Observation, Patient …(+1)");
+  await expect(live).toContainText("Started by Ada Admin");
+  await expect(live.locator('.ds-badge[data-kind="reindex"]')).toHaveText("Index rebuild");
+  await expect(live.locator('.ds-badge[data-kind="running"]')).toBeVisible();
+  await expect(live.locator("progress")).toHaveAttribute("value", "58");
+  await expect(live).toContainText("70 / 120");
+  await expect(live.getByRole("button", { name: "Cancel" })).toBeVisible();
+  // The package install is in the same list.
+  await expect(rows.locator("tr", { hasText: install.package })).toHaveCount(1);
+  // Finished ones: whole endpoint, with errors, interrupted.
+  await expect(rebuilds.filter({ hasText: "Whole endpoint" })).toHaveCount(1);
+  await expect(rebuilds.filter({ hasText: "Observation, Patient …(+3)" }).locator('.ds-badge[data-kind="errors"]')).toHaveText("2");
+  await expect(rebuilds.filter({ hasText: "Encounter" }).locator('.ds-badge[data-kind="interrupted"]')).toBeVisible();
+  for (const r of await rebuilds.all()) await expect(r.locator('.ds-badge[data-kind="cancelled"]')).toHaveCount(0);
+
+  // Kind filter: only rebuilds.
+  await dsSelect(page.locator("#pkg-jobs-kind"), "reindex");
+  await expect(page).toHaveURL(/kind=reindex/);
+  await expect(rows.locator("tr")).toHaveCount(4);
+  await expect(rows.locator("tr", { hasText: install.package })).toHaveCount(0);
+
+  // Cancel from the row: it stops on the type it is on.
+  await live.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator(".ds-toast", { hasText: "Cancelling the search index rebuild" })).toBeVisible();
+  expect(api.reindexCancels).toHaveLength(1);
+  await expect(rebuilds.first().locator('.ds-badge[data-kind="cancelled"]')).toBeVisible();
+  await expect(rebuilds.first().getByRole("button", { name: "Cancel" })).toHaveCount(0);
+});
+
+test("a rebuild's record: per-type table, what it cleared, errors explained, cancel while it runs", async ({ page }) => {
+  const api = new FakeApi();
+  rebuildHistory(api);
+  await open(page, api, EP + "?view=jobs");
+  const rows = page.locator('#pkg-jobs-rows tr[data-kind="reindex"]');
+  await rows.filter({ hasText: "Observation, Patient …(+3)" }).getByRole("button", { name: "View" }).click();
+  const dlg = page.locator("#pkg-reindex-job");
+  await expect(dlg).toBeVisible();
+  await expect(page).toHaveURL(/reindex=rx-errors/);
+  await expect(dlg.locator("#pkg-rj-badges")).toContainText("Index rebuild");
+  await expect(dlg.locator('#pkg-rj-badges .ds-badge[data-kind="completed-with-errors"]')).toBeVisible();
+  await expect(dlg.locator("#pkg-rj-facts")).toContainText("Observation, Patient, Condition, Encounter, Procedure");
+  await expect(dlg.locator("#pkg-rj-facts")).toContainText("Named types");
+  await expect(dlg.locator("#pkg-rj-facts")).toContainText("Ada Admin");
+  await expect(dlg.locator("#pkg-rj-types tr")).toHaveCount(2);
+  await expect(dlg.locator('#pkg-rj-types tr[data-type="Observation"]')).toContainText("200 / 200");
+  await expect(dlg.locator('#pkg-rj-types tr[data-type="Observation"] .ds-badge[data-kind="errors"]')).toHaveText("2");
+  await expect(dlg.locator("[data-reindex-cleared]")).toHaveText("No longer pending: Patient");
+  const explained = dlg.locator('#pkg-rj-explain [data-explain="reindex_resource_rejected"]');
+  await expect(explained).toHaveCount(1);
+  await expect(explained).toContainText("Resources the search index could not take (2)");
+  await expect(explained).toContainText("Observation");
+  await expect(dlg.locator("#pkg-rj-cancel")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(dlg).toBeHidden();
+  await expect(page).not.toHaveURL(/reindex=/);
+
+  // Interrupted: explained, nothing cleared.
+  await rows.filter({ hasText: "Encounter" }).first().getByRole("button", { name: "View" }).click();
+  await expect(dlg.locator('#pkg-rj-problem [data-explain="reindex_interrupted"]')).toContainText("The server stopped during the rebuild");
+  await expect(dlg.locator("[data-reindex-cleared]")).toContainText("Nothing was marked up to date");
+  await page.keyboard.press("Escape");
+
+  // A running one, opened by its address, cancelled from the dialog.
+  api.pending = [{ type: "Observation", resources: 60 }, { type: "Patient", resources: 40 }];
+  api.reindexHold = true;
+  const live: RxJob = { id: "rx-live", status: "inprogress", total: 100, processed: 60, startedAt: new Date().toISOString(), mode: "pending",
+    scope: ["Observation", "Patient"], startedBy: "Ada Admin",
+    types: [{ type: "Observation", total: 60, processed: 0, status: "pending" }, { type: "Patient", total: 40, processed: 0, status: "pending" }] };
+  api.reindexJobs.push(live);
+  api.syncTypes(live);
+  await page.goto(BASE + EP + `?view=jobs&reindex=${live.id}`);
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator("#pkg-rj-meter")).toBeVisible();
+  await expect(dlg.locator('#pkg-rj-types tr[data-type="Observation"] .ds-badge[data-kind="completed"]')).toBeVisible();
+  await expect(dlg.locator("[data-reindex-cleared]")).toHaveText("Types are marked up to date when the rebuild ends.");
+  await dlg.locator("#pkg-rj-cancel").click();
+  await expect(dlg.locator('#pkg-rj-badges .ds-badge[data-kind="cancelled"]')).toBeVisible();
+  await expect(dlg.locator('#pkg-rj-types tr[data-type="Patient"] .ds-badge[data-kind="cancelled"]')).toBeVisible();
+  await expect(dlg.locator("[data-reindex-cleared]")).toHaveText("No longer pending: Observation");
+  await expect(dlg.locator("#pkg-rj-facts")).toContainText("Cancelled by");
+  await expect(dlg.locator("#pkg-rj-cancel")).toBeHidden();
+  // What it did not finish is still pending: the head offers it again.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Rebuild index (1 type)" })).toBeVisible();
+});
+
+test("the head's progress links to its job", async ({ page }) => {
+  const api = new FakeApi();
+  pendingTypes(api);
+  api.reindexHold = true;
+  await open(page, api);
+  await page.getByRole("button", { name: "Rebuild index (3 types)" }).click();
+  const view = page.locator(".ds-pg-head__actions #pkg-reindex-view");
+  await expect(view).toBeVisible();
+  await expect(view).toHaveText("View job");
+  await view.click();
+  const dlg = page.locator("#pkg-reindex-job");
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator("#pkg-rj-facts")).toContainText("rx-1");
+  await expect(dlg.locator("#pkg-rj-facts")).toContainText("Pending types (Rebuild index)");
+  await expect(dlg.locator("#pkg-rj-types tr")).toHaveCount(3);
+});
+
+test("zh-Hant: rebuild rows read 重建索引 and 整個端點", async ({ page, context }) => {
+  const api = new FakeApi();
+  rebuildHistory(api);
+  await context.addCookies([{ name: "hfs_lang", value: "zh-Hant", url: BASE }]);
+  await open(page, api, EP + "?view=jobs");
+  const rows = page.locator('#pkg-jobs-rows tr[data-kind="reindex"]');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first().locator('.ds-badge[data-kind="reindex"]')).toHaveText("重建索引");
+  await expect(rows.filter({ hasText: "整個端點" })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "已中斷" })).toHaveCount(1);
+});
+
 // ---------------------------------------------------------------- the real server: install onto data, rebuild
 
 // A minimal ustar archive + gzip: a package the server's .tgz upload takes.
@@ -1070,6 +1287,81 @@ test("on the real endpoint: a package with SearchParameters over existing data o
     await admin("DELETE", `/admin/packages/${encodeURIComponent(name)}/1.0.0?wait=30`);
     if (pendingOf(await statusBody())) await rebuildPending();
   }
+});
+
+test("on the real server: the activity chip counts a running rebuild and a package install and links to the endpoint's Jobs", async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  const req = page.request;
+  const chip = async () => {
+    const r = await req.get(BASE + "/ui/activity", { headers: { "HX-Request": "true" } });
+    return r.text();
+  };
+  const rebuild = async () => {
+    const r = await req.post(BASE + "/$reindex", {
+      headers: { "Content-Type": "application/fhir+json", Prefer: "respond-async" },
+      data: JSON.stringify({ resourceType: "Parameters", parameter: [{ name: "batchSize", valueInteger: 1 }] }),
+    });
+    const body = await r.json();
+    if (r.status() === 409) return body.issue[0].extension[0].extension.find((e: any) => e.url === "jobId").valueString as string;
+    expect(r.status(), JSON.stringify(body)).toBe(202);
+    return body.parameter.find((p: any) => p.name === "jobId").valueString as string;
+  };
+  // A whole-endpoint rebuild a resource at a time: long enough to watch.
+  const id = await rebuild();
+  try {
+    await expect.poll(chip, { timeout: 15_000 }).toMatch(/data-reindex="1"/);
+    const html = await chip();
+    expect(html).toContain('href="/ui/e/default/data/packages?view=jobs"');
+    expect(html).toMatch(/Rebuilding the search index|jobs running/);
+    // The page's chip shows it and takes you to the endpoint's Jobs.
+    await page.goto(BASE + "/ui");
+    const pageChip = page.locator("#activity-chip");
+    await expect(pageChip).toHaveClass(/activity-chip--busy/, { timeout: 35_000 });
+    await pageChip.click();
+    await expect(page).toHaveURL(/\/ui\/e\/default\/data\/packages\?view=jobs/);
+    const row = page.locator(`#pkg-jobs-rows tr[data-kind="reindex"]`).first();
+    await expect(row).toContainText("Whole endpoint");
+    await expect(row.locator('.ds-badge[data-kind="running"]')).toBeVisible();
+
+    // A package install counts too.
+    const name = `e2e.chip${Date.now()}`;
+    const files: Record<string, string> = {
+      "package/package.json": JSON.stringify({ name, version: "1.0.0", fhirVersions: ["4.0.1"], title: "E2E chip", canonical: "http://e2e.example.org", dependencies: {} }),
+    };
+    for (let i = 0; i < 400; i++) files[`package/Basic-chip-${i}.json`] = JSON.stringify({ resourceType: "Basic", id: `chip-${i}`, code: { text: `chip ${i}` } });
+    const admin = (method: string, path: string, body?: { b64?: string; json?: any }) =>
+      page.evaluate(async ({ method, path, body }) => {
+        const headers: Record<string, string> = { Accept: "application/json" };
+        let data: BodyInit | undefined;
+        if (body?.b64) {
+          headers["Content-Type"] = "application/gzip";
+          data = Uint8Array.from(atob(body.b64), (c) => c.charCodeAt(0));
+        } else if (body?.json) {
+          headers["Content-Type"] = "application/json";
+          data = JSON.stringify(body.json);
+        }
+        const r = await fetch(path, { method, headers, body: data, credentials: "same-origin" });
+        return { ok: r.ok, text: await r.text() };
+      }, { method, path, body });
+    let r = await admin("POST", "/admin/packages?wait=30", { b64: tgz(files).toString("base64") });
+    expect(r.ok, r.text).toBeTruthy();
+    r = await admin("POST", "/admin/packages", { json: { package: `${name}#1.0.0`, options: { includeExamples: true } } });
+    expect(r.ok, r.text).toBeTruthy();
+    const job = JSON.parse(r.text);
+    try {
+      await expect.poll(chip, { timeout: 15_000, intervals: [100] }).toMatch(/data-packages="1"/);
+    } finally {
+      await expect.poll(async () => JSON.parse((await admin("GET", `/admin/packages/jobs/${job.id}?wait=30`)).text).status, { timeout: 60_000 }).not.toMatch(/queued|running/);
+      await admin("DELETE", `/admin/packages/${encodeURIComponent(name)}/1.0.0?wait=30`);
+    }
+  } finally {
+    await req.delete(BASE + `/$reindex-status/${id}`);
+  }
+  // Cancelled: the chip goes idle again and the job is recorded as cancelled.
+  await expect.poll(chip, { timeout: 30_000 }).not.toMatch(/data-reindex=/);
+  const job = await (await req.get(BASE + `/$reindex-status/${id}`, { headers: { Accept: "application/fhir+json" } })).json();
+  expect(job.parameter.find((p: any) => p.name === "jobStatus").valueCode).toBe("cancelled");
 });
 
 test("zh-Hant: discard and rebuild read in the owner's words", async ({ page, context }) => {

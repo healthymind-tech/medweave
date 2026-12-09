@@ -374,6 +374,10 @@ impl ResourceStorage for IndexingSubmitJobs {
         self.inner.reindex_freshness_store()
     }
 
+    fn reindex_job_store(&self) -> Option<Arc<dyn crate::core::reindex_jobs::ReindexJobStore>> {
+        self.inner.reindex_job_store()
+    }
+
     fn package_store(&self) -> Option<Arc<dyn crate::core::PackageStore>> {
         self.inner.package_store()
     }

@@ -156,6 +156,7 @@ pub mod bulk_submit_validation;
 pub mod chain_access;
 pub mod cluster_sync;
 pub mod config;
+pub mod console_activity;
 mod dashboard;
 pub mod endpoint;
 pub mod error;
@@ -1269,6 +1270,25 @@ where
         info!("Package administration is ENABLED (HFS_ADMIN_UI=true): /admin/packages");
     }
     package_manager.spawn_startup();
+    // The console's activity chip counts package installs / removals and
+    // search index rebuilds; without an audit pipeline the rebuilds' audit
+    // events are kept in their tenant, like package installs'.
+    helios_observability::console_activity::set_source(Arc::new(
+        console_activity::RestActivity::new(&package_manager, state.reindex()),
+    ));
+    if let Some(reindex) = state.reindex()
+        && !reindex.has_audit()
+        && state.audit_sink().is_none()
+    {
+        reindex.set_fallback_audit(
+            Arc::new(console_activity::TenantAuditStore::new(
+                Arc::clone(&storage_arc) as Arc<dyn ResourceStorage>,
+                &package_manager,
+                config.default_fhir_version,
+            )),
+            state.audit_source_observer().to_string(),
+        );
+    }
     let package_upload_limit = usize::try_from(config.packages.max_size).unwrap_or(usize::MAX);
 
     // Build the router with all FHIR routes

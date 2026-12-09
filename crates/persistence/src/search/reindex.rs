@@ -68,6 +68,58 @@ pub mod audit {
         sink.record(builder.build()).await;
     }
 
+    /// One job lifecycle event (start, cancel request, end) with what the
+    /// console's audit trail shows: the actor, the job's scope and mode and,
+    /// in `description`, the result in words.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_reindex_job_event(
+        sink: &dyn AuditSink,
+        source_observer: &str,
+        agent: Option<&str>,
+        tenant: Option<&str>,
+        job_id: &str,
+        phase: &str,
+        mode: Option<&str>,
+        resource_types: &[String],
+        resources_processed: u64,
+        outcome: &str,
+        description: String,
+    ) {
+        let mut builder = AuditEventBuilder::new(source_observer)
+            .event_code(helios_audit::balp::event_codes::APPLICATION_ACTIVITY)
+            .action(AuditAction::Execute)
+            .outcome(outcome)
+            .outcome_desc(description)
+            .detail("audit-operation", "reindex")
+            .detail("job-id", job_id)
+            .detail("phase", phase)
+            .detail("resources-processed", resources_processed.to_string());
+        if let Some(mode) = mode {
+            builder = builder.detail("mode", mode.to_string());
+        }
+        builder = builder.detail(
+            "resource-types",
+            if resource_types.is_empty() {
+                "*".to_string()
+            } else {
+                resource_types.join(",")
+            },
+        );
+        if let Some(t) = tenant {
+            builder = builder.detail("tenant", t.to_string()).tenant(t);
+        }
+        builder = match agent.filter(|a| !a.trim().is_empty()) {
+            Some(a) => builder
+                .agent(a, None, true)
+                .secondary_agent(REINDEX_DEVICE, Some("HFS search index".to_string())),
+            None => builder.agent(REINDEX_DEVICE, Some("HFS search index".to_string()), false),
+        };
+        sink.record(builder.build()).await;
+    }
+
+    /// The agent recorded for the server's own part in a rebuild.
+    pub const REINDEX_DEVICE: &str = "Device/hfs-reindex";
+
     #[cfg(test)]
     mod tests {
         use helios_audit::{AuditAction, AuditEventBuilder};
@@ -912,6 +964,30 @@ impl ReindexRequest {
             && !self.metadata_only
     }
 
+    /// How the request scopes the rebuild, as a job record's `mode`:
+    /// `resources` (named ids), `range` (an id range), `since`
+    /// (`updatedSince`), `clear` (`clearOnly`), `metadata`
+    /// (`metadataOnly`), `types` (named types) or `whole`. The REST layer
+    /// says `pending` for a rebuild of the pending types, and the automatic
+    /// rebuild after a bulk submit is `automatic`.
+    pub fn mode(&self) -> &'static str {
+        if self.resource_ids.is_some() {
+            "resources"
+        } else if self.id_start.is_some() || self.id_end.is_some() {
+            "range"
+        } else if self.updated_since.is_some() {
+            "since"
+        } else if self.clear_only {
+            "clear"
+        } else if self.metadata_only {
+            "metadata"
+        } else if self.resource_types.is_some() {
+            "types"
+        } else {
+            "whole"
+        }
+    }
+
     /// Creates a reindex request for specific resource types.
     pub fn for_types<I, S>(types: I) -> Self
     where
@@ -1222,6 +1298,127 @@ pub struct ReindexProgress {
     /// written and the resource is reported OK.
     #[serde(default)]
     pub parameter_warnings: BTreeMap<String, ParameterFailureTally>,
+
+    /// When the job was accepted (RFC 3339); `started_at` is when its task
+    /// began work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+
+    /// Who started it: the console user, token subject or client the
+    /// request authenticated as. `None` for a rebuild the server started
+    /// itself (after a bulk submit) or an unauthenticated deployment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
+
+    /// How it was started (see [`ReindexRequest::mode`]): `whole`,
+    /// `pending`, `types`, `resources`, `range`, `since`, `clear`,
+    /// `metadata` or `automatic`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+
+    /// The resource types the request named; empty for the whole tenant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope_types: Vec<String>,
+
+    /// Per-type progress, in the order the run works through them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<ReindexTypeProgress>,
+
+    /// The types this job marked fresh in the search-index freshness record
+    /// (no longer pending), when it cleared only some types.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cleared_types: Vec<String>,
+
+    /// Whether this job marked the whole tenant fresh.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cleared_tenant: bool,
+
+    /// Who asked to cancel the job, when someone did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled_by: Option<String>,
+
+    /// The job was running when its process stopped (a restart or crash);
+    /// its status is `failed` and nothing it did was recorded as fresh.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
+
+    /// The explained cause of a failed or interrupted job
+    /// (`reindex_failed`, `reindex_interrupted`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+}
+
+/// Where one resource type of a job stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReindexTypeStatus {
+    /// Not reached yet.
+    Pending,
+    /// Being rebuilt.
+    Running,
+    /// Every page was worked through.
+    Completed,
+    /// The run stopped with an error while on this type.
+    Failed,
+    /// The run was cancelled while on this type, or before reaching it.
+    Cancelled,
+}
+
+impl ReindexTypeStatus {
+    /// The status code (`pending`, `running`, …).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// Progress of one resource type within a job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReindexTypeProgress {
+    /// The resource type.
+    pub resource_type: String,
+    /// Where it stands.
+    pub status: ReindexTypeStatus,
+    /// Resources of the type in scope (counted before the first page).
+    pub total: u64,
+    /// Resources worked through.
+    pub processed: u64,
+    /// Index entries written.
+    #[serde(default)]
+    pub entries: u64,
+    /// Resources that could not be indexed.
+    #[serde(default)]
+    pub errors: u64,
+    /// Of [`Self::errors`], those a rerun may fix (transient).
+    #[serde(default)]
+    pub retryable_errors: u64,
+    /// When the run reached the type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    /// When the run left it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
+}
+
+impl ReindexTypeProgress {
+    fn new(resource_type: &str, total: u64) -> Self {
+        Self {
+            resource_type: resource_type.to_string(),
+            status: ReindexTypeStatus::Pending,
+            total,
+            processed: 0,
+            entries: 0,
+            errors: 0,
+            retryable_errors: 0,
+            started_at: None,
+            finished_at: None,
+        }
+    }
 }
 
 /// An error encountered during reindexing.
@@ -1376,7 +1573,72 @@ impl ReindexProgress {
             metadata_updated: 0,
             orphans_removed: 0,
             parameter_warnings: BTreeMap::new(),
+            created_at: None,
+            started_by: None,
+            mode: None,
+            scope_types: Vec::new(),
+            types: Vec::new(),
+            cleared_types: Vec::new(),
+            cleared_tenant: false,
+            cancelled_by: None,
+            interrupted: false,
+            error_code: None,
         }
+    }
+
+    /// The job's status in the console's job vocabulary (the package jobs'
+    /// one): `queued`, `running`, `succeeded`, `completed-with-errors`,
+    /// `failed` or `cancelled`. [`Self::status`] keeps the `$reindex-status`
+    /// codes clients already read.
+    pub fn job_status(&self) -> &'static str {
+        match self.status {
+            ReindexStatus::Queued => "queued",
+            ReindexStatus::InProgress => "running",
+            ReindexStatus::Completed if self.error_count() > 0 => "completed-with-errors",
+            ReindexStatus::Completed => "succeeded",
+            ReindexStatus::Failed => "failed",
+            ReindexStatus::Cancelled => "cancelled",
+        }
+    }
+
+    /// The per-type entry of `resource_type`, if the run lists it.
+    fn type_mut(&mut self, resource_type: &str) -> Option<&mut ReindexTypeProgress> {
+        self.types
+            .iter_mut()
+            .find(|t| t.resource_type == resource_type)
+    }
+
+    /// Closes the type being worked on (and marks the ones never reached)
+    /// when the run stops short with `status`.
+    fn stop_types(&mut self, status: ReindexTypeStatus) {
+        self.stop_types_at(status, chrono::Utc::now().to_rfc3339());
+    }
+
+    /// [`Self::stop_types`] at the instant `now` (an interrupted job's last
+    /// record, not the time it is read).
+    fn stop_types_at(&mut self, status: ReindexTypeStatus, now: String) {
+        for t in &mut self.types {
+            match t.status {
+                ReindexTypeStatus::Running => {
+                    t.status = status;
+                    t.finished_at = Some(now.clone());
+                }
+                ReindexTypeStatus::Pending if status == ReindexTypeStatus::Cancelled => {
+                    t.status = ReindexTypeStatus::Cancelled;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The types the run worked through completely and without a resource
+    /// error: what a run that stopped short may still mark fresh.
+    pub fn clean_types(&self) -> Vec<String> {
+        self.types
+            .iter()
+            .filter(|t| t.status == ReindexTypeStatus::Completed && t.errors == 0)
+            .map(|t| t.resource_type.clone())
+            .collect()
     }
 
     /// Returns the progress percentage (0-100).
@@ -1459,7 +1721,8 @@ impl ReindexProgress {
                     {"name": "resourceType", "valueCode": error.resource_type},
                     {"name": "resourceId", "valueId": error.resource_id},
                     {"name": "message", "valueString": error.error},
-                    {"name": "retryable", "valueBoolean": error.retryable}
+                    {"name": "retryable", "valueBoolean": error.retryable},
+                    {"name": "code", "valueCode": if error.retryable { "storage_error" } else { "reindex_resource_rejected" }}
                 ]
             }));
         }
@@ -1478,7 +1741,65 @@ impl ReindexProgress {
                 ]
             }));
         }
+        parameter.extend(self.job_parameters());
         serde_json::json!({"resourceType": "Parameters", "parameter": parameter})
+    }
+
+    /// The job-record parameters of [`Self::to_parameters`] (who, how, the
+    /// per-type table, what it cleared), after the progress ones.
+    fn job_parameters(&self) -> Vec<serde_json::Value> {
+        use serde_json::json;
+        let mut out = vec![json!({"name": "jobStatus", "valueCode": self.job_status()})];
+        if let Some(at) = &self.created_at {
+            out.push(json!({"name": "createdAt", "valueDateTime": at}));
+        }
+        if let Some(who) = &self.started_by {
+            out.push(json!({"name": "startedBy", "valueString": who}));
+        }
+        if let Some(mode) = &self.mode {
+            out.push(json!({"name": "mode", "valueCode": mode}));
+        }
+        for t in &self.scope_types {
+            out.push(json!({"name": "scopeType", "valueCode": t}));
+        }
+        if let Some(who) = &self.cancelled_by {
+            out.push(json!({"name": "cancelledBy", "valueString": who}));
+        }
+        if self.interrupted {
+            out.push(json!({"name": "interrupted", "valueBoolean": true}));
+        }
+        if let Some(code) = &self.error_code {
+            out.push(json!({"name": "errorCode", "valueCode": code}));
+        }
+        for t in &self.types {
+            let mut part = vec![
+                json!({"name": "resourceType", "valueCode": t.resource_type}),
+                json!({"name": "status", "valueCode": t.status.as_str()}),
+                json!({"name": "total", "valueInteger": t.total}),
+                json!({"name": "processed", "valueInteger": t.processed}),
+                json!({"name": "entries", "valueInteger": t.entries}),
+                json!({"name": "errorCount", "valueInteger": t.errors}),
+                json!({"name": "retryableErrors", "valueInteger": t.retryable_errors}),
+            ];
+            if let Some(at) = &t.started_at {
+                part.push(json!({"name": "startedAt", "valueDateTime": at}));
+            }
+            if let Some(at) = &t.finished_at {
+                part.push(json!({"name": "completedAt", "valueDateTime": at}));
+            }
+            out.push(json!({"name": "type", "part": part}));
+        }
+        if self.cleared_tenant || !self.cleared_types.is_empty() {
+            let mut part = Vec::new();
+            if self.cleared_tenant {
+                part.push(json!({"name": "tenant", "valueBoolean": true}));
+            }
+            for t in &self.cleared_types {
+                part.push(json!({"name": "resourceType", "valueCode": t}));
+            }
+            out.push(json!({"name": "cleared", "part": part}));
+        }
+        out
     }
 }
 
@@ -1875,6 +2196,142 @@ pub struct ReindexOperation {
     /// `SearchParameter` changed; a run that rebuilds whole types updates it
     /// (see [`super::reindex_freshness`]).
     freshness: Arc<super::reindex_freshness::ReindexFreshness>,
+    /// Where job records are kept (`None`: only the in-memory map).
+    job_store: Option<Arc<dyn crate::core::reindex_jobs::ReindexJobStore>>,
+    /// The audit sink used when [`Self::with_audit`] set none (the REST
+    /// layer stores events in the tenant then, like package installs).
+    fallback_audit: OnceLock<ReindexAudit>,
+    /// A stored running job whose record was not written for this long is
+    /// reported as interrupted (its process is gone).
+    stale_after: Duration,
+}
+
+/// How often a running job's record is rewritten (its heartbeat).
+const JOB_HEARTBEAT: Duration = Duration::from_secs(3);
+/// A running job whose record is older than this belongs to a process that
+/// stopped: it is reported, and recorded, as interrupted.
+const JOB_STALE_AFTER: Duration = Duration::from_secs(20);
+/// How often unfinished records of stopped processes are looked for.
+const JOB_RECOVERY_INTERVAL: Duration = Duration::from_secs(30);
+
+/// The message of an interrupted job.
+pub const INTERRUPTED_MESSAGE: &str = "The server stopped while this rebuild was running.      Nothing it rebuilt was recorded as up to date, so its types are still pending.";
+
+/// `progress` as a job whose process stopped while it ran.
+pub fn interrupted(mut progress: ReindexProgress, at: Option<&str>) -> ReindexProgress {
+    progress.status = ReindexStatus::Failed;
+    progress.interrupted = true;
+    progress.error_code = Some("reindex_interrupted".to_string());
+    progress.error_message = Some(INTERRUPTED_MESSAGE.to_string());
+    let at = at
+        .map(str::to_string)
+        .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+    progress.completed_at = Some(at.clone());
+    progress.current_resource_type = None;
+    progress.stop_types_at(ReindexTypeStatus::Failed, at);
+    progress
+}
+
+/// Whether a record written at `updated_at` is older than `stale_after`.
+fn record_is_stale(updated_at: &str, stale_after: Duration) -> bool {
+    match chrono::DateTime::parse_from_rfc3339(updated_at) {
+        Ok(at) => {
+            chrono::Utc::now().signed_duration_since(at)
+                > chrono::Duration::from_std(stale_after).unwrap_or(chrono::Duration::MAX)
+        }
+        Err(_) => true,
+    }
+}
+
+/// A stored record as the job it describes: one still recorded as running
+/// that no live process updates any more is interrupted.
+fn stored_progress(
+    record: &crate::core::reindex_jobs::StoredReindexJob,
+    stale_after: Duration,
+) -> Option<ReindexProgress> {
+    let progress: ReindexProgress = serde_json::from_value(record.document.clone()).ok()?;
+    if progress.status.is_running() && record_is_stale(&record.updated_at, stale_after) {
+        Some(interrupted(progress, Some(&record.updated_at)))
+    } else {
+        Some(progress)
+    }
+}
+
+/// Writes the job's current record, if there is a store.
+async fn persist_job(
+    store: Option<&Arc<dyn crate::core::reindex_jobs::ReindexJobStore>>,
+    jobs: &ReindexJobs,
+    job_id: &str,
+) {
+    let Some(store) = store else { return };
+    let Some(progress) = jobs.read().get(job_id).cloned() else {
+        return;
+    };
+    save_progress(store.as_ref(), &progress).await;
+}
+
+async fn save_progress(
+    store: &dyn crate::core::reindex_jobs::ReindexJobStore,
+    progress: &ReindexProgress,
+) {
+    let Some(tenant) = progress.tenant_id.as_deref() else {
+        return;
+    };
+    let Ok(document) = serde_json::to_value(progress) else {
+        return;
+    };
+    let status = match progress.status {
+        ReindexStatus::Queued => "queued",
+        ReindexStatus::InProgress => "inprogress",
+        ReindexStatus::Completed => "completed",
+        ReindexStatus::Failed => "failed",
+        ReindexStatus::Cancelled => "cancelled",
+    };
+    let created = progress
+        .created_at
+        .clone()
+        .or_else(|| progress.started_at.clone())
+        .unwrap_or_default();
+    if let Err(e) = store
+        .save_reindex_job(tenant, &progress.job_id, status, &created, &document)
+        .await
+    {
+        tracing::warn!(job_id = %progress.job_id, error = %e, "recording the reindex job failed");
+    }
+}
+
+/// Records every unfinished job of a stopped process as interrupted.
+async fn recover_stale_jobs(
+    store: &dyn crate::core::reindex_jobs::ReindexJobStore,
+    jobs: &ReindexJobs,
+    stale_after: Duration,
+) -> usize {
+    let records = match store.unfinished_reindex_jobs().await {
+        Ok(records) => records,
+        Err(e) => {
+            tracing::warn!(error = %e, "reading unfinished reindex jobs failed");
+            return 0;
+        }
+    };
+    let mut recovered = 0;
+    for record in records {
+        if jobs.read().contains_key(&record.job_id)
+            || !record_is_stale(&record.updated_at, stale_after)
+        {
+            continue;
+        }
+        let Some(progress) = stored_progress(&record, Duration::ZERO) else {
+            continue;
+        };
+        tracing::warn!(
+            tenant = %record.tenant_id,
+            job_id = %record.job_id,
+            "a search index rebuild was running when its server stopped; recorded as interrupted (its types stay pending)"
+        );
+        save_progress(store, &progress).await;
+        recovered += 1;
+    }
+    recovered
 }
 
 impl ReindexOperation {
@@ -1916,7 +2373,80 @@ impl ReindexOperation {
             progress_interval: REINDEX_PROGRESS_INTERVAL,
             prefetch: true,
             default_batch_bytes: 0,
+            job_store: None,
+            fallback_audit: OnceLock::new(),
+            stale_after: JOB_STALE_AFTER,
         }
+    }
+
+    /// Keeps job records in `store` (when `Some`), so the job history
+    /// survives a restart, and records the unfinished jobs of a process that
+    /// stopped as interrupted (now, when a runtime is running, and every
+    /// [`JOB_RECOVERY_INTERVAL`]).
+    pub fn with_job_store(
+        mut self,
+        store: Option<Arc<dyn crate::core::reindex_jobs::ReindexJobStore>>,
+    ) -> Self {
+        self.job_store = store;
+        if let (Some(store), Ok(runtime)) = (
+            self.job_store.clone(),
+            tokio::runtime::Handle::try_current(),
+        ) {
+            let jobs = Arc::downgrade(&self.jobs);
+            let stale_after = self.stale_after;
+            runtime.spawn(async move {
+                loop {
+                    {
+                        let Some(jobs) = jobs.upgrade() else { break };
+                        recover_stale_jobs(store.as_ref(), &jobs, stale_after).await;
+                    }
+                    tokio::time::sleep(JOB_RECOVERY_INTERVAL).await;
+                }
+            });
+        }
+        self
+    }
+
+    /// Overrides how old a running job's record must be before it counts as
+    /// interrupted; tests only.
+    #[doc(hidden)]
+    pub fn with_stale_after(mut self, after: Duration) -> Self {
+        self.stale_after = after;
+        self
+    }
+
+    /// Records the unfinished jobs of a stopped process as interrupted now;
+    /// returns how many. Runs on its own after [`Self::with_job_store`].
+    pub async fn recover_interrupted_jobs(&self) -> usize {
+        match &self.job_store {
+            Some(store) => recover_stale_jobs(store.as_ref(), &self.jobs, self.stale_after).await,
+            None => 0,
+        }
+    }
+
+    /// Sends lifecycle `AuditEvent`s to `sink` when [`Self::with_audit`]
+    /// configured none. The first call wins.
+    pub fn set_fallback_audit(
+        &self,
+        sink: Arc<dyn helios_audit::AuditSink>,
+        source_observer: impl Into<String>,
+    ) {
+        let _ = self.fallback_audit.set(ReindexAudit {
+            sink,
+            source_observer: source_observer.into(),
+        });
+    }
+
+    /// Whether lifecycle events go to an audit sink configured with
+    /// [`Self::with_audit`].
+    pub fn has_audit(&self) -> bool {
+        self.audit.is_some()
+    }
+
+    fn audit_sink(&self) -> Option<ReindexAudit> {
+        self.audit
+            .clone()
+            .or_else(|| self.fallback_audit.get().cloned())
     }
 
     /// Sets the page byte cap that applies to a run whose request carries no
@@ -2022,7 +2552,22 @@ impl ReindexOperation {
         request: ReindexRequest,
         agent: Option<String>,
     ) -> Result<String, ReindexError> {
-        let (job_id, _task_exit) = self.start_tracked(tenant, request, agent).await?;
+        let (job_id, _task_exit) = self.start_tracked(tenant, request, agent, None).await?;
+        Ok(job_id)
+    }
+
+    /// [`Self::start`], recording `mode` as how the job was started (the
+    /// REST layer's `pending`) instead of the one the request implies.
+    pub async fn start_with_mode(
+        &self,
+        tenant: TenantContext,
+        request: ReindexRequest,
+        agent: Option<String>,
+        mode: &str,
+    ) -> Result<String, ReindexError> {
+        let (job_id, _task_exit) = self
+            .start_tracked(tenant, request, agent, Some(mode.to_string()))
+            .await?;
         Ok(job_id)
     }
 
@@ -2037,6 +2582,7 @@ impl ReindexOperation {
         tenant: TenantContext,
         request: ReindexRequest,
         agent: Option<String>,
+        mode: Option<String>,
     ) -> Result<(String, oneshot::Receiver<()>), ReindexError> {
         let mut request = request;
         request.validate()?;
@@ -2070,9 +2616,25 @@ impl ReindexOperation {
         progress.resource_scoped = request.resource_ids.is_some();
         progress.updated_since = request.updated_since.map(|since| since.to_rfc3339());
         progress.metadata_only = request.metadata_only;
+        progress.created_at = Some(chrono::Utc::now().to_rfc3339());
+        progress.started_by = agent.clone();
+        let mode = mode.unwrap_or_else(|| request.mode().to_string());
+        progress.mode = Some(mode.clone());
+        progress.scope_types = match (&request.resource_ids, &request.resource_types) {
+            (Some(ids), _) => ids
+                .iter()
+                .map(|r| r.resource_type.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            (None, Some(types)) => types.clone(),
+            (None, None) => Vec::new(),
+        };
+        let scope_types = progress.scope_types.clone();
 
         // Store the job
         self.jobs.write().insert(job_id.clone(), progress);
+        persist_job(self.job_store.as_ref(), &self.jobs, &job_id).await;
 
         // Create the cancellation flag
         let (cancel_tx, cancel_rx) = watch::channel(false);
@@ -2085,8 +2647,6 @@ impl ReindexOperation {
             jobs: self.jobs.clone(),
             channels: self.cancel_channels.clone(),
         };
-
-        let requested_types = request.resource_types.clone().unwrap_or_default();
 
         // The stored SearchParameters this run indexes under, captured before
         // it starts: a clean run that rebuilds whole types records them, so a
@@ -2103,17 +2663,23 @@ impl ReindexOperation {
 
         // Emitted before the spawn so the start event can never be ordered
         // after a terminal event from the background task.
-        if let Some(audit) = &self.audit {
-            audit::record_reindex_event(
+        let audit = self.audit_sink();
+        if let Some(audit) = &audit {
+            audit::record_reindex_job_event(
                 audit.sink.as_ref(),
                 &audit.source_observer,
                 agent.as_deref(),
                 Some(tenant.tenant_id().as_str()),
                 &job_id,
                 "start",
-                &requested_types,
+                Some(&mode),
+                &scope_types,
                 0,
                 "0",
+                format!(
+                    "Search index rebuild started ({mode}): {}",
+                    scope_text(&scope_types)
+                ),
             )
             .await;
         }
@@ -2122,12 +2688,30 @@ impl ReindexOperation {
         let writers = self.writers.clone();
         let registries = self.registries.clone();
         let jobs = self.jobs.clone();
-        let audit = self.audit.clone();
+        let job_store = self.job_store.clone();
         let progress_interval = self.progress_interval;
         let prefetch = self.prefetch;
         let job_id_clone = job_id.clone();
         let audit_tenant = tenant.tenant_id().as_str().to_string();
         let (task_exit_tx, task_exit_rx) = oneshot::channel();
+
+        // The running job's record is rewritten every few seconds (its
+        // heartbeat), until the task below stops it.
+        let (heartbeat_stop, mut heartbeat_stopped) = oneshot::channel::<()>();
+        if let Some(store) = job_store.clone() {
+            let jobs = Arc::downgrade(&self.jobs);
+            let job_id = job_id.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = &mut heartbeat_stopped => break,
+                        _ = tokio::time::sleep(JOB_HEARTBEAT) => {}
+                    }
+                    let Some(jobs) = jobs.upgrade() else { break };
+                    persist_job(Some(&store), &jobs, &job_id).await;
+                }
+            });
+        }
 
         // Spawn background task
         tokio::spawn(async move {
@@ -2160,17 +2744,30 @@ impl ReindexOperation {
                 tracing::error!(job_id = %job_id_clone, "reindex task panicked");
             }
             task_exit.signal();
+            let _ = heartbeat_stop.send(());
+            persist_job(job_store.as_ref(), &jobs, &job_id_clone).await;
+            if let Some(store) = &job_store
+                && let Err(e) = store
+                    .prune_reindex_jobs(
+                        &audit_tenant,
+                        crate::core::reindex_jobs::MAX_REINDEX_JOBS_PER_TENANT,
+                    )
+                    .await
+            {
+                tracing::warn!(error = %e, "pruning old reindex job records failed");
+            }
 
             // Terminal audit event, read back from whatever state the run left
             // the job in.
             if let Some(audit) = audit {
-                let (status, processed, has_errors) = {
+                let (status, processed, has_errors, description) = {
                     let guard = jobs.read();
                     let progress = guard.get(&job_id_clone);
                     (
                         progress.map(|p| p.status).unwrap_or(ReindexStatus::Failed),
                         progress.map(|p| p.processed_resources).unwrap_or(0),
                         progress.is_some_and(ReindexProgress::has_errors),
+                        progress.map(end_description).unwrap_or_default(),
                     )
                 };
                 let (phase, outcome) = match status {
@@ -2187,16 +2784,18 @@ impl ReindexOperation {
                         ("fail", "8")
                     }
                 };
-                audit::record_reindex_event(
+                audit::record_reindex_job_event(
                     audit.sink.as_ref(),
                     &audit.source_observer,
                     agent.as_deref(),
                     Some(&audit_tenant),
                     &job_id_clone,
                     phase,
-                    &requested_types,
+                    Some(&mode),
+                    &scope_types,
                     processed,
                     outcome,
+                    description,
                 )
                 .await;
             }
@@ -2222,11 +2821,125 @@ impl ReindexOperation {
         tenant_id: &str,
         job_id: &str,
     ) -> Option<ReindexProgress> {
-        self.jobs
+        let live = self
+            .jobs
             .read()
             .get(job_id)
             .filter(|p| p.tenant_id.as_deref() == Some(tenant_id))
+            .cloned();
+        if live.is_some() {
+            return live;
+        }
+        // A job of an earlier process (or one evicted from memory) is read
+        // back from its record.
+        let store = self.job_store.as_ref()?;
+        match store.load_reindex_job(tenant_id, job_id).await {
+            Ok(Some(record)) => stored_progress(&record, self.stale_after),
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!(error = %e, "reading a reindex job record failed");
+                None
+            }
+        }
+    }
+
+    /// The tenant's jobs, newest first: the ones in this process and the
+    /// recorded ones (a restart keeps the history), at most `limit`.
+    pub async fn list_jobs_for_tenant(
+        &self,
+        tenant_id: &str,
+        limit: usize,
+    ) -> Vec<ReindexProgress> {
+        let mut jobs: Vec<ReindexProgress> = self
+            .jobs
+            .read()
+            .values()
+            .filter(|p| p.tenant_id.as_deref() == Some(tenant_id))
             .cloned()
+            .collect();
+        if let Some(store) = &self.job_store {
+            match store.list_reindex_jobs(tenant_id, limit).await {
+                Ok(records) => {
+                    for record in records {
+                        if jobs.iter().any(|j| j.job_id == record.job_id) {
+                            continue;
+                        }
+                        if let Some(progress) = stored_progress(&record, self.stale_after) {
+                            jobs.push(progress);
+                        }
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "listing reindex job records failed"),
+            }
+        }
+        let key = |p: &ReindexProgress| {
+            p.created_at
+                .as_deref()
+                .or(p.started_at.as_deref())
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .map(|at| at.timestamp_micros())
+                .unwrap_or(i64::MIN)
+        };
+        jobs.sort_by(|a, b| key(b).cmp(&key(a)).then_with(|| b.job_id.cmp(&a.job_id)));
+        jobs.truncate(limit);
+        jobs
+    }
+
+    /// Cancels a job owned by `tenant_id` on behalf of `who` (recorded on
+    /// the job and in an audit event). [`ReindexError::JobNotFound`] for an
+    /// unknown id, another tenant's job, or a job no process here runs.
+    pub async fn cancel_for_tenant_by(
+        &self,
+        tenant_id: &str,
+        job_id: &str,
+        who: Option<String>,
+    ) -> Result<(), ReindexError> {
+        let running = {
+            let jobs = self.jobs.read();
+            match jobs.get(job_id) {
+                Some(p) if p.tenant_id.as_deref() == Some(tenant_id) => p.status.is_running(),
+                _ => {
+                    return Err(ReindexError::JobNotFound {
+                        job_id: job_id.to_string(),
+                    });
+                }
+            }
+        };
+        if !running {
+            return Ok(());
+        }
+        let (mode, scope, processed) = {
+            let mut jobs = self.jobs.write();
+            match jobs.get_mut(job_id) {
+                Some(p) => {
+                    p.cancelled_by = who.clone();
+                    (p.mode.clone(), p.scope_types.clone(), p.processed_resources)
+                }
+                None => (None, Vec::new(), 0),
+            }
+        };
+        self.cancel(job_id).await?;
+        persist_job(self.job_store.as_ref(), &self.jobs, job_id).await;
+        if let Some(audit) = self.audit_sink() {
+            audit::record_reindex_job_event(
+                audit.sink.as_ref(),
+                &audit.source_observer,
+                who.as_deref(),
+                Some(tenant_id),
+                job_id,
+                "cancel-request",
+                mode.as_deref(),
+                &scope,
+                processed,
+                "0",
+                format!(
+                    "Cancellation of search index rebuild {job_id} requested: {}",
+                    scope_text(&scope)
+                ),
+            )
+            .await;
+        }
+        Ok(())
     }
 
     /// Cancels a running job owned by `tenant_id`.
@@ -2725,7 +3438,12 @@ impl AutomaticReindexCoordinator {
             }
 
             let mut started = op
-                .start_tracked(tenant.clone(), scope.request(options), None)
+                .start_tracked(
+                    tenant.clone(),
+                    scope.request(options),
+                    None,
+                    Some("automatic".to_string()),
+                )
                 .await;
             // A source without a time index (S3) refuses a floor (#945 L3):
             // the generation then walks its types whole, as it did before
@@ -2743,7 +3461,12 @@ impl AutomaticReindexCoordinator {
                     "the reindex source cannot scope a rebuild by time; rebuilding the whole types"
                 );
                 started = op
-                    .start_tracked(tenant.clone(), scope.unbounded().request(options), None)
+                    .start_tracked(
+                        tenant.clone(),
+                        scope.unbounded().request(options),
+                        None,
+                        Some("automatic".to_string()),
+                    )
                     .await;
             }
             let (job_id, outcome) = match started {
@@ -2983,6 +3706,43 @@ fn scope_error(error: crate::error::StorageError) -> ReindexError {
     }
 }
 
+/// The scope of a job in words, for audit descriptions.
+fn scope_text(types: &[String]) -> String {
+    if types.is_empty() {
+        "every resource type".to_string()
+    } else {
+        types.join(", ")
+    }
+}
+
+/// How a job ended, in words, for its terminal audit event.
+fn end_description(p: &ReindexProgress) -> String {
+    let mut text = format!(
+        "Search index rebuild {} ({}): {} of {} resources, {} errors; scope {}",
+        p.job_status(),
+        p.mode.as_deref().unwrap_or("whole"),
+        p.processed_resources,
+        p.total_resources,
+        p.error_count(),
+        scope_text(&p.scope_types)
+    );
+    if p.cleared_tenant {
+        text.push_str("; every type marked up to date");
+    } else if !p.cleared_types.is_empty() {
+        text.push_str(&format!(
+            "; marked up to date: {}",
+            p.cleared_types.join(", ")
+        ));
+    }
+    if let Some(who) = &p.cancelled_by {
+        text.push_str(&format!("; cancelled by {who}"));
+    }
+    if let Some(message) = &p.error_message {
+        text.push_str(&format!("; {message}"));
+    }
+    text
+}
+
 /// Marks a job as failed.
 fn mark_failed(jobs: &Arc<RwLock<HashMap<String, ReindexProgress>>>, job_id: &str, error: String) {
     let mut jobs_guard = jobs.write();
@@ -2991,7 +3751,9 @@ fn mark_failed(jobs: &Arc<RwLock<HashMap<String, ReindexProgress>>>, job_id: &st
     {
         progress.status = ReindexStatus::Failed;
         progress.error_message = Some(error);
+        progress.error_code = Some("reindex_failed".to_string());
         progress.completed_at = Some(chrono::Utc::now().to_rfc3339());
+        progress.stop_types(ReindexTypeStatus::Failed);
     }
 }
 
@@ -3004,11 +3766,38 @@ enum RunExit {
 /// Marks a job as cancelled.
 fn mark_cancelled(jobs: &Arc<RwLock<HashMap<String, ReindexProgress>>>, job_id: &str) {
     let mut jobs_guard = jobs.write();
-    if let Some(progress) = jobs_guard.get_mut(job_id)
-        && progress.status.is_running()
-    {
-        progress.status = ReindexStatus::Cancelled;
-        progress.completed_at = Some(chrono::Utc::now().to_rfc3339());
+    if let Some(progress) = jobs_guard.get_mut(job_id) {
+        if progress.status.is_running() {
+            progress.status = ReindexStatus::Cancelled;
+            progress.completed_at = Some(chrono::Utc::now().to_rfc3339());
+        }
+        // `cancel` may have set the status already; the run closes the
+        // type it was on either way.
+        if progress.status == ReindexStatus::Cancelled {
+            progress.stop_types(ReindexTypeStatus::Cancelled);
+        }
+    }
+}
+
+/// Marks fresh the types a run that did not end cleanly worked through
+/// completely without a resource error, and records them on the job.
+async fn clear_clean_types(
+    jobs: &Arc<RwLock<HashMap<String, ReindexProgress>>>,
+    job_id: &str,
+    tenant: &TenantContext,
+    mark: Option<super::reindex_freshness::FreshnessMark>,
+) {
+    let Some(mark) = mark else { return };
+    let clean = match jobs.read().get(job_id) {
+        Some(progress) => progress.clean_types(),
+        None => return,
+    };
+    if clean.is_empty() {
+        return;
+    }
+    mark.apply(tenant, ReindexCoverage::Types(&clean)).await;
+    if let Some(progress) = jobs.write().get_mut(job_id) {
+        progress.cleared_types = clean;
     }
 }
 
@@ -3028,6 +3817,12 @@ fn push_error(
 ) {
     let mut jobs_guard = jobs.write();
     if let Some(progress) = jobs_guard.get_mut(job_id) {
+        if let Some(t) = progress.type_mut(resource_type) {
+            t.errors += 1;
+            if retryable {
+                t.retryable_errors += 1;
+            }
+        }
         if retryable && !progress.retry_types.contains(resource_type) {
             progress.retry_types.insert(resource_type.to_string());
         }
@@ -3218,6 +4013,10 @@ async fn write_resource_batch(
     if let Some(progress) = jobs_guard.get_mut(job_id) {
         progress.processed_resources += resources.len() as u64 + extra_processed;
         progress.entries_created += entries;
+        if let Some(t) = progress.type_mut(resource_type) {
+            t.processed += resources.len() as u64 + extra_processed;
+            t.entries += entries;
+        }
         merge_parameter_tallies(
             &mut progress.parameter_warnings,
             &batch.writer.parameter_failures,
@@ -3299,6 +4098,9 @@ async fn write_metadata_batch(
     if let Some(progress) = jobs_guard.get_mut(job_id) {
         progress.processed_resources += resources.len() as u64 + extra_processed;
         progress.metadata_updated += updated;
+        if let Some(t) = progress.type_mut(resource_type) {
+            t.processed += resources.len() as u64 + extra_processed;
+        }
         merge_parameter_tallies(
             &mut progress.parameter_warnings,
             &batch.writer.parameter_failures,
@@ -4642,11 +5444,17 @@ async fn run_reindex(
         }
     }
 
-    // Update total
+    // Update total, and list the types the run will work through.
     {
         let mut jobs_guard = jobs.write();
         if let Some(progress) = jobs_guard.get_mut(&job_id) {
             progress.total_resources = total_resources;
+            progress.types = paged_types
+                .iter()
+                .map(|t| {
+                    ReindexTypeProgress::new(t, type_totals.get(t.as_str()).copied().unwrap_or(0))
+                })
+                .collect();
         }
     }
 
@@ -4773,6 +5581,10 @@ async fn run_reindex(
                 let mut jobs_guard = jobs.write();
                 if let Some(progress) = jobs_guard.get_mut(&job_id) {
                     progress.current_resource_type = Some(resource_type.clone());
+                    if let Some(t) = progress.type_mut(resource_type) {
+                        t.status = ReindexTypeStatus::Running;
+                        t.started_at = Some(chrono::Utc::now().to_rfc3339());
+                    }
                 }
             }
             shared.failures.lock().start_type(resource_type);
@@ -4803,6 +5615,16 @@ async fn run_reindex(
                         .start_type(resource_type, type_total, Instant::now());
                 log_type_started(&tenant_label, &job_id, &started, sources.len());
                 run_type_streams(&shared, resource_type, sources).await?;
+            }
+            // A cancellation seen only after the type's last page still
+            // leaves the type complete: every page of it was written.
+            if let Some(t) = jobs
+                .write()
+                .get_mut(&job_id)
+                .and_then(|progress| progress.type_mut(resource_type))
+            {
+                t.status = ReindexTypeStatus::Completed;
+                t.finished_at = Some(chrono::Utc::now().to_rfc3339());
             }
             if let Some(summary) = shared
                 .stats
@@ -4853,6 +5675,11 @@ async fn run_reindex(
         }
     }
 
+    // A run that stops short (cancelled, failed) still rebuilt the types it
+    // worked through completely; those, and only those, stop being pending.
+    // Not for `clearExisting`, whose orphan sweep runs only at the end.
+    let partial_ok = rebuilds_whole_types && !request.clear_existing;
+    let mut freshness_mark = freshness_mark;
     match outcome {
         Err(RunExit::Cancelled) => {
             log_job_end(
@@ -4862,7 +5689,11 @@ async fn run_reindex(
                 &job_id,
                 OUTCOME_CANCELLED,
             );
-            return mark_cancelled(&jobs, &job_id);
+            mark_cancelled(&jobs, &job_id);
+            if partial_ok {
+                clear_clean_types(&jobs, &job_id, &tenant, freshness_mark.take()).await;
+            }
+            return;
         }
         Err(RunExit::Failed(msg)) => {
             log_job_end(
@@ -4872,7 +5703,11 @@ async fn run_reindex(
                 &job_id,
                 OUTCOME_FAILED,
             );
-            return mark_failed(&jobs, &job_id, msg);
+            mark_failed(&jobs, &job_id, msg);
+            if partial_ok {
+                clear_clean_types(&jobs, &job_id, &tenant, freshness_mark.take()).await;
+            }
+            return;
         }
         Ok(()) => {}
     }
@@ -4972,9 +5807,20 @@ async fn run_reindex(
         for writer in &writers {
             writer.reindex_run_completed(&tenant, coverage).await;
         }
-        if let Some(mark) = freshness_mark {
+        if let Some(mark) = freshness_mark.take() {
             mark.apply(&tenant, coverage).await;
+            if let Some(progress) = jobs.write().get_mut(&job_id) {
+                if type_scoped {
+                    progress.cleared_types = resource_types.clone();
+                } else {
+                    progress.cleared_tenant = true;
+                }
+            }
         }
+    } else if rebuilds_whole_types {
+        // Completed with resource errors, or cancelled after the last page:
+        // the clean types stop being pending.
+        clear_clean_types(&jobs, &job_id, &tenant, freshness_mark.take()).await;
     }
 
     // Mark as completed
@@ -10082,7 +10928,8 @@ mod tests {
                 {"name": "resourceType", "valueCode": "Provenance"},
                 {"name": "resourceId", "valueId": "oversized"},
                 {"name": "message", "valueString": "nested documents exceeded the allowed limit"},
-                {"name": "retryable", "valueBoolean": false}
+                {"name": "retryable", "valueBoolean": false},
+                {"name": "code", "valueCode": "reindex_resource_rejected"}
             ])
         );
 
@@ -12135,5 +12982,359 @@ mod reindex_page_stats_tests {
         a.accumulate(&b);
         assert_eq!(a.sub_batches, 7);
         assert_eq!(a.pool_sub_batches, 3);
+    }
+}
+
+/// Job records (#reindex-job): per-type progress, persistence, history across
+/// a restart, interrupted jobs, cancellation that clears only the types
+/// rebuilt in full, and the audit trail.
+#[cfg(test)]
+mod job_record_tests {
+    use super::*;
+    use crate::core::reindex_jobs::{MemoryReindexJobStore, ReindexJobStore};
+
+    /// Two types, one resource per page. `Patient` has two pages and its
+    /// writes wait on `gate`, so a test can cancel while it is mid-type.
+    struct TwoTypes {
+        gate: Arc<Semaphore>,
+        writes: tokio::sync::mpsc::UnboundedSender<String>,
+    }
+
+    #[async_trait]
+    impl ReindexSource for TwoTypes {
+        async fn list_resource_types(&self, _: &TenantContext) -> StorageResult<Vec<String>> {
+            Ok(vec!["Observation".to_string(), "Patient".to_string()])
+        }
+
+        async fn count_resources(
+            &self,
+            _: &TenantContext,
+            resource_type: &str,
+        ) -> StorageResult<u64> {
+            Ok(if resource_type == "Patient" { 2 } else { 1 })
+        }
+
+        async fn fetch_resources_page(
+            &self,
+            tenant: &TenantContext,
+            resource_type: &str,
+            cursor: Option<&str>,
+            _: u32,
+        ) -> StorageResult<ResourcePage> {
+            let id = format!("{}-{}", resource_type.to_lowercase(), cursor.unwrap_or("0"));
+            let next = (resource_type == "Patient" && cursor.is_none()).then(|| "1".to_string());
+            Ok(ResourcePage {
+                resources: vec![StoredResource::new(
+                    resource_type,
+                    id.clone(),
+                    tenant.tenant_id().clone(),
+                    serde_json::json!({"resourceType": resource_type, "id": id}),
+                    helios_fhir::FhirVersion::default(),
+                )],
+                next_cursor: next,
+                skipped: Vec::new(),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl ReindexTarget for TwoTypes {
+        async fn delete_search_entries(
+            &self,
+            _: &TenantContext,
+            _: &str,
+            _: &str,
+        ) -> StorageResult<u64> {
+            Ok(0)
+        }
+
+        async fn write_search_entries(
+            &self,
+            _: &TenantContext,
+            resource: &StoredResource,
+        ) -> StorageResult<usize> {
+            let _ = self.writes.send(resource.id().to_string());
+            if resource.resource_type() == "Patient" {
+                self.gate.acquire().await.expect("gate open").forget();
+            }
+            Ok(1)
+        }
+
+        async fn clear_search_index(&self, _: &TenantContext) -> StorageResult<u64> {
+            Ok(0)
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingAudit(parking_lot::Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl helios_audit::AuditSink for RecordingAudit {
+        async fn record(&self, event: helios_audit::AuditEvent) {
+            self.0.lock().push(serde_json::to_string(&event).unwrap());
+        }
+        async fn flush(&self) {}
+        fn name(&self) -> &str {
+            "recording"
+        }
+    }
+
+    fn tenant() -> TenantContext {
+        TenantContext::new(
+            crate::tenant::TenantId::new("t1"),
+            crate::tenant::TenantPermissions::full_access(),
+        )
+    }
+
+    fn setup(
+        store: Arc<MemoryReindexJobStore>,
+    ) -> (
+        ReindexOperation,
+        Arc<TwoTypes>,
+        tokio::sync::mpsc::UnboundedReceiver<String>,
+    ) {
+        let (writes, rx) = tokio::sync::mpsc::unbounded_channel();
+        let backend = Arc::new(TwoTypes {
+            gate: Arc::new(Semaphore::new(0)),
+            writes,
+        });
+        let op = ReindexOperation::with_parts(
+            backend.clone(),
+            vec![backend.clone()],
+            Arc::new(crate::search::TenantSearchRegistries::base_only()),
+        )
+        .with_job_store(Some(store as Arc<dyn ReindexJobStore>));
+        (op, backend, rx)
+    }
+
+    async fn terminal(op: &ReindexOperation, id: &str) -> ReindexProgress {
+        for _ in 0..2000 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            if let Some(p) = op
+                .jobs
+                .read()
+                .get(id)
+                .filter(|p| p.status.is_finished())
+                .cloned()
+                && !op.cancel_channels.read().contains_key(id)
+            {
+                return p;
+            }
+        }
+        panic!("job {id} never ended");
+    }
+
+    async fn next_write(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> String {
+        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("a write")
+            .expect("channel open")
+    }
+
+    #[tokio::test]
+    async fn a_finished_job_is_recorded_with_its_types_and_listed_after_a_restart() {
+        let store = Arc::new(MemoryReindexJobStore::new());
+        let (op, backend, _rx) = setup(store.clone());
+        backend.gate.add_permits(100);
+        let id = op
+            .start(tenant(), ReindexRequest::default(), Some("ada".into()))
+            .await
+            .unwrap();
+        let done = terminal(&op, &id).await;
+        assert_eq!(done.job_status(), "succeeded");
+        assert_eq!(done.mode.as_deref(), Some("whole"));
+        assert_eq!(done.started_by.as_deref(), Some("ada"));
+        assert!(done.created_at.is_some());
+        assert!(
+            done.cleared_tenant,
+            "a clean whole rebuild marks the tenant fresh"
+        );
+        let types: Vec<(&str, ReindexTypeStatus, u64, u64)> = done
+            .types
+            .iter()
+            .map(|t| (t.resource_type.as_str(), t.status, t.processed, t.total))
+            .collect();
+        assert_eq!(
+            types,
+            [
+                ("Observation", ReindexTypeStatus::Completed, 1, 1),
+                ("Patient", ReindexTypeStatus::Completed, 2, 2)
+            ]
+        );
+        assert!(
+            done.types
+                .iter()
+                .all(|t| t.started_at.is_some() && t.finished_at.is_some())
+        );
+
+        // Recorded (the final write lands after the in-memory status).
+        let mut stored = None;
+        for _ in 0..200 {
+            stored = store.load_reindex_job("t1", &id).await.unwrap();
+            if stored
+                .as_ref()
+                .is_some_and(|s| s.document["status"] == "completed")
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let stored = stored.expect("recorded");
+        assert_eq!(stored.document["status"], "completed");
+        assert_eq!(stored.document["types"].as_array().unwrap().len(), 2);
+        assert!(store.load_reindex_job("t2", &id).await.unwrap().is_none());
+
+        // A new process over the same store lists it and reads it by id;
+        // another tenant does not see it.
+        let (later, _, _) = setup(store.clone());
+        let listed = later.list_jobs_for_tenant("t1", 10).await;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].job_id, id);
+        assert_eq!(listed[0].job_status(), "succeeded");
+        assert!(later.get_progress_for_tenant("t1", &id).await.is_some());
+        assert!(later.get_progress_for_tenant("t2", &id).await.is_none());
+        assert!(later.list_jobs_for_tenant("t2", 10).await.is_empty());
+        let params = listed[0].to_parameters();
+        let names: Vec<&str> = params["parameter"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        for want in [
+            "jobId",
+            "status",
+            "jobStatus",
+            "createdAt",
+            "startedBy",
+            "mode",
+            "type",
+            "cleared",
+        ] {
+            assert!(names.contains(&want), "{want} in {names:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_mid_run_clears_only_the_types_rebuilt_in_full() {
+        let store = Arc::new(MemoryReindexJobStore::new());
+        let audit = Arc::new(RecordingAudit::default());
+        let (op, backend, mut rx) = setup(store.clone());
+        let op = op.with_audit(audit.clone(), "Device/test");
+        let id = op
+            .start(tenant(), ReindexRequest::default(), Some("ada".into()))
+            .await
+            .unwrap();
+        assert_eq!(next_write(&mut rx).await, "observation-0");
+        // Patient's first page is being written (blocked on the gate).
+        assert_eq!(next_write(&mut rx).await, "patient-0");
+        op.cancel_for_tenant_by("t1", &id, Some("bob".into()))
+            .await
+            .unwrap();
+        backend.gate.add_permits(100);
+        let done = terminal(&op, &id).await;
+        assert_eq!(done.status, ReindexStatus::Cancelled);
+        assert_eq!(done.job_status(), "cancelled");
+        assert_eq!(done.cancelled_by.as_deref(), Some("bob"));
+        let status = |t: &str| {
+            done.types
+                .iter()
+                .find(|x| x.resource_type == t)
+                .unwrap()
+                .status
+        };
+        assert_eq!(status("Observation"), ReindexTypeStatus::Completed);
+        assert_eq!(status("Patient"), ReindexTypeStatus::Cancelled);
+        assert_eq!(done.cleared_types, ["Observation"]);
+        assert!(!done.cleared_tenant);
+
+        // Another tenant cannot cancel (or see) it.
+        assert!(op.cancel_for_tenant_by("t2", &id, None).await.is_err());
+
+        // Audit: start (ada), the cancel request (bob), the end.
+        for _ in 0..200 {
+            if audit.0.lock().len() >= 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let events = audit.0.lock().clone();
+        assert_eq!(events.len(), 3, "{events:#?}");
+        assert!(
+            events[0].contains("\"start\"") && events[0].contains("ada"),
+            "{}",
+            events[0]
+        );
+        assert!(
+            events[1].contains("cancel-request") && events[1].contains("bob"),
+            "{}",
+            events[1]
+        );
+        assert!(
+            events[2].contains("\"cancel\"") && events[2].contains("Observation"),
+            "{}",
+            events[2]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_job_whose_process_stopped_is_reported_interrupted() {
+        let store = Arc::new(MemoryReindexJobStore::new());
+        // What the stopped process last wrote: running, on Patient.
+        let mut running = ReindexProgress::new("gone-1");
+        running.tenant_id = Some("t1".into());
+        running.status = ReindexStatus::InProgress;
+        running.created_at = Some(chrono::Utc::now().to_rfc3339());
+        running.mode = Some("pending".into());
+        running.scope_types = vec!["Patient".into()];
+        running.types = vec![ReindexTypeProgress::new("Patient", 5)];
+        running.types[0].status = ReindexTypeStatus::Running;
+        save_progress(store.as_ref(), &running).await;
+
+        // A live record (another node's heartbeat is fresh) is not touched.
+        let (fresh, _, _) = setup(store.clone());
+        assert_eq!(fresh.recover_interrupted_jobs().await, 0);
+        let seen = fresh.get_progress_for_tenant("t1", "gone-1").await.unwrap();
+        assert_eq!(seen.status, ReindexStatus::InProgress);
+
+        // Once its record is stale it is interrupted, in reads and on disk.
+        let (later, _, _) = setup(store.clone());
+        let later = later.with_stale_after(Duration::ZERO);
+        let seen = later.get_progress_for_tenant("t1", "gone-1").await.unwrap();
+        assert_eq!(seen.status, ReindexStatus::Failed);
+        assert!(seen.interrupted);
+        assert_eq!(seen.error_code.as_deref(), Some("reindex_interrupted"));
+        assert_eq!(seen.types[0].status, ReindexTypeStatus::Failed);
+        assert!(seen.cleared_types.is_empty() && !seen.cleared_tenant);
+        assert_eq!(later.recover_interrupted_jobs().await, 1);
+        assert!(store.unfinished_reindex_jobs().await.unwrap().is_empty());
+        let stored = store
+            .load_reindex_job("t1", "gone-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.document["interrupted"], true);
+        assert_eq!(
+            later.list_jobs_for_tenant("t1", 5).await[0].job_status(),
+            "failed"
+        );
+    }
+
+    #[test]
+    fn job_status_follows_the_package_jobs_vocabulary() {
+        let mut p = ReindexProgress::new("j");
+        assert_eq!(p.job_status(), "queued");
+        p.status = ReindexStatus::InProgress;
+        assert_eq!(p.job_status(), "running");
+        p.status = ReindexStatus::Completed;
+        assert_eq!(p.job_status(), "succeeded");
+        p.errors_omitted = 1;
+        assert_eq!(p.job_status(), "completed-with-errors");
+        p.status = ReindexStatus::Failed;
+        assert_eq!(p.job_status(), "failed");
+        p.status = ReindexStatus::Cancelled;
+        assert_eq!(p.job_status(), "cancelled");
+        assert_eq!(ReindexRequest::default().mode(), "whole");
+        assert_eq!(ReindexRequest::for_types(["Patient"]).mode(), "types");
     }
 }

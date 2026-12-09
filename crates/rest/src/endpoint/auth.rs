@@ -127,6 +127,25 @@ pub fn install_console_resolver(resolver: Arc<dyn ConsoleSessionResolver>) -> bo
     CONSOLE_RESOLVER.set(resolver).is_ok()
 }
 
+/// The console user a same-site request's session cookie names (display
+/// name, else subject), through the process-wide resolver. For attribution
+/// only — who started a `$reindex` on an endpoint whose auth is off — never
+/// for authorization.
+pub async fn console_session_name(headers: &axum::http::HeaderMap) -> Option<String> {
+    if helios_auth::is_cross_site(headers) {
+        return None;
+    }
+    let resolver = CONSOLE_RESOLVER.get()?.clone();
+    let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
+    let (console, _) = resolver.resolve_with_csrf(cookie).await?;
+    let name = console.display_name.trim();
+    Some(if name.is_empty() {
+        console.subject
+    } else {
+        name.to_string()
+    })
+}
+
 /// Installs the administrator gate endpoints accepting the administrator
 /// credential use when the environment state has none. Returns `false` when
 /// one was installed already.

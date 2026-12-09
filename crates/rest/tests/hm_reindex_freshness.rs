@@ -120,9 +120,13 @@ fn server(backend: Arc<SqliteBackend>) -> Harness {
         ..ServerConfig::for_testing()
     };
     // As `hfs` wires it: the record persists in the backend's own database.
+    // With an audit sink (discarding), as a deployment with auditing has:
+    // without one the rebuilds' AuditEvents are stored in the tenant, a type
+    // with data these tests do not count on.
     let op = Arc::new(
         ReindexOperation::new(backend.clone(), backend.tenant_registries().clone())
-            .with_freshness_store(backend.reindex_freshness_store()),
+            .with_freshness_store(backend.reindex_freshness_store())
+            .with_audit(Arc::new(helios_audit::NullSink), "Device/test"),
     );
     let app = helios_rest::create_app_with_auth_bulk_settings_and_ops(
         backend,

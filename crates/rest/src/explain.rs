@@ -86,6 +86,13 @@ pub enum ErrorCode {
     ReindexRunning,
     /// A `$reindex` job failed (the console reports it from the job status).
     ReindexFailed,
+    /// A `$reindex` job was running when its server stopped (a restart or a
+    /// crash): recorded as failed, its types still pending.
+    ReindexInterrupted,
+    /// The search index refused one resource during a `$reindex` (a document
+    /// the index rejects outright, a stored row that cannot be read): it
+    /// stays stored but unsearchable; rerunning fails the same way.
+    ReindexResourceRejected,
     /// Anything else.
     Unknown,
 }
@@ -117,6 +124,8 @@ impl ErrorCode {
             Self::InstallCancelled => "install_cancelled",
             Self::ReindexRunning => "reindex_running",
             Self::ReindexFailed => "reindex_failed",
+            Self::ReindexInterrupted => "reindex_interrupted",
+            Self::ReindexResourceRejected => "reindex_resource_rejected",
             Self::Unknown => "unknown",
         }
     }

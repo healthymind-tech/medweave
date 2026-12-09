@@ -91,6 +91,7 @@ mod package_jobs;
 mod package_registry;
 mod pool_budget;
 mod reindex_freshness;
+mod reindex_jobs;
 mod retention;
 pub(crate) mod schema;
 pub mod search;

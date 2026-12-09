@@ -74,6 +74,7 @@ mod bulk_submit;
 mod login_sessions;
 mod package_registry;
 mod reindex_freshness;
+mod reindex_jobs;
 mod retention;
 mod schema;
 pub mod search;

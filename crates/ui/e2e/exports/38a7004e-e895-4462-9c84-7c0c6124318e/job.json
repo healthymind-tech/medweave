@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "job_id": "38a7004e-e895-4462-9c84-7c0c6124318e",
+  "tenant_id": "default",
+  "format": "csv",
+  "files": [],
+  "submitted_at": "2026-12-09T10:47:55.018548911Z",
+  "completed_at": "2026-12-09T10:47:55.022320826Z",
+  "client_tracking_id": null
+}

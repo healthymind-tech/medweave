@@ -48,6 +48,19 @@ ignore = [
     # lru >= 0.18.2, which aws-sdk-s3 does not accept yet.
     # Reviewed 2026-12-09. Remove once aws-sdk-s3 moves to lru >= 0.18.2.
     "RUSTSEC-2026-0253", # lru 0.16.4 via aws-sdk-s3: s3 feature only
+
+    # RUSTSEC-2026-0661: aws-smithy-json 0.62.4 (uncontrolled recursion when
+    # skipping an unknown key: a deeply nested AWS response can overflow the
+    # stack). Not in the production image: it comes only from aws-config /
+    # aws-sdk-cloudwatchlogs (helios-audit `cloudwatch`) and aws-sdk-s3 (the
+    # `s3` feature), so only --all-features builds it; `cargo tree` over the
+    # production features does not contain it. The JSON it parses is the AWS
+    # API's own response to our signed requests, never a FHIR client's. The
+    # fix (>= 0.62.7) needs aws-smithy-types >= 1.4.9, which needs serde
+    # >= 1.0.228, and helios-cds-hooks pins serde = 1.0.224.
+    # Reviewed 2026-12-09. Remove once the serde pin is lifted and the lock
+    # moves to aws-smithy-json >= 0.62.7.
+    "RUSTSEC-2026-0661", # aws-smithy-json 0.62.4 via aws-config / aws-sdk-s3: cloudwatch / s3 features only
 ]
 
 [output]
