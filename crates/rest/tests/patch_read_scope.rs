@@ -121,7 +121,7 @@ async fn server_with(config: ServerConfig) -> TestServer {
         audit_exclusion_filter: ExclusionFilter::new(vec![]),
         tenant_url_routing: false,
         sessions: None,
-        public_base_url: "http://localhost:8080".to_string(),
+        admin: None,
     });
     let app =
         helios_rest::create_app_with_auth(backend, config, AuthConfig::default(), Some(auth), None);

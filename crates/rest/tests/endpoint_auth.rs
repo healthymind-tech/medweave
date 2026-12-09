@@ -905,3 +905,179 @@ async fn a_console_session_acts_on_the_fhir_api_by_role_and_console_access() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+// ------------------------------------- upstream security ports (#3280 #3600 #3349 #3292)
+//
+// The upstream suites (patch_read_scope, patient_scope_deleted_reads,
+// list_membership_scopes) run on the environment auth with a stub provider.
+// These run the same rules through the fork's per-endpoint auth: real
+// RS256 tokens from an endpoint's own IdP, and the endpoint's scope policy
+// filtering the token before the handlers judge what it may read.
+
+impl Stack {
+    async fn patch_json(&self, path: &str, token: &str, ops: Value) -> axum_test::TestResponse {
+        self.server
+            .patch(path)
+            .add_header(AUTHORIZATION, bearer(token))
+            .bytes(ops.to_string().into_bytes().into())
+            .content_type("application/json-patch+json")
+            .await
+    }
+
+    async fn delete(&self, path: &str, token: &str) {
+        let r = self
+            .server
+            .delete(path)
+            .add_header(AUTHORIZATION, bearer(token))
+            .await;
+        assert!(r.status_code().is_success(), "DELETE {path}: {}", r.text());
+    }
+}
+
+async fn seed_patient(s: &Stack, base: &str, system: &str, id: &str, family: &str) {
+    s.put(
+        &format!("{base}/Patient/{id}"),
+        system,
+        json!({"resourceType": "Patient", "id": id, "name": [{"family": family}]}),
+    )
+    .await;
+}
+
+fn family_of(s: &str) -> Value {
+    serde_json::from_str::<Value>(s).unwrap()["name"][0]["family"].clone()
+}
+
+#[tokio::test]
+async fn a_patch_discloses_only_what_the_endpoint_lets_the_token_read() {
+    let (s, a, _b) = two_idps().await;
+    for (base, audience) in [("/alpha", "api-alpha"), ("/strict", "api-strict")] {
+        let system = a.token(audience, "system/*.cruds", None);
+        seed_patient(&s, base, &system, "p1", "Doe").await;
+    }
+    let rename = |family: &str| json!([{"op": "replace", "path": "/name/0/family", "value": family}]);
+
+    // update without read: the write lands, the answer has no body.
+    let update = a.token("api-alpha", "system/Patient.u", None);
+    let r = s.patch_json("/alpha/Patient/p1", &update, rename("Roe")).await;
+    assert_eq!(r.status_code(), StatusCode::OK, "{}", r.text());
+    assert!(r.text().is_empty(), "update-only token got a body: {}", r.text());
+    assert!(r.headers().contains_key(header::ETAG));
+    let system = a.token("api-alpha", "system/*.cruds", None);
+    let stored = s.get("/alpha/Patient/p1", Some(&system)).await;
+    assert_eq!(family_of(&stored.text()), json!("Roe"));
+
+    // ... and a patch that tests or relocates stored content is refused
+    // before it runs (no oracle, nothing written).
+    for ops in [
+        json!([{"op": "test", "path": "/name/0/family", "value": "Roe"},
+               {"op": "replace", "path": "/name/0/family", "value": "Poe"}]),
+        json!([{"op": "copy", "from": "/name/0/family", "path": "/name/0/given"}]),
+        json!([{"op": "move", "from": "/name/0/family", "path": "/name/0/text"}]),
+    ] {
+        let r = s.patch_json("/alpha/Patient/p1", &update, ops.clone()).await;
+        assert_eq!(r.status_code(), StatusCode::FORBIDDEN, "{ops}: {}", r.text());
+    }
+    let stored = s.get("/alpha/Patient/p1", Some(&system)).await;
+    assert_eq!(family_of(&stored.text()), json!("Roe"), "nothing was written");
+
+    // update + read: unchanged behaviour, the body and the test work.
+    let update_read = a.token("api-alpha", "system/Patient.ru", None);
+    let r = s
+        .patch_json(
+            "/alpha/Patient/p1",
+            &update_read,
+            json!([{"op": "test", "path": "/name/0/family", "value": "Roe"},
+                   {"op": "replace", "path": "/name/0/family", "value": "Poe"}]),
+        )
+        .await;
+    assert_eq!(r.status_code(), StatusCode::OK, "{}", r.text());
+    assert_eq!(family_of(&r.text()), json!("Poe"));
+
+    // The endpoint's scope policy runs first: on `strict` (no patient/
+    // scopes, no SMART v1) a read grant that rests on a dropped scope is no
+    // grant, so the body is withheld and a test is refused there too.
+    for scope in [
+        ("system/Patient.u patient/Patient.r", Some("p1")),
+        ("system/Patient.u system/Patient.read", None),
+    ] {
+        let token = a.token("api-strict", scope.0, scope.1);
+        let r = s.patch_json("/strict/Patient/p1", &token, rename("Lee")).await;
+        assert_eq!(r.status_code(), StatusCode::OK, "{scope:?}: {}", r.text());
+        assert!(r.text().is_empty(), "{scope:?}: {}", r.text());
+        let r = s
+            .patch_json(
+                "/strict/Patient/p1",
+                &token,
+                json!([{"op": "test", "path": "/name/0/family", "value": "Lee"}]),
+            )
+            .await;
+        assert_eq!(r.status_code(), StatusCode::FORBIDDEN, "{scope:?}: {}", r.text());
+    }
+
+    // On `alpha` the same patient/ read grant counts inside the launch
+    // patient's compartment.
+    let p1_reader = a.token("api-alpha", "system/Patient.u patient/Patient.r", Some("p1"));
+    let r = s.patch_json("/alpha/Patient/p1", &p1_reader, rename("Kim")).await;
+    assert_eq!(r.status_code(), StatusCode::OK, "{}", r.text());
+    assert_eq!(family_of(&r.text()), json!("Kim"));
+}
+
+#[tokio::test]
+async fn a_patient_token_cannot_tell_a_deleted_resource_from_a_foreign_one() {
+    let (s, a, _b) = two_idps().await;
+    let system = a.token("api-alpha", "system/*.cruds", None);
+    for p in ["p1", "p2"] {
+        seed_patient(&s, "/alpha", &system, p, p).await;
+        s.put(
+            &format!("/alpha/Observation/o-{p}"),
+            &system,
+            json!({"resourceType": "Observation", "id": format!("o-{p}"), "status": "final",
+                   "code": {"text": "x"}, "subject": {"reference": format!("Patient/{p}")}}),
+        )
+        .await;
+    }
+    let p1 = a.token("api-alpha", "patient/*.rs", Some("p1"));
+    let live = s.get("/alpha/Observation/o-p2", Some(&p1)).await;
+    assert_eq!(live.status_code(), StatusCode::FORBIDDEN, "{}", live.text());
+
+    s.delete("/alpha/Observation/o-p2", &system).await;
+    s.delete("/alpha/Observation/o-p1", &system).await;
+    for id in ["o-p2", "o-p1"] {
+        let r = s.get(&format!("/alpha/Observation/{id}"), Some(&p1)).await;
+        assert_eq!(r.status_code(), StatusCode::FORBIDDEN, "{id}: {}", r.text());
+        assert_eq!(
+            serde_json::from_str::<Value>(&r.text()).unwrap()["issue"],
+            serde_json::from_str::<Value>(&live.text()).unwrap()["issue"],
+            "{id}: the refusal must not tell that it was deleted"
+        );
+    }
+    // An unconfined token still learns of the delete.
+    let r = s.get("/alpha/Observation/o-p2", Some(&system)).await;
+    assert_eq!(r.status_code(), StatusCode::GONE, "{}", r.text());
+}
+
+#[tokio::test]
+async fn a_list_search_needs_a_grant_on_the_list() {
+    let (s, a, _b) = two_idps().await;
+    let system = a.token("api-alpha", "system/*.cruds", None);
+    for p in ["p1", "p2"] {
+        seed_patient(&s, "/alpha", &system, p, p).await;
+    }
+    s.put(
+        "/alpha/List/l1",
+        &system,
+        json!({"resourceType": "List", "id": "l1", "status": "current", "mode": "working",
+               "entry": [{"item": {"reference": "Patient/p1"}}]}),
+    )
+    .await;
+
+    let patients_only = a.token("api-alpha", "system/Patient.rs", None);
+    let r = s.get("/alpha/Patient?_list=l1", Some(&patients_only)).await;
+    assert_eq!(r.status_code(), StatusCode::FORBIDDEN, "{}", r.text());
+
+    let with_list = a.token("api-alpha", "system/Patient.rs system/List.r", None);
+    let r = s.get("/alpha/Patient?_list=l1", Some(&with_list)).await;
+    assert_eq!(r.status_code(), StatusCode::OK, "{}", r.text());
+    let text = r.text();
+    assert!(text.contains("\"p1\"") && !text.contains("\"p2\""), "{text}");
+}
