@@ -79,13 +79,11 @@ where
     // use; one written before it existed is still a stored resource.
     let resource = match super::audit_events::read(&state, &tenant, &resource_type, &id).await? {
         Some(event) => Some(event),
-        None => {
-            state
-                .storage()
-                .read(tenant.context(), &resource_type, &id)
-                .await
-                .map_err(|e| compartment.read_error(e, state.return_gone()))?
-        }
+        None => state
+            .storage()
+            .read(tenant.context(), &resource_type, &id)
+            .await
+            .map_err(|e| compartment.read_error(e, state.return_gone()))?,
     };
 
     match resource {
@@ -256,13 +254,11 @@ where
     // use; one written before it existed is still a stored resource.
     let resource = match super::audit_events::read(&state, &tenant, &resource_type, &id).await? {
         Some(event) => Some(event),
-        None => {
-            state
-                .storage()
-                .read(tenant.context(), &resource_type, &id)
-                .await
-                .map_err(|e| compartment.read_error(e, state.return_gone()))?
-        }
+        None => state
+            .storage()
+            .read(tenant.context(), &resource_type, &id)
+            .await
+            .map_err(|e| compartment.read_error(e, state.return_gone()))?,
     };
 
     match resource {

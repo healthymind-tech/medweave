@@ -954,13 +954,20 @@ async fn a_patch_discloses_only_what_the_endpoint_lets_the_token_read() {
         let system = a.token(audience, "system/*.cruds", None);
         seed_patient(&s, base, &system, "p1", "Doe").await;
     }
-    let rename = |family: &str| json!([{"op": "replace", "path": "/name/0/family", "value": family}]);
+    let rename =
+        |family: &str| json!([{"op": "replace", "path": "/name/0/family", "value": family}]);
 
     // update without read: the write lands, the answer has no body.
     let update = a.token("api-alpha", "system/Patient.u", None);
-    let r = s.patch_json("/alpha/Patient/p1", &update, rename("Roe")).await;
+    let r = s
+        .patch_json("/alpha/Patient/p1", &update, rename("Roe"))
+        .await;
     assert_eq!(r.status_code(), StatusCode::OK, "{}", r.text());
-    assert!(r.text().is_empty(), "update-only token got a body: {}", r.text());
+    assert!(
+        r.text().is_empty(),
+        "update-only token got a body: {}",
+        r.text()
+    );
     assert!(r.headers().contains_key(header::ETAG));
     let system = a.token("api-alpha", "system/*.cruds", None);
     let stored = s.get("/alpha/Patient/p1", Some(&system)).await;
@@ -974,11 +981,22 @@ async fn a_patch_discloses_only_what_the_endpoint_lets_the_token_read() {
         json!([{"op": "copy", "from": "/name/0/family", "path": "/name/0/given"}]),
         json!([{"op": "move", "from": "/name/0/family", "path": "/name/0/text"}]),
     ] {
-        let r = s.patch_json("/alpha/Patient/p1", &update, ops.clone()).await;
-        assert_eq!(r.status_code(), StatusCode::FORBIDDEN, "{ops}: {}", r.text());
+        let r = s
+            .patch_json("/alpha/Patient/p1", &update, ops.clone())
+            .await;
+        assert_eq!(
+            r.status_code(),
+            StatusCode::FORBIDDEN,
+            "{ops}: {}",
+            r.text()
+        );
     }
     let stored = s.get("/alpha/Patient/p1", Some(&system)).await;
-    assert_eq!(family_of(&stored.text()), json!("Roe"), "nothing was written");
+    assert_eq!(
+        family_of(&stored.text()),
+        json!("Roe"),
+        "nothing was written"
+    );
 
     // update + read: unchanged behaviour, the body and the test work.
     let update_read = a.token("api-alpha", "system/Patient.ru", None);
@@ -1001,7 +1019,9 @@ async fn a_patch_discloses_only_what_the_endpoint_lets_the_token_read() {
         ("system/Patient.u system/Patient.read", None),
     ] {
         let token = a.token("api-strict", scope.0, scope.1);
-        let r = s.patch_json("/strict/Patient/p1", &token, rename("Lee")).await;
+        let r = s
+            .patch_json("/strict/Patient/p1", &token, rename("Lee"))
+            .await;
         assert_eq!(r.status_code(), StatusCode::OK, "{scope:?}: {}", r.text());
         assert!(r.text().is_empty(), "{scope:?}: {}", r.text());
         let r = s
@@ -1011,13 +1031,24 @@ async fn a_patch_discloses_only_what_the_endpoint_lets_the_token_read() {
                 json!([{"op": "test", "path": "/name/0/family", "value": "Lee"}]),
             )
             .await;
-        assert_eq!(r.status_code(), StatusCode::FORBIDDEN, "{scope:?}: {}", r.text());
+        assert_eq!(
+            r.status_code(),
+            StatusCode::FORBIDDEN,
+            "{scope:?}: {}",
+            r.text()
+        );
     }
 
     // On `alpha` the same patient/ read grant counts inside the launch
     // patient's compartment.
-    let p1_reader = a.token("api-alpha", "system/Patient.u patient/Patient.r", Some("p1"));
-    let r = s.patch_json("/alpha/Patient/p1", &p1_reader, rename("Kim")).await;
+    let p1_reader = a.token(
+        "api-alpha",
+        "system/Patient.u patient/Patient.r",
+        Some("p1"),
+    );
+    let r = s
+        .patch_json("/alpha/Patient/p1", &p1_reader, rename("Kim"))
+        .await;
     assert_eq!(r.status_code(), StatusCode::OK, "{}", r.text());
     assert_eq!(family_of(&r.text()), json!("Kim"));
 }
@@ -1079,5 +1110,8 @@ async fn a_list_search_needs_a_grant_on_the_list() {
     let r = s.get("/alpha/Patient?_list=l1", Some(&with_list)).await;
     assert_eq!(r.status_code(), StatusCode::OK, "{}", r.text());
     let text = r.text();
-    assert!(text.contains("\"p1\"") && !text.contains("\"p2\""), "{text}");
+    assert!(
+        text.contains("\"p1\"") && !text.contains("\"p2\""),
+        "{text}"
+    );
 }
