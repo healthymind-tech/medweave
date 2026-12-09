@@ -378,6 +378,13 @@ Options:
 
 ### Environment Variables
 
+Every on/off variable (`HTS_ENABLE_CORS`, `HTS_ADMIN_UI`, `HTS_UI_ENABLED`,
+`HTS_AUTO_SUPPLEMENTS`, `HTS_REQUIRE_AUTH_FOR_WRITES`, `HTS_EXPLORE_WARMUP`,
+`HTS_LOINC_*`, `HTS_CONSOLE_REQUIRE_LOGIN`, the `HTS_AUDIT_*` switches)
+accepts `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off`, in any case, with
+surrounding whitespace ignored; unset or blank keeps the default. `hts` refuses
+to start on any other value, naming the variable.
+
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HTS_SERVER_PORT` | 8090 | Server port |
@@ -404,7 +411,7 @@ Options:
 | `HTS_ADMIN_SESSION_IDLE_MINUTES` | 480 | Idle lifetime of an admin browser session |
 | `HTS_ADMIN_TRUSTED_PROXIES` | loopback + private ranges | Proxies whose `X-Forwarded-For`/`X-Real-IP` are believed for the sign-in rate limit (CIDR list, or `none`) |
 | `HTS_ADMIN_ALLOWED_ORIGINS` | (none) | Extra origins accepted on cookie-authenticated admin writes |
-| `HTS_ADMIN_COOKIE_SECURE` | auto | `Secure` on the admin session cookie: `auto`, `true`, `false` |
+| `HTS_ADMIN_COOKIE_SECURE` | auto | `Secure` on the admin session cookie: `auto`, `true`, `false` (or another on/off spelling, `always`, `never`); any other value refuses startup |
 
 Request bodies sent with `Content-Encoding: gzip` (also `deflate`, `br`,
 `zstd`) are decompressed transparently; unsupported encodings are rejected

@@ -124,8 +124,8 @@ All configuration is via environment variables. Auth is a runtime toggle — no 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `HFS_AUTH_ENABLED` | `false` | Master switch for authentication (`true` = `HFS_AUTH_MODE=full`) |
-| `HFS_AUTH_MODE` | `off` | `off`, `write-protect` (anonymous reads, authenticated writes) or `full`; wins over `HFS_AUTH_ENABLED` |
+| `HFS_AUTH_ENABLED` | `false` | Master switch for authentication (on = `HFS_AUTH_MODE=full`). Accepts `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off` (any case, whitespace ignored); `hfs` refuses to start on any other value, and `AuthConfig::from_env` reads it as on (see `AuthConfig::env_value_errors`) |
+| `HFS_AUTH_MODE` | `off` | `off`, `write-protect` (anonymous reads, authenticated writes) or `full`; wins over `HFS_AUTH_ENABLED`. Any other value is a startup error (read as `full` by `AuthConfig::from_env`) |
 | `HFS_AUTH_CLOCK_SKEW_SECONDS` | `60` | Leeway for `exp`/`nbf` |
 | `HFS_AUTH_PATIENT_NON_COMPARTMENT` | `allow` | Whether `patient/` scopes may read types outside the Patient compartment |
 | `HFS_AUTH_JWKS_URL` | *(required)* | JWKS endpoint URL |
@@ -191,7 +191,7 @@ and deleted submissions for an anonymous caller.
 | `HFS_UI_LOGIN_CLIENT_SECRET` | unset | Only for a confidential client; a public PKCE client leaves it unset |
 | `HFS_UI_LOGIN_REDIRECT_URI` | `{HFS_BASE_URL}/ui/callback` | The `redirect_uri` registered at the IdP |
 | `HFS_UI_LOGIN_SCOPES` | `openid profile email` | Scopes requested at authorization |
-| `HFS_UI_LOGIN_COOKIE_SECURE` | `true` | `Secure` attribute on the session cookie. Set `false` only for plain-HTTP local development |
+| `HFS_UI_LOGIN_COOKIE_SECURE` | `true` | `Secure` attribute on the session cookie (an on/off value like `HFS_AUTH_ENABLED`; an unrecognised one is a startup error and reads as `true`). Set `false` only for plain-HTTP local development |
 
 A page that starts a job on the user's behalf — the Export page's `$export`
 kick-off, poll and download, the SQL Export page's `$sql-export`, the

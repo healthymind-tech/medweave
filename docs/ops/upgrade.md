@@ -18,7 +18,10 @@ migrations (container recreate + HFS startup); a release that adds indexes over
    - data steps the release needs: terminology re-imports (e.g. SNOMED for the
      `snomed_*` concept-model tables), IG re-installs, `$reindex` of a resource
      type after a SearchParameter change, profile rehydration.
-   - new or changed environment variables.
+   - new or changed environment variables. Every on/off `HFS_*`/`HTS_*`
+     variable takes only `true`/`false`, `1`/`0`, `yes`/`no` or `on`/`off`
+     (any case); `hfs` and `hts` refuse to start on any other value, naming
+     it (`grep -E '^(HFS|HTS)_' .env docker-compose.yml` before the window).
    - **index revisions** (`INDEX_REVISIONS` in
      `crates/persistence/src/core/reindex_freshness.rs`): a release that
      changes how the server itself extracts search rows adds one. On the first
