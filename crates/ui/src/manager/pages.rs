@@ -780,6 +780,12 @@ fn revision_rows(revs: Vec<helios_endpoints::store::EndpointRevision>) -> Vec<Re
 }
 
 /// AuditEvent rows from a search Bundle.
+/// How many "Recent activity" rows the endpoint home lists beside
+/// `revisions` configuration changes: three more, between four and six.
+fn home_activity_rows(revisions: usize) -> usize {
+    (revisions + 3).clamp(4, 6)
+}
+
 pub(crate) fn audit_rows(bundle: &serde_json::Value) -> Vec<AuditRow> {
     let s = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_str()).unwrap_or("").to_string();
     bundle["entry"]
@@ -1168,13 +1174,18 @@ pub(crate) async fn home(
     let jobs = view::actionable_jobs(jobs.unwrap_or_default(), &others);
     let mut revisions = revision_rows(revs.unwrap_or_default());
     revisions.truncate(5);
+    // "Recent activity" sits beside "Recent configuration changes": it lists
+    // at most three rows more than its neighbour (four to six), so a busy
+    // endpoint with few configuration changes does not leave an empty
+    // region under the shorter card (DESIGN.md § 4b). "View all" has the rest.
+    let activity_rows = home_activity_rows(revisions.len());
     let (audit, audit_error) = match audit {
         // Real client calls, not the console's own polling (G2-10).
         Ok(b) => (
             audit_rows(&b)
                 .into_iter()
                 .filter(|r| !r.console)
-                .take(6)
+                .take(activity_rows)
                 .collect(),
             false,
         ),
@@ -3101,6 +3112,14 @@ fn sync_on(backend: &dyn ManagerBackend) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_activity_stays_near_the_height_of_its_neighbour() {
+        assert_eq!(home_activity_rows(0), 4);
+        assert_eq!(home_activity_rows(1), 4);
+        assert_eq!(home_activity_rows(2), 5);
+        assert_eq!(home_activity_rows(5), 6);
+    }
 
     #[test]
     fn audit_rows_read_the_useful_fields() {
