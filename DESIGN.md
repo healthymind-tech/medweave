@@ -631,13 +631,14 @@ Playwright guards; existing violations are baselined, new ones fail.
 | Macro rendering, density tokens | `cargo test -p helios-ui-chrome` | HealthyMind CI |
 | Gallery route + locales | `cargo test -p helios-ui design_gallery` | HealthyMind CI |
 | Gallery structure + visual regression | `npx playwright test tests/design-gallery.spec.ts --project=chromium` (in the Playwright container, see docs/ops/ci.md) | job "browser checks" |
-| design-system + a11y guards (ratchet) | `PLAYWRIGHT_JSON_OUTPUT_NAME=r.json npx playwright test tests/design-system.spec.ts tests/a11y.spec.ts --project=chromium --reporter=json` then `python3 scripts/ui-lint/pw_ratchet.py r.json` | job "browser checks" |
+| design-system + a11y guards, light + dark | `PLAYWRIGHT_JSON_OUTPUT_NAME=r.json npx playwright test tests/design-system.spec.ts tests/a11y.spec.ts --project=chromium --reporter=json` then `python3 scripts/ui-lint/pw_ratchet.py r.json` | job "browser checks" |
 
-Ratchets: `scripts/ui-lint/baseline.json` (lint) and
-`crates/ui/e2e/ratchet-baseline.json` (Playwright findings) list today's known
-violations. CI fails only on new ones and prints a notice when entries are
+Ratchets: `scripts/ui-lint/baseline.json` (lint) lists today's known
+violations; CI fails only on new ones and prints a notice when entries are
 fixed — then run the `--update` command and commit the smaller baseline.
-Never grow a baseline to make a PR pass without review.
+`crates/ui/e2e/ratchet-baseline.json` (Playwright findings) is empty and the
+design-system + a11y step is must-pass: fix the page or the token, never list
+a failure. Never grow a baseline to make a PR pass without review.
 
 Visual baselines: `crates/ui/e2e/tests/design-gallery.spec.ts-snapshots/`,
 Linux PNGs generated in `mcr.microsoft.com/playwright:v1.49.1-noble`. To
