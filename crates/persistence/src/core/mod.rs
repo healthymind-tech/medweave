@@ -124,6 +124,7 @@ pub mod package_registry;
 pub mod patch;
 pub mod patient_compartment;
 pub mod preconditions;
+pub mod reindex_freshness;
 pub mod retention;
 pub mod search;
 pub mod sof_runner;
@@ -214,6 +215,7 @@ pub use preconditions::{
     delete_under_precondition, if_match_field_satisfied, multiple_matches_entry,
     not_supported_entry, precondition_failed_entry,
 };
+pub use reindex_freshness::{MemoryFreshnessStore, ReindexFreshnessStore};
 pub use retention::{ExpiredResource, RetentionStorage};
 pub use search::{
     DistinctMetaValue, FullSearchProvider, INCLUDE_TRUNCATION_OUTCOME_ID, IncludeProvider,

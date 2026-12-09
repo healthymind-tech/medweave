@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { dsSelect, dsSelectTrigger } from "../pages/ds-select";
 import { BASE, signIn } from "../pages/manager-routes";
@@ -66,6 +67,11 @@ class FakeApi {
   reindexHold = false;
   reindexStep = 40;
   reindexStarts = 0;
+  reindexBodies: any[] = [];
+  // What the endpoint's index misses (GET $reindex-status `pending`): the
+  // types with their resource counts, and why. A clean rebuild clears it.
+  pending: { type: string; resources: number }[] = [];
+  pendingReasons: { package?: string; kind: string; codes: string[] }[] = [];
 
   summary(j: Job) {
     const { id, kind, package: p, tenant, status, phase, packagesTotal, packagesDone, resourcesTotal, resourcesDone, createdAt, finishedAt } = j;
@@ -313,7 +319,22 @@ class FakeApi {
     return json({ error: `unhandled ${method} ${path}` }, 500);
   };
 
-  // The endpoint's $reindex / $reindex-status (FHIR Parameters).
+  // The endpoint's $reindex / $reindex-status (FHIR Parameters), with the
+  // server's `pending` parameter while something is pending.
+  pendingParam() {
+    if (!this.pending.length) return [];
+    return [{ name: "pending", part: [
+      { name: "resources", valueInteger: this.pending.reduce((a, t) => a + t.resources, 0) },
+      { name: "since", valueInstant: "2026-12-09T08:00:00Z" },
+      ...this.pending.map((t) => ({ name: "type", part: [{ name: "resourceType", valueCode: t.type }, { name: "resources", valueInteger: t.resources }] })),
+      ...this.pendingReasons.map((r) => ({ name: "reason", part: [
+        ...(r.package ? [{ name: "package", valueString: r.package }] : []),
+        { name: "kind", valueCode: r.kind }, { name: "count", valueInteger: r.codes.length },
+        ...r.codes.map((c) => ({ name: "code", valueCode: c })),
+      ] })),
+    ] }];
+  }
+
   reindex = async (route: Route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -330,20 +351,29 @@ class FakeApi {
           details: { coding: [{ system: "https://medweave.healthymind.tech/fhir/CodeSystem/error-code", code: "reindex_running" }] },
           extension: [{ url: "https://medweave.healthymind.tech/fhir/StructureDefinition/error-detail", extension: [{ url: "jobId", valueString: running.id }] }] }] }, 409);
       }
+      this.reindexBodies.push(req.postDataJSON());
+      if (!this.pending.length) return json({ resourceType: "Parameters", parameter: [{ name: "status", valueString: "nothing-pending" }] });
       this.reindexStarts += 1;
-      const r = { id: `rx-${this.reindexStarts}`, status: "inprogress", total: 100, processed: 0, startedAt: new Date().toISOString() };
+      const total = this.pending.reduce((a, t) => a + t.resources, 0);
+      const r = { id: `rx-${this.reindexStarts}`, status: "inprogress", total, processed: 0, startedAt: new Date().toISOString() };
       this.reindexJobs.push(r);
       return json({ resourceType: "Parameters", parameter: [{ name: "jobId", valueString: r.id }, { name: "status", valueString: "queued" }] }, 202);
     }
     const m = url.pathname.match(/\/\$reindex-status(?:\/([^/]+))?$/);
     if (m) {
       const r = m[1] ? this.reindexJobs.find((x) => x.id === m[1]) : running || this.reindexJobs[this.reindexJobs.length - 1];
-      if (!r) return m[1] ? json({ resourceType: "OperationOutcome", issue: [] }, 404) : json({ resourceType: "Parameters", parameter: [] });
+      if (!r) return m[1] ? json({ resourceType: "OperationOutcome", issue: [] }, 404) : json({ resourceType: "Parameters", parameter: this.pendingParam() });
       if (m[1] && r.status === "inprogress" && !this.reindexHold) {
         r.processed = Math.min(r.total, r.processed + this.reindexStep);
-        if (r.processed >= r.total) Object.assign(r, { status: "completed", completedAt: new Date(Date.parse(r.startedAt) + 3000).toISOString() });
+        if (r.processed >= r.total) {
+          Object.assign(r, { status: "completed", completedAt: new Date(Date.parse(r.startedAt) + 3000).toISOString() });
+          this.pending = [];
+          this.pendingReasons = [];
+        }
       }
-      return json(params(r));
+      const body = params(r);
+      if (!m[1]) body.parameter.push(...(this.pendingParam() as any[]));
+      return json(body);
     }
     return route.fallback();
   };
@@ -835,42 +865,211 @@ async function installWithSearchParameters(page: Page, api: FakeApi) {
   return job;
 }
 
-test("Start $reindex turns into the rebuild's progress, then its result", async ({ page }) => {
+function pendingTypes(api: FakeApi) {
+  api.pending = [{ type: "Observation", resources: 60 }, { type: "Condition", resources: 30 }, { type: "Encounter", resources: 10 }];
+  api.pendingReasons = [{ package: "example.base#1.0.0", kind: "added", codes: ["obs-flag", "cond-stage"] }, { kind: "changed", codes: ["enc-class"] }];
+}
+
+test("nothing pending: the page head has no Rebuild index", async ({ page }) => {
   const api = new FakeApi();
-  api.reindexStep = 25;
-  const job = await installWithSearchParameters(page, api);
-  const panel = page.locator("#pkg-wz-notes [data-reindex]");
-  const start = panel.getByRole("button", { name: "Start $reindex" });
-  await expect(start).toBeVisible();
-  await start.click();
-  await expect(start).toHaveCount(0);
-  const meter = panel.locator("[data-reindex-progress]");
-  await expect(meter).toBeVisible();
-  await expect(meter.locator("progress")).toHaveAttribute("value", /\d+/);
-  await expect(meter).toContainText("of 100 resources");
-  await expect(panel.locator("[data-reindex-done]")).toHaveText(/Search index rebuilt: 100 resources \(3 s\)/, { timeout: 10_000 });
-  await expect(panel.getByRole("button")).toHaveCount(0);
-  expect(api.reindexStarts).toBe(1);
-  // Reopening the job shows the finished rebuild, not the button again.
-  await page.goto(BASE + EP + `?view=jobs&job=${job.id}`);
-  await expect(page.locator("#pkg-wz-notes [data-reindex-done]")).toBeVisible();
+  const status = page.waitForResponse((r) => /\$reindex-status$/.test(new URL(r.url()).pathname));
+  await open(page, api);
+  await status;
+  await expect(page.locator("#pkg-install-trigger")).toBeVisible();
+  await expect(page.locator("#pkg-reindex")).toBeHidden();
+  await expect(page.getByRole("button", { name: /Rebuild index/ })).toHaveCount(0);
 });
 
-test("a running rebuild survives a reload: progress, never a second start", async ({ page }) => {
+test("pending types: Rebuild index (N types) beside Install package; the info popover says what and why", async ({ page }) => {
   const api = new FakeApi();
-  api.reindexHold = true;
-  const job = await installWithSearchParameters(page, api);
-  await page.locator("#pkg-wz-notes [data-reindex]").getByRole("button", { name: "Start $reindex" }).click();
-  await expect(page.locator("#pkg-wz-notes [data-reindex-progress]")).toBeVisible();
-  api.reindexJobs[0].processed = 40;
-  // A reload (the ?job= link) shows the running rebuild, not the button.
-  await page.goto(BASE + EP + `?view=jobs&job=${job.id}`);
-  const panel = page.locator("#pkg-wz-notes [data-reindex]");
-  await expect(panel.locator("[data-reindex-progress]")).toContainText("40 of 100 resources");
-  await expect(panel.getByRole("button", { name: "Start $reindex" })).toHaveCount(0);
-  api.reindexHold = false;
-  await expect(panel.locator("[data-reindex-done]")).toBeVisible({ timeout: 10_000 });
+  pendingTypes(api);
+  await open(page, api);
+  const head = page.locator(".ds-pg-head__actions");
+  const start = head.getByRole("button", { name: "Rebuild index (3 types)" });
+  await expect(start).toBeVisible();
+  // Beside "Install package", before it, on the title's row.
+  const [a, b] = await Promise.all([start.boundingBox(), page.locator("#pkg-install-trigger").boundingBox()]);
+  expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x);
+  expect(Math.abs(a!.y + a!.height / 2 - (b!.y + b!.height / 2))).toBeLessThan(4);
+  await head.getByRole("button", { name: "Why the search index needs a rebuild" }).click();
+  const pop = page.locator("#pkg-reindex-pop");
+  await expect(pop).toBeVisible();
+  await expect(pop).toContainText("100 resources need a search index rebuild");
+  await expect(pop.locator("[data-reindex-types] .ds-dl__row")).toHaveCount(3);
+  await expect(pop.locator("[data-reindex-types]")).toContainText("Observation");
+  await expect(pop.locator("[data-reindex-types]")).toContainText("60 resources");
+  await expect(pop.locator("[data-reindex-reasons]")).toContainText("example.base#1.0.0: 2 SearchParameters added (obs-flag, cond-stage)");
+  await expect(pop.locator("[data-reindex-reasons]")).toContainText("Written directly: 1 SearchParameters changed (enc-class)");
+  await page.keyboard.press("Escape");
+  await expect(pop).toBeHidden();
+  expect(api.reindexStarts).toBe(0);
+});
+
+test("Rebuild index turns into its progress in the head, then a notice, and the button is gone", async ({ page }) => {
+  const api = new FakeApi();
+  pendingTypes(api);
+  api.reindexStep = 25;
+  await open(page, api);
+  const start = page.getByRole("button", { name: "Rebuild index (3 types)" });
+  await start.click();
+  const meter = page.locator(".ds-pg-head__actions #pkg-reindex-progress");
+  await expect(meter).toBeVisible();
+  await expect(start).toBeHidden();
+  await expect(meter).toContainText("Rebuilding index");
+  await expect(meter).toContainText("/ 100");
+  await expect(page.locator(".ds-toast")).toContainText("Search index rebuilt: 100 resources (3 s)", { timeout: 10_000 });
+  await expect(page.locator("#pkg-reindex")).toBeHidden();
   expect(api.reindexStarts).toBe(1);
+  // Exactly the pending types: the server is asked to rebuild what is pending.
+  expect(api.reindexBodies[0]).toEqual({ resourceType: "Parameters", parameter: [{ name: "pending", valueBoolean: true }] });
+});
+
+test("a running rebuild survives a reload: progress in the head, never a second start", async ({ page }) => {
+  const api = new FakeApi();
+  pendingTypes(api);
+  api.reindexHold = true;
+  await open(page, api);
+  await page.getByRole("button", { name: "Rebuild index (3 types)" }).click();
+  await expect(page.locator("#pkg-reindex-progress")).toBeVisible();
+  api.reindexJobs[0].processed = 40;
+  await page.reload();
+  const meter = page.locator(".ds-pg-head__actions #pkg-reindex-progress");
+  await expect(meter).toContainText("40 / 100");
+  await expect(page.locator("#pkg-reindex-start")).toBeHidden();
+  api.reindexHold = false;
+  await expect(page.locator("#pkg-reindex")).toBeHidden({ timeout: 10_000 });
+  expect(api.reindexStarts).toBe(1);
+});
+
+test("the install result names the new SearchParameters and points at the head — no rebuild in the dialog", async ({ page }) => {
+  const api = new FakeApi();
+  pendingTypes(api);
+  await installWithSearchParameters(page, api);
+  const notice = page.locator("#pkg-wz-notes [data-reindex-notice]");
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("This install added 2 SearchParameters. Existing data needs a search index rebuild");
+  await expect(page.locator("#pkg-wizard").getByRole("button", { name: /Rebuild index \(|Start \$reindex/ })).toHaveCount(0);
+  await notice.getByRole("button", { name: "Go to “Rebuild index”" }).click();
+  await expect(page.locator("#pkg-wizard")).toBeHidden();
+  await expect(page.locator("#pkg-reindex-start")).toBeFocused();
+  expect(api.reindexStarts).toBe(0);
+});
+
+test("the install result says nothing about a rebuild when nothing is pending (no existing data)", async ({ page }) => {
+  const api = new FakeApi();
+  await installWithSearchParameters(page, api);
+  await expect(page.locator("#pkg-wz-result")).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(page.locator("#pkg-wz-notes [data-reindex-notice]")).toBeHidden();
+});
+
+test("zh-Hant: the head reads 重建索引（3 種類型） and the install notice uses the owner's words", async ({ page, context }) => {
+  const api = new FakeApi();
+  pendingTypes(api);
+  await context.addCookies([{ name: "hfs_lang", value: "zh-Hant", url: BASE }]);
+  await installWithSearchParameters(page, api);
+  await expect(page.getByRole("button", { name: "重建索引（3 種類型）" })).toBeVisible();
+  await expect(page.locator("#pkg-wz-notes [data-reindex-notice]")).toContainText(
+    "此安裝新增了 2 個 SearchParameter，既有資料需重建索引後才能以這些參數搜尋 — 使用頁首的「重建索引」",
+  );
+});
+
+// ---------------------------------------------------------------- the real server: install onto data, rebuild
+
+// A minimal ustar archive + gzip: a package the server's .tgz upload takes.
+function tgz(files: Record<string, string>): Buffer {
+  const blocks: Buffer[] = [];
+  for (const [name, text] of Object.entries(files)) {
+    const body = Buffer.from(text, "utf8");
+    const header = Buffer.alloc(512);
+    header.write(name, 0);
+    header.write("0000644\0", 100);
+    header.write("0000000\0", 108);
+    header.write("0000000\0", 116);
+    header.write(body.length.toString(8).padStart(11, "0") + "\0", 124);
+    header.write("00000000000\0", 136);
+    header.write("0", 156);
+    header.write("ustar\0", 257);
+    header.write("00", 263);
+    header.write("        ", 148);
+    let sum = 0;
+    for (const byte of header) sum += byte;
+    header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
+    blocks.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
+}
+
+test("on the real endpoint: a package with SearchParameters over existing data offers Rebuild index; it rebuilds and leaves", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const req = page.request;
+  const name = `e2e.reindex${Date.now()}`;
+  const sp = {
+    resourceType: "SearchParameter", id: "e2e-basic-flag", url: `http://e2e.example.org/${name}/SearchParameter/basic-flag`,
+    name: "flag", status: "active", code: "e2eflag", base: ["Basic"], type: "token", expression: "Basic.code", description: "e2e",
+  };
+  const pkg = tgz({
+    "package/package.json": JSON.stringify({ name, version: "1.0.0", fhirVersions: ["4.0.1"], title: "E2E reindex", canonical: "http://e2e.example.org", dependencies: {} }),
+    "package/SearchParameter-e2e-basic-flag.json": JSON.stringify(sp),
+  });
+  // Existing data of the parameter's base type.
+  for (let i = 0; i < 3; i++) {
+    const r = await req.post(BASE + "/Basic", { headers: { "Content-Type": "application/fhir+json" }, data: JSON.stringify({ resourceType: "Basic", code: { coding: [{ system: "http://e2e.example.org/flag", code: "flag" }], text: `e2e ${i}` } }) });
+    expect(r.ok(), await r.text()).toBeTruthy();
+  }
+  const statusBody = async () => (await (await req.get(BASE + "/$reindex-status", { headers: { Accept: "application/fhir+json" } })).json());
+  const pendingOf = (body: any) => (body.parameter || []).find((p: any) => p.name === "pending");
+  const rebuildPending = async () => {
+    await req.post(BASE + "/$reindex", { headers: { "Content-Type": "application/fhir+json", Prefer: "respond-async" }, data: JSON.stringify({ resourceType: "Parameters", parameter: [{ name: "pending", valueBoolean: true }] }) });
+    await expect.poll(async () => !!pendingOf(await statusBody()), { timeout: 30_000 }).toBe(false);
+  };
+  // Start from a fresh index (another test may have left something).
+  if (pendingOf(await statusBody())) await rebuildPending();
+
+  // The package admin API takes the console session from the page (the
+  // page's fetch carries the origin and CSRF token).
+  await page.goto(BASE + EP);
+  const admin = (method: string, path: string, body?: { b64?: string; json?: any }) =>
+    page.evaluate(async ({ method, path, body }) => {
+      const headers: Record<string, string> = { Accept: "application/json" };
+      let data: BodyInit | undefined;
+      if (body?.b64) {
+        headers["Content-Type"] = "application/gzip";
+        data = Uint8Array.from(atob(body.b64), (c) => c.charCodeAt(0));
+      } else if (body?.json) {
+        headers["Content-Type"] = "application/json";
+        data = JSON.stringify(body.json);
+      }
+      const r = await fetch(path, { method, headers, body: data, credentials: "same-origin" });
+      return { ok: r.ok, text: await r.text() };
+    }, { method, path, body });
+  let r = await admin("POST", "/admin/packages?wait=30", { b64: pkg.toString("base64") });
+  expect(r.ok, r.text).toBeTruthy();
+  r = await admin("POST", "/admin/packages?wait=30", { json: { package: `${name}#1.0.0` } });
+  expect(r.ok, r.text).toBeTruthy();
+  expect(JSON.parse(r.text).status).toBe("succeeded");
+  try {
+    await page.goto(BASE + EP);
+    const start = page.getByRole("button", { name: "Rebuild index (1 type)" });
+    await expect(start).toBeVisible();
+    await page.locator("#pkg-reindex-why").click();
+    await expect(page.locator("#pkg-reindex-pop [data-reindex-types]")).toContainText("Basic");
+    await expect(page.locator("#pkg-reindex-pop [data-reindex-reasons]")).toContainText(`${name}#1.0.0: 1 SearchParameters added (e2eflag)`);
+    await page.keyboard.press("Escape");
+    await start.click();
+    await expect(page.locator(".ds-toast")).toContainText("Search index rebuilt", { timeout: 30_000 });
+    await expect(page.locator("#pkg-reindex")).toBeHidden();
+    expect(pendingOf(await statusBody())).toBeFalsy();
+    // The new parameter finds the data stored before it.
+    const found = await (await req.get(BASE + "/Basic?e2eflag=http://e2e.example.org/flag|flag&_count=1&_total=accurate", { headers: { Accept: "application/fhir+json" } })).json();
+    expect(found.total).toBeGreaterThanOrEqual(3);
+  } finally {
+    // Leave the endpoint as found: uninstall (a removal is pending again), rebuild.
+    await admin("DELETE", `/admin/packages/${encodeURIComponent(name)}/1.0.0?wait=30`);
+    if (pendingOf(await statusBody())) await rebuildPending();
+  }
 });
 
 test("zh-Hant: discard and rebuild read in the owner's words", async ({ page, context }) => {

@@ -30,7 +30,22 @@
 {% block head_context %}{% include "partials/shell/context.html" %}{% endblock %}
 {% block head_title %}{{ i18n.t("packages-title") }}{% endblock %}
 {% block head_actions %}
-{% if enabled %}{% call ds::dialog_trigger(i18n.t("packages-install-open"), "pkg-install-dialog", "primary", "plus", false, "pkg-install-trigger") %}{% endcall %}{% endif %}
+{% if enabled %}
+{#- "Rebuild index (N types)" while the endpoint's search index misses
+    SearchParameter changes (GET $reindex-status `pending`), with an info
+    button opening the types, counts and reasons; replaced in place by the
+    rebuild's progress while one runs. Hidden otherwise (packages.js). -#}
+<span class="ds-cluster ds-gap-xs" id="pkg-reindex" hidden>
+  <button type="button" class="ds-btn" id="pkg-reindex-start" aria-describedby="pkg-reindex-pop"><span></span></button>
+  <button type="button" class="ds-btn ds-btn--ghost ds-btn--icon" id="pkg-reindex-why" popovertarget="pkg-reindex-pop" aria-label="{{ i18n.t("packages-reindex-why") }}" title="{{ i18n.t("packages-reindex-why") }}">{% call ds::icon("info") %}{% endcall %}</button>
+  <span class="ds-meter ds-meter--inline" id="pkg-reindex-progress" role="status" hidden>
+    <span class="ds-meter__line"><span class="ds-meter__label">{{ i18n.t("packages-reindex-running") }}</span><span class="ds-meter__value"></span></span>
+    <progress class="ds-meter__bar ds-meter__bar--busy" max="100" aria-label="{{ i18n.t("packages-reindex-label") }}"></progress>
+  </span>
+</span>
+<div class="ds-popover" id="pkg-reindex-pop" popover></div>
+{% call ds::dialog_trigger(i18n.t("packages-install-open"), "pkg-install-dialog", "primary", "plus", false, "pkg-install-trigger") %}{% endcall %}
+{% endif %}
 {% endblock %}
 {% block head_sub %}
 {% if enabled %}
@@ -44,6 +59,7 @@
 
 {% block notices %}
 {% if enabled %}
+<div id="pkg-reindex-notice" hidden></div>
 <div id="pkg-preview-notice" hidden>
   {% call ds::alert("warn", i18n.t("packages-preview-notice-title")) %}
     <p class="ds-alert__text" id="pkg-preview-notice-text"></p>

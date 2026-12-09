@@ -558,6 +558,12 @@ impl ResourceStorage for CompositeSubmitJobs {
         self.composite.sof_runner()
     }
 
+    fn reindex_freshness_store(
+        &self,
+    ) -> Option<Arc<dyn crate::core::reindex_freshness::ReindexFreshnessStore>> {
+        self.composite.reindex_freshness_store()
+    }
+
     fn package_store(&self) -> Option<Arc<dyn crate::core::PackageStore>> {
         self.composite.package_store()
     }

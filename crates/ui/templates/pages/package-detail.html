@@ -26,6 +26,7 @@
 {% block route_tabs %}{% endblock %}
 
 {% block notices %}
+<div id="pkg-detail-reindex" hidden></div>
 {% if !enabled %}
 <div id="pkg-disabled">{% call ds::alert("info", "", i18n.t("packages-disabled")) %}{% endcall %}</div>
 {% endif %}

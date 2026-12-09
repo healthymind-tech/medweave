@@ -90,6 +90,7 @@ pub(crate) mod null_timestamp_facts;
 mod package_jobs;
 mod package_registry;
 mod pool_budget;
+mod reindex_freshness;
 mod retention;
 pub(crate) mod schema;
 pub mod search;

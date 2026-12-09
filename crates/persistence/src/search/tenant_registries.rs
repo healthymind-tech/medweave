@@ -97,7 +97,15 @@ pub struct TenantSearchRegistries {
     /// The release each cached tenant registry was built on (`None`: the
     /// default), so a tenant whose endpoint changes release is rebuilt.
     built_on: RwLock<HashMap<String, Option<FhirVersion>>>,
+    /// Told the tenant id whenever a tenant's registries are invalidated
+    /// because it wrote a `SearchParameter` (never on the TTL refresh); the
+    /// search-index freshness tracker listens here. Held weakly, so a dropped
+    /// listener simply stops being called.
+    invalidate_listeners: RwLock<Vec<InvalidateListener>>,
 }
+
+/// A callback for [`TenantSearchRegistries::add_invalidate_listener`].
+pub type InvalidateListener = std::sync::Weak<dyn Fn(&str) + Send + Sync>;
 
 impl TenantSearchRegistries {
     /// Creates a container over an empty base and the given stored-param loader.
@@ -112,7 +120,18 @@ impl TenantSearchRegistries {
             release_of: RwLock::new(None),
             release_bases: RwLock::new(HashMap::new()),
             built_on: RwLock::new(HashMap::new()),
+            invalidate_listeners: RwLock::new(Vec::new()),
         }
+    }
+
+    /// Registers a callback told the tenant id on every
+    /// [`invalidate`](Self::invalidate) — a tenant `SearchParameter` write.
+    /// It runs inline on the writer's thread (possibly before the write
+    /// commits), so it must only schedule work, never block or read storage.
+    pub fn add_invalidate_listener(&self, listener: InvalidateListener) {
+        let mut listeners = self.invalidate_listeners.write();
+        listeners.retain(|l| l.strong_count() > 0);
+        listeners.push(listener);
     }
 
     /// Declares the release `base` holds (`default`) and how to build the
@@ -205,6 +224,21 @@ impl TenantSearchRegistries {
             return Arc::new(RwLock::new(self.base_for(tenant_id).read().clone()));
         };
         self.build_and_cache(tenant_id, stored)
+    }
+
+    /// Like [`for_tenant`](Self::for_tenant), but `None` when the tenant's
+    /// stored overlay could not be loaded, instead of a base-only registry —
+    /// for a caller that must not mistake a failed load for "no stored
+    /// parameters" (the search-index freshness tracker).
+    pub fn for_tenant_checked(
+        &self,
+        tenant_id: &str,
+    ) -> Option<Arc<RwLock<SearchParameterRegistry>>> {
+        if let Some(reg) = self.cached(tenant_id) {
+            return Some(reg);
+        }
+        let stored = (self.loader)(tenant_id)?;
+        Some(self.build_and_cache(tenant_id, stored))
     }
 
     /// Returns `tenant_id`'s registry only if already cached — never consults
@@ -321,6 +355,15 @@ impl TenantSearchRegistries {
     pub fn invalidate(&self, tenant_id: &str) {
         self.per_tenant.write().remove(tenant_id);
         self.authoritative.write().remove(tenant_id);
+        let listeners: Vec<_> = self
+            .invalidate_listeners
+            .read()
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .collect();
+        for listener in listeners {
+            listener(tenant_id);
+        }
     }
 
     /// Drops every cached per-tenant registry (the TTL refresh: storage is the

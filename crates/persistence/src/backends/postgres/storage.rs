@@ -1508,6 +1508,12 @@ impl ResourceStorage for PostgresBackend {
         ))
     }
 
+    fn reindex_freshness_store(
+        &self,
+    ) -> Option<std::sync::Arc<dyn crate::core::reindex_freshness::ReindexFreshnessStore>> {
+        Some(std::sync::Arc::new(self.clone()))
+    }
+
     fn package_store(&self) -> Option<std::sync::Arc<dyn crate::core::PackageStore>> {
         Some(std::sync::Arc::new(self.clone()))
     }

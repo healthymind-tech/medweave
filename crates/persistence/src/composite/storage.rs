@@ -1147,6 +1147,12 @@ impl ResourceStorage for CompositeStorage {
         self.primary.sof_runner()
     }
 
+    fn reindex_freshness_store(
+        &self,
+    ) -> Option<Arc<dyn crate::core::reindex_freshness::ReindexFreshnessStore>> {
+        self.primary.reindex_freshness_store()
+    }
+
     fn package_store(&self) -> Option<Arc<dyn crate::core::PackageStore>> {
         // Bookkeeping lives with the primary store, where all writes land.
         self.primary.package_store()

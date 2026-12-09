@@ -3684,12 +3684,14 @@ fn standalone_ops<B>(
 where
     B: PurgableStorage + helios_persistence::search::ReindexableStorage + 'static,
 {
+    let freshness_store = backend.reindex_freshness_store();
     OperationsBundle {
         purge: Some(backend.clone() as Arc<dyn PurgableStorage>),
         reindex: Some(wire_reindex(
             ReindexOperation::new(backend, registries)
                 .with_prefetch(prefetch)
-                .with_default_batch_bytes(batch_bytes),
+                .with_default_batch_bytes(batch_bytes)
+                .with_freshness_store(freshness_store),
             audit_state,
         )),
         observability: Some(observability),
@@ -3729,12 +3731,14 @@ fn composite_ops(
     prefetch: bool,
     batch_bytes: u64,
 ) -> OperationsBundle {
+    let freshness_store = composite.reindex_freshness_store();
     OperationsBundle {
         purge: Some(composite as Arc<dyn PurgableStorage>),
         reindex: Some(wire_reindex(
             ReindexOperation::with_parts(source, targets, registries)
                 .with_prefetch(prefetch)
-                .with_default_batch_bytes(batch_bytes),
+                .with_default_batch_bytes(batch_bytes)
+                .with_freshness_store(freshness_store),
             audit_state,
         )),
         observability: Some(observability),

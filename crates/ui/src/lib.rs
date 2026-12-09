@@ -135,7 +135,7 @@ use axum_htmx::{AutoVaryLayer, HxHistoryRestoreRequest, HxRequest, HxTarget};
 use chrono::{DateTime, Datelike, Duration, Utc};
 use helios_observability::dashboard::{
     DashboardPoint, DashboardSeries, DashboardSnapshot, DashboardWindow, ExportJobCounts, Figures,
-    ReindexActivity, SnapshotState, TypeCount,
+    ReindexActivity, ReindexPending, SnapshotState, TypeCount,
 };
 use helios_persistence::core::{BulkProviderStore, ResourceStorage, SettingsStore};
 use rust_embed::RustEmbed;
@@ -1523,6 +1523,9 @@ struct IndexPage {
     /// that left resources unindexed (#1125), rendered as a warning line
     /// inside the live region so each refresh keeps it current.
     rebuild: Option<ReindexActivity>,
+    /// Resource types whose search index misses a SearchParameter change:
+    /// an info line linking to IG Packages, where "Rebuild index" runs.
+    reindex_pending: Option<ReindexPending>,
     /// Whether the storage backend cannot count at all
     /// ([`Figures::Unsupported`]): the chart area says so
     /// instead of waiting or charting, and nothing polls.
@@ -1600,6 +1603,18 @@ impl IndexPage {
     /// The rebuild line's wording (see [`rebuild_text`]).
     fn rebuild_text(&self, activity: &ReindexActivity) -> String {
         rebuild_text(&self.i18n, activity)
+    }
+
+    /// The pending-rebuild line's sentence: how many types, how many
+    /// resources (the type count selects the plural form).
+    fn reindex_pending_text(&self, pending: &ReindexPending) -> String {
+        self.i18n.t_arg2(
+            "search-index-pending",
+            "types",
+            pending.types,
+            "count",
+            self.i18n.num(pending.resources),
+        )
     }
 
     /// The rebuild line's `data-dash-notice` slug (see [`rebuild_notice`]).
@@ -10399,6 +10414,7 @@ fn dash_state(
         .hash(&mut hasher);
     snapshot.import_jobs_active.hash(&mut hasher);
     snapshot.reindex_active.hash(&mut hasher);
+    snapshot.reindex_pending.hash(&mut hasher);
     std::mem::discriminant(&snapshot.figures).hash(&mut hasher);
     (now.timestamp() / 60).hash(&mut hasher);
     format!("{:016x}", hasher.finish())
@@ -10555,6 +10571,7 @@ async fn build_index_page(
         all_types_href: dash.all_types_href,
         notice,
         rebuild: snapshot.reindex_active.clone(),
+        reindex_pending: snapshot.reindex_pending,
         chart_waiting,
         chart_unsupported: unsupported,
         figures_unknown_key: if unsupported {
@@ -11207,6 +11224,7 @@ fn sample_snapshot(window: DashboardWindow) -> DashboardSnapshot {
         export_jobs: None,
         import_jobs_active: None,
         reindex_active: None,
+        reindex_pending: None,
         // Invented figures take the same rendering path as measured ones, so
         // they carry figures. Nothing reads this time: a no-provider render's
         // notice is the undated sample-data line, which says the figures are
@@ -11465,6 +11483,7 @@ mod tests {
         );
         IndexPage {
             rebuild: None,
+            reindex_pending: None,
             status: Status {
                 version,
                 checked_at,
@@ -12333,6 +12352,7 @@ mod tests {
             export_jobs: None,
             import_jobs_active: None,
             reindex_active: None,
+            reindex_pending: None,
             figures: Figures::Exact {
                 read_at: DateTime::from_timestamp(1_752_451_200, 0).expect("valid instant"),
             },
@@ -12384,6 +12404,7 @@ mod tests {
             export_jobs: None,
             import_jobs_active: None,
             reindex_active: None,
+            reindex_pending: None,
             figures: Figures::Exact {
                 read_at: DateTime::from_timestamp(1_752_451_200, 0).expect("valid instant"),
             },

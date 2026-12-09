@@ -1208,6 +1208,13 @@ where
                 packages::manager::cache_dir(&config).join("registry.json"),
             )),
         };
+    // The search-index freshness tracker names the package behind each
+    // pending SearchParameter change.
+    if let Some(reindex) = state.reindex() {
+        reindex
+            .freshness()
+            .set_package_store(Arc::clone(&package_store));
+    }
     // Binding version pins of the installed profiles (see `packages::pins`):
     // set as soon as the registry is read, and once more when the startup
     // rehydration is over, so profiles registered in between get them too.

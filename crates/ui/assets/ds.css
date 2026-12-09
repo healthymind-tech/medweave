@@ -1884,18 +1884,26 @@
     appearance: none;
   }
 
-  .ds-progress::-webkit-progress-bar {
+  /* Meter and bar-list bars share these (their own color is the fill); one
+     list per engine prefix, as an unknown pseudo-element drops a list. */
+  .ds-progress::-webkit-progress-bar,
+  .ds-meter__bar::-webkit-progress-bar,
+  .ds-bars__bar::-webkit-progress-bar {
     border-radius: var(--r-full);
     background: var(--surface-2);
   }
 
-  .ds-progress::-webkit-progress-value {
+  .ds-progress::-webkit-progress-value,
+  .ds-meter__bar::-webkit-progress-value,
+  .ds-bars__bar::-webkit-progress-value {
     border-radius: var(--r-full);
     background: currentcolor;
     transition: width var(--dur-3) var(--ease-out);
   }
 
-  .ds-progress::-moz-progress-bar {
+  .ds-progress::-moz-progress-bar,
+  .ds-meter__bar::-moz-progress-bar,
+  .ds-bars__bar::-moz-progress-bar {
     border-radius: var(--r-full);
     background: currentcolor;
   }
@@ -2374,25 +2382,19 @@
     overflow: hidden;
   }
 
-  .ds-meter__bar::-webkit-progress-bar,
-  .ds-bars__bar::-webkit-progress-bar {
-    border-radius: var(--r-full);
-    background: var(--surface-2);
-  }
+  /* A meter on a row of other controls (a page head's actions). */
+  .ds-meter--inline { width: 14rem; }
 
-  /* Two rules on purpose: a selector list with an engine's unknown
-     pseudo-element (::-moz-* in Chromium, ::-webkit-* in Firefox) is
-     dropped whole, so the vendor pseudo-elements never share a list. */
-  .ds-meter__bar::-webkit-progress-value,
-  .ds-bars__bar::-webkit-progress-value {
-    border-radius: var(--r-full);
-    background: var(--accent-strong);
-  }
-
-  .ds-meter__bar::-moz-progress-bar,
-  .ds-bars__bar::-moz-progress-bar {
-    border-radius: var(--r-full);
-    background: var(--accent-strong);
+  /* popover: a top-layer panel the page script anchors to its trigger. */
+  .ds-popover {
+    max-width: min(26rem, calc(100vw - 2 * var(--s4)));
+    margin: 0;
+    padding: var(--s3) var(--s4);
+    border: 1px solid var(--popover-border);
+    border-radius: var(--r-md);
+    background: var(--popover);
+    box-shadow: var(--popover-shadow);
+    color: var(--text);
   }
 
 
@@ -9876,10 +9878,8 @@
     .ds-version-switch__n { display: none; }
   }
 
-  .ds-table td.col-name > .ds-versions-toggle { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ds-table .col-name .ds-url {
     display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ds-table .col-name > div, .ds-table .col-name > p { overflow: hidden; text-overflow: ellipsis; }
   .ds-cap-interaction-tags > .ds-badge,
   .ds-cap-resource-card .ds-table .ds-badge {
     background: var(--surface-2);
