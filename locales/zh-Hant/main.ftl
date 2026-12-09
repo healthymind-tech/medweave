@@ -1703,6 +1703,7 @@ packages-reindex-reason-added = %who%：新增 %count% 個 SearchParameter（%co
 packages-reindex-reason-changed = %who%：變更 %count% 個 SearchParameter（%codes%）
 packages-reindex-reason-removed = %who%：移除 %count% 個 SearchParameter（%codes%）
 packages-reindex-reason-direct = 直接寫入
+packages-reindex-reason-upgrade = 伺服器升級：搜尋索引方式已變更（%codes%）
 packages-reindex-sp-notice = 此安裝新增了 %count% 個 SearchParameter，既有資料需重建索引後才能以這些參數搜尋 — 使用頁首的「重建索引」
 packages-reindex-sp-notice-go = 前往「重建索引」
 packages-reindex-detail-notice = 此套件的 %count% 個 SearchParameter 尚未套用到既有資料，此端點的搜尋索引需要重建。

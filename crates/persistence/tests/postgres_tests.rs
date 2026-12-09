@@ -6068,6 +6068,7 @@ mod postgres_integration {
          VALUES ($1 || '-job', 'Patient', 'seed/out.ndjson')",
         // Fork tables (hm-0001..hm-0005, IG package manager).
         "INSERT INTO cluster_jobs (id, tenant_id, kind, payload) VALUES ($1 || '-cj', $1, 'seed', '{}'::jsonb)",
+        "INSERT INTO hfs_reindex_freshness (tenant_id, document, updated_at) VALUES ($1, '{}'::jsonb, NOW())",
         "INSERT INTO hfs_package_jobs (id, tenant_id, kind, status, view, owner) \
          VALUES ($1 || '-pj', $1, 'install', 'queued', '{}'::jsonb, 'seed')",
         "INSERT INTO hfs_packages (tenant_id, name, version, status, installed_at, document) \

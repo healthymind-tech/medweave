@@ -1685,6 +1685,7 @@ packages-reindex-reason-added = %who%: %count% SearchParameter añadidos (%codes
 packages-reindex-reason-changed = %who%: %count% SearchParameter cambiados (%codes%)
 packages-reindex-reason-removed = %who%: %count% SearchParameter eliminados (%codes%)
 packages-reindex-reason-direct = Escritos directamente
+packages-reindex-reason-upgrade = Actualización del servidor: cambió la indexación de búsqueda (%codes%)
 packages-reindex-sp-notice = Esta instalación añadió %count% SearchParameter. Los datos existentes necesitan reconstruir el índice de búsqueda para que estos parámetros los encuentren: use «Reconstruir índice» en la cabecera de la página.
 packages-reindex-sp-notice-go = Ir a «Reconstruir índice»
 packages-reindex-detail-notice = %count% SearchParameter de este paquete aún no se aplican a los datos existentes: el índice de búsqueda del endpoint necesita reconstruirse.

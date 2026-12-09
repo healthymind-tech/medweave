@@ -554,7 +554,10 @@ async fn a_rebuild_started_before_a_newer_change_keeps_that_change_pending() {
         .await
         .unwrap();
     assert!(pending(&status(&h.server).await).is_none());
-    let stale = std::collections::BTreeMap::new();
+    // The older run predates the parameter (it still ran under the server's
+    // own index revisions, which every snapshot carries).
+    let mut stale = freshness.snapshot(tenant.tenant_id().as_str()).unwrap();
+    stale.retain(|url, _| !url.starts_with("http://acme.org/"));
     freshness
         .mark_indexed(tenant.tenant_id().as_str(), None, stale, started_at)
         .await
@@ -602,4 +605,61 @@ async fn the_pending_state_survives_a_restart() {
     );
     assert_eq!(part(pending(&body).unwrap(), "since")[0], &since);
     assert!(Path::new(path).exists());
+}
+
+/// A change to the server's own row extraction (an index revision, upstream
+/// #3026's token rows) leaves data indexed by an older build stale with no
+/// `SearchParameter` change: those types are pending, reason `upgrade`, until
+/// a rebuild covers them. A database that had no data when the build first
+/// met it has nothing to rebuild.
+#[tokio::test]
+async fn data_indexed_before_a_server_index_revision_is_pending_until_rebuilt() {
+    use helios_persistence::core::ReindexFreshnessStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hfs.db");
+    let path = path.to_str().unwrap();
+    {
+        // A fresh database: data written by this build is current.
+        let h = server(backend(path));
+        seed(&h.server, "Patient", 2).await;
+        seed(&h.server, "Observation", 1).await;
+    }
+    {
+        let h = server(backend(path));
+        assert!(pending(&status(&h.server).await).is_none());
+    }
+
+    // The same data, as an older build left it: its database recorded no
+    // index revision, and no tenant record has been written yet.
+    let dir2 = tempfile::tempdir().unwrap();
+    let old = dir2.path().join("old.db");
+    let old = old.to_str().unwrap();
+    {
+        let b = backend(old);
+        let h = server(b.clone());
+        seed(&h.server, "Patient", 2).await;
+        seed(&h.server, "Observation", 1).await;
+        b.save_freshness("@index-revisions", &json!({}))
+            .await
+            .unwrap();
+    }
+    // The upgraded build starts over it.
+    let h = server(backend(old));
+    let body = status(&h.server).await;
+    assert_eq!(
+        pending_types(&body),
+        vec![("Observation".to_string(), 1), ("Patient".to_string(), 2)],
+        "{body}"
+    );
+    let why = reasons(&body);
+    assert_eq!(why.len(), 1, "{why:?}");
+    assert_eq!(why[0].0, None);
+    assert_eq!(why[0].1, "upgrade");
+    rebuild_pending(&h.server).await;
+    assert!(pending(&status(&h.server).await).is_none());
+    drop(h);
+    // ... and stays rebuilt across a restart.
+    let h = server(backend(old));
+    assert!(pending(&status(&h.server).await).is_none());
 }

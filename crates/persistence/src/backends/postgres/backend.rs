@@ -1416,7 +1416,8 @@ impl PostgresBackend {
     /// Builds the patient export candidate index even when search is
     /// offloaded: `$export` still reads compartments from PostgreSQL (#1663).
     pub async fn init_schema(&self) -> StorageResult<()> {
-        self.init_schema_with_patient_export_index(true).await
+        self.init_schema_with_patient_export_index(true).await?;
+        self.note_index_revisions().await
     }
 
     /// Initialize the schema for an audit-only backend without the large

@@ -1805,6 +1805,7 @@ packages-reindex-reason-added = %who%: %count% SearchParameters added (%codes%)
 packages-reindex-reason-changed = %who%: %count% SearchParameters changed (%codes%)
 packages-reindex-reason-removed = %who%: %count% SearchParameters removed (%codes%)
 packages-reindex-reason-direct = Written directly
+packages-reindex-reason-upgrade = Server upgrade: search indexing changed (%codes%)
 packages-reindex-sp-notice = This install added %count% SearchParameters. Existing data needs a search index rebuild before these parameters find it — use “Rebuild index” in the page head.
 packages-reindex-sp-notice-go = Go to “Rebuild index”
 packages-reindex-detail-notice = %count% SearchParameters of this package are not applied to the existing data yet: the endpoint's search index needs a rebuild.

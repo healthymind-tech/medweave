@@ -59,7 +59,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::core::package_registry::{PackageStore, TARGET_HFS};
-use crate::core::reindex_freshness::{MemoryFreshnessStore, ReindexFreshnessStore};
+use crate::core::reindex_freshness::{
+    INDEX_REVISION_URL_PREFIX, INDEX_REVISIONS, INDEX_REVISIONS_KEY, IndexRevision,
+    MemoryFreshnessStore, ReindexFreshnessStore, recorded_revisions,
+};
 use crate::error::StorageResult;
 use crate::tenant::{TenantContext, TenantId, TenantPermissions};
 
@@ -120,6 +123,20 @@ impl SpSig {
             hash,
             base,
         }
+    }
+
+    /// The pseudo-parameter of a built-in index revision: it applies to every
+    /// resource type and never changes, so a type is pending for it exactly
+    /// while its rows predate the revision.
+    fn of_revision(revision: &IndexRevision) -> (String, Self) {
+        (
+            format!("{INDEX_REVISION_URL_PREFIX}{}", revision.id),
+            Self {
+                code: revision.code.to_string(),
+                hash: revision.id.to_string(),
+                base: vec!["Resource".to_string()],
+            },
+        )
     }
 
     fn applies_to(&self, resource_type: &str) -> bool {
@@ -196,6 +213,9 @@ pub enum SpChangeKind {
     Changed,
     /// Gone since the rebuild.
     Removed,
+    /// Not a `SearchParameter`: the server's own row extraction changed
+    /// ([`INDEX_REVISIONS`]), so rows written before the upgrade are stale.
+    Upgrade,
 }
 
 impl SpChangeKind {
@@ -205,6 +225,7 @@ impl SpChangeKind {
             Self::Added => "added",
             Self::Changed => "changed",
             Self::Removed => "removed",
+            Self::Upgrade => "upgrade",
         }
     }
 }
@@ -379,6 +400,7 @@ impl ReindexFreshness {
                 sigs.insert(url, SpSig::of(&def));
             }
         }
+        sigs.extend(INDEX_REVISIONS.iter().map(SpSig::of_revision));
         Some(sigs)
     }
 
@@ -392,11 +414,30 @@ impl ReindexFreshness {
 
     async fn load(&self, tenant_id: &str) -> StorageResult<Record> {
         let store = self.store.read().clone();
-        Ok(store
+        if let Some(record) = store
             .load_freshness(tenant_id)
             .await?
             .and_then(|doc| serde_json::from_value(doc).ok())
-            .unwrap_or_default())
+        {
+            return Ok(record);
+        }
+        // Never recorded: the tenant's rows are indexed under the revisions
+        // the database records for its stored data (every one when it keeps
+        // no such record).
+        let recorded =
+            recorded_revisions(store.load_freshness(INDEX_REVISIONS_KEY).await?.as_ref());
+        let mut record = Record::default();
+        record.base.sps.extend(
+            INDEX_REVISIONS
+                .iter()
+                .filter(|r| {
+                    recorded
+                        .as_ref()
+                        .is_none_or(|ids| ids.iter().any(|id| id == r.id))
+                })
+                .map(SpSig::of_revision),
+        );
+        Ok(record)
     }
 
     async fn save(&self, tenant_id: &str, record: &mut Record) -> StorageResult<()> {
@@ -544,6 +585,11 @@ impl ReindexFreshness {
                         (SpChangeKind::Changed, now.code.clone())
                     }
                     _ => continue,
+                };
+                let change = if url.starts_with(INDEX_REVISION_URL_PREFIX) {
+                    (SpChangeKind::Upgrade, change.1)
+                } else {
+                    change
                 };
                 changes
                     .entry(url.clone())

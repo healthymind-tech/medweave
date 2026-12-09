@@ -19,6 +19,24 @@ migrations (container recreate + HFS startup); a release that adds indexes over
      `snomed_*` concept-model tables), IG re-installs, `$reindex` of a resource
      type after a SearchParameter change, profile rehydration.
    - new or changed environment variables.
+   - **index revisions** (`INDEX_REVISIONS` in
+     `crates/persistence/src/core/reindex_freshness.rs`): a release that
+     changes how the server itself extracts search rows adds one. On the first
+     start over a database that holds resources, every type with stored data
+     is reported pending (`GET [base]/$reindex-status` → `pending`, reason
+     `upgrade`) and the IG Packages head of each endpoint shows **Rebuild
+     index** (重建索引). Press it (or `POST [base]/$reindex` with `pending=true`)
+     once per endpoint after the upgrade; searches answer from the old rows
+     until then, nothing is lost, and resources written after the upgrade are
+     indexed the new way at once. A database that is empty when the build
+     first starts records the revision as applied and shows nothing. A
+     tenant first evaluated after data was loaded into it (a new endpoint
+     bulk-loaded before anyone opened its IG Packages page) is reported once
+     too; one rebuild clears it.
+     First revision: `2026-12-token-system-only` (upstream #3026/#2965 —
+     `identifier=system|` on a value-less Identifier, code-less Codings,
+     `:missing`, `:not`, `:text` on `Identifier.type.text`, ContactPoints no
+     longer matched by `phone|`).
 2. **Build** the images (`remote-build.sh <checkout> <tag>`), push to the
    registry, note the tag.
 3. **Rehearse** on a copy of production (mandatory when step 1 found a schema

@@ -282,3 +282,79 @@ async fn reindex_freshness_survives_a_new_backend() {
     assert_eq!(pending.since, Some(since));
     assert_eq!(pending.resources, 1);
 }
+
+/// Index revisions on PostgreSQL: schema init records every revision for a
+/// database without resources and keeps that record; a database an older
+/// build left with data (no record) gets none, so a tenant without a
+/// freshness record has every type with data pending, reason `upgrade`.
+#[tokio::test]
+async fn index_revisions_follow_the_data_the_database_held_at_startup() {
+    use helios_fhir::FhirVersion;
+    use helios_persistence::core::reindex_freshness::{
+        INDEX_REVISIONS, INDEX_REVISIONS_KEY, recorded_revisions,
+    };
+    use helios_persistence::search::{ReindexOperation, SpChangeKind};
+    use helios_persistence::tenant::{TenantContext, TenantId, TenantPermissions};
+
+    let Some(first) = backend("revisions").await else {
+        eprintln!("skipped: HFS_TEST_PG_HOST is not set");
+        return;
+    };
+    let host = std::env::var("HFS_TEST_PG_HOST").unwrap();
+    let port = std::env::var("HFS_TEST_PG_PORT").unwrap_or_else(|_| "5432".into());
+    let url = format!(
+        "postgres://postgres:postgres@{host}:{port}/hm_coord_{}_revisions",
+        std::process::id()
+    );
+    let all: Vec<String> = INDEX_REVISIONS.iter().map(|r| r.id.to_string()).collect();
+    let store = first.reindex_freshness_store().unwrap();
+    let doc = store.load_freshness(INDEX_REVISIONS_KEY).await.unwrap();
+    assert_eq!(recorded_revisions(doc.as_ref()), Some(all.clone()));
+
+    let tenant = TenantContext::new(TenantId::new("rev"), TenantPermissions::full_access());
+    first
+        .create(
+            &tenant,
+            "Patient",
+            json!({"resourceType": "Patient", "id": "p1"}),
+            FhirVersion::default(),
+        )
+        .await
+        .expect("seed");
+    // Written by this build: nothing pending.
+    let op = ReindexOperation::new(first.clone(), first.tenant_registries().clone())
+        .with_freshness_store(first.reindex_freshness_store());
+    assert!(op.freshness().pending(&tenant).await.unwrap().is_empty());
+
+    // As an older build left it: no record of revisions, no tenant record.
+    store
+        .save_freshness(INDEX_REVISIONS_KEY, &json!({}))
+        .await
+        .unwrap();
+    store.save_freshness("rev", &json!(null)).await.unwrap();
+    let second = Arc::new(
+        PostgresBackend::from_connection_string(&url)
+            .await
+            .expect("second backend"),
+    );
+    second.init_schema().await.expect("schema");
+    let doc = second
+        .reindex_freshness_store()
+        .unwrap()
+        .load_freshness(INDEX_REVISIONS_KEY)
+        .await
+        .unwrap();
+    assert_eq!(recorded_revisions(doc.as_ref()), Some(Vec::new()));
+    let op = ReindexOperation::new(second.clone(), second.tenant_registries().clone())
+        .with_freshness_store(second.reindex_freshness_store());
+    let pending = op.freshness().pending(&tenant).await.unwrap();
+    assert_eq!(pending.type_names(), ["Patient"]);
+    assert!(
+        pending
+            .changes
+            .iter()
+            .all(|c| c.kind == SpChangeKind::Upgrade),
+        "{:?}",
+        pending.changes
+    );
+}

@@ -61,6 +61,20 @@ impl PostgresBackend {
         }
         Ok(client)
     }
+
+    /// Records at schema init which index revisions the stored data is
+    /// indexed under ([`crate::core::reindex_freshness::next_revisions_document`]).
+    pub(crate) async fn note_index_revisions(&self) -> StorageResult<()> {
+        let has_resources: bool = {
+            let client = self.freshness_client().await?;
+            client
+                .query_one("SELECT EXISTS (SELECT 1 FROM resources)", &[])
+                .await
+                .map_err(|e| backend_err(format!("probe for stored resources: {e}")))?
+                .get(0)
+        };
+        crate::core::reindex_freshness::note_index_revisions(self, has_resources).await
+    }
 }
 
 #[async_trait]
