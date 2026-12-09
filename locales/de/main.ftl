@@ -244,6 +244,11 @@ search-index-rebuild-failed = { $errors ->
    *[other] Der letzte Neuaufbau des Suchindex hat { $count } Ressourcen nicht indiziert. Suchen finden sie erst nach einem erfolgreichen Neuaufbau; GET $reindex-status/{ $job } nennt die betroffenen Ressourcen.
   }
 search-index-rebuild-failed-job = Der letzte Neuaufbau des Suchindex ist vor dem Abschluss fehlgeschlagen. Suchen können gespeicherte Ressourcen übersehen, bis ein Neuaufbau erfolgreich ist; GET $reindex-status/{ $job } nennt den Grund.
+search-index-pending = { $types ->
+    [one] Ein Ressourcentyp ({ $count } Ressourcen) ist nach geänderten SearchParameter noch nicht durchsuchbar: Sein Suchindex muss neu aufgebaut werden.
+   *[other] { $types } Ressourcentypen ({ $count } Ressourcen) sind nach geänderten SearchParameter noch nicht durchsuchbar: Ihr Suchindex muss neu aufgebaut werden.
+  }
+search-index-pending-go = Auf IG-Pakete neu aufbauen
 chart-table-toggle = Als Tabelle anzeigen
 chart-table-when = Zeitpunkt
 chart-focus-series = Diese Serie fokussieren
@@ -1667,16 +1672,27 @@ packages-col-resource = Ressource
 packages-col-message = Meldung
 packages-download-report = Bericht herunterladen (JSON)
 packages-view-installed = Installierte Pakete anzeigen
-packages-reindex-hint = %count% SearchParameter wurden installiert. Vorhandene Daten sind nach einer Neuindizierung danach durchsuchbar.
-packages-reindex = $reindex starten
-packages-reindex-started = Neuindizierung gestartet.
 packages-reindex-label = Neuaufbau des Suchindex
-packages-reindex-queued = Wartet auf den Start…
-packages-reindex-progress = %done% von %total% Ressourcen
+packages-reindex-progress = %done% / %total%
 packages-reindex-done = Suchindex neu aufgebaut: %count% Ressourcen (%duration%)
 packages-reindex-done-errors = %errors% Ressourcen konnten nicht indiziert werden; Details im Serverprotokoll.
 packages-reindex-cancelled = Der Neuaufbau des Suchindex wurde nach %done% von %total% Ressourcen abgebrochen.
-packages-reindex-running-elsewhere = Auf diesem Endpunkt läuft bereits ein Neuaufbau des Suchindex; sein Fortschritt wird hier angezeigt.
+packages-reindex-running-elsewhere = Auf diesem Endpunkt läuft bereits ein Neuaufbau des Suchindex; sein Fortschritt wird im Seitenkopf angezeigt.
+packages-reindex-head = Index neu aufbauen (%count% Typen)
+packages-reindex-head-one = Index neu aufbauen (1 Typ)
+packages-reindex-why = Warum der Suchindex neu aufgebaut werden muss
+packages-reindex-running = Index wird neu aufgebaut
+packages-reindex-pop-title = %count% Ressourcen brauchen einen Neuaufbau des Suchindex
+packages-reindex-pop-text = Sie wurden vor diesen SearchParameter-Änderungen gespeichert; Suchen nach den geänderten Parametern finden sie erst nach dem Neuaufbau.
+packages-reindex-pop-count = %count% Ressourcen
+packages-reindex-reason-added = %who%: %count% SearchParameter hinzugefügt (%codes%)
+packages-reindex-reason-changed = %who%: %count% SearchParameter geändert (%codes%)
+packages-reindex-reason-removed = %who%: %count% SearchParameter entfernt (%codes%)
+packages-reindex-reason-direct = Direkt geschrieben
+packages-reindex-sp-notice = Diese Installation hat %count% SearchParameter hinzugefügt. Vorhandene Daten brauchen einen Neuaufbau des Suchindex, bevor diese Parameter sie finden – „Index neu aufbauen“ im Seitenkopf.
+packages-reindex-sp-notice-go = Zu „Index neu aufbauen“
+packages-reindex-detail-notice = %count% SearchParameter dieses Pakets gelten noch nicht für die vorhandenen Daten: Der Suchindex des Endpunkts muss neu aufgebaut werden.
+packages-reindex-detail-go = Auf IG-Pakete neu aufbauen
 packages-request-failed = Anfrage fehlgeschlagen: %detail%
 packages-sign-in = Melden Sie sich mit einem Administratorkonto an, um Pakete zu verwalten.
 packages-detail-loading = Wird geladen…

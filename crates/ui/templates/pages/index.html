@@ -216,6 +216,10 @@
   #}
   {% if let Some(activity) = rebuild %}
   <p class="ds-alert ds-alert--warn" aria-live="{{ self.rebuild_aria_live(activity) }}" data-dash-notice="{{ self.rebuild_notice(activity) }}" data-rebuild-notice data-rebuild-state="{{ self.rebuild_state(activity) }}">{{ self.rebuild_text(activity) }}</p>
+  {% else if let Some(pending) = reindex_pending %}
+  {#- SearchParameter changes the index misses (while no rebuild runs):
+      IG Packages' page head has "Rebuild index". -#}
+  <p class="ds-alert ds-alert--info" data-dash-notice="reindex-pending" data-reindex-pending>{{ self.reindex_pending_text(pending) }} <a href="/ui/packages">{{ i18n.t("search-index-pending-go") }}</a></p>
   {% endif %}
 
   {% if chart_unsupported %}

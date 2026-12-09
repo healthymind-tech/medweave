@@ -623,6 +623,9 @@ struct HomePage {
     sync_rows: Vec<SyncRow>,
     sync_available: bool,
     notices: Vec<forms::Notice>,
+    /// Resource types whose search index misses a SearchParameter change
+    /// (last evaluated): a notice linking to IG Packages' "Rebuild index".
+    reindex_pending: Option<helios_observability::dashboard::ReindexPending>,
     data_href: String,
     provisioning: Option<super::provisioning::ProvView>,
 }
@@ -639,6 +642,18 @@ impl HomePage {
     /// The event's localized label (G2-34).
     fn kind_label(&self, a: &AuditRow) -> String {
         audit_label(&self.i18n, a)
+    }
+
+    /// The pending-rebuild notice's sentence (the type count selects the
+    /// plural form).
+    fn reindex_pending_text(&self, p: &helios_observability::dashboard::ReindexPending) -> String {
+        self.i18n.t_arg2(
+            "search-index-pending",
+            "types",
+            p.types,
+            "count",
+            self.i18n.num(p.resources),
+        )
     }
 
     fn sync_empty(&self) -> String {
@@ -1186,6 +1201,7 @@ pub(crate) async fn home(
         sync_rows: view::sync_rows(&ep, &jobs),
         sync_available: sync_on(backend.as_ref()),
         notices: forms::notices(&e.spec, &other_specs, c.env.auth_mode),
+        reindex_pending: snap.as_ref().and_then(|s| s.reindex_pending),
         data_href: format!("/ui/e/{ep}/data"),
         can_admin,
         status: c.status,

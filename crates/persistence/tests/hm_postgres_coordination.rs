@@ -187,3 +187,98 @@ async fn the_install_lock_is_exclusive_and_released_on_drop() {
         .unwrap();
     drop((a, b));
 }
+
+/// The search-index freshness record (`hfs_reindex_freshness`) is kept in
+/// the database: a second backend over it — a restart, or another instance —
+/// sees the same pending types, first seen at the same instant, and the
+/// record of a rebuilt type.
+#[tokio::test]
+async fn reindex_freshness_survives_a_new_backend() {
+    use helios_fhir::FhirVersion;
+    use helios_persistence::search::ReindexOperation;
+    use helios_persistence::tenant::{TenantContext, TenantId, TenantPermissions};
+
+    let Some(first) = backend("freshness").await else {
+        eprintln!("skipped: HFS_TEST_PG_HOST is not set");
+        return;
+    };
+    let host = std::env::var("HFS_TEST_PG_HOST").unwrap();
+    let port = std::env::var("HFS_TEST_PG_PORT").unwrap_or_else(|_| "5432".into());
+    let url = format!(
+        "postgres://postgres:postgres@{host}:{port}/hm_coord_{}_freshness",
+        std::process::id()
+    );
+    let tenant = TenantContext::new(TenantId::new("fresh"), TenantPermissions::full_access());
+
+    // The raw store: absent, then replaced whole.
+    let store = first
+        .reindex_freshness_store()
+        .expect("PostgreSQL keeps it");
+    assert!(store.load_freshness("other").await.unwrap().is_none());
+    store
+        .save_freshness("other", &json!({"v": 1, "n": 1}))
+        .await
+        .unwrap();
+    store
+        .save_freshness("other", &json!({"v": 1, "n": 2}))
+        .await
+        .unwrap();
+
+    for (resource_type, resource) in [
+        ("Patient", json!({"resourceType": "Patient", "id": "p1"})),
+        (
+            "Observation",
+            json!({"resourceType": "Observation", "id": "o1", "status": "final", "code": {"text": "x"}}),
+        ),
+        (
+            "SearchParameter",
+            json!({"resourceType": "SearchParameter", "id": "pat-g", "url": "http://acme.org/SearchParameter/pat-g",
+            "name": "g", "status": "active", "code": "g", "base": ["Patient"], "type": "token", "expression": "Patient.gender", "description": "g"}),
+        ),
+        (
+            "SearchParameter",
+            json!({"resourceType": "SearchParameter", "id": "obs-s", "url": "http://acme.org/SearchParameter/obs-s",
+            "name": "s", "status": "active", "code": "s", "base": ["Observation"], "type": "token", "expression": "Observation.status", "description": "s"}),
+        ),
+    ] {
+        first
+            .create(&tenant, resource_type, resource, FhirVersion::default())
+            .await
+            .expect("seed");
+    }
+    let op = ReindexOperation::new(first.clone(), first.tenant_registries().clone())
+        .with_freshness_store(first.reindex_freshness_store());
+    let pending = op.freshness().pending(&tenant).await.unwrap();
+    assert_eq!(pending.type_names(), ["Observation", "Patient"]);
+    let since = pending.since.expect("since");
+    // Patient rebuilt under the current parameters.
+    let snapshot = op.freshness().snapshot("fresh").unwrap();
+    op.freshness()
+        .mark_indexed(
+            "fresh",
+            Some(&["Patient".to_string()]),
+            snapshot,
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+
+    let second = Arc::new(
+        PostgresBackend::from_connection_string(&url)
+            .await
+            .expect("second backend"),
+    );
+    // As `hfs` starts: the schema step loads the stored SearchParameters.
+    second.init_schema().await.expect("schema");
+    let store = second.reindex_freshness_store().unwrap();
+    assert_eq!(
+        store.load_freshness("other").await.unwrap(),
+        Some(json!({"v": 1, "n": 2}))
+    );
+    let op = ReindexOperation::new(second.clone(), second.tenant_registries().clone())
+        .with_freshness_store(second.reindex_freshness_store());
+    let pending = op.freshness().pending(&tenant).await.unwrap();
+    assert_eq!(pending.type_names(), ["Observation"]);
+    assert_eq!(pending.since, Some(since));
+    assert_eq!(pending.resources, 1);
+}

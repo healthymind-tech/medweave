@@ -202,6 +202,18 @@ pub enum ReindexActivity {
     },
 }
 
+/// Resource types of the tenant whose search index misses a SearchParameter
+/// change (added, changed or removed since their last rebuild) while they
+/// hold resources: searches by the changed parameters miss those resources
+/// until IG Packages' "Rebuild index" (`POST $reindex`, `pending`) runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ReindexPending {
+    /// Pending resource types.
+    pub types: u64,
+    /// Their resources (approximate).
+    pub resources: u64,
+}
+
 impl ReindexActivity {
     /// Whether a rebuild is still running, so figures keep moving.
     pub fn is_running(&self) -> bool {
@@ -259,6 +271,10 @@ pub struct DashboardSnapshot {
     /// deployment has no `$reindex` operation: the rebuild banner is then
     /// simply absent, never a fabricated "0%".
     pub reindex_active: Option<ReindexActivity>,
+    /// Resource types whose search index misses a SearchParameter change, as
+    /// last evaluated; `None` when none does, it was not evaluated yet, or
+    /// the deployment has no `$reindex` operation.
+    pub reindex_pending: Option<ReindexPending>,
     /// Where the figures come from and how far they can be trusted (#1078).
     /// Only [`Figures::Exact`] and [`Figures::Approximate`] carry figures; the
     /// other variants leave totals, `available` and `series` empty, and those
@@ -1246,6 +1262,7 @@ mod tests {
                 export_jobs: None,
                 import_jobs_active: None,
                 reindex_active: None,
+                reindex_pending: None,
                 figures: Figures::Exact {
                     read_at: DateTime::from_timestamp(FIXED_READ_AT, 0).unwrap(),
                 },

@@ -101,7 +101,7 @@ jobs:
   clippy:
     name: clippy (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -113,9 +113,12 @@ jobs:
           - name: all features
             args: --all-targets --all-features
             # helios-fhir with all four FHIR versions is the memory peak; at 3
-            # jobs without swap the runner was killed (out of memory).
+            # jobs without swap the runner was killed (out of memory), and with
+            # R5 endpoints 16 GB of swap was no longer enough (runner lost
+            # communication at ~49 min on PRs #52, #58, #60; a good run takes
+            # ~17 min). The runner has ~98 GB free after hm-free-disk.sh.
             jobs: 2
-            swap: --swap 16
+            swap: --swap 28
     env:
       CARGO_BUILD_JOBS: ${{ matrix.jobs }}
     steps:

@@ -18,6 +18,15 @@
 
 {% block notices %}
 {% include "partials/manager/notices.html" %}
+{%- if let Some(p) = reindex_pending %}
+{#- SearchParameter changes the search index misses: IG Packages' head has
+    "Rebuild index". -#}
+<div data-reindex-pending>
+{% call ds::alert("info", "", self.reindex_pending_text(p)) %}
+  <p class="ds-alert__text"><a href="/ui/e/{{ head.name }}/data/packages">{{ i18n.t("search-index-pending-go") }}</a></p>
+{% endcall %}
+</div>
+{%- endif %}
 {% if let Some(prov) = provisioning %}
 {% include "partials/manager/provision-progress.html" %}
 {% endif %}

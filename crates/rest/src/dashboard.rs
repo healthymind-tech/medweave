@@ -131,7 +131,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use helios_observability::dashboard::{
     DashboardPoint, DashboardProvider, DashboardSeries, DashboardSnapshot, DashboardWindow,
-    ExportJobCounts, Figures, HeldTotals, ReindexActivity, TotalsSource, TypeCount,
+    ExportJobCounts, Figures, HeldTotals, ReindexActivity, ReindexPending, TotalsSource, TypeCount,
 };
 use helios_observability::dashboard_counters::{
     CountersSeries, DashboardCounters, ReconcileOutcome, StorageMarker,
@@ -1144,6 +1144,24 @@ impl<S> StorageDashboardProvider<S> {
         reindex_activity_of(&self.reindex.as_ref()?.list_jobs(), tenant)
     }
 
+    /// The tenant's pending search-index types, as last evaluated (never
+    /// awaiting storage on a page load); a tenant not evaluated yet is
+    /// evaluated in the background for the next refresh.
+    fn reindex_pending(&self, tenant: &str) -> Option<ReindexPending> {
+        let freshness = self.reindex.as_ref()?.freshness();
+        match freshness.cached_pending(tenant) {
+            Some(pending) if !pending.is_empty() => Some(ReindexPending {
+                types: pending.types.len() as u64,
+                resources: pending.resources,
+            }),
+            Some(_) => None,
+            None => {
+                freshness.evaluate_soon(tenant);
+                None
+            }
+        }
+    }
+
     /// Replaces the write counters this provider reads and seeds — the set the
     /// server's post-commit write observer records into.
     pub(crate) fn with_counters(mut self, counters: Arc<DashboardCounters>) -> Self {
@@ -1648,6 +1666,7 @@ where
             export_jobs,
             import_jobs_active,
             reindex_active: self.reindex_activity(tenant_key),
+            reindex_pending: self.reindex_pending(tenant_key),
             figures,
         })
     }
@@ -1690,6 +1709,7 @@ where
             export_jobs,
             import_jobs_active,
             reindex_active: self.reindex_activity(tenant_key),
+            reindex_pending: self.reindex_pending(tenant_key),
             figures,
         }
     }
