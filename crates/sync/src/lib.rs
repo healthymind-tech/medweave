@@ -73,12 +73,11 @@ pub struct SyncConfig {
     pub http_timeout: Duration,
 }
 
-fn flag(get: &dyn Fn(&str) -> Option<String>, key: &str, default: bool) -> bool {
-    match get(key).map(|v| v.trim().to_ascii_lowercase()) {
-        Some(v) if ["0", "false", "off", "no"].contains(&v.as_str()) => false,
-        Some(v) if ["1", "true", "on", "yes"].contains(&v.as_str()) => true,
-        _ => default,
-    }
+/// An on/off variable ([`helios_env_switch`] spellings): `default` when
+/// unset or blank, `on_invalid` when not a recognised value (`hfs` refuses to
+/// start on that value).
+fn flag(get: &dyn Fn(&str) -> Option<String>, key: &str, default: bool, on_invalid: bool) -> bool {
+    helios_env_switch::switch_or(key, get(key).as_deref(), default, on_invalid)
 }
 
 fn num<T: std::str::FromStr>(get: &dyn Fn(&str) -> Option<String>, key: &str) -> Option<T> {
@@ -94,7 +93,7 @@ impl SyncConfig {
     /// From an injectable lookup (tests).
     pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Self {
         let mut engine = EngineSettings {
-            external_allowed: flag(get, "HFS_SYNC_EXTERNAL", true),
+            external_allowed: flag(get, "HFS_SYNC_EXTERNAL", true, false),
             ..EngineSettings::default()
         };
         if let Some(ms) = num::<i64>(get, "HFS_SYNC_SAFETY_LAG_MS") {
@@ -112,7 +111,7 @@ impl SyncConfig {
             runtime.heartbeat = runtime.lease / 6;
         }
         Self {
-            enabled: flag(get, "HFS_SYNC_ENABLED", true),
+            enabled: flag(get, "HFS_SYNC_ENABLED", true, true),
             engine,
             runtime,
             outbound: OutboundPolicy::parse(
@@ -223,5 +222,12 @@ mod tests {
         assert!(d.enabled && d.engine.external_allowed);
         assert_eq!(d.runtime.workers, 2);
         assert_eq!(d.http_timeout, Duration::from_secs(60));
+        // An unrecognised value never opens external sync.
+        let e = SyncConfig::from_lookup(&|k| {
+            (k == "HFS_SYNC_EXTERNAL" || k == "HFS_SYNC_ENABLED").then(|| "maybe".to_string())
+        });
+        assert!(e.enabled && !e.engine.external_allowed);
+        let y = SyncConfig::from_lookup(&|k| (k == "HFS_SYNC_EXTERNAL").then(|| " No ".into()));
+        assert!(!y.engine.external_allowed);
     }
 }

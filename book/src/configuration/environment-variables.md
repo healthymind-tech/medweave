@@ -6,6 +6,19 @@ boolean or enumerated `HFS_*` value cannot be used by its reader, printing one
 `Configuration error: NAME="value" is not …` line per variable (a blank value
 counts as unset). Before, such a value silently kept its default.
 
+**On/off variables.** Every boolean variable (`HFS_*` and `HTS_*`, in `hfs`
+and in the standalone `hts` alike) accepts the same spellings: `true`/`false`,
+`1`/`0`, `yes`/`no` and `on`/`off`, in any case, with surrounding whitespace
+ignored. An unset or blank variable keeps its default. Any other value
+(`enabled`, `tru`, `2`, a value that is not valid Unicode) is a startup error
+naming the variable, for example
+`Configuration error: HFS_AUTH_ENABLED="enabled" is not an on/off value (…)`.
+Before, readers disagreed: `HFS_AUTH_ENABLED=yes` started the server with
+authentication **off**, and `HFS_SUBSCRIPTIONS_ENABLED=enabled` switched the
+engine **on**. The tables below write switches as `true`/`false`; every other
+spelling above works too. (`HFS_ADMIN_COOKIE_SECURE` also takes `auto`,
+`always` and `never`; `HFS_AUTH_MODE` takes `off`, `write-protect` or `full`.)
+
 All server behavior is controlled through environment variables. No configuration files are required.
 
 At startup, `hfs` logs a warning for each `HFS_*` variable that is set but that no Helios component reads, naming the closest known variable when there is one (for example `HFS_AUTH_TENANT_CLAIMS is set but no Helios component reads it; did you mean HFS_AUTH_TENANT_CLAIM?`). A misspelt name otherwise leaves the setting it meant at its default. Values are never logged.

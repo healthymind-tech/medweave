@@ -854,20 +854,18 @@ impl MongoBackendConfig {
     /// naming the variable.
     pub fn apply_search_env(&mut self, env: impl Fn(&str) -> Option<String>) -> Result<(), String> {
         if let Some(raw) = env("HFS_MONGODB_ADAPTIVE_OFFSET_PAGING") {
-            match raw.trim().to_ascii_lowercase().as_str() {
-                "" => {}
-                "true" | "1" | "yes" | "on" => self.adaptive_offset_paging = true,
-                "false" | "0" | "no" | "off" => self.adaptive_offset_paging = false,
-                _ => return Err("HFS_MONGODB_ADAPTIVE_OFFSET_PAGING must be true or false".into()),
-            }
+            self.adaptive_offset_paging = helios_env_switch::switch_value(
+                "HFS_MONGODB_ADAPTIVE_OFFSET_PAGING",
+                Some(&raw),
+                self.adaptive_offset_paging,
+            )?;
         }
         if let Some(raw) = env("HFS_MONGODB_MISSING_METADATA") {
-            match raw.trim().to_ascii_lowercase().as_str() {
-                "" => {}
-                "true" | "1" | "yes" | "on" => self.missing_metadata = true,
-                "false" | "0" | "no" | "off" => self.missing_metadata = false,
-                _ => return Err("HFS_MONGODB_MISSING_METADATA must be true or false".into()),
-            }
+            self.missing_metadata = helios_env_switch::switch_value(
+                "HFS_MONGODB_MISSING_METADATA",
+                Some(&raw),
+                self.missing_metadata,
+            )?;
         }
         if let Some(raw) = env("HFS_MONGODB_PROBE_TIMEOUT_MS") {
             let raw = raw.trim();
@@ -957,11 +955,7 @@ impl MongoBackendConfig {
         env: impl Fn(&str) -> Option<String>,
     ) -> Result<(), String> {
         fn parse_bool(name: &str, raw: &str) -> Result<bool, String> {
-            match raw.to_ascii_lowercase().as_str() {
-                "true" | "1" | "yes" | "on" => Ok(true),
-                "false" | "0" | "no" | "off" => Ok(false),
-                _ => Err(format!("{name} must be true or false; got {raw:?}")),
-            }
+            helios_env_switch::switch_value(name, Some(raw), false)
         }
         if let Some(raw) = env("HFS_MONGODB_REINDEX_OVERLAP") {
             let raw = raw.trim();

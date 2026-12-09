@@ -15,6 +15,7 @@ dispatch. One run per ref (a new push cancels the running one).
 | Job | What it runs |
 |---|---|
 | `rustfmt` | `cargo fmt --all -- --check` |
+| `cargo audit` | RustSec advisories for every crate in `Cargo.lock`; see [Dependency audit](#dependency-audit) |
 | `clippy (production features)` | `cargo clippy --locked --all-targets -p helios-hfs -p helios-hts --features $PROD_FEATURES -- $CLIPPY_ARGS` |
 | `clippy (all features)` | `cargo clippy --locked --all-targets --all-features -- $CLIPPY_ARGS` (what upstream's ci.yml lint runs) |
 | `test (<shard>)` ×10 | `cargo test --locked <packages> [--features …] <targets>` per crate group with the cargo-llvm-cov instrumentation (`source <(cargo llvm-cov show-env --export-prefix)`), then `cargo llvm-cov report --lcov` |
@@ -52,7 +53,7 @@ Android, GHC, CodeQL, … — about 30 GB more), builds without debuginfo
 
 Toolchain: pinned to **1.100.0** with `RUSTUP_TOOLCHAIN` (rust-toolchain.toml
 says `stable`; the variable wins). To bump: change `RUSTUP_TOOLCHAIN` and the
-three `toolchain:` inputs in `hm-ci.yml`, fix any new clippy lints in the same PR.
+four `toolchain:` inputs in `hm-ci.yml`, fix any new clippy lints in the same PR.
 A newer local `stable` (or an older one: 1.99's clippy reports ~80 `collapsible_if` /
 doc-list findings in untouched code) can disagree with CI; reproduce with `cargo +1.100.0 clippy …`.
 
@@ -70,6 +71,32 @@ HTS_TEST_PG_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres \
 # coverage for one shard
 cargo llvm-cov --locked -p helios-auth --lcov --output-path lcov.info
 python3 .github/scripts/hm-coverage-summary.py merged.info coverage.md lcov.info
+```
+
+### Dependency audit
+
+The `cargo audit` job (cargo-audit 0.23.0) checks `Cargo.lock` — every crate of
+every feature and target, not only the production build — against the RustSec
+advisory database fetched at run time:
+
+- a **vulnerability** or an **unsound** advisory fails the job;
+- **unmaintained** and **yanked** notices are printed but do not fail it;
+- the reviewed exceptions live in `.cargo/audit.toml` under
+  `[advisories] ignore`, one id per line with a trailing `# reason`, and a
+  comment block above it saying which crate/version it is, how it reaches the
+  tree, why it is not exploitable here (or why no fix exists), the review date
+  and when to remove it. `.github/scripts/hm-audit-ignores.py` fails the job
+  when an entry has no reason, or when an ignored advisory no longer matches
+  anything in `Cargo.lock` (delete stale entries).
+
+A new advisory can turn the job red without a code change. Fix it by upgrading
+(`cargo update -p <crate> --precise <patched>`, keeping `--locked` builds
+working), or, when no fix is reachable, add a reviewed entry to
+`.cargo/audit.toml` in the same PR. The same configuration applies locally:
+
+```bash
+cargo install --locked cargo-audit@0.23.0
+cargo audit                       # reads .cargo/audit.toml
 ```
 
 ## UI design checks (`hm-ui.yml`)

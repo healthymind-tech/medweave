@@ -2356,6 +2356,9 @@ impl ResourceStorage for PostgresBackend {
             // hm-0050: a purged tenant's validation scans (their failure rows
             // go with them through ON DELETE CASCADE).
             "hfs_validation_scans",
+            // The search-index freshness record: a re-created tenant of the
+            // same id starts from its own data, not the purged one's.
+            "hfs_reindex_freshness",
         ] {
             let exists: bool = tx
                 .query_one(

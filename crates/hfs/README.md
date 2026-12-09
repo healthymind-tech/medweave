@@ -118,7 +118,7 @@ variable records it in a debug build.
 | `HFS_ADMIN_SESSION_IDLE_MINUTES` | 480 | Idle lifetime of an admin browser session |
 | `HFS_ADMIN_TRUSTED_PROXIES` | loopback + private ranges | Proxies whose `X-Forwarded-For`/`X-Real-IP` are believed for the sign-in rate limit (CIDR list, or `none`) |
 | `HFS_ADMIN_ALLOWED_ORIGINS` | (none) | Extra origins accepted on cookie-authenticated admin writes (the `HFS_BASE_URL` origin always is) |
-| `HFS_ADMIN_COOKIE_SECURE` | auto | `Secure` on the admin session cookie: `auto` (when the sign-in came over HTTPS), `true`, `false` |
+| `HFS_ADMIN_COOKIE_SECURE` | auto | `Secure` on the admin session cookie: `auto` (when the sign-in came over HTTPS), `true`, `false` (or another on/off spelling, `always`, `never`); any other value refuses startup |
 | `HFS_PACKAGE_REGISTRY` | on | Package sources: `on` (packages.fhir.org, then packages2.fhir.org), `off` (no network: upload and cache only), or comma-separated npm-compatible mirror URLs |
 | `HFS_PACKAGES` | (none) | Packages installed at startup when missing, e.g. `tw.gov.mohw.twcore#1.0.0,hl7.fhir.uv.ips#1.1.0` (runs regardless of `HFS_ADMIN_UI`) |
 | `HFS_PACKAGE_CACHE_DIR` | next to the SQLite file, else `<HFS_DATA_DIR>/packages` | Package cache (`<name>#<version>.tgz`); also where offline sites can drop packages |

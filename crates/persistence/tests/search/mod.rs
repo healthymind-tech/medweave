@@ -115,6 +115,9 @@ pub mod string_tests;
 /// Backend-agnostic scenarios, shared with the PostgreSQL, MongoDB and
 /// Elasticsearch test binaries via `#[path]` (#1379).
 pub mod token_code_system_suite;
+/// Backend-agnostic scenarios, shared with the PostgreSQL, MongoDB and
+/// Elasticsearch test binaries via `#[path]` (#2965).
+pub mod token_system_only_suite;
 pub mod token_tests;
 
 /// The shared Period table (#1391): a Period is one range, a missing side is

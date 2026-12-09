@@ -51,12 +51,7 @@ pub const AUDIT_EVENT: &str = "AuditEvent";
 pub fn in_unqualified_compartment_walks() -> bool {
     static INCLUDE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *INCLUDE.get_or_init(|| {
-        std::env::var("HFS_COMPARTMENT_INCLUDE_AUDIT_EVENTS").is_ok_and(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
+        helios_env_switch::env_switch_or("HFS_COMPARTMENT_INCLUDE_AUDIT_EVENTS", false, false)
     })
 }
 

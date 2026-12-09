@@ -130,6 +130,25 @@ without their own `auth`. The steps and the rollback are in
   refused. A `_type` naming a type the token may not read refuses the whole
   kick-off (`403`); nothing is dropped silently.
 * Batch/transaction entries are checked one by one.
+* **PATCH needs `r` for what it discloses** (upstream #3280 / #3600, adopted
+  2026-12-09). It is authorized as an update, but a token holding `u` without
+  `r` on the type gets a successful patch answered as `Prefer:
+  return=minimal` (`200`, headers, no body; `return=OperationOutcome` is still
+  honoured), and a patch that tests or relocates stored content — a JSON Patch
+  `test`, `copy` or `move`, a FHIRPath Patch `where()` path — is refused with
+  `403` before it runs. Same on `PATCH T?criteria` and on PATCH entries of a
+  batch (that entry `403`, response entries without `resource`) or
+  transaction (refused whole). A `r` grant that rests on a `patient/` scope
+  counts on `PATCH T/{id}` inside the launch patient's compartment only, and
+  not on the conditional or Bundle forms. The read grant is judged on the
+  token *after* the endpoint's scope policy, so a `patient/` or v1 read scope
+  an endpoint drops is no grant. Write-protect endpoints are not special-cased
+  (anonymous reads are allowed there, but a token's own scopes decide).
+* **`_list` / `_in` need a grant on the container** (upstream #3292): a search
+  with `_list` (and `_in` on R5) is refused with `403` unless the token holds
+  `r` or `s` on `List` (for `_in`, `List` or `Group`). Under a `patient/`-only
+  grant on the container type, a List or Group outside the launch patient's
+  compartment contributes no members (indistinguishable from a missing one).
 * **Type leakage through bundles is closed**: entries of a type the token may
   not read are removed from `_include`/`_revinclude` results, `$everything`
   and searches nested in a batch response.
@@ -148,6 +167,7 @@ Enforced by the request handlers (one path, also inside batch/transaction):
 | `GET /T?…`, `POST /T/_search` (T in the Patient compartment) | filtered to the launch patient's compartment, ANDed with the client's own parameters |
 | `GET /Patient?…` | pinned to `_id={id}` |
 | `GET /T/{id}`, vread, instance history | the stored resource must be in the compartment, else `403`; history versions outside it are dropped |
+| a deleted resource (read, HEAD, batch `GET`, vread of the tombstone) | `403` with the same body a live resource outside the compartment gets, also for the launch patient's own deleted resources (a tombstone cannot be judged), so a delete is not observable (upstream #3349; was `410`) |
 | `GET /Patient/{other}/T`, `/Patient/{other}/$everything`, another compartment's search | `403` |
 | `Patient/$everything`, `Patient/$export` (type level) | narrowed to the launch patient |
 | `_include` / `_revinclude` | entries outside the compartment are removed (shared types kept when the token names them) |

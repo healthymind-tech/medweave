@@ -20,6 +20,7 @@ R5 = ["helios-fhir/R5"]
 R6 = ["helios-fhir/R6"]
 
 [dependencies]
+helios-env-switch = { path = "../env-switch", version = "0.2.9" }
 # FHIR types for typed request/response shaping in later Phase 2 slices.
 helios-fhir = { path = "../fhir", version = "0.2.9", default-features = false }
 

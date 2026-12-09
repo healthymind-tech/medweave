@@ -342,12 +342,7 @@ pub fn enabled() -> bool {
 #[cfg(perf_phases)]
 #[cold]
 fn init_from_env() {
-    let on = std::env::var("HFS_PERF_PHASES")
-        .map(|v| {
-            let v = v.trim().to_ascii_lowercase();
-            v == "1" || v == "true" || v == "yes" || v == "on"
-        })
-        .unwrap_or(false);
+    let on = helios_env_switch::env_switch_or("HFS_PERF_PHASES", false, false);
     ENABLED.store(on, Ordering::Relaxed);
     ENABLED_INIT.store(1, Ordering::Relaxed);
 }

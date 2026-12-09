@@ -296,15 +296,19 @@ impl EnvView {
         }
     }
 
+    /// An on/off value ([`helios_env_switch`] spellings); `None` when unset
+    /// or blank.
     fn flag(&self, name: &str) -> Result<Option<bool>, ConfigError> {
-        match self.get(name).map(|v| v.trim().to_ascii_lowercase()) {
+        match self.get(name) {
             None => Ok(None),
-            Some(v) if matches!(v.as_str(), "1" | "true" | "yes" | "on") => Ok(Some(true)),
-            Some(v) if matches!(v.as_str(), "0" | "false" | "no" | "off") => Ok(Some(false)),
-            Some(v) => Err(ConfigError::Invalid {
-                name: name.to_string(),
-                value: v,
-            }),
+            Some(v) => {
+                helios_env_switch::parse_switch(v)
+                    .map(Some)
+                    .ok_or_else(|| ConfigError::Invalid {
+                        name: name.to_string(),
+                        value: v.to_string(),
+                    })
+            }
         }
     }
 }

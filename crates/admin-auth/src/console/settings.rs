@@ -338,10 +338,14 @@ impl EnvBootstrap {
             1_440
         );
         if let Some(v) = var("HFS_CONSOLE_BREAK_GLASS") {
-            env.break_glass = Some(matches!(
-                v.to_ascii_lowercase().as_str(),
-                "true" | "1" | "yes"
-            ));
+            // An unrecognised value (refused at hfs startup) pins it off.
+            env.break_glass = Some(
+                helios_env_switch::switch_value("HFS_CONSOLE_BREAK_GLASS", Some(&v), false)
+                    .unwrap_or_else(|e| {
+                        warnings.push(e);
+                        false
+                    }),
+            );
             env.pinned.insert(field::BREAK_GLASS);
         }
         if let Some(v) = var("HFS_CONSOLE_ALLOWED_ORIGINS") {
@@ -353,8 +357,16 @@ impl EnvBootstrap {
             );
             env.pinned.insert(field::ALLOWED_ORIGINS);
         }
-        env.allow_anonymous_admin = var("HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN")
-            .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes"));
+        // An unrecognised value (refused at hfs startup) admits no one.
+        env.allow_anonymous_admin = helios_env_switch::switch_value(
+            "HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN",
+            var("HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN").as_deref(),
+            false,
+        )
+        .unwrap_or_else(|e| {
+            warnings.push(e);
+            false
+        });
         env.warnings = warnings;
         env
     }
@@ -765,5 +777,35 @@ mod tests {
         ] {
             assert!(fields.contains(&f), "{f} in {fields:?}");
         }
+    }
+
+    #[test]
+    fn console_switches_take_every_spelling_and_fail_closed() {
+        for on in ["true", "1", "yes", " On "] {
+            let env = env(&[
+                ("HFS_CONSOLE_BREAK_GLASS", on),
+                ("HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN", on),
+            ]);
+            assert_eq!(env.break_glass, Some(true), "{on:?}");
+            assert!(env.allow_anonymous_admin, "{on:?}");
+            assert!(env.warnings.is_empty(), "{:?}", env.warnings);
+        }
+        for off in ["false", "0", "no", "OFF"] {
+            let env = env(&[
+                ("HFS_CONSOLE_BREAK_GLASS", off),
+                ("HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN", off),
+            ]);
+            assert_eq!(env.break_glass, Some(false), "{off:?}");
+            assert!(!env.allow_anonymous_admin, "{off:?}");
+        }
+        // An unrecognised value turns neither on, and says so.
+        let env = env(&[
+            ("HFS_CONSOLE_BREAK_GLASS", "enabled"),
+            ("HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN", "please"),
+        ]);
+        assert_eq!(env.break_glass, Some(false));
+        assert!(!env.allow_anonymous_admin);
+        assert_eq!(env.warnings.len(), 2, "{:?}", env.warnings);
+        assert!(env.warnings[0].starts_with("HFS_CONSOLE_BREAK_GLASS=\"enabled\""));
     }
 }

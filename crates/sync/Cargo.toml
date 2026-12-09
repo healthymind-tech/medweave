@@ -26,6 +26,7 @@ R6 = ["helios-fhir/R6", "helios-persistence/R6", "R4B"]
 postgres = ["helios-persistence/postgres", "helios-endpoints/postgres"]
 
 [dependencies]
+helios-env-switch = { path = "../env-switch", version = "0.2.9" }
 helios-endpoints = { path = "../endpoints", version = "0.2.9" }
 helios-persistence = { path = "../persistence", version = "0.2.9", default-features = false }
 helios-fhir = { path = "../fhir", version = "0.2.9", default-features = false }

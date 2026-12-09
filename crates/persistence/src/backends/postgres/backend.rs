@@ -1416,7 +1416,8 @@ impl PostgresBackend {
     /// Builds the patient export candidate index even when search is
     /// offloaded: `$export` still reads compartments from PostgreSQL (#1663).
     pub async fn init_schema(&self) -> StorageResult<()> {
-        self.init_schema_with_patient_export_index(true).await
+        self.init_schema_with_patient_export_index(true).await?;
+        self.note_index_revisions().await
     }
 
     /// Initialize the schema for an audit-only backend without the large
@@ -1500,6 +1501,27 @@ impl PostgresBackend {
         // Populate the per-tenant stored-param cache so the registries can build
         // each tenant's overlay lazily.
         self.reload_stored_cache().await?;
+        Ok(())
+    }
+
+    /// Reads the `search_index` layout of a database that another backend
+    /// instance has already initialized, without running the migrations.
+    ///
+    /// [`init_schema`](Self::init_schema) records the layout on the instance it
+    /// is called on. A second instance over the same database that never calls
+    /// it reads as [`IndexLayout::Legacy`](super::schema::IndexLayout::Legacy):
+    /// correct against either layout, but not the composite rows and query
+    /// form a fresh database runs in production. Call this on such an instance
+    /// to make it follow the database's marker. It does nothing when the
+    /// layout is already known.
+    pub async fn load_index_layout(&self) -> StorageResult<()> {
+        if self.index_layout.get().is_some() {
+            return Ok(());
+        }
+        let client = self.get_client().await?;
+        let _ = self
+            .index_layout
+            .set(super::schema::read_index_layout(&client).await);
         Ok(())
     }
 

@@ -71,9 +71,10 @@ pub(crate) fn require_login() -> bool {
 }
 
 fn require_login_from(explicit: Option<&str>, hfs_mode: Option<&str>) -> bool {
-    match explicit.map(|v| v.trim().to_ascii_lowercase()) {
-        Some(v) if !v.is_empty() => matches!(v.as_str(), "true" | "1" | "yes" | "on"),
-        _ => matches!(
+    match explicit.filter(|v| !v.trim().is_empty()) {
+        // An unrecognised value (refused at startup) requires the sign-in.
+        Some(v) => helios_env_switch::switch_or("HTS_CONSOLE_REQUIRE_LOGIN", Some(v), false, true),
+        None => matches!(
             hfs_mode.map(|m| m.trim().to_ascii_lowercase()).as_deref(),
             Some("oidc" | "local")
         ),
@@ -434,6 +435,9 @@ mod tests {
         assert!(require_login_from(Some(""), Some("LOCAL")));
         assert!(!require_login_from(None, Some("none")));
         assert!(!require_login_from(None, None));
+        assert!(!require_login_from(Some(" Off "), Some("oidc")));
+        // An unrecognised value locks the console rather than opening it.
+        assert!(require_login_from(Some("maybe"), None));
         assert!(effective_gate_with(AdminGate::Open, true).is_locked());
         assert!(matches!(
             effective_gate_with(AdminGate::Open, false),

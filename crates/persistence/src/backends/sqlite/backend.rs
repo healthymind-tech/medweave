@@ -581,6 +581,7 @@ impl SqliteBackend {
     pub fn init_schema(&self) -> StorageResult<()> {
         let conn = self.get_connection()?;
         schema::initialize_schema(&conn)?;
+        super::reindex_freshness::note_index_revisions_sync(&conn)?;
         // Per-tenant registries build lazily on first access (each tenant's
         // stored params are read from storage then), so nothing to eagerly load.
         Ok(())

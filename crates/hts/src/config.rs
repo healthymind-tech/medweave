@@ -108,7 +108,12 @@ pub struct HtsConfig {
     pub storage_backend: String,
 
     /// Enable CORS
-    #[arg(long, env = "HTS_ENABLE_CORS", default_value = "true")]
+    #[arg(
+        long,
+        env = "HTS_ENABLE_CORS",
+        default_value = "true",
+        value_parser = helios_env_switch::arg::default_on
+    )]
     pub enable_cors: bool,
 
     /// Allowed CORS origins (comma-separated)
@@ -145,7 +150,13 @@ pub struct HtsConfig {
     /// restore the strict FHIR behaviour where supplements apply only when
     /// named explicitly (`useSupplement`) or pinned by the ValueSet
     /// (`valueset-supplement` extension).
-    #[arg(long, env = "HTS_AUTO_SUPPLEMENTS", default_value = "true", action = clap::ArgAction::Set)]
+    #[arg(
+        long,
+        env = "HTS_AUTO_SUPPLEMENTS",
+        default_value = "true",
+        action = clap::ArgAction::Set,
+        value_parser = helios_env_switch::arg::default_on
+    )]
     pub auto_supplements: bool,
 
     /// Directory of terminology distribution files to auto-import on first
@@ -192,7 +203,12 @@ pub struct HtsConfig {
     /// gateway and don't want an HTML surface listening at all can opt out
     /// with `HTS_UI_ENABLED=false`; the HTML surface is an operator
     /// convenience, not part of the FHIR contract.
-    #[arg(long, env = "HTS_UI_ENABLED", default_value = "true")]
+    #[arg(
+        long,
+        env = "HTS_UI_ENABLED",
+        default_value = "true",
+        value_parser = helios_env_switch::arg::default_on
+    )]
     pub ui_enabled: bool,
 
     /// Enable terminology management: the `/admin` API (upload, import,
@@ -200,7 +216,13 @@ pub struct HtsConfig {
     /// it. **Off by default.** Requires `HTS_ADMIN_PASSWORD` (or
     /// `HTS_ADMIN_PASSWORD_FILE`): without one every admin endpoint answers
     /// `503` rather than run unauthenticated.
-    #[arg(long, env = "HTS_ADMIN_UI", default_value = "false", action = clap::ArgAction::Set)]
+    #[arg(
+        long,
+        env = "HTS_ADMIN_UI",
+        default_value = "false",
+        action = clap::ArgAction::Set,
+        value_parser = helios_env_switch::arg::default_off
+    )]
     pub admin_ui: bool,
 
     /// Working directory for uploads, job records and logs, downloaded
@@ -254,8 +276,56 @@ pub struct HtsConfig {
     /// `$closure`) stay public. Default: `true` when `HTS_ADMIN_PASSWORD`
     /// (or `_FILE`) is set, else `false` (open, with a startup warning).
     /// `true` without a password answers those writes with `503`.
-    #[arg(long, env = "HTS_REQUIRE_AUTH_FOR_WRITES", action = clap::ArgAction::Set)]
+    #[arg(
+        long,
+        env = "HTS_REQUIRE_AUTH_FOR_WRITES",
+        action = clap::ArgAction::Set,
+        value_parser = helios_env_switch::arg::required
+    )]
     pub require_auth_for_writes: Option<bool>,
+}
+
+/// The on/off `HTS_*` variables the standalone `hts` binary reads, besides
+/// `HTS_AUDIT_*` and `HTS_ADMIN_COOKIE_SECURE` (checked by their own crates).
+pub const SWITCH_VARS: &[&str] = &[
+    "HTS_ADMIN_UI",
+    "HTS_AUTO_SUPPLEMENTS",
+    "HTS_CONSOLE_REQUIRE_LOGIN",
+    "HTS_ENABLE_CORS",
+    "HTS_EXPLORE_WARMUP",
+    "HTS_LOINC_PARTS_AND_ANSWERS",
+    "HTS_LOINC_PROPERTIES",
+    "HTS_REQUIRE_AUTH_FOR_WRITES",
+    "HTS_UI_ENABLED",
+];
+
+/// One message for each on/off `HTS_*` variable whose value is not a
+/// recognised spelling (`true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`, see
+/// [`helios_env_switch`]), or that is not Unicode. The `hts` binary refuses
+/// to start when the list is not empty, before it parses its arguments, so
+/// each message names the variable (#3263).
+pub fn switch_env_errors() -> Vec<String> {
+    // Lossy: a value that is not Unicode becomes one that is not a switch.
+    let mut errors =
+        switch_errors_with(|name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()));
+    errors.extend(helios_audit::AuditConfig::switch_value_errors("HTS"));
+    errors
+}
+
+/// [`switch_env_errors`] over an injected environment, `HTS_AUDIT_*` aside.
+fn switch_errors_with(get: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let mut errors = helios_env_switch::switch_errors(SWITCH_VARS.iter().copied(), &get);
+    const COOKIE: &str = "HTS_ADMIN_COOKIE_SECURE";
+    if let Some(value) = get(COOKIE)
+        && !value.trim().is_empty()
+        && helios_admin_auth::CookieSecure::parse(&value).is_none()
+    {
+        errors.push(format!(
+            "{COOKIE}={value:?} is not a recognised value; use {}",
+            helios_admin_auth::CookieSecure::ACCEPTED
+        ));
+    }
+    errors
 }
 
 /// The storage backend to use for `database_url`.
@@ -752,6 +822,68 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn switch_variables_take_the_shared_spellings_and_garbage_is_named() {
+        let get = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        assert!(
+            switch_errors_with(get(&[
+                ("HTS_ADMIN_UI", " Yes "),
+                ("HTS_ENABLE_CORS", "off"),
+                ("HTS_REQUIRE_AUTH_FOR_WRITES", "1"),
+                ("HTS_ADMIN_COOKIE_SECURE", "auto"),
+                ("HTS_UI_ENABLED", ""),
+            ]))
+            .is_empty()
+        );
+        let errors = switch_errors_with(get(&[
+            ("HTS_ADMIN_UI", "enabled"),
+            ("HTS_REQUIRE_AUTH_FOR_WRITES", "please"),
+            ("HTS_ADMIN_COOKIE_SECURE", "sometimes"),
+        ]));
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        assert!(
+            errors[0].starts_with("HTS_ADMIN_UI=\"enabled\""),
+            "{errors:?}"
+        );
+        assert!(
+            errors[1].starts_with("HTS_REQUIRE_AUTH_FOR_WRITES="),
+            "{errors:?}"
+        );
+        assert!(
+            errors[2].starts_with("HTS_ADMIN_COOKIE_SECURE="),
+            "{errors:?}"
+        );
+    }
+
+    /// The clap switches read the shared spellings (clap's own bool parser
+    /// took only `true`/`false`), keep their default on a blank value and
+    /// still refuse anything else.
+    #[test]
+    fn clap_switches_take_the_shared_spellings() {
+        let parse = |args: &[&str]| {
+            let mut all = vec!["hts"];
+            all.extend_from_slice(args);
+            HtsConfig::try_parse_from(all)
+        };
+        let config = parse(&["--admin-ui", "Yes", "--auto-supplements", "off"]).unwrap();
+        assert!(config.admin_ui);
+        assert!(!config.auto_supplements);
+        let config = parse(&["--require-auth-for-writes", " 1 "]).unwrap();
+        assert_eq!(config.require_auth_for_writes, Some(true));
+        let config = parse(&["--admin-ui", ""]).unwrap();
+        assert!(!config.admin_ui);
+        assert!(parse(&["--admin-ui", "enabled"]).is_err());
+        assert!(parse(&["--require-auth-for-writes", ""]).is_err());
+        assert!(parse(&["--enable-cors"]).unwrap().enable_cors);
+    }
 
     #[test]
     fn detect_tgz_extension() {

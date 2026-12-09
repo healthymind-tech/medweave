@@ -3,7 +3,8 @@
 # The upstream workflows (ci.yml and most others) run on self-hosted agents
 # that this repository does not have; see docs/ops/ci.md for which of them are
 # disabled here and why. This workflow is the fork's replacement: lint (fmt,
-# clippy for the production feature set and for --all-features) and the unit
+# clippy for the production feature set and for --all-features), a RustSec
+# dependency audit of Cargo.lock (cargo audit, .cargo/audit.toml) and the unit
 # and integration tests split into crate-group shards that each fit one
 # `ubuntu-latest` runner (4 vCPU, 16 GB RAM). Every test shard runs under
 # cargo-llvm-cov; the `coverage` job merges the shards' lcov files into one
@@ -68,6 +69,35 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  # RustSec advisories for every crate in Cargo.lock (all features, all
+  # targets). Vulnerabilities and unsound advisories fail; the reviewed
+  # exceptions, each with its reason, are in .cargo/audit.toml, which a local
+  # `cargo audit` reads too. See docs/ops/ci.md, "Dependency audit".
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.23.0
+      - name: Fetch the advisory database
+        run: cargo audit update-db
+      - name: Ignore list is reviewed and current
+        run: |
+          set -euo pipefail
+          # A run with no configuration (so nothing ignored) reports every
+          # advisory that matches Cargo.lock; each ignored id must be one.
+          bare=$(mktemp -d)
+          (cd "$bare" && cargo audit --no-fetch --json --file "$GITHUB_WORKSPACE/Cargo.lock" > report.json || true)
+          python3 .github/scripts/hm-audit-ignores.py .cargo/audit.toml "$bare/report.json"
+      - name: cargo audit
+        run: cargo audit --no-fetch
+
   clippy:
     name: clippy (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -117,7 +147,7 @@ jobs:
       matrix:
         include:
           - name: core
-            packages: -p helios-fhir -p helios-fhir-macro -p helios-fhirpath-support -p helios-serde -p helios-serde-support -p helios-cds-hooks -p helios-observability
+            packages: -p helios-fhir -p helios-fhir-macro -p helios-fhirpath-support -p helios-serde -p helios-serde-support -p helios-cds-hooks -p helios-observability -p helios-env-switch
             features: ""
             select: printf '%s\n' --lib --bins --tests
           - name: fhirpath+sof

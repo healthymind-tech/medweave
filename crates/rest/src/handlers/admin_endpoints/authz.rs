@@ -138,9 +138,8 @@ impl AdminCredentialAuthorizer {
         let scope = std::env::var(ADMIN_TOKEN_SCOPE_ENV)
             .ok()
             .filter(|s| !s.trim().is_empty());
-        let allow = std::env::var(ALLOW_ANONYMOUS_ENV)
-            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-            .unwrap_or(false);
+        // An unrecognised value (refused at startup) admits no one.
+        let allow = helios_env_switch::env_switch_or(ALLOW_ANONYMOUS_ENV, false, false);
         if allow {
             tracing::warn!(
                 "{ALLOW_ANONYMOUS_ENV}=true: the endpoint admin API admits unauthenticated callers (development only)"

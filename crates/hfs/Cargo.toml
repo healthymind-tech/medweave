@@ -74,6 +74,7 @@ otel = ["helios-observability/otel", "helios-hts?/otel"]
 reqwest = { version = "0.12", features = ["blocking"] }
 
 [dependencies]
+helios-env-switch = { path = "../env-switch", version = "0.2.9" }
 helios-fhir = { path = "../fhir", version = "0.2.9", default-features = false }
 helios-rest = { path = "../rest", version = "0.2.9", default-features = false }
 helios-persistence = { path = "../persistence", version = "0.2.9", default-features = false }

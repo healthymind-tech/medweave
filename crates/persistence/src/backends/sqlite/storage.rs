@@ -1582,6 +1582,15 @@ impl ResourceStorage for SqliteBackend {
                     // by registry id, so neither the cascade nor a tenant_id
                     // filter on resources reaches them.
                     super::sof_terminology::purge_tenant_in_txn(&tx, id)?;
+                    // The search-index freshness record (created at schema init):
+                    // a re-created tenant of the same id starts from its own data.
+                    tx.execute_batch(super::reindex_freshness::DDL)
+                        .or_query_error("purge reindex freshness")?;
+                    tx.execute(
+                        "DELETE FROM hfs_reindex_freshness WHERE tenant_id = ?1",
+                        params![id],
+                    )
+                    .or_query_error("purge reindex freshness")?;
                     // Per-user settings are keyed by user, not tenant, so they are not swept
                     // by the deletes above — but a client stores PHI-derived query strings in
                     // them, which belong to this tenant (issue #313). Same transaction: this
@@ -8562,6 +8571,12 @@ mod tests {
     /// Seeds one row per bulk-state table for `tenant` with raw INSERTs.
     fn seed_bulk_state(conn: &rusqlite::Connection, tenant: &str) {
         let now = "2026-01-01T00:00:00Z";
+        conn.execute(
+            "INSERT INTO hfs_reindex_freshness (tenant_id, document, updated_at)
+             VALUES (?1, '{}', ?2)",
+            params![tenant, now],
+        )
+        .unwrap();
         let sub = ("sub", "s1");
         conn.execute(
             "INSERT INTO bulk_submissions (tenant_id, submitter, submission_id, created_at, updated_at)

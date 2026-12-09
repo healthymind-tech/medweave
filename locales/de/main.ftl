@@ -1689,6 +1689,7 @@ packages-reindex-reason-added = %who%: %count% SearchParameter hinzugefügt (%co
 packages-reindex-reason-changed = %who%: %count% SearchParameter geändert (%codes%)
 packages-reindex-reason-removed = %who%: %count% SearchParameter entfernt (%codes%)
 packages-reindex-reason-direct = Direkt geschrieben
+packages-reindex-reason-upgrade = Server-Upgrade: Die Suchindizierung hat sich geändert (%codes%)
 packages-reindex-sp-notice = Diese Installation hat %count% SearchParameter hinzugefügt. Vorhandene Daten brauchen einen Neuaufbau des Suchindex, bevor diese Parameter sie finden – „Index neu aufbauen“ im Seitenkopf.
 packages-reindex-sp-notice-go = Zu „Index neu aufbauen“
 packages-reindex-detail-notice = %count% SearchParameter dieses Pakets gelten noch nicht für die vorhandenen Daten: Der Suchindex des Endpunkts muss neu aufgebaut werden.

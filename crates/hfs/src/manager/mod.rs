@@ -37,19 +37,10 @@ pub const MANAGER_ENV: &str = "HFS_MANAGER";
 /// URL tenants would sit next to named endpoints (design §4.4).
 pub const ALLOW_URL_TENANTS_ENV: &str = "HFS_MANAGER_ALLOW_URL_TENANTS";
 
-/// Whether `HFS_MANAGER` switches the manager on.
+/// Whether `HFS_MANAGER` switches the manager on (an on/off value, default
+/// off; an unrecognised value, refused at startup, leaves it off).
 pub fn manager_enabled() -> bool {
-    parse_switch(std::env::var(MANAGER_ENV).ok().as_deref())
-}
-
-/// `on`/`true`/`1`/`yes` (any case) → on; anything else → off.
-pub fn parse_switch(value: Option<&str>) -> bool {
-    value.is_some_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "on" | "true" | "1" | "yes"
-        )
-    })
+    helios_env_switch::env_switch_or(MANAGER_ENV, false, false)
 }
 
 /// The PostgreSQL primary, for the shared endpoint store and its LISTEN
@@ -184,7 +175,12 @@ pub async fn init_with(
     }
 
     if config.multitenancy.routing_mode.supports_url_path()
-        && !parse_switch(env(ALLOW_URL_TENANTS_ENV).as_deref())
+        && !helios_env_switch::switch_or(
+            ALLOW_URL_TENANTS_ENV,
+            env(ALLOW_URL_TENANTS_ENV).as_deref(),
+            false,
+            false,
+        )
     {
         anyhow::bail!(
             "HFS_MANAGER=on cannot be combined with HFS_TENANT_ROUTING_MODE=url_path/both: \
@@ -261,17 +257,6 @@ pub fn attach(manager: Option<ManagerContext>, app: axum::Router) -> axum::Route
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn switch_spellings() {
-        for on in ["on", "ON", "true", "1", "yes", " on "] {
-            assert!(parse_switch(Some(on)), "{on}");
-        }
-        for off in ["off", "false", "0", "", "no", "maybe"] {
-            assert!(!parse_switch(Some(off)), "{off}");
-        }
-        assert!(!parse_switch(None));
-    }
 
     #[tokio::test]
     async fn off_builds_nothing_on_memory() {

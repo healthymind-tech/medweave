@@ -379,9 +379,7 @@ fn ensure_keyed_token_index(conn: &Connection) -> StorageResult<()> {
             |r| r.get(0),
         )
         .map_err(|e| migration_err(format!("size search_index: {e}")))?;
-    let opted_in = std::env::var(KEYED_TOKEN_INDEX_ENV)
-        .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
-        .unwrap_or(false);
+    let opted_in = helios_env_switch::env_switch_or(KEYED_TOKEN_INDEX_ENV, false, false);
     let sql = keyed_token_index_sql();
     if max_rowid > KEYED_TOKEN_INDEX_AUTO_MAX_ROWS && !opted_in {
         tracing::warn!(

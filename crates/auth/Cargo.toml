@@ -12,6 +12,7 @@ description = "Authentication and authorization for the Helios FHIR Server"
 default = []
 
 [dependencies]
+helios-env-switch = { path = "../env-switch", version = "0.2.9" }
 # Per-endpoint auth settings and the outbound (SSRF) policy of the FHIR server
 # manager (docs/design/fhir-server-manager.md §6). A light crate with no
 # workspace dependencies of its own.

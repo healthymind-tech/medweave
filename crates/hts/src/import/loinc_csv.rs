@@ -791,12 +791,8 @@ pub async fn backfill_loinc_properties(
 /// `HTS_LOINC_PARTS_AND_ANSWERS` (default on): import `Part.csv` and the
 /// answer files.
 fn parts_and_answers_enabled() -> bool {
-    std::env::var("HTS_LOINC_PARTS_AND_ANSWERS").map_or(true, |v| {
-        !matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "no" | "off"
-        )
-    })
+    // An unrecognised value (refused at startup) keeps the default.
+    helios_env_switch::env_switch_or("HTS_LOINC_PARTS_AND_ANSWERS", true, true)
 }
 
 /// Read `Part.csv`, `AnswerList.csv` and `LoincAnswerListLink.csv` (each when
@@ -908,12 +904,8 @@ fn add_part_name(concept: &mut MergedConcept, value: String) {
 /// `HTS_LOINC_PROPERTIES` (default on): store the `Loinc.csv` string
 /// properties and the part links.
 fn loinc_properties_enabled() -> bool {
-    std::env::var("HTS_LOINC_PROPERTIES").map_or(true, |v| {
-        !matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "no" | "off"
-        )
-    })
+    // An unrecognised value (refused at startup) keeps the default.
+    helios_env_switch::env_switch_or("HTS_LOINC_PROPERTIES", true, true)
 }
 
 /// Shares one allocation per property code across the ~1.6 million stored

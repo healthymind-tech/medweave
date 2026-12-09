@@ -42,6 +42,7 @@ use crate::fhir_types::{
 };
 use crate::handlers::extract_patient_from_resource;
 use crate::handlers::history::{HistoryLevel, execute_history_bundle, parse_history_query};
+use crate::handlers::patch::StoredContentGrant;
 use crate::handlers::vread::execute_vread;
 use crate::middleware::prefer::PreferHeader;
 use crate::patient_compartment::PatientCompartment;
@@ -568,6 +569,10 @@ where
     // instance read, which runs inside the storage transaction.
     let mut parsed_entries: Vec<(usize, BundleEntry, Option<String>, Option<DeferredGet>)> =
         Vec::with_capacity(json_entries.len());
+    // The PATCH entries whose patched resource the caller may not read; their
+    // response entries carry no resource.
+    let mut withheld_patch_bodies: std::collections::HashSet<usize> =
+        std::collections::HashSet::new();
 
     for (index, entry) in json_entries.iter_mut().enumerate() {
         match parse_bundle_entry_taking(entry) {
@@ -711,6 +716,25 @@ where
                                     bundle_entry.method, bundle_entry.url, index
                                 ),
                             });
+                        }
+                    }
+                    // A PATCH entry is applied inside the storage transaction,
+                    // so what it may disclose is judged here: a patch that
+                    // tests or relocates stored content needs `read`, and so
+                    // does the patched resource in the response.
+                    if bundle_entry.method == BundleMethod::Patch {
+                        let read = StoredContentGrant::of(Some(principal), &resource_type);
+                        if let Some(document) = &bundle_entry.resource
+                            && let Ok(patch) = decode_bundle_patch_resource(document, fhir_version)
+                        {
+                            read.admit_unseen_use(
+                                &resource_type,
+                                &patch,
+                                Some(&format!("transaction entry {index}")),
+                            )?;
+                        }
+                        if !read.is_unconfined() {
+                            withheld_patch_bodies.insert(index);
                         }
                     }
                 }
@@ -1156,7 +1180,13 @@ where
             let public_base = state.public_base_url_for_request(&tenant);
             let response_entries: Vec<Value> = ordered_results
                 .into_iter()
-                .map(|(_, _, result)| bundle_entry_result_to_json(result, &public_base, prefer))
+                .map(|(orig_idx, _, result)| {
+                    if withheld_patch_bodies.contains(&orig_idx) {
+                        bundle_entry_result_to_json(&without_resource(result), &public_base, prefer)
+                    } else {
+                        bundle_entry_result_to_json(result, &public_base, prefer)
+                    }
+                })
                 .collect();
 
             let response_bundle = serde_json::json!({
@@ -2163,6 +2193,7 @@ where
                 tenant,
                 fhir_version,
                 entry,
+                index,
                 &resource_type,
                 &id,
                 criteria,
@@ -2181,6 +2212,7 @@ async fn process_batch_patch<S>(
     tenant: &TenantExtractor,
     fhir_version: FhirVersion,
     entry: &Value,
+    index: usize,
     resource_type: &str,
     id: &str,
     criteria: Option<&str>,
@@ -2208,6 +2240,12 @@ where
         Ok(patch) => patch,
         Err(error) => return entry_failure(error.into()),
     };
+    let read = StoredContentGrant::of(principal, resource_type);
+    if let Err(error) =
+        read.admit_unseen_use(resource_type, &patch, Some(&format!("batch entry {index}")))
+    {
+        return entry_failure(error);
+    }
 
     let (current, candidate) = if let Some(criteria) = criteria {
         if let Err(error) = super::conditional_support::require_patch(state.storage()) {
@@ -2322,7 +2360,24 @@ where
     let location = criteria.is_none().then(|| stored.versioned_url());
     let mut result = BundleEntryResult::updated(stored);
     result.location = location;
+    if !read.is_unconfined() {
+        result.resource = None;
+    }
     result
+}
+
+/// `result` without its resource, for a response entry whose resource the
+/// caller may not read.
+fn without_resource(result: &BundleEntryResult) -> BundleEntryResult {
+    BundleEntryResult {
+        status: result.status,
+        location: result.location.clone(),
+        etag: result.etag.clone(),
+        last_modified: result.last_modified.clone(),
+        resource: None,
+        outcome: result.outcome.clone(),
+        effect: result.effect,
+    }
 }
 
 /// Applies the type and immutability gates shared by batch and transaction
@@ -3695,7 +3750,7 @@ where
                     resource_type: resource_type.clone(),
                     id: id.clone(),
                 }),
-                Err(e) => entry_storage_failure(e),
+                Err(e) => entry_failure(compartment.read_error(e, state.return_gone())),
             }
         }
         GetEntryTarget::Vread {
