@@ -38,6 +38,7 @@ R5 = ["helios-fhir/R5", "helios-fhirpath/R5", "helios-sof/R5", "helios-audit/R5"
 R6 = ["helios-fhir/R6", "helios-fhirpath/R6", "helios-sof/R6", "helios-audit/R6"]
 
 [dependencies]
+helios-env-switch = { path = "../env-switch", version = "0.2.9" }
 # Core dependencies (always included)
 helios-fhir = { path = "../fhir", version = "0.2.9", default-features = false }
 helios-fhirpath = { path = "../fhirpath", version = "0.2.9", default-features = false }

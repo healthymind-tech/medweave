@@ -5,6 +5,13 @@
 //!
 //! # Environment Variables
 //!
+//! Every on/off variable (written `true`/`false` below) accepts `true`/`false`,
+//! `1`/`0`, `yes`/`no` and `on`/`off`, in any case, surrounding whitespace
+//! ignored ([`helios_env_switch`]); unset or blank keeps the default, and any
+//! other value is refused: by the CLI parser for the `ServerConfig` switches,
+//! by [`ServerConfig::validate`] for `HFS_SUBSCRIPTIONS_ENABLED`, and by the
+//! `hfs` binary's startup check for the rest.
+//!
 //! | Variable | Default | Description |
 //! |----------|---------|-------------|
 //! | `HFS_SERVER_PORT` | 8080 | Server port |
@@ -320,13 +327,13 @@ impl MultitenancyConfig {
             .and_then(|s| s.parse().ok())
             .unwrap_or_default();
 
-        let strict_validation = std::env::var("HFS_TENANT_STRICT_VALIDATION")
-            .map(|s| s.to_lowercase() == "true" || s == "1")
-            .unwrap_or(false);
+        // An unrecognised value (refused at startup) reads as the strict
+        // setting, never as the lenient default.
+        let strict_validation =
+            helios_env_switch::env_switch_or("HFS_TENANT_STRICT_VALIDATION", false, true);
 
-        let require_provisioned_tenant = std::env::var("HFS_TENANT_REQUIRE_PROVISIONED")
-            .map(|s| s.to_lowercase() == "true" || s == "1")
-            .unwrap_or(false);
+        let require_provisioned_tenant =
+            helios_env_switch::env_switch_or("HFS_TENANT_REQUIRE_PROVISIONED", false, true);
 
         Self {
             routing_mode,
@@ -405,17 +412,17 @@ impl Default for BulkExportConfig {
     }
 }
 
+/// An on/off variable ([`helios_env_switch`] spellings): `default` when unset,
+/// blank or not a recognised value. `hfs` refuses to start on the latter
+/// (`env_check`), so the fallback only matters to library users; the
+/// variables read this way have no unsafe side.
+fn env_bool(key: &str, default: bool) -> bool {
+    helios_env_switch::env_switch_or(key, default, default)
+}
+
 impl BulkExportConfig {
     /// Loads bulk-export configuration from `HFS_BULK_EXPORT_*` env vars.
     pub fn from_env() -> Self {
-        fn env_bool(key: &str, default: bool) -> bool {
-            std::env::var(key)
-                .map(|s| {
-                    let s = s.to_lowercase();
-                    s == "true" || s == "1"
-                })
-                .unwrap_or(default)
-        }
         fn env_u64(key: &str, default: u64) -> u64 {
             std::env::var(key)
                 .ok()
@@ -683,9 +690,14 @@ impl PackageConfig {
                 .unwrap_or(default)
         };
         Self {
-            admin_ui: env("HFS_ADMIN_UI")
-                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
-                .unwrap_or(d.admin_ui),
+            // An unrecognised value (refused at startup) leaves the package
+            // administration off.
+            admin_ui: helios_env_switch::switch_or(
+                "HFS_ADMIN_UI",
+                env("HFS_ADMIN_UI").as_deref(),
+                d.admin_ui,
+                false,
+            ),
             registry: env("HFS_PACKAGE_REGISTRY")
                 .map(|v| RegistryMode::parse(&v))
                 .unwrap_or(d.registry),
@@ -707,14 +719,12 @@ impl PackageConfig {
             max_size: bytes("HFS_PACKAGE_MAX_SIZE", d.max_size),
             max_unpacked: bytes("HFS_PACKAGE_MAX_UNPACKED", d.max_unpacked),
             max_entry: bytes("HFS_PACKAGE_MAX_ENTRY", d.max_entry),
-            core_terminology: env("HFS_CORE_TERMINOLOGY")
-                .map(|v| {
-                    !matches!(
-                        v.trim().to_ascii_lowercase().as_str(),
-                        "false" | "0" | "no" | "off"
-                    )
-                })
-                .unwrap_or(d.core_terminology),
+            core_terminology: helios_env_switch::switch_or(
+                "HFS_CORE_TERMINOLOGY",
+                env("HFS_CORE_TERMINOLOGY").as_deref(),
+                d.core_terminology,
+                d.core_terminology,
+            ),
             terminology_token: terminology_token_from_env(),
         }
     }
@@ -901,14 +911,6 @@ impl Default for ValidationConfig {
 impl ValidationConfig {
     /// Loads validation configuration from `HFS_VALIDATION_*` env vars.
     pub fn from_env() -> Self {
-        fn env_bool(key: &str, default: bool) -> bool {
-            std::env::var(key)
-                .map(|s| {
-                    let s = s.to_lowercase();
-                    s == "true" || s == "1"
-                })
-                .unwrap_or(default)
-        }
         fn env_u64(key: &str, default: u64) -> u64 {
             std::env::var(key)
                 .ok()
@@ -1758,14 +1760,6 @@ impl BulkSubmitConfig {
     /// Loads bulk-submit configuration from `HFS_BULK_SUBMIT_*` env vars,
     /// taking every unset variable from `d` (see [`Self::defaults_for`]).
     pub fn from_env_with_defaults(d: Self) -> Self {
-        fn env_bool(key: &str, default: bool) -> bool {
-            std::env::var(key)
-                .map(|s| {
-                    let s = s.to_lowercase();
-                    s == "true" || s == "1"
-                })
-                .unwrap_or(default)
-        }
         fn env_u64(key: &str, default: u64) -> u64 {
             std::env::var(key)
                 .ok()
@@ -2091,7 +2085,12 @@ pub struct ServerConfig {
     pub batch_max_concurrency: usize,
 
     /// Enable CORS.
-    #[arg(long, env = "HFS_ENABLE_CORS", default_value = "true")]
+    #[arg(
+        long,
+        env = "HFS_ENABLE_CORS",
+        default_value = "true",
+        value_parser = helios_env_switch::arg::default_on
+    )]
     pub enable_cors: bool,
 
     /// Allowed CORS origins (comma-separated, or * for all).
@@ -2132,15 +2131,30 @@ pub struct ServerConfig {
     pub database_url: Option<String>,
 
     /// Enable request ID tracking.
-    #[arg(long, env = "HFS_ENABLE_REQUEST_ID", default_value = "true")]
+    #[arg(
+        long,
+        env = "HFS_ENABLE_REQUEST_ID",
+        default_value = "true",
+        value_parser = helios_env_switch::arg::default_on
+    )]
     pub enable_request_id: bool,
 
     /// Return deleted resources with 410 Gone instead of 404 Not Found.
-    #[arg(long, env = "HFS_RETURN_GONE", default_value = "true")]
+    #[arg(
+        long,
+        env = "HFS_RETURN_GONE",
+        default_value = "true",
+        value_parser = helios_env_switch::arg::default_on
+    )]
     pub return_gone: bool,
 
     /// Enable versioning (ETag support).
-    #[arg(long, env = "HFS_ENABLE_VERSIONING", default_value = "true")]
+    #[arg(
+        long,
+        env = "HFS_ENABLE_VERSIONING",
+        default_value = "true",
+        value_parser = helios_env_switch::arg::default_on
+    )]
     pub enable_versioning: bool,
 
     /// Require If-Match header for updates and deletes.
@@ -2148,7 +2162,12 @@ pub struct ServerConfig {
     /// Honored by `PUT` and by `DELETE` (issue #312 — before that, deletes were
     /// exempt, so a deployment that had opted into mandatory preconditions still
     /// got unconditional deletes). `PATCH` does not yet consult it.
-    #[arg(long, env = "HFS_REQUIRE_IF_MATCH", default_value = "false")]
+    #[arg(
+        long,
+        env = "HFS_REQUIRE_IF_MATCH",
+        default_value = "false",
+        value_parser = helios_env_switch::arg::default_off
+    )]
     pub require_if_match: bool,
 
     /// Default FHIR version for operations that need it before request parsing
@@ -2206,7 +2225,12 @@ pub struct ServerConfig {
     /// Flips cluster-safe defaults (e.g. the unified job store backend) and
     /// makes the server fail fast at boot on configurations that cannot be
     /// clustered instead of silently degrading.
-    #[arg(long, env = "HFS_CLUSTER", default_value = "false")]
+    #[arg(
+        long,
+        env = "HFS_CLUSTER",
+        default_value = "false",
+        value_parser = helios_env_switch::arg::default_off
+    )]
     pub cluster: bool,
 
     /// Unified async-job store backend: "memory" (in-process, single
@@ -2228,9 +2252,10 @@ pub struct ServerConfig {
 
     /// Enables the topic-based Subscriptions engine.
     ///
-    /// Kept as a raw string for backward-compatible truthiness ("false"/"0"
-    /// and unset disable; anything else enables) — resolved by
-    /// [`ServerConfig::subscriptions_enabled`].
+    /// Kept as a raw string (an on/off value, see [`helios_env_switch`];
+    /// unset or blank is off) — resolved by
+    /// [`ServerConfig::subscriptions_enabled`] and checked by
+    /// [`ServerConfig::validate`].
     #[arg(long, env = "HFS_SUBSCRIPTIONS_ENABLED", default_value = "")]
     pub subscriptions_enabled: String,
 
@@ -2450,14 +2475,19 @@ pub struct ServerConfig {
         env = "HFS_REINDEX_PREFETCH",
         default_value = "true",
         action = clap::ArgAction::Set,
-        value_parser = clap::builder::BoolishValueParser::new()
+        value_parser = helios_env_switch::arg::default_on
     )]
     pub reindex_prefetch: bool,
 
     /// Enable SQL-on-FHIR operations ($sql-run, $sql-export).
     /// When enabled, the configured storage backend MUST provide an in-DB
     /// SOF runner (sqlite or postgres) — there is no in-process fallback.
-    #[arg(long, env = "HFS_SOF_ENABLED", default_value = "true")]
+    #[arg(
+        long,
+        env = "HFS_SOF_ENABLED",
+        default_value = "true",
+        value_parser = helios_env_switch::arg::default_on
+    )]
     pub sof_enabled: bool,
 
     /// Mount the web UI at `/ui` and run its dashboard's background work.
@@ -2474,7 +2504,12 @@ pub struct ServerConfig {
     /// A `hfs` binary built without the `ui` feature normalizes this flag to
     /// `false`: `/ui` always answers `404`, and dashboard background work is
     /// skipped. The shared REST configuration's default remains `true`.
-    #[arg(long, env = "HFS_UI_ENABLED", default_value = "true")]
+    #[arg(
+        long,
+        env = "HFS_UI_ENABLED",
+        default_value = "true",
+        value_parser = helios_env_switch::arg::default_on
+    )]
     pub ui_enabled: bool,
 
     /// Seconds between the web UI dashboard's background reconcile passes
@@ -2511,7 +2546,12 @@ pub struct ServerConfig {
 
     /// Natural-language search master switch. When false the feature is
     /// completely off: the endpoint 404s and the UI renders nothing.
-    #[arg(long, env = "HFS_NL_SEARCH_ENABLED", default_value = "true")]
+    #[arg(
+        long,
+        env = "HFS_NL_SEARCH_ENABLED",
+        default_value = "true",
+        value_parser = helios_env_switch::arg::default_on
+    )]
     pub nl_search_enabled: bool,
 
     /// LLM provider API key for natural-language search. Present makes the
@@ -2567,7 +2607,12 @@ pub struct ServerConfig {
     /// CompartmentDefinitions) into primary storage for every provisioned tenant
     /// — at startup and on tenant provisioning. Disable to leave storage
     /// untouched (e.g. in tests that assert exact resource counts).
-    #[arg(long, env = "HFS_SEED_CONFORMANCE", default_value = "true")]
+    #[arg(
+        long,
+        env = "HFS_SEED_CONFORMANCE",
+        default_value = "true",
+        value_parser = helios_env_switch::arg::default_on
+    )]
     pub seed_conformance: bool,
 
     /// Export sink type: "fs" (default, local filesystem) or "s3" (AWS S3).
@@ -2591,7 +2636,12 @@ pub struct ServerConfig {
     pub export_s3_endpoint: Option<String>,
 
     /// Use path-style S3 addressing; forced on when an endpoint is set.
-    #[arg(long, env = "HFS_EXPORT_S3_FORCE_PATH_STYLE", default_value = "false")]
+    #[arg(
+        long,
+        env = "HFS_EXPORT_S3_FORCE_PATH_STYLE",
+        default_value = "false",
+        value_parser = helios_env_switch::arg::default_off
+    )]
     pub export_s3_force_path_style: bool,
 
     /// Pre-signed URL TTL (seconds) for S3 export sink.
@@ -2682,7 +2732,12 @@ pub struct ServerConfig {
     ///
     /// Off by default because it discloses the storage backend to every
     /// caller; it is meant for debugging.
-    #[arg(long, env = "HFS_SOF_RUNNER_HEADER", default_value = "false")]
+    #[arg(
+        long,
+        env = "HFS_SOF_RUNNER_HEADER",
+        default_value = "false",
+        value_parser = helios_env_switch::arg::default_off
+    )]
     pub sof_runner_header: bool,
 
     /// URL of the Helios Terminology Server (HTS) for terminology operations.
@@ -2723,7 +2778,8 @@ pub struct ServerConfig {
     #[arg(
         long,
         env = "HFS_READINESS_REQUIRE_TERMINOLOGY",
-        default_value = "false"
+        default_value = "false",
+        value_parser = helios_env_switch::arg::default_off
     )]
     pub readiness_require_terminology: bool,
 
@@ -3128,15 +3184,14 @@ impl ServerConfig {
     }
 
     /// Whether the Subscriptions engine is enabled
-    /// (`HFS_SUBSCRIPTIONS_ENABLED`): unset, "false", and "0" disable;
-    /// anything else enables (the historical truthiness).
+    /// (`HFS_SUBSCRIPTIONS_ENABLED`, an on/off value, default off). An
+    /// unrecognised value leaves it off; [`Self::validate`] refuses it.
     pub fn subscriptions_enabled(&self) -> bool {
-        !matches!(
-            self.subscriptions_enabled
-                .trim()
-                .to_ascii_lowercase()
-                .as_str(),
-            "" | "false" | "0"
+        helios_env_switch::switch_or(
+            "HFS_SUBSCRIPTIONS_ENABLED",
+            Some(&self.subscriptions_enabled),
+            false,
+            false,
         )
     }
 
@@ -3373,6 +3428,16 @@ impl ServerConfig {
         let mut errors = Vec::new();
 
         if let Some(error) = dead_tenant_claim_variable(std::env::var_os("HFS_JWT_TENANT_CLAIM")) {
+            errors.push(error);
+        }
+
+        // `HFS_SUBSCRIPTIONS_ENABLED=enabled` once turned the engine on (any
+        // value but false/0 did); now only the on/off spellings are read.
+        if let Err(error) = helios_env_switch::switch_value(
+            "HFS_SUBSCRIPTIONS_ENABLED",
+            Some(&self.subscriptions_enabled),
+            false,
+        ) {
             errors.push(error);
         }
 
@@ -3723,6 +3788,26 @@ mod tests {
         assert_eq!(config.postgres_reindex_width, 0);
     }
 
+    /// The clap switches read the shared on/off spellings (clap's own bool
+    /// parser took only `true`/`false`), keep their default on a blank value
+    /// and still refuse anything else.
+    #[test]
+    fn clap_switches_take_the_shared_spellings() {
+        let parse = |value: &str| {
+            ServerConfig::try_parse_from(["hfs", "--reindex-prefetch", value])
+                .map(|c| c.reindex_prefetch)
+        };
+        for (value, want) in [("off", false), (" No ", false), ("1", true), ("", true)] {
+            assert_eq!(parse(value).ok(), Some(want), "{value:?}");
+        }
+        assert!(parse("enabled").is_err());
+        assert!(parse(" true ").unwrap());
+        // A flag still switches on.
+        let config = ServerConfig::try_parse_from(["hfs", "--cluster", "--require-if-match"])
+            .expect("flags parse");
+        assert!(config.cluster && config.require_if_match);
+    }
+
     #[test]
     fn test_default_config() {
         let config = ServerConfig::default();
@@ -3855,17 +3940,29 @@ mod tests {
     }
 
     #[test]
-    fn test_subscriptions_enabled_truthiness_is_preserved() {
+    fn test_subscriptions_enabled_takes_only_switch_spellings() {
         let mut config = ServerConfig::default();
         assert!(!config.subscriptions_enabled(), "unset disables");
-        for disabled in ["false", "0", "FALSE", " false "] {
+        for disabled in ["false", "0", "FALSE", " false ", "no", "off", "  "] {
             config.subscriptions_enabled = disabled.to_string();
             assert!(!config.subscriptions_enabled(), "{disabled:?} disables");
+            assert!(config.validate().is_ok(), "{disabled:?}");
         }
-        for enabled in ["true", "1", "yes", "on"] {
+        for enabled in ["true", "1", "yes", "on", " On "] {
             config.subscriptions_enabled = enabled.to_string();
             assert!(config.subscriptions_enabled(), "{enabled:?} enables");
+            assert!(config.validate().is_ok(), "{enabled:?}");
         }
+        // Once read as on; now off, and refused by name.
+        config.subscriptions_enabled = "enabled".to_string();
+        assert!(!config.subscriptions_enabled());
+        let errors = config.validate().unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.starts_with("HFS_SUBSCRIPTIONS_ENABLED=\"enabled\"")),
+            "{errors:?}"
+        );
     }
 
     #[test]

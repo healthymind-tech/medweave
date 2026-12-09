@@ -113,14 +113,11 @@ fn is_database_audit_dedicated(config: &AuditConfig, backend_kind: BackendKind) 
     }
 }
 
+/// The on/off variable `var` ([`helios_env_switch`] spellings), read as
+/// `on_invalid` when its value is not one (startup has refused that already).
 #[cfg(feature = "s3")]
-fn parse_env_bool(var: &str, default_value: bool) -> bool {
-    std::env::var(var)
-        .map(|v| {
-            let normalized = v.trim().to_ascii_lowercase();
-            !(normalized == "false" || normalized == "0")
-        })
-        .unwrap_or(default_value)
+fn env_switch(var: &str, default_value: bool, on_invalid: bool) -> bool {
+    helios_env_switch::env_switch_or(var, default_value, on_invalid)
 }
 
 /// An S3 endpoint override, or `None` when it is unset or blank — so an empty
@@ -389,9 +386,9 @@ fn s3_backend_config_from_env(
         endpoint_url: std::env::var("HFS_S3_ENDPOINT")
             .ok()
             .filter(|s| !s.is_empty()),
-        force_path_style: parse_env_bool("HFS_S3_FORCE_PATH_STYLE", false),
-        allow_http: parse_env_bool("HFS_S3_ALLOW_HTTP", true),
-        validate_buckets_on_startup: parse_env_bool("HFS_S3_VALIDATE_BUCKETS", true),
+        force_path_style: env_switch("HFS_S3_FORCE_PATH_STYLE", false, false),
+        allow_http: env_switch("HFS_S3_ALLOW_HTTP", true, false),
+        validate_buckets_on_startup: env_switch("HFS_S3_VALIDATE_BUCKETS", true, true),
         ..Default::default()
     })
 }
@@ -1331,7 +1328,7 @@ async fn create_audit_s3_storage(
             .or_else(|| std::env::var("HFS_S3_PREFIX").ok());
         let validate_buckets = audit_config
             .s3_validate_buckets
-            .unwrap_or_else(|| parse_env_bool("HFS_S3_VALIDATE_BUCKETS", true));
+            .unwrap_or_else(|| env_switch("HFS_S3_VALIDATE_BUCKETS", true, true));
         S3BackendConfig {
             tenancy_mode: S3TenancyMode::PrefixPerTenant { bucket },
             region,
@@ -1953,11 +1950,10 @@ async fn open_admin_session_store(
     }
 }
 
-/// `true` for an environment variable set to `true`/`1`/`yes` (any case).
+/// An on/off variable that defaults to off ([`helios_env_switch`]
+/// spellings; startup has refused any other value).
 fn env_flag(name: &str) -> bool {
-    std::env::var(name)
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
-        .unwrap_or(false)
+    helios_env_switch::env_switch_or(name, false, false)
 }
 
 /// The administrative API: package and tenant administration, and the
@@ -2189,6 +2185,16 @@ async fn init_auth_with_audit(
     public_base_url: &str,
     admin: helios_admin_auth::AdminGate,
 ) -> anyhow::Result<(AuthConfig, Option<Arc<AuthMiddlewareState>>)> {
+    // `HFS_AUTH_ENABLED=yes` once started the server open (#3263); startup
+    // refuses an unrecognised value before this, and so does this function
+    // for any other caller.
+    let value_errors = AuthConfig::env_value_errors();
+    if !value_errors.is_empty() {
+        anyhow::bail!(
+            "Invalid auth configuration:\n  - {}",
+            value_errors.join("\n  - ")
+        );
+    }
     let mut auth_config = AuthConfig::from_env();
 
     if !auth_config.enabled {
@@ -2583,8 +2589,20 @@ async fn run() -> anyhow::Result<()> {
     // Keep the skipped sub-configs populated while surfacing invalid CLI and
     // environment values instead of silently replacing the whole config with
     // defaults.
+    //
+    // The `HFS_*` values are checked first (`env_check`), so an on/off value
+    // the CLI parser would refuse too is reported by its variable's name.
+    let mut env_errors = env_check::check_process_env();
     let (mut config, default_fhir_version_is_implicit) =
-        ServerConfig::try_from_env_with_provenance().unwrap_or_else(|error| error.exit());
+        ServerConfig::try_from_env_with_provenance().unwrap_or_else(|error| {
+            if env_errors.is_empty() {
+                error.exit()
+            }
+            for error in &env_errors {
+                eprintln!("Configuration error: {}", error);
+            }
+            std::process::exit(1)
+        });
     // The REST builder uses this same flag to start the dashboard's background
     // work. A binary without the UI must not seed or reconcile unseen figures.
     config.ui_enabled = effective_ui_enabled(config.ui_enabled);
@@ -2638,8 +2656,8 @@ async fn run() -> anyhow::Result<()> {
     terminology::log_deprecations(&terminology_settings.view);
 
     // An `HFS_*` value its reader cannot use (a misspelt switch, `64MB` for
-    // a byte count) would otherwise keep the default silently (#2849).
-    let mut env_errors = env_check::check_process_env();
+    // a byte count) would otherwise keep the default silently (#2849); the
+    // check ran before the configuration was parsed (`env_errors`).
     // The WebSocket limits (`HFS_SUBSCRIPTION_WS_*`) are checked by their own
     // parser, which also enforces their ranges.
     #[cfg(feature = "subscriptions")]
@@ -3541,7 +3559,7 @@ where
                 // A custom endpoint forces path-style addressing, as for the
                 // S3 storage backend and the `$sql-export` S3 sink.
                 let force_path_style = endpoint_url.is_some()
-                    || parse_env_bool("HFS_BULK_EXPORT_S3_FORCE_PATH_STYLE", false);
+                    || env_switch("HFS_BULK_EXPORT_S3_FORCE_PATH_STYLE", false, false);
                 let client = Arc::new(AwsS3Client::from_sdk_config_with_options(
                     &sdk_config,
                     AwsS3ClientOptions {
@@ -4009,7 +4027,7 @@ async fn build_bulk_submit(
                 // A custom endpoint forces path-style addressing, as for bulk
                 // export, the S3 storage backend and the `$sql-export` S3 sink.
                 let force_path_style = endpoint_url.is_some()
-                    || parse_env_bool("HFS_BULK_SUBMIT_S3_FORCE_PATH_STYLE", false);
+                    || env_switch("HFS_BULK_SUBMIT_S3_FORCE_PATH_STYLE", false, false);
                 let client = Arc::new(AwsS3Client::from_sdk_config_with_options(
                     &sdk_config,
                     AwsS3ClientOptions {

@@ -310,10 +310,13 @@ impl std::fmt::Debug for AuthConfig {
 
 impl AuthConfig {
     /// Load configuration from environment variables.
+    ///
+    /// An on/off variable with an unrecognised value reads as the protective
+    /// setting (`HFS_AUTH_ENABLED` on, `HFS_UI_LOGIN_COOKIE_SECURE` on), and an
+    /// unrecognised `HFS_AUTH_MODE` as `full`;
+    /// [`env_value_errors`](Self::env_value_errors) reports each of them.
     pub fn from_env() -> Self {
-        let legacy_enabled = env::var("HFS_AUTH_ENABLED")
-            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
-            .unwrap_or(false);
+        let legacy_enabled = helios_env_switch::env_switch_or("HFS_AUTH_ENABLED", false, true);
         // `HFS_AUTH_MODE` wins; without it `HFS_AUTH_ENABLED=true` means full.
         let mode = match env::var("HFS_AUTH_MODE")
             .ok()
@@ -407,11 +410,43 @@ impl AuthConfig {
                 .ok()
                 .filter(|v| !v.trim().is_empty())
                 .unwrap_or_else(|| "openid profile email".to_string()),
-            web_cookie_secure: env::var("HFS_UI_LOGIN_COOKIE_SECURE")
-                .map(|v| !(v.eq_ignore_ascii_case("false") || v == "0"))
-                .unwrap_or(true),
+            web_cookie_secure: helios_env_switch::env_switch_or(
+                "HFS_UI_LOGIN_COOKIE_SECURE",
+                true,
+                true,
+            ),
             smart_end_session_endpoint: env::var("HFS_SMART_END_SESSION_ENDPOINT").ok(),
         }
+    }
+
+    /// Describes every auth variable whose value is not a recognised
+    /// spelling, one message per variable: the on/off variables
+    /// (`HFS_AUTH_ENABLED`, `HFS_UI_LOGIN_COOKIE_SECURE`) and `HFS_AUTH_MODE`.
+    ///
+    /// [`from_env`](Self::from_env) reads such a value as the protective
+    /// setting (authentication on, `Secure` cookie, mode `full`), so a server
+    /// that skips this check does not start open. A server should refuse to
+    /// start when the list is not empty.
+    pub fn env_value_errors() -> Vec<String> {
+        let mut errors: Vec<String> = ["HFS_AUTH_ENABLED", "HFS_UI_LOGIN_COOKIE_SECURE"]
+            .into_iter()
+            .filter_map(helios_env_switch::env_switch_error)
+            .collect();
+        if let Some(raw) = env::var_os("HFS_AUTH_MODE") {
+            match raw.to_str() {
+                None => errors.push(format!(
+                    "HFS_AUTH_MODE={raw:?} is not valid Unicode; use off, write-protect or full"
+                )),
+                Some(v) if !v.trim().is_empty() && AuthMode::parse(v).is_none() => {
+                    errors.push(format!(
+                        "HFS_AUTH_MODE={v:?} is not a recognised value; \
+                         use off, write-protect or full"
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+        errors
     }
 
     /// The configuration of one FHIR endpoint whose auth section is set in
@@ -844,6 +879,133 @@ mod tests {
         let config = AuthConfig::from_env();
         assert!(config.enabled);
         assert_eq!(config.effective_mode(), AuthMode::Full);
+        clear_auth_env();
+    }
+
+    #[test]
+    fn test_from_env_enabled_spellings() {
+        let _guard = ENV_LOCK.lock().expect("env lock poisoned");
+        clear_auth_env();
+
+        for on in ["true", "TRUE", "1", "yes", "On", " true ", "true\n", "\ton"] {
+            unsafe { env::set_var("HFS_AUTH_ENABLED", on) };
+            assert!(AuthConfig::from_env().enabled, "{on:?} must enable");
+            assert!(AuthConfig::env_value_errors().is_empty(), "{on:?}");
+        }
+        for off in ["false", "False", "0", "no", "OFF", " false ", "", "  "] {
+            unsafe { env::set_var("HFS_AUTH_ENABLED", off) };
+            assert!(!AuthConfig::from_env().enabled, "{off:?} must disable");
+            assert!(AuthConfig::env_value_errors().is_empty(), "{off:?}");
+        }
+
+        clear_auth_env();
+    }
+
+    #[test]
+    fn test_from_env_unrecognised_enabled_value_does_not_disable() {
+        let _guard = ENV_LOCK.lock().expect("env lock poisoned");
+        clear_auth_env();
+
+        for unknown in ["enabled", "tru", "2", "y", "true false"] {
+            unsafe { env::set_var("HFS_AUTH_ENABLED", unknown) };
+            let config = AuthConfig::from_env();
+            assert!(config.enabled, "{unknown:?} must not disable");
+            assert_eq!(config.effective_mode(), AuthMode::Full, "{unknown:?}");
+            let errors = AuthConfig::env_value_errors();
+            assert_eq!(errors.len(), 1, "{unknown:?}: {errors:?}");
+            assert!(errors[0].contains("HFS_AUTH_ENABLED"), "{errors:?}");
+            assert!(errors[0].contains(unknown), "{errors:?}");
+        }
+
+        clear_auth_env();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_from_env_non_unicode_switch_value_is_refused() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let _guard = ENV_LOCK.lock().expect("env lock poisoned");
+        clear_auth_env();
+        unsafe { env::remove_var("HFS_UI_LOGIN_COOKIE_SECURE") };
+
+        // "true" followed by a Latin-1 no-break space, and a lone 0xFF.
+        for bytes in [
+            b"true\xa0".to_vec(),
+            b"\xff".to_vec(),
+            b"false\xff".to_vec(),
+        ] {
+            let value = std::ffi::OsString::from_vec(bytes);
+            unsafe { env::set_var("HFS_AUTH_ENABLED", &value) };
+            assert!(AuthConfig::from_env().enabled, "{value:?} must not disable");
+            let errors = AuthConfig::env_value_errors();
+            assert_eq!(errors.len(), 1, "{value:?}: {errors:?}");
+            assert!(errors[0].contains("HFS_AUTH_ENABLED"), "{errors:?}");
+            assert!(errors[0].contains("not valid Unicode"), "{errors:?}");
+        }
+        clear_auth_env();
+
+        unsafe {
+            env::set_var(
+                "HFS_UI_LOGIN_COOKIE_SECURE",
+                std::ffi::OsString::from_vec(b"false\xa0".to_vec()),
+            )
+        };
+        assert!(AuthConfig::from_env().web_cookie_secure);
+        let errors = AuthConfig::env_value_errors();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].contains("HFS_UI_LOGIN_COOKIE_SECURE"),
+            "{errors:?}"
+        );
+
+        unsafe { env::remove_var("HFS_UI_LOGIN_COOKIE_SECURE") };
+        clear_auth_env();
+    }
+
+    #[test]
+    fn test_from_env_cookie_secure_spellings() {
+        let _guard = ENV_LOCK.lock().expect("env lock poisoned");
+        clear_auth_env();
+        unsafe { env::remove_var("HFS_UI_LOGIN_COOKIE_SECURE") };
+
+        assert!(AuthConfig::from_env().web_cookie_secure);
+        for off in ["false", "0", "no", "off", " FALSE "] {
+            unsafe { env::set_var("HFS_UI_LOGIN_COOKIE_SECURE", off) };
+            assert!(!AuthConfig::from_env().web_cookie_secure, "{off:?}");
+            assert!(AuthConfig::env_value_errors().is_empty(), "{off:?}");
+        }
+        unsafe { env::set_var("HFS_UI_LOGIN_COOKIE_SECURE", "nope") };
+        assert!(AuthConfig::from_env().web_cookie_secure);
+        let errors = AuthConfig::env_value_errors();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].contains("HFS_UI_LOGIN_COOKIE_SECURE"),
+            "{errors:?}"
+        );
+
+        unsafe { env::remove_var("HFS_UI_LOGIN_COOKIE_SECURE") };
+        clear_auth_env();
+    }
+
+    #[test]
+    fn an_unrecognised_auth_mode_is_full_and_reported() {
+        let _guard = ENV_LOCK.lock().expect("env lock poisoned");
+        clear_auth_env();
+        unsafe { env::set_var("HFS_AUTH_MODE", "write-protekt") };
+        let config = AuthConfig::from_env();
+        assert!(config.enabled);
+        assert_eq!(config.effective_mode(), AuthMode::Full);
+        let errors = AuthConfig::env_value_errors();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].starts_with("HFS_AUTH_MODE=\"write-protekt\""),
+            "{errors:?}"
+        );
+        for valid in ["off", "Write_Protect", "full", " "] {
+            unsafe { env::set_var("HFS_AUTH_MODE", valid) };
+            assert!(AuthConfig::env_value_errors().is_empty(), "{valid:?}");
+        }
         clear_auth_env();
     }
 

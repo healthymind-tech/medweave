@@ -810,13 +810,7 @@ const PROBE_CAP: usize = 2001;
 /// Unset or empty means on; `0`, `false`, `off` or `no` turn it off.
 fn probe_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| match std::env::var("HFS_SQLITE_SEARCH_PROBE") {
-        Ok(value) => !matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "off" | "no"
-        ),
-        Err(_) => true,
-    })
+    *ENABLED.get_or_init(|| helios_env_switch::env_switch_or("HFS_SQLITE_SEARCH_PROBE", true, true))
 }
 
 /// How the first page of a one-parameter membership search reaches its rows.

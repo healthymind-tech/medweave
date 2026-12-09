@@ -49,6 +49,29 @@ pub enum CookieSecure {
     Never,
 }
 
+impl CookieSecure {
+    /// The accepted spellings, for messages.
+    pub const ACCEPTED: &'static str = "auto, always, never, true, false, 1, 0, yes, no, on or off";
+
+    /// Reads `<PREFIX>_ADMIN_COOKIE_SECURE`: `auto`, `always`, `never`, or an
+    /// on/off value ([`helios_env_switch`] spellings: on is `always`, off is
+    /// `never`), any case, surrounding whitespace ignored. `None` for anything
+    /// else; [`AdminSettings::from_lookup`] reads that as `always`.
+    pub fn parse(raw: &str) -> Option<Self> {
+        let value = raw.trim();
+        if value.eq_ignore_ascii_case("auto") {
+            Some(Self::Auto)
+        } else if value.eq_ignore_ascii_case("always") {
+            Some(Self::Always)
+        } else if value.eq_ignore_ascii_case("never") {
+            Some(Self::Never)
+        } else {
+            helios_env_switch::parse_switch(value)
+                .map(|on| if on { Self::Always } else { Self::Never })
+        }
+    }
+}
+
 /// Resolved admin sign-in configuration for one server.
 #[derive(Clone, Debug)]
 pub struct AdminSettings {
@@ -68,7 +91,8 @@ pub struct AdminSettings {
     /// request's own `Host` (`<PREFIX>_ADMIN_ALLOWED_ORIGINS`), normalized
     /// to `scheme://host[:port]`.
     pub allowed_origins: Vec<String>,
-    /// `<PREFIX>_ADMIN_COOKIE_SECURE`: `auto` (default), `true`, `false`.
+    /// `<PREFIX>_ADMIN_COOKIE_SECURE`: `auto` (default), or an on/off value
+    /// ([`CookieSecure::parse`]).
     pub cookie_secure: CookieSecure,
     /// A configuration error that must keep administration locked, such as
     /// an unreadable password file. Never contains the password.
@@ -190,18 +214,14 @@ impl AdminSettings {
         }
 
         if let Some(raw) = var("COOKIE_SECURE") {
-            settings.cookie_secure = match raw.to_ascii_lowercase().as_str() {
-                "true" | "1" | "yes" | "always" => CookieSecure::Always,
-                "false" | "0" | "no" | "never" => CookieSecure::Never,
-                "auto" => CookieSecure::Auto,
-                _ => {
-                    tracing::warn!(
-                        value = %raw,
-                        "{prefix}_ADMIN_COOKIE_SECURE must be auto, true or false; using auto"
-                    );
-                    CookieSecure::Auto
-                }
-            };
+            settings.cookie_secure = CookieSecure::parse(&raw).unwrap_or_else(|| {
+                // Refused at startup; a library user still gets `Secure`.
+                tracing::warn!(
+                    value = %raw,
+                    "{prefix}_ADMIN_COOKIE_SECURE must be auto or an on/off value; using always"
+                );
+                CookieSecure::Always
+            });
         }
         settings
     }
@@ -343,6 +363,32 @@ mod tests {
         let debug = format!("{s:?}");
         assert!(!debug.contains("hunter2"), "{debug}");
         assert!(debug.contains("redacted"), "{debug}");
+    }
+
+    #[test]
+    fn cookie_secure_takes_every_switch_spelling_and_fails_closed() {
+        let secure = |raw: &str| {
+            AdminSettings::from_lookup("HTS", lookup(&[("HTS_ADMIN_COOKIE_SECURE", raw)]))
+                .cookie_secure
+        };
+        for (raw, want) in [
+            ("auto", CookieSecure::Auto),
+            (" AUTO ", CookieSecure::Auto),
+            ("always", CookieSecure::Always),
+            ("never", CookieSecure::Never),
+            ("on", CookieSecure::Always),
+            ("Yes", CookieSecure::Always),
+            ("1", CookieSecure::Always),
+            ("off", CookieSecure::Never),
+            ("no", CookieSecure::Never),
+            ("0", CookieSecure::Never),
+            ("", CookieSecure::Auto),
+        ] {
+            assert_eq!(secure(raw), want, "{raw:?}");
+        }
+        // An unrecognised value keeps the cookie `Secure`.
+        assert_eq!(secure("sometimes"), CookieSecure::Always);
+        assert_eq!(CookieSecure::parse("sometimes"), None);
     }
 
     #[test]

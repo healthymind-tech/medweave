@@ -23,6 +23,7 @@ default = []
 postgres = ["dep:deadpool-postgres", "dep:tokio-postgres"]
 
 [dependencies]
+helios-env-switch = { path = "../env-switch", version = "0.2.9" }
 helios-endpoints = { path = "../endpoints", version = "0.2.9" }
 serde.workspace = true
 serde_json.workspace = true

@@ -63,7 +63,7 @@ pub type PgPool = ();
 
 /// Whether `HFS_IDP` turns the authorization server on.
 pub fn enabled() -> bool {
-    helios_idp::flag_enabled(std::env::var(helios_idp::FLAG_ENV).ok().as_deref())
+    helios_env_switch::env_switch_or(helios_idp::FLAG_ENV, false, false)
 }
 
 /// `{server base}` + the endpoint's path (the default endpoint has none).
@@ -293,14 +293,8 @@ pub async fn attach(
         },
     );
     let secure = base.scheme() == "https";
-    let trust_forwarded = std::env::var("HFS_IDP_TRUST_FORWARDED")
-        .map(|v| {
-            !matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "false" | "0" | "no" | "off"
-            )
-        })
-        .unwrap_or(true);
+    // Default on; an unrecognised value (refused at startup) trusts nothing.
+    let trust_forwarded = helios_env_switch::env_switch_or("HFS_IDP_TRUST_FORWARDED", true, false);
     let internal = std::env::var("HFS_IDP_INTERNAL_URL")
         .ok()
         .filter(|v| !v.trim().is_empty())

@@ -45,6 +45,15 @@ fn serving() {
 }
 
 async fn run() -> anyhow::Result<()> {
+    // An on/off `HTS_*` value that is not one (`HTS_ADMIN_UI=enabled`) is
+    // refused by name before the arguments are parsed (#3263).
+    let switch_errors = helios_hts::config::switch_env_errors();
+    if !switch_errors.is_empty() {
+        for error in &switch_errors {
+            eprintln!("Configuration error: {error}");
+        }
+        std::process::exit(1);
+    }
     let cli = Cli::parse();
     match cli
         .command

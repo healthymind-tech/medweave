@@ -16,6 +16,7 @@ keywords = ["helios-software", "fhir", "terminology"]
 # of them (helios-endpoints only, for ConsoleRole). Every dependency below is
 # already in the workspace lock.
 [dependencies]
+helios-env-switch = { path = "../env-switch", version = "0.2.9" }
 serde_json.workspace = true
 thiserror = "2"
 async-trait = "0.1"

@@ -330,9 +330,8 @@ async fn acquire_migration_lock(client: &deadpool_postgres::Client) -> StorageRe
 }
 
 async fn run_migrations(client: &mut deadpool_postgres::Client) -> StorageResult<()> {
-    let allow_newer = std::env::var(ALLOW_NEWER_SCHEMA_ENV)
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        .unwrap_or(false);
+    // An unrecognised value (refused at startup) does not allow it.
+    let allow_newer = helios_env_switch::env_switch_or(ALLOW_NEWER_SCHEMA_ENV, false, false);
     run_migrations_with(client, allow_newer).await
 }
 

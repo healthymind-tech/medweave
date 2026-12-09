@@ -102,12 +102,11 @@ pub mod bounds {
     pub const MAX_FAILURES: (u32, u32) = (1, 100_000);
 }
 
-fn flag(get: &dyn Fn(&str) -> Option<String>, key: &str, default: bool) -> bool {
-    match get(key).map(|v| v.trim().to_ascii_lowercase()) {
-        Some(v) if ["0", "false", "off", "no"].contains(&v.as_str()) => false,
-        Some(v) if ["1", "true", "on", "yes"].contains(&v.as_str()) => true,
-        _ => default,
-    }
+/// An on/off variable ([`helios_env_switch`] spellings): `default` when
+/// unset or blank, `on_invalid` when not a recognised value (`hfs` refuses to
+/// start on that value).
+fn flag(get: &dyn Fn(&str) -> Option<String>, key: &str, default: bool, on_invalid: bool) -> bool {
+    helios_env_switch::switch_or(key, get(key).as_deref(), default, on_invalid)
 }
 
 fn num<T: std::str::FromStr>(get: &dyn Fn(&str) -> Option<String>, key: &str) -> Option<T> {
@@ -123,7 +122,7 @@ impl ScanConfig {
     /// From an injectable lookup (tests).
     pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Self {
         let mut c = Self {
-            enabled: flag(get, "HFS_VALIDATION_SCAN_ENABLED", true),
+            enabled: flag(get, "HFS_VALIDATION_SCAN_ENABLED", true, true),
             ..Self::default()
         };
         if let Some(n) = num::<usize>(get, "HFS_VALIDATION_SCAN_WORKERS") {

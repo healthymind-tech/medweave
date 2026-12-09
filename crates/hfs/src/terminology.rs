@@ -94,14 +94,17 @@ static EMBEDDED_SCHEMA: OnceLock<String> = OnceLock::new();
 /// Whether `HFS_TERMINOLOGY_READONLY` is on: every terminology write — `/tx`
 /// CRUD, `/import`, write batches, admin imports and deletes, package
 /// terminology installs — answers 503; reads keep being served. The freeze
-/// step of `unify-db.sh` (docs/ops/unified-server.md).
+/// step of `unify-db.sh` (docs/ops/unified-server.md). An unrecognised value
+/// (refused at startup) freezes writes.
 pub fn readonly(view: &EnvView) -> bool {
-    view.get("HFS_TERMINOLOGY_READONLY").is_some_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        )
-    })
+    view_switch(view, "HFS_TERMINOLOGY_READONLY", false, true)
+}
+
+/// The on/off variable `name` of `view` ([`helios_env_switch`] spellings),
+/// `default` when unset or blank and `on_invalid` when not a recognised value
+/// (startup refuses that value, see `env_check`).
+fn view_switch(view: &EnvView, name: &str, default: bool, on_invalid: bool) -> bool {
+    helios_env_switch::switch_or(name, view.get(name), default, on_invalid)
 }
 
 /// Apply the unified server's fork migrations (`hm-0011`: terminology schema
@@ -329,14 +332,7 @@ async fn start_embedded(
         call_timeout: settings.timeout,
         readonly: readonly(view),
         import_throttle: import_throttle(view),
-        import_async_commit: !view
-            .get("HFS_TERMINOLOGY_IMPORT_SYNC_COMMIT")
-            .is_some_and(|v| {
-                matches!(
-                    v.trim().to_ascii_lowercase().as_str(),
-                    "1" | "true" | "on" | "yes"
-                )
-            }),
+        import_async_commit: !view_switch(view, "HFS_TERMINOLOGY_IMPORT_SYNC_COMMIT", false, true),
         import_pool_size: view
             .get("HFS_TERMINOLOGY_IMPORT_PG_POOL_SIZE")
             .and_then(|v| v.trim().parse().ok())
@@ -403,15 +399,8 @@ pub fn import_throttle(view: &EnvView) -> helios_hts::import::throttle::Throttle
         probe: None,
         // HFS_TERMINOLOGY_IMPORT_DEFER_EVICTION=false evicts on every epoch
         // move even while an admin import writes.
-        activity: (!view
-            .get("HFS_TERMINOLOGY_IMPORT_DEFER_EVICTION")
-            .is_some_and(|v| {
-                matches!(
-                    v.trim().to_ascii_lowercase().as_str(),
-                    "0" | "false" | "off" | "no"
-                )
-            }))
-        .then(Default::default),
+        activity: view_switch(view, "HFS_TERMINOLOGY_IMPORT_DEFER_EVICTION", true, true)
+            .then(Default::default),
     }
 }
 
@@ -469,12 +458,13 @@ pub fn hts_config(
     for (name, flag) in FLAGS {
         if let Some(value) = view.get(name) {
             let value = match *flag {
-                // HTS's switches take true/false; accept the HFS spellings too.
+                // HTS's switches take the shared on/off spellings; an
+                // unrecognised one is refused here, naming the HFS variable,
+                // rather than read as off.
                 "--admin-ui" | "--auto-supplements" | "--require-auth-for-writes" => {
-                    match value.trim().to_ascii_lowercase().as_str() {
-                        "1" | "true" | "yes" | "on" => "true".to_string(),
-                        _ => "false".to_string(),
-                    }
+                    helios_env_switch::switch_value(name, Some(value), false)
+                        .map_err(|e| anyhow::anyhow!("terminology settings: {e}"))?
+                        .to_string()
                 }
                 _ => value.trim().to_string(),
             };
@@ -495,9 +485,8 @@ fn embedded_audit(
     public_url: Option<&str>,
 ) -> helios_hts::audit::HtsAudit {
     let mut config = state.config.clone();
-    config.reads = std::env::var("HFS_TERMINOLOGY_AUDIT_READS")
-        .map(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
-        .unwrap_or(false);
+    // An unrecognised value (refused at startup) audits the reads.
+    config.reads = helios_env_switch::env_switch_or("HFS_TERMINOLOGY_AUDIT_READS", false, true);
     let mut middleware = helios_audit::AuditMiddlewareState::new(Arc::clone(&state.sink), config);
     if let Some(url) = public_url {
         middleware = middleware.with_server_address(url.to_string());
@@ -807,6 +796,38 @@ mod tests {
         assert!(resolve_from(&mut c, view(&[("HFS_TERMINOLOGY", "remote")])).is_err());
     }
 
+    /// The embedded service's switches take the shared spellings, and an
+    /// unrecognised one is refused by its HFS name instead of read as off
+    /// (`HFS_TERMINOLOGY_REQUIRE_AUTH_FOR_WRITES=please` once turned the
+    /// write guard off).
+    #[cfg(feature = "terminology")]
+    #[test]
+    fn embedded_switches_take_the_shared_spellings() {
+        let url = "postgresql://hts:secret@db/hts";
+        let hts = hts_config(
+            &view(&[
+                ("HFS_TERMINOLOGY_ADMIN", " Yes "),
+                ("HFS_TERMINOLOGY_AUTO_SUPPLEMENTS", "off"),
+                ("HFS_TERMINOLOGY_REQUIRE_AUTH_FOR_WRITES", "1"),
+            ]),
+            url,
+        )
+        .unwrap();
+        assert!(hts.admin_ui);
+        assert!(!hts.auto_supplements);
+        assert_eq!(hts.require_auth_for_writes, Some(true));
+        let error = hts_config(
+            &view(&[("HFS_TERMINOLOGY_REQUIRE_AUTH_FOR_WRITES", "please")]),
+            url,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("HFS_TERMINOLOGY_REQUIRE_AUTH_FOR_WRITES=\"please\""),
+            "{error}"
+        );
+    }
+
     /// A Stage 0 compose's `HTS_*` variables map onto the embedded settings,
     /// and each is reported as a deprecation without its value.
     #[cfg(feature = "terminology")]
@@ -853,6 +874,10 @@ mod tests {
         assert!(readonly(&view(&[("HFS_TERMINOLOGY_READONLY", "true")])));
         assert!(!readonly(&view(&[("HFS_TERMINOLOGY_READONLY", "false")])));
         assert!(!readonly(&view(&[])));
+        assert!(readonly(&view(&[("HFS_TERMINOLOGY_READONLY", " On ")])));
+        assert!(!readonly(&view(&[("HFS_TERMINOLOGY_READONLY", "no")])));
+        // An unrecognised value freezes writes rather than leaving them open.
+        assert!(readonly(&view(&[("HFS_TERMINOLOGY_READONLY", "frozen")])));
     }
 
     #[test]

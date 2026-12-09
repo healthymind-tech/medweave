@@ -14,6 +14,7 @@ keywords = ["helios-software", "fhir", "admin", "authentication"]
 # terminology management pages of `/ui/hts`). Every dependency below is
 # already in the workspace lock; the crate adds no new third-party code.
 [dependencies]
+helios-env-switch = { path = "../env-switch", version = "0.2.9" }
 axum = "0.8"
 # Session tokens: 256 bits from the operating system's CSPRNG.
 rand = "0.8"

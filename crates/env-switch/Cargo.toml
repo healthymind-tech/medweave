@@ -1,0 +1,16 @@
+[package]
+name = "helios-env-switch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage = "https://github.com/HeliosSoftware/hfs/tree/main/crates/env-switch"
+description = "The one reader of on/off environment variables shared by every Helios server"
+keywords = ["helios-software", "fhir", "configuration"]
+
+# Deliberately dependency-free: every crate that reads an on/off variable
+# depends on this one, so it must cost nothing to build.
+
+[dependencies]

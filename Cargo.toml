@@ -19,6 +19,7 @@ default-members = [
 	"crates/ui-chrome",
 	"crates/admin-auth",
 	"crates/endpoints",
+	"crates/env-switch",
 	"crates/idp",
 	"crates/idp-admin",
 	"crates/terminology",

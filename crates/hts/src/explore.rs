@@ -461,12 +461,8 @@ fn cache_put(key: String, ttl: Duration, value: &Value) {
 /// hours, inside the six-hour life of those cache entries. Never blocks
 /// start-up; `HTS_EXPLORE_WARMUP=false` turns it off.
 pub fn spawn_warmup<B: TerminologyBackend + Clone + 'static>(state: AppState<B>) {
-    if std::env::var("HTS_EXPLORE_WARMUP").is_ok_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "off"
-        )
-    }) {
+    // Default on; an unrecognised value (refused at startup) keeps it on.
+    if !helios_env_switch::env_switch_or("HTS_EXPLORE_WARMUP", true, true) {
         return;
     }
     let Ok(handle) = tokio::runtime::Handle::try_current() else {

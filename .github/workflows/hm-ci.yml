@@ -147,7 +147,7 @@ jobs:
       matrix:
         include:
           - name: core
-            packages: -p helios-fhir -p helios-fhir-macro -p helios-fhirpath-support -p helios-serde -p helios-serde-support -p helios-cds-hooks -p helios-observability
+            packages: -p helios-fhir -p helios-fhir-macro -p helios-fhirpath-support -p helios-serde -p helios-serde-support -p helios-cds-hooks -p helios-observability -p helios-env-switch
             features: ""
             select: printf '%s\n' --lib --bins --tests
           - name: fhirpath+sof

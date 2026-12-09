@@ -24,6 +24,7 @@ const KNOWN: &[&str] = &[
     "HFS_ADMIN_USER",
     "HFS_AUDIT_AUTH_EVENTS",
     "HFS_AUDIT_BACKEND",
+    "HFS_AUDIT_BACKFILL",
     "HFS_AUDIT_BATCH_SIZE",
     "HFS_AUDIT_CLOUDWATCH_LOG_GROUP",
     "HFS_AUDIT_CLOUDWATCH_LOG_STREAM",
@@ -527,9 +528,9 @@ const KNOWN: &[&str] = &[
 /// source scan cannot see: `helios_idp_pages::limits` reads
 /// `HFS_IDP_RATE_{TOKEN_CLIENT,TOKEN_IP,INTERACTIVE_IP,INTROSPECT_CLIENT,REVOKE_CLIENT}`,
 /// and `helios_audit::config` reads every `HFS_AUDIT_*` as `{prefix}_AUDIT_{name}`
-/// (the two below are the ones its `AUDIT_ENV_KEYS` list leaves out).
+/// (the one below is the one no source names as a literal; `HFS_AUDIT_BACKFILL`
+/// is named by the audit switch test).
 const DYNAMIC: &[&str] = &[
-    "HFS_AUDIT_BACKFILL",
     "HFS_AUDIT_STORE",
     "HFS_IDP_RATE_INTERACTIVE_IP",
     "HFS_IDP_RATE_INTROSPECT_CLIENT",

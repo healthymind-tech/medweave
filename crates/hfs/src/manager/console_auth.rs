@@ -58,20 +58,9 @@ pub fn record_auth_state(state: Arc<helios_rest::middleware::auth::AuthMiddlewar
     let _ = AUTH_STATE.set(state);
 }
 
-fn env_on(name: &str) -> bool {
-    std::env::var(name)
-        .map(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "on" | "true" | "1" | "yes"
-            )
-        })
-        .unwrap_or(false)
-}
-
 /// Whether console sign-in is switched on for this process.
 pub fn enabled(env: &EnvBootstrap) -> bool {
-    env_on("HFS_MANAGER") || env.explicit_mode
+    super::manager_enabled() || env.explicit_mode
 }
 
 /// The console's public origin: `HFS_CONSOLE_PUBLIC_URL`, else the origin of

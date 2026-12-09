@@ -181,21 +181,42 @@ fn env_parse<T: std::str::FromStr>(key: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
-fn env_bool(key: &str) -> bool {
-    env::var(key)
-        .map(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
-        .unwrap_or(false)
+/// The on/off variable `key` ([`helios_env_switch`] spellings): `default`
+/// when unset or blank, `on_invalid` (the protective setting) when not a
+/// recognised value. [`AuditConfig::switch_value_errors`] reports the latter.
+fn env_switch(key: &str, default: bool, on_invalid: bool) -> bool {
+    helios_env_switch::env_switch_or(key, default, on_invalid)
 }
+
+/// The on/off variables of `<prefix>_AUDIT_*`.
+const SWITCHES: [&str; 5] = [
+    "BACKFILL",
+    "TRUST_FORWARDED_FOR",
+    "AUTH_EVENTS",
+    "S3_VALIDATE_BUCKETS",
+    "READS",
+];
 
 impl AuditConfig {
     /// Load configuration from `HFS_AUDIT_*` environment variables.
     pub fn from_env() -> Self {
         Self::from_env_prefixed("HFS")
+    }
+
+    /// One message for each on/off `<prefix>_AUDIT_*` variable whose value is
+    /// not a recognised spelling ([`helios_env_switch`]). [`from_env_prefixed`]
+    /// reads such a value as the protective setting (forwarded headers not
+    /// trusted, auth events and reads audited, buckets validated, no
+    /// backfill); a server should refuse to start when the list is not empty.
+    ///
+    /// [`from_env_prefixed`]: Self::from_env_prefixed
+    pub fn switch_value_errors(prefix: &str) -> Vec<String> {
+        SWITCHES
+            .iter()
+            .filter_map(|name| {
+                helios_env_switch::env_switch_error(&format!("{prefix}_AUDIT_{name}"))
+            })
+            .collect()
     }
 
     /// Load configuration from `<prefix>_AUDIT_*` environment variables
@@ -237,7 +258,7 @@ impl AuditConfig {
                 "resource" | "resources" => AuditStore::Resource,
                 _ => AuditStore::Table,
             },
-            backfill: env_bool(&k("BACKFILL")),
+            backfill: env_switch(&k("BACKFILL"), false, false),
             backend,
             file_path: env::var(k("FILE_PATH")).ok(),
             database_url: env::var(k("DATABASE_URL")).ok(),
@@ -245,17 +266,17 @@ impl AuditConfig {
             s3_bucket: env::var(k("S3_BUCKET")).ok(),
             s3_prefix: env::var(k("S3_PREFIX")).ok(),
             s3_region: env::var(k("S3_REGION")).ok(),
-            s3_validate_buckets: env::var(k("S3_VALIDATE_BUCKETS")).ok().map(|v| {
-                let normalized = v.trim().to_ascii_lowercase();
-                !(normalized == "false" || normalized == "0")
-            }),
+            // `None` (unset or blank) defers to `HFS_S3_VALIDATE_BUCKETS`.
+            s3_validate_buckets: env::var_os(k("S3_VALIDATE_BUCKETS"))
+                .filter(|v| !v.to_string_lossy().trim().is_empty())
+                .map(|_| env_switch(&k("S3_VALIDATE_BUCKETS"), true, true)),
             exclusions,
             source_observer: env::var(k("SOURCE_OBSERVER"))
                 .unwrap_or_else(|_| format!("Device/{}", prefix.to_ascii_lowercase())),
             cloudwatch_log_group: env::var(k("CLOUDWATCH_LOG_GROUP")).ok(),
             cloudwatch_log_stream: env::var(k("CLOUDWATCH_LOG_STREAM")).ok(),
             cloudwatch_region: env::var(k("CLOUDWATCH_REGION")).ok(),
-            trust_forwarded_for: env_bool(&k("TRUST_FORWARDED_FOR")),
+            trust_forwarded_for: env_switch(&k("TRUST_FORWARDED_FOR"), false, false),
             tenant: env::var(k("TENANT"))
                 .ok()
                 .map(|v| v.trim().to_string())
@@ -267,17 +288,9 @@ impl AuditConfig {
             fallback_file: env::var(k("FALLBACK_FILE"))
                 .ok()
                 .filter(|v| !v.trim().is_empty()),
-            auth_events: env_bool(&k("AUTH_EVENTS")),
+            auth_events: env_switch(&k("AUTH_EVENTS"), false, true),
             retention: RetentionConfig::from_env(prefix),
-            reads: env::var(k("READS"))
-                .ok()
-                .map(|v| {
-                    matches!(
-                        v.trim().to_ascii_lowercase().as_str(),
-                        "1" | "true" | "yes" | "on"
-                    )
-                })
-                .unwrap_or(prefix == "HFS"),
+            reads: env_switch(&k("READS"), prefix == "HFS", true),
         }
     }
 
@@ -448,6 +461,50 @@ mod tests {
         for key in AUDIT_ENV_KEYS {
             unsafe { env::remove_var(key) };
         }
+    }
+
+    #[test]
+    fn switches_take_every_spelling_and_an_unrecognised_one_is_protective() {
+        let _guard = ENV_LOCK.lock().expect("env lock poisoned");
+        clear_audit_env();
+        unsafe {
+            env::set_var("HFS_AUDIT_TRUST_FORWARDED_FOR", " Yes ");
+            env::set_var("HFS_AUDIT_AUTH_EVENTS", "on");
+            env::set_var("HFS_AUDIT_READS", "OFF");
+            env::set_var("HFS_AUDIT_S3_VALIDATE_BUCKETS", "no");
+        }
+        let config = AuditConfig::from_env();
+        assert!(config.trust_forwarded_for);
+        assert!(config.auth_events);
+        assert!(!config.reads);
+        assert_eq!(config.s3_validate_buckets, Some(false));
+        assert!(AuditConfig::switch_value_errors("HFS").is_empty());
+
+        unsafe {
+            env::set_var("HFS_AUDIT_TRUST_FORWARDED_FOR", "trusted");
+            env::set_var("HFS_AUDIT_AUTH_EVENTS", "all");
+            env::set_var("HFS_AUDIT_READS", "nope");
+            env::set_var("HFS_AUDIT_S3_VALIDATE_BUCKETS", "skip");
+            env::set_var("HFS_AUDIT_BACKFILL", "maybe");
+        }
+        let config = AuditConfig::from_env();
+        assert!(!config.trust_forwarded_for, "never trusts on a typo");
+        assert!(config.auth_events);
+        assert!(config.reads);
+        assert_eq!(config.s3_validate_buckets, Some(true));
+        assert!(!config.backfill);
+        let errors = AuditConfig::switch_value_errors("HFS");
+        assert_eq!(errors.len(), 5, "{errors:?}");
+        assert!(
+            errors[0].starts_with("HFS_AUDIT_BACKFILL=\"maybe\""),
+            "{errors:?}"
+        );
+        assert!(AuditConfig::switch_value_errors("HTS").is_empty());
+
+        unsafe { env::set_var("HFS_AUDIT_S3_VALIDATE_BUCKETS", " ") };
+        assert_eq!(AuditConfig::from_env().s3_validate_buckets, None);
+        unsafe { env::remove_var("HFS_AUDIT_BACKFILL") };
+        clear_audit_env();
     }
 
     #[test]

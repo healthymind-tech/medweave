@@ -50,6 +50,7 @@ bulk-submit-jwe = []
 otel = ["helios-observability/otel"]
 
 [dependencies]
+helios-env-switch = { path = "../env-switch", version = "0.2.9" }
 # Core dependencies
 helios-fhir = { path = "../fhir", version = "0.2.9", default-features = false }
 helios-persistence = { path = "../persistence", version = "0.2.9", default-features = false }

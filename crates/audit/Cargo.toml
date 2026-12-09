@@ -24,6 +24,7 @@ R6 = ["helios-fhir/R6", "R4B"]
 cloudwatch = ["dep:aws-sdk-cloudwatchlogs", "dep:aws-config"]
 
 [dependencies]
+helios-env-switch = { path = "../env-switch", version = "0.2.9" }
 # FHIR models
 helios-fhir = { path = "../fhir", version = "0.2.9", default-features = false }
 

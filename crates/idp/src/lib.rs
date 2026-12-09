@@ -73,12 +73,11 @@ pub use realm::{IDP_PATH_PREFIX, RealmName, RealmSpec};
 /// internal verifier. Default off (schema is still created).
 pub const FLAG_ENV: &str = "HFS_IDP";
 
-/// Whether the flag value turns the IdP on (`on`, `true`, `1`, `yes`).
+/// Whether the flag value turns the IdP on: an on/off value
+/// ([`helios_env_switch`] spellings), default off. An unrecognised value
+/// leaves the IdP off; `hfs` refuses to start on it.
 pub fn flag_enabled(value: Option<&str>) -> bool {
-    matches!(
-        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
-        Some("on" | "true" | "1" | "yes")
-    )
+    helios_env_switch::switch_or(FLAG_ENV, value, false, false)
 }
 
 #[cfg(test)]
@@ -87,7 +86,10 @@ mod tests {
     fn flag() {
         assert!(super::flag_enabled(Some("on")));
         assert!(super::flag_enabled(Some(" TRUE ")));
+        assert!(super::flag_enabled(Some("yes")));
         assert!(!super::flag_enabled(Some("off")));
+        assert!(!super::flag_enabled(Some("no")));
+        assert!(!super::flag_enabled(Some("enabled")));
         assert!(!super::flag_enabled(None));
     }
 }

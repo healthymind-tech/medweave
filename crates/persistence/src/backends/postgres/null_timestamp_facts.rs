@@ -75,12 +75,9 @@ fn facts() -> &'static Mutex<Facts> {
 pub(crate) fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        !matches!(
-            std::env::var("HFS_PG_ELIGIBLE_CACHE")
-                .map(|v| v.trim().to_ascii_lowercase())
-                .as_deref(),
-            Ok("0" | "false" | "off" | "no")
-        )
+        // An on/off value; an unrecognised one (refused at startup) keeps
+        // the default.
+        helios_env_switch::env_switch_or("HFS_PG_ELIGIBLE_CACHE", true, true)
     })
 }
 

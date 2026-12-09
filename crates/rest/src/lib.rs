@@ -1689,13 +1689,11 @@ fn build_rehydration_config_from_env() -> helios_subscriptions::RehydrationConfi
     }
 }
 
-/// Parses a boolean env var, treating `false`/`0` (case-insensitive) as false
-/// and any other set value as true. Mirrors `HFS_SUBSCRIPTIONS_ENABLED`.
+/// An on/off subscription variable ([`helios_env_switch`] spellings):
+/// `default` when unset, blank or not a recognised value (refused at startup).
 #[cfg(feature = "subscriptions")]
 fn subscription_bool_from_env(name: &str, default: bool) -> bool {
-    std::env::var(name)
-        .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0"))
-        .unwrap_or(default)
+    helios_env_switch::env_switch_or(name, default, default)
 }
 
 /// Parse an explicit value so validation tests need no process-env mutation.
@@ -1726,8 +1724,13 @@ fn subscription_dispatch_limit(name: &str, value: Option<&str>, default: usize) 
 fn subscription_outbound_policy(
     env: impl Fn(&str) -> Option<String>,
 ) -> Option<helios_endpoints::OutboundPolicy> {
-    let private = env("HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS")
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1"));
+    // An unrecognised value (refused at startup) keeps the guard on.
+    let private = helios_env_switch::switch_or(
+        "HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS",
+        env("HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS").as_deref(),
+        false,
+        false,
+    );
     if private {
         return None;
     }
@@ -1882,9 +1885,8 @@ fn build_messaging_settings_from_env(
 ) -> Option<(helios_subscriptions::config::MessagingSettings, bool)> {
     use helios_subscriptions::config::MessagingSettings;
 
-    let enabled = std::env::var("HFS_SUBSCRIPTION_MESSAGING_ENABLED")
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1"))
-        .unwrap_or(false);
+    let enabled =
+        helios_env_switch::env_switch_or("HFS_SUBSCRIPTION_MESSAGING_ENABLED", false, false);
     if !enabled {
         return None;
     }
@@ -1895,9 +1897,9 @@ fn build_messaging_settings_from_env(
     let source_endpoint_is_explicit = configured_source_endpoint.is_some();
     let source_endpoint = configured_source_endpoint.unwrap_or_else(|| base_url.to_string());
 
-    let allow_private_endpoints = std::env::var("HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS")
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1"))
-        .unwrap_or(false);
+    // An unrecognised value (refused at startup) refuses private endpoints.
+    let allow_private_endpoints =
+        helios_env_switch::env_switch_or("HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS", false, false);
 
     Some((
         MessagingSettings {
@@ -2091,6 +2093,26 @@ mod subscription_dispatch_config_tests {
             )]))
             .is_none()
         );
+        for on in [" Yes ", "on", "1"] {
+            let private = subscription_outbound_policy(|name: &str| {
+                (name == "HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS").then(|| on.to_string())
+            });
+            assert!(private.is_none(), "{on:?}");
+        }
+    }
+
+    /// A value that is not a recognised spelling (a typo, `enabled`) must not
+    /// switch the SSRF guard off: it stays on, and startup refuses the value.
+    #[test]
+    fn garbage_does_not_allow_private_endpoints() {
+        for garbage in ["enabled", "ture", "allow", "2"] {
+            let policy = subscription_outbound_policy(|name: &str| {
+                (name == "HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS").then(|| garbage.to_string())
+            })
+            .unwrap_or_else(|| panic!("{garbage:?} must keep the guard"));
+            assert!(policy.check_fetch_url("http://169.254.169.254/").is_err());
+            assert!(policy.check_fetch_url("http://10.1.2.3/hook").is_err());
+        }
     }
 
     #[test]

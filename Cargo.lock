@@ -3360,6 +3360,7 @@ dependencies = [
  "form_urlencoded",
  "helios-auth",
  "helios-endpoints",
+ "helios-env-switch",
  "http-body-util",
  "rand 0.8.8",
  "reqwest",
@@ -3383,6 +3384,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "chrono",
+ "helios-env-switch",
  "helios-fhir",
  "helios-observability",
  "metrics",
@@ -3407,6 +3409,7 @@ dependencies = [
  "chrono",
  "form_urlencoded",
  "helios-endpoints",
+ "helios-env-switch",
  "helios-idp",
  "http 1.5.0",
  "jsonwebtoken",
@@ -3455,6 +3458,10 @@ dependencies = [
  "url",
  "uuid",
 ]
+
+[[package]]
+name = "helios-env-switch"
+version = "0.2.9"
 
 [[package]]
 name = "helios-fhir"
@@ -3580,6 +3587,7 @@ dependencies = [
  "helios-audit",
  "helios-auth",
  "helios-endpoints",
+ "helios-env-switch",
  "helios-fhir",
  "helios-hts",
  "helios-idp",
@@ -3637,6 +3645,7 @@ dependencies = [
  "helios-audit",
  "helios-auth",
  "helios-endpoints",
+ "helios-env-switch",
  "helios-fhir",
  "helios-hts-ui",
  "helios-observability",
@@ -3688,6 +3697,7 @@ dependencies = [
  "form_urlencoded",
  "helios-admin-auth",
  "helios-endpoints",
+ "helios-env-switch",
  "helios-fhir",
  "helios-terminology",
  "helios-ui-chrome",
@@ -3716,6 +3726,7 @@ dependencies = [
  "ciborium",
  "deadpool-postgres",
  "helios-endpoints",
+ "helios-env-switch",
  "helios-persistence",
  "jsonwebtoken",
  "qrcode",
@@ -3860,6 +3871,7 @@ dependencies = [
  "futures",
  "helios-audit",
  "helios-auth",
+ "helios-env-switch",
  "helios-fhir",
  "helios-fhirpath",
  "helios-fhirpath-support",
@@ -3931,6 +3943,7 @@ dependencies = [
  "helios-audit",
  "helios-auth",
  "helios-endpoints",
+ "helios-env-switch",
  "helios-fhir",
  "helios-fhir-validator",
  "helios-fhirpath",
@@ -4091,6 +4104,7 @@ dependencies = [
  "chrono",
  "futures",
  "helios-endpoints",
+ "helios-env-switch",
  "helios-fhir",
  "helios-persistence",
  "helios-rest",
@@ -4117,6 +4131,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "helios-endpoints",
+ "helios-env-switch",
  "http 1.5.0",
  "http-body 1.1.0",
  "http-body-util",
@@ -4202,6 +4217,7 @@ dependencies = [
  "deadpool-postgres",
  "futures",
  "helios-endpoints",
+ "helios-env-switch",
  "helios-persistence",
  "serde",
  "serde_json",
