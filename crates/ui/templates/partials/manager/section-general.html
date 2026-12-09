@@ -1,14 +1,14 @@
 {#- General settings (audit G2-16): settings sections — the label column on
-    the left, two-column field rows on the right; Description beside
-    Labels, the fixed storage tenant as a read-only fact beside the path. -#}
+    the left, field rows on the right; each short field pairs with a
+    textarea (a third + two thirds, DESIGN.md § 4c): Display name beside
+    Description, the read-only name beside Labels; the fixed storage tenant
+    as a read-only fact beside the path. -#}
 {% call ui::form_section("sec-identity", i18n.t("mgr-sec-identity"), i18n.t("mgr-sec-identity-desc")) %}
   {% call ds::grid(2) %}
     {% call ds::field_input(i18n.t("mgr-field-display-name"), "display_name", v.display_name, error=self.err("displayName"), required=true) %}{% endcall %}
+    {% call ds::field_textarea(i18n.t("mgr-field-description"), "description", v.description, rows=3, error=self.err("description")) %}{% endcall %}
     {#- Read-only facts as disabled fields (never posted). -#}
     {% call ds::field_input(i18n.t("mgr-field-name"), "endpoint_name", head.name, hint=i18n.t("mgr-field-name-hint"), disabled=true, mono=true) %}{% endcall %}
-  {% endcall %}
-  {% call ds::grid(2) %}
-    {% call ds::field_textarea(i18n.t("mgr-field-description"), "description", v.description, rows=3, error=self.err("description")) %}{% endcall %}
     {% call ds::field_textarea(i18n.t("mgr-field-labels"), "labels", v.labels, rows=3, hint=i18n.t("mgr-field-labels-hint"), error=self.err("labels"), placeholder="env=test", mono=true) %}{% endcall %}
   {% endcall %}
 {% endcall %}
