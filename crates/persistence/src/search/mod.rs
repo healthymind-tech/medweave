@@ -79,6 +79,7 @@ pub mod numeric_value;
 pub mod range;
 pub mod registry;
 pub mod reindex;
+pub mod reindex_freshness;
 /// Shared by the writers that extract on a rayon pool; without either of
 /// them it is dead code, which the single-backend clippy matrix refuses.
 #[cfg(any(feature = "elasticsearch", feature = "mongodb"))]
@@ -142,12 +143,16 @@ pub use reindex::{
     ReindexProgressError, ReindexRequest, ReindexSource, ReindexStatus, ReindexTarget,
     ReindexableStorage, ResourcePage, ResourceRef, SkippedResource, auto_reindex_streams,
 };
+pub use reindex_freshness::{
+    IndexSignatures, PendingChange, PendingIndex, PendingType, ReindexFreshness, SpChangeKind,
+};
 pub use seeder::{
     SeedOutcome, seed_spec_compartment_definitions, seed_spec_search_parameters,
     seed_tenant_conformance,
 };
 pub use tenant_registries::{
-    ReleaseBaseBuilder, StoredParamLoader, TenantReleaseResolver, TenantSearchRegistries,
+    InvalidateListener, ReleaseBaseBuilder, StoredParamLoader, TenantReleaseResolver,
+    TenantSearchRegistries,
 };
 pub use text_fold::fold_text;
 pub use type_qualifier::ResourceTypeScope;

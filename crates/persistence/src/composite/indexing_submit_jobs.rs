@@ -368,6 +368,12 @@ impl ResourceStorage for IndexingSubmitJobs {
         self.inner.sof_runner()
     }
 
+    fn reindex_freshness_store(
+        &self,
+    ) -> Option<Arc<dyn crate::core::reindex_freshness::ReindexFreshnessStore>> {
+        self.inner.reindex_freshness_store()
+    }
+
     fn package_store(&self) -> Option<Arc<dyn crate::core::PackageStore>> {
         self.inner.package_store()
     }

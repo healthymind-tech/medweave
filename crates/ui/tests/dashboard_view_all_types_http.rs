@@ -88,6 +88,7 @@ impl DashboardProvider for FakeProvider {
             export_jobs: None,
             import_jobs_active: None,
             reindex_active: None,
+            reindex_pending: None,
             figures: Figures::Exact {
                 read_at: chrono::Utc::now(),
             },

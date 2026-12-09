@@ -896,6 +896,22 @@ impl ReindexRequest {
         Self::default()
     }
 
+    /// Whether the run rebuilds every resource of its types (see
+    /// [`ReindexTarget::reindex_run_completed`]). `bulkIndexRebuild` and
+    /// `clearExisting` rebuild every resource like any other run. A run scoped
+    /// by `updatedSince`, an id range, named resources or named parameters
+    /// rebuilds only part of a type; `clearOnly` and `metadataOnly` rebuild
+    /// no index entries.
+    pub fn rebuilds_whole_types(&self) -> bool {
+        self.search_param_urls.is_none()
+            && self.resource_ids.is_none()
+            && self.id_start.is_none()
+            && self.id_end.is_none()
+            && self.updated_since.is_none()
+            && !self.clear_only
+            && !self.metadata_only
+    }
+
     /// Creates a reindex request for specific resource types.
     pub fn for_types<I, S>(types: I) -> Self
     where
@@ -1855,6 +1871,10 @@ pub struct ReindexOperation {
     /// Page byte cap for runs whose request sets none (`batch_bytes == 0`),
     /// which is every manual `$reindex`. 0 leaves such runs uncapped.
     default_batch_bytes: u64,
+    /// Which types of each tenant need a rebuild after a stored
+    /// `SearchParameter` changed; a run that rebuilds whole types updates it
+    /// (see [`super::reindex_freshness`]).
+    freshness: Arc<super::reindex_freshness::ReindexFreshness>,
 }
 
 impl ReindexOperation {
@@ -1881,7 +1901,10 @@ impl ReindexOperation {
         writers: Vec<Arc<dyn ReindexTarget>>,
         registries: Arc<crate::search::TenantSearchRegistries>,
     ) -> Self {
+        let freshness =
+            super::reindex_freshness::ReindexFreshness::new(registries.clone(), source.clone());
         Self {
+            freshness,
             source,
             writers,
             registries,
@@ -1902,6 +1925,24 @@ impl ReindexOperation {
     pub fn with_default_batch_bytes(mut self, bytes: u64) -> Self {
         self.default_batch_bytes = bytes;
         self
+    }
+
+    /// Persists the search-index freshness record in `store` (when `Some`;
+    /// otherwise it stays in memory) and evaluates a tenant shortly after
+    /// each of its `SearchParameter` writes.
+    pub fn with_freshness_store(
+        self,
+        store: Option<Arc<dyn crate::core::reindex_freshness::ReindexFreshnessStore>>,
+    ) -> Self {
+        if let Some(store) = store {
+            self.freshness.set_store(store);
+        }
+        self
+    }
+
+    /// The search-index freshness tracker.
+    pub fn freshness(&self) -> &Arc<super::reindex_freshness::ReindexFreshness> {
+        &self.freshness
     }
 
     /// Overrides the progress-line cadence; tests only.
@@ -2047,6 +2088,19 @@ impl ReindexOperation {
 
         let requested_types = request.resource_types.clone().unwrap_or_default();
 
+        // The stored SearchParameters this run indexes under, captured before
+        // it starts: a clean run that rebuilds whole types records them, so a
+        // parameter changed while it runs stays pending.
+        let freshness_mark = request
+            .rebuilds_whole_types()
+            .then(|| self.freshness.snapshot(tenant.tenant_id().as_str()))
+            .flatten()
+            .map(|snapshot| super::reindex_freshness::FreshnessMark {
+                freshness: self.freshness.clone(),
+                snapshot,
+                started_at: chrono::Utc::now(),
+            });
+
         // Emitted before the spawn so the start event can never be ordered
         // after a terminal event from the background task.
         if let Some(audit) = &self.audit {
@@ -2093,6 +2147,7 @@ impl ReindexOperation {
                 cancel_rx,
                 progress_interval,
                 prefetch,
+                freshness_mark,
             ))
             .catch_unwind()
             .await;
@@ -4448,6 +4503,7 @@ async fn run_reindex(
     cancel_rx: watch::Receiver<bool>,
     progress_interval: Duration,
     prefetch: bool,
+    freshness_mark: Option<super::reindex_freshness::FreshnessMark>,
 ) {
     let run_started = Instant::now();
     let perf_run = crate::perf::enabled().then(|| (Instant::now(), crate::perf::snapshot()));
@@ -4503,13 +4559,7 @@ async fn run_reindex(
     // `ReindexTarget::reindex_run_completed`). `bulkIndexRebuild` and
     // `clearExisting` rebuild every resource like any other run. A run scoped
     // by `updatedSince` rebuilds only its window, not the whole type.
-    let rebuilds_whole_types = request.search_param_urls.is_none()
-        && request.resource_ids.is_none()
-        && request.id_start.is_none()
-        && request.id_end.is_none()
-        && request.updated_since.is_none()
-        && !request.clear_only
-        && !request.metadata_only;
+    let rebuilds_whole_types = request.rebuilds_whole_types();
     let resource_types = match (&named_resources, request.resource_types.clone()) {
         (Some(named), _) => named.keys().cloned().collect(),
         (None, Some(types)) => types,
@@ -4921,6 +4971,9 @@ async fn run_reindex(
         };
         for writer in &writers {
             writer.reindex_run_completed(&tenant, coverage).await;
+        }
+        if let Some(mark) = freshness_mark {
+            mark.apply(&tenant, coverage).await;
         }
     }
 

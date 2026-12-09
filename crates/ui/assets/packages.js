@@ -423,20 +423,23 @@
 
   /* ------------------------------------------------- search index rebuild */
 
-  // After SearchParameters are installed: "Start $reindex", then the
-  // rebuild's progress (ds::meter, processed / total from
-  // GET $reindex-status/{id}) until it ends — done ("rebuilt: N resources
-  // (duration)") or an explained failure with "Rebuild again". The state is
-  // the server's: on every render the endpoint's current rebuild
-  // (GET $reindex-status) is asked first, so a running one shows its progress
-  // instead of the button after a reload, in another browser or for another
-  // user; a second whole-endpoint rebuild is refused by the server (409
-  // reindex_running), and the panel then follows the running one.
-  function fhirFetch(path, method) {
+  // The endpoint's search index after a SearchParameter change. The server
+  // tracks which resource types it left stale ("pending": types with stored
+  // resources whose SearchParameters changed since their last rebuild) and
+  // reports them on GET $reindex-status with the current rebuild, if any.
+  // The page head shows "Rebuild index (N types)" beside "Install package"
+  // only while something is pending (an info button opens what and why); a
+  // click starts a rebuild of exactly those types (POST $reindex,
+  // pending=true) and the button turns into the rebuild's progress in
+  // place. The state is the server's, asked on every page render, so a
+  // running rebuild shows after a reload, in another browser or for another
+  // user; a second start is refused (409 reindex_running) and followed.
+  function fhirFetch(path, method, json) {
     var headers = { Accept: "application/fhir+json" };
     if (method === "POST") headers.Prefer = "respond-async";
+    if (json) headers["Content-Type"] = "application/fhir+json";
     if (TENANT) headers["X-Tenant-ID"] = TENANT;
-    return fetch(FHIR_BASE + path, { method: method || "GET", headers: headers, credentials: "same-origin" }).then(function (r) {
+    return fetch(FHIR_BASE + path, { method: method || "GET", headers: headers, credentials: "same-origin", body: json ? JSON.stringify(json) : undefined }).then(function (r) {
       return r.text().then(function (text) {
         var body = null;
         try { body = text ? JSON.parse(text) : null; } catch (e) { body = null; }
@@ -447,18 +450,24 @@
     });
   }
 
-  function param(body, name) {
-    var p = ((body && body.parameter) || []).filter(function (x) { return x && x.name === name; })[0];
+  function value(p) {
     if (!p) return null;
-    var keys = ["valueString", "valueCode", "valueInteger", "valueDecimal", "valueDateTime", "valueBoolean"];
+    var keys = ["valueString", "valueCode", "valueInteger", "valueDecimal", "valueDateTime", "valueInstant", "valueUri", "valueBoolean"];
     for (var i = 0; i < keys.length; i++) if (p[keys[i]] != null) return p[keys[i]];
     return null;
   }
 
+  function parts(p, name) {
+    return ((p && (p.parameter || p.part)) || []).filter(function (x) { return x && x.name === name; });
+  }
+
+  function param(body, name) {
+    return value(parts(body, name)[0]);
+  }
+
   function progressOf(body) {
-    var errors = ((body && body.parameter) || []).filter(function (x) { return x && x.name === "error"; }).map(function (x) {
-      var part = function (n) { var q = (x.part || []).filter(function (y) { return y.name === n; })[0]; return q ? (q.valueString || q.valueCode || q.valueId || q.valueBoolean) : null; };
-      return { retryable: part("retryable") === true, message: part("message") };
+    var errors = parts(body, "error").map(function (x) {
+      return { retryable: param(x, "retryable") === true, message: param(x, "message") };
     });
     return {
       id: param(body, "jobId"), status: param(body, "status"), total: Number(param(body, "total") || 0),
@@ -468,108 +477,274 @@
     };
   }
 
-  function reindexPanel(container, count, since) {
-    var box = h("div", { class: "ds-stack ds-gap-sm", "data-reindex": "" });
-    container.appendChild(box);
+  // The `pending` parameter: {resources, since, types: [{type, resources}],
+  // reasons: [{package, kind, count, codes}]}, or null when nothing is.
+  function pendingOf(body) {
+    var p = parts(body, "pending")[0];
+    if (!p) return null;
+    var types = parts(p, "type").map(function (t) {
+      return { type: param(t, "resourceType"), resources: Number(param(t, "resources") || 0) };
+    });
+    if (!types.length) return null;
+    return {
+      resources: Number(param(p, "resources") || 0),
+      since: param(p, "since"),
+      types: types,
+      reasons: parts(p, "reason").map(function (r) {
+        return { package: param(r, "package"), kind: param(r, "kind"), count: Number(param(r, "count") || 0), codes: parts(r, "code").map(value) };
+      }),
+    };
+  }
+
+  function running(p) {
+    return !!(p && p.id && (p.status === "queued" || p.status === "inprogress"));
+  }
+
+  function toast(text) {
+    if (window.HM && window.HM.toast) window.HM.toast(text, 4000);
+  }
+
+  // What is pending for one package (`name#version`): the SearchParameters
+  // its reasons count, or 0.
+  function pendingFor(pending, spec) {
+    return ((pending && pending.reasons) || []).filter(function (r) { return r.package === spec; }).reduce(function (a, r) { return a + r.count; }, 0);
+  }
+
+  // The page head's control. `onChange(pending)` hears every new state
+  // (null when nothing is pending).
+  function makeReindexHead(onChange) {
+    var wrap = $("pkg-reindex");
+    var start = $("pkg-reindex-start");
+    var why = $("pkg-reindex-why");
+    var pop = $("pkg-reindex-pop");
+    var meter = $("pkg-reindex-progress");
+    var notice = $("pkg-reindex-notice");
     var timer = null;
-    var label = M("reindex-label");
+    var stopped = false;
+    var last = null;
+    var waiters = [];
+    activeStops.push(function () { stopped = true; clearTimeout(timer); });
 
     function alive() {
-      return box.isConnected;
+      return !stopped && wrap && wrap.isConnected;
     }
-    function idle() {
-      clear(box);
-      var start = button(M("reindex"), { onclick: function () { kickoff(); } });
-      start.setAttribute("data-reindex-start", "");
-      box.appendChild(alertBox("info", "", "", [
-        h("p", { class: "ds-alert__text", text: M("reindex-hint", { count: num(count) }) }),
-        h("div", { class: "ds-cluster ds-gap-sm" }, [start]),
-      ]));
+
+    function settled(pending) {
+      last = pending;
+      var w = waiters;
+      waiters = [];
+      w.forEach(function (fn) { fn(pending); });
+      if (onChange) onChange(pending);
     }
-    function meter(p, note) {
-      clear(box);
+
+    function hide() {
+      show(wrap, false);
+      if (pop && pop.hidePopover && pop.matches(":popover-open")) pop.hidePopover();
+    }
+
+    function reasonText(r) {
+      var who = r.package || M("reindex-reason-direct");
+      var codes = r.codes.slice(0, 6).join(", ") + (r.codes.length > 6 ? ", …" : "");
+      return M("reindex-reason-" + (r.kind || "changed"), { who: who, count: num(r.count), codes: codes });
+    }
+
+    function fillPop(pending) {
+      if (!pop) return;
+      clear(pop);
+      pop.appendChild(h("p", { class: "ds-alert__title", text: M("reindex-pop-title", { count: num(pending.resources) }) }));
+      pop.appendChild(h("p", { class: "ds-muted", text: M("reindex-pop-text") }));
+      pop.appendChild(h("dl", { class: "ds-summary-list ds-dl ds-dl--dense", "data-reindex-types": "" }, pending.types.map(function (t) {
+        return h("div", { class: "ds-dl__row" }, [h("dt", { class: "ds-mono", text: t.type }), h("dd", { class: "ds-num", text: M("reindex-pop-count", { count: num(t.resources) }) })]);
+      })));
+      if (pending.reasons.length) {
+        pop.appendChild(h("ul", { class: "ds-stack ds-gap-xs", "data-reindex-reasons": "" }, pending.reasons.map(function (r) {
+          return h("li", { text: reasonText(r) });
+        })));
+      }
+    }
+
+    function idle(pending) {
+      clearTimeout(timer);
+      if (!pending) {
+        hide();
+        return;
+      }
+      var n = pending.types.length;
+      start.lastChild.textContent = n === 1 ? M("reindex-head-one") : M("reindex-head", { count: num(n) });
+      start.title = pending.types.map(function (t) { return t.type + " · " + num(t.resources); }).join("\n");
+      fillPop(pending);
+      show(meter, false);
+      show(start, true);
+      show(why, true);
+      show(wrap, true);
+    }
+
+    function progress(p) {
+      if (pop && pop.hidePopover && pop.matches(":popover-open")) pop.hidePopover();
+      show(start, false);
+      show(why, false);
       var known = p && p.total > 0 && p.status !== "queued";
-      var bar = known
-        ? h("progress", { class: "ds-meter__bar", max: "100", value: String(Math.min(100, Math.round((p.processed / p.total) * 100))), "aria-label": label })
-        : h("progress", { class: "ds-meter__bar ds-meter__bar--busy", max: "100", "aria-label": label });
-      var text = known ? M("reindex-progress", { done: num(p.processed), total: num(p.total) }) : M("reindex-queued");
-      var node = h("div", { class: "ds-meter", "aria-live": "polite", "data-reindex-progress": "" }, [
-        h("div", { class: "ds-meter__line" }, [h("span", { class: "ds-meter__label", text: label }), h("span", { class: "ds-meter__value", text: text })]),
-        bar,
-      ]);
-      if (note) box.appendChild(alertBox("info", "", note));
-      box.appendChild(node);
+      var bar = meter.querySelector("progress");
+      if (known) {
+        bar.classList.remove("ds-meter__bar--busy");
+        var pct = Math.min(100, Math.round((p.processed / p.total) * 100));
+        bar.value = pct;
+        bar.setAttribute("aria-valuenow", String(pct));
+      } else {
+        bar.classList.add("ds-meter__bar--busy");
+        bar.removeAttribute("value");
+      }
+      meter.querySelector(".ds-meter__value").textContent = known ? M("reindex-progress", { done: num(p.processed), total: num(p.total) }) : "…";
+      show(meter, true);
+      show(wrap, true);
     }
-    function again() {
-      return button(window.HfsExplain ? window.HfsExplain.message("reindex-again") : M("reindex"), { icon: "arrow-right", onclick: function () { kickoff(); } });
-    }
+
     function failed(problem, retry) {
-      clear(box);
+      if (!notice) return;
+      clear(notice);
+      var again = button(window.HfsExplain ? window.HfsExplain.message("reindex-again") : M("reindex-label"), {
+        icon: "arrow-right",
+        onclick: function () { clear(notice); show(notice, false); kickoff(); },
+      });
       if (window.HfsExplain) {
-        window.HfsExplain.render(box, [problem], { context: "rest", actions: function () { return retry ? [again()] : []; } });
+        window.HfsExplain.render(notice, [problem], { context: "rest", actions: function () { return retry ? [again] : []; } });
       } else {
-        box.appendChild(alertBox("danger", problem.message || "", ""));
+        notice.appendChild(alertBox("danger", problem.message || "", "", retry ? [again] : []));
       }
+      show(notice, true);
     }
-    function done(p) {
-      clear(box);
-      var extra = [];
-      if (p.errorCount) extra.push(h("p", { class: "ds-alert__text", text: M("reindex-done-errors", { errors: num(p.errorCount) }) }));
-      var retry = p.errors.some(function (e) { return e.retryable; });
-      if (p.errorCount && retry) extra.push(h("div", { class: "ds-cluster ds-gap-sm" }, [again()]));
-      var node = alertBox(p.errorCount ? "warn" : "ok", M("reindex-done", { count: num(p.processed), duration: duration(p.startedAt, p.completedAt) }), "", extra);
-      node.setAttribute("data-reindex-done", "");
-      box.appendChild(node);
-    }
-    function settle(p) {
-      if (p.status === "completed") done(p);
-      else if (p.status === "cancelled") {
-        clear(box);
-        box.appendChild(alertBox("warn", M("reindex-cancelled", { done: num(p.processed), total: num(p.total) }), "", [h("div", { class: "ds-cluster ds-gap-sm" }, [again()])]));
+
+    function ended(p) {
+      if (p.status === "completed") {
+        toast(M("reindex-done", { count: num(p.processed), duration: duration(p.startedAt, p.completedAt) }) +
+          (p.errorCount ? " " + M("reindex-done-errors", { errors: num(p.errorCount) }) : ""));
+      } else if (p.status === "cancelled") {
+        toast(M("reindex-cancelled", { done: num(p.processed), total: num(p.total) }));
       } else {
-        // Failed: an outage (busy / timeout / database) is worth another go;
-        // so is any job whose failed resources were transient.
-        var transient = /timeout|timed out|busy|unavailable|locked|connection|temporar/i.test(p.errorMessage || "") || p.errors.some(function (e) { return e.retryable; });
-        failed({ code: "reindex_failed", details: {}, message: p.errorMessage || "", package: "", resource: "" }, transient);
+        // Failed: explained, with "Rebuild again" (what is still pending
+        // is what a retry rebuilds).
+        failed({ code: "reindex_failed", details: {}, message: p.errorMessage || "", package: "", resource: "" }, true);
       }
+      refresh();
     }
-    function follow(id, note) {
+
+    function follow(id) {
       clearTimeout(timer);
       if (!alive()) return;
       fhirFetch("/$reindex-status/" + encodeURIComponent(id)).then(function (res) {
         if (!alive()) return;
         if (!res.ok || !res.body) {
           failed({ code: "unknown", details: {}, message: M("request-failed", { detail: res.error || "HTTP " + res.status }), package: "", resource: "" }, true);
+          refresh();
           return;
         }
         var p = progressOf(res.body);
-        if (p.status === "queued" || p.status === "inprogress") {
-          meter(p, note);
-          timer = setTimeout(function () { follow(id, note); }, 1000);
-        } else settle(p);
+        if (running(p)) {
+          progress(p);
+          timer = setTimeout(function () { follow(id); }, 1000);
+        } else ended(p);
       });
     }
+
     function kickoff() {
-      meter(null);
-      fhirFetch("/$reindex", "POST").then(function (res) {
+      if (notice) show(notice, false);
+      progress(null);
+      fhirFetch("/$reindex", "POST", { resourceType: "Parameters", parameter: [{ name: "pending", valueBoolean: true }] }).then(function (res) {
         if (!alive()) return;
         var id = res.body && param(res.body, "jobId");
         if (res.ok && id) return follow(id);
+        if (res.ok) return refresh();
         var problems = res.body && res.body.resourceType === "OperationOutcome" && window.HfsExplain ? window.HfsExplain.fromOutcome(res.body, res.status) : [];
-        var running = problems.filter(function (p) { return p.code === "reindex_running"; })[0];
-        if (running && running.details && running.details.jobId) return follow(running.details.jobId, M("reindex-running-elsewhere"));
+        var other = problems.filter(function (p) { return p.code === "reindex_running"; })[0];
+        if (other && other.details && other.details.jobId) {
+          toast(M("reindex-running-elsewhere"));
+          return follow(other.details.jobId);
+        }
         var problem = problems[0] || { code: "unknown", details: {}, message: M("request-failed", { detail: res.error || "HTTP " + res.status }) };
-        failed(Object.assign({ package: "", resource: "" }, problem), res.status === 0 || res.status >= 500 || window.HfsExplain && window.HfsExplain.retryable(problem.code));
+        failed(Object.assign({ package: "", resource: "" }, problem), res.status === 0 || res.status >= 500 || (window.HfsExplain && window.HfsExplain.retryable(problem.code)));
+        refresh();
       });
     }
-    // Resume: the endpoint's current rebuild decides what shows.
-    meter(null);
-    fhirFetch("/$reindex-status").then(function (res) {
-      if (!alive()) return;
-      var p = res.ok && res.body ? progressOf(res.body) : null;
-      if (p && p.id && (p.status === "queued" || p.status === "inprogress")) follow(p.id);
-      else if (p && p.id && p.status === "completed" && since && p.startedAt && Date.parse(p.startedAt) >= Date.parse(since)) done(p);
-      else idle();
+
+    // Asks the server: a running rebuild shows its progress, else the
+    // pending types (or nothing).
+    function refresh() {
+      clearTimeout(timer);
+      if (!alive()) return Promise.resolve(null);
+      return fhirFetch("/$reindex-status").then(function (res) {
+        if (!alive()) return null;
+        var body = res.ok ? res.body : null;
+        var p = body ? progressOf(body) : null;
+        var pending = body ? pendingOf(body) : null;
+        if (running(p)) follow(p.id);
+        else idle(pending);
+        settled(pending);
+        return pending;
+      });
+    }
+
+    // The info button anchors the popover under itself (top layer, kept
+    // inside the viewport).
+    if (pop && why) {
+      pop.addEventListener("toggle", function (e) {
+        if (e.newState !== "open") return;
+        var r = why.getBoundingClientRect();
+        var w = pop.offsetWidth;
+        var left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+        pop.style.inset = "auto";
+        pop.style.left = left + "px";
+        pop.style.top = (r.bottom + 6) + "px";
+      });
+    }
+    if (start) start.addEventListener("click", kickoff);
+
+    if (wrap) refresh();
+    return {
+      refresh: refresh,
+      // The latest pending state, once the server has answered.
+      pending: function () {
+        return new Promise(function (resolve) {
+          if (last !== null || !wrap) resolve(last);
+          else waiters.push(resolve);
+        });
+      },
+      focus: function () {
+        if (start && !start.hidden && wrap && !wrap.hidden) start.focus();
+      },
+    };
+  }
+
+  // The install result's note after SearchParameters were written: only
+  // when the server reports pending types (existing data to rebuild).
+  function reindexNotice(container, count, head, close) {
+    var slot = h("div", { "data-reindex-notice": "" });
+    slot.hidden = true;
+    container.appendChild(slot);
+    head.refresh().then(function (pending) {
+      if (!slot.isConnected || !pending) return;
+      var go = button(M("reindex-sp-notice-go"), {
+        variant: "ghost",
+        icon: "arrow-right",
+        onclick: function () {
+          // The dialog closes after its fade and returns focus to its
+          // trigger; the head button takes it after that.
+          var dialog = slot.closest("dialog");
+          if (dialog) {
+            dialog.addEventListener("close", function () {
+              setTimeout(head.focus, 0);
+              // A dialog opened from a link has no trigger: the shell hands
+              // focus back to the body; take it from there.
+              setTimeout(function () { if (document.activeElement === document.body) head.focus(); }, 200);
+            }, { once: true });
+          }
+          close();
+          if (!dialog) head.focus();
+        },
+      });
+      go.setAttribute("data-reindex-go", "");
+      slot.appendChild(alertBox("info", "", M("reindex-sp-notice", { count: num(count) }), [h("div", { class: "ds-cluster ds-gap-sm" }, [go])]));
+      slot.hidden = false;
+      container.hidden = false;
     });
   }
 
@@ -1236,10 +1411,13 @@
       if (job.retryOf) {
         notes.appendChild(h("p", { class: "ds-muted", text: M("result-retry", { job: job.retryOf, count: num(job.packagesTotal || 0) }) }));
       }
-      if (result.searchParameters) {
-        reindexPanel(notes, result.searchParameters, job.finishedAt);
+      if (result.searchParameters && hooks.reindexNotice) {
+        hooks.reindexNotice(notes, result.searchParameters, function () {
+          if (window.HfsDialog) window.HfsDialog.close(dialog, { force: true });
+          else dialog.close();
+        });
       }
-      show(notes, !!notes.firstChild);
+      show(notes, Array.prototype.some.call(notes.children, function (c) { return !c.hidden; }));
 
       renderProblems(job);
       buttons();
@@ -1696,11 +1874,11 @@
     function refresh() {
       loadInstalled();
       loadJobs();
+      head.refresh();
     }
 
-    function toast(text) {
-      if (window.HM && window.HM.toast) window.HM.toast(text, 4000);
-    }
+    // "Rebuild index" in the page head, while something is pending.
+    var head = makeReindexHead();
 
     // Discard a preview (server state: gone from the notice and the Jobs
     // list for every browser). Nothing was installed, so no confirmation;
@@ -1734,6 +1912,9 @@
       onFinished: refresh,
       discard: discardPreview,
       cancel: cancelJob,
+      reindexNotice: function (container, count, close) {
+        reindexNotice(container, count, head, close);
+      },
       onViewInstalled: function () {
         if (view !== "installed") {
           lastSearch.installed = "";
@@ -2768,6 +2949,20 @@
       });
     }
     load();
+
+    // This package's SearchParameters the endpoint's index still misses.
+    var reindexBox = $("pkg-detail-reindex");
+    if (reindexBox) {
+      fhirFetch("/$reindex-status").then(function (res) {
+        if (!reindexBox.isConnected) return;
+        var n = pendingFor(res.ok && res.body ? pendingOf(res.body) : null, name + "#" + version);
+        if (!n) return;
+        clear(reindexBox).appendChild(alertBox("info", "", M("reindex-detail-notice", { count: num(n) }), [
+          h("div", { class: "ds-cluster ds-gap-sm" }, [linkButton(M("reindex-detail-go"), "/ui/packages", { variant: "ghost", icon: "arrow-right" })]),
+        ]));
+        show(reindexBox, true);
+      });
+    }
   }
 
   /* Lifecycle (shell.js): this file loads once per document; the per-page

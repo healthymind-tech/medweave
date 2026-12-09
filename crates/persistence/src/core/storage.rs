@@ -829,6 +829,18 @@ pub trait ResourceStorage: Send + Sync {
         None
     }
 
+    /// Returns where this backend persists each tenant's search-index
+    /// freshness record (see [`crate::core::reindex_freshness`]), if it can.
+    ///
+    /// SQLite and PostgreSQL keep it in their own database; composites
+    /// delegate to their primary. The default `None` keeps the record in
+    /// memory, forgotten on restart.
+    fn reindex_freshness_store(
+        &self,
+    ) -> Option<Arc<dyn crate::core::reindex_freshness::ReindexFreshnessStore>> {
+        None
+    }
+
     /// Returns the cluster coordinator for IG package jobs (see
     /// [`crate::core::package_jobs`]), if this backend can back one. The
     /// default `None` keeps package jobs and their lock in process.

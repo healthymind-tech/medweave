@@ -256,6 +256,14 @@ search-index-rebuild-failed = { $errors ->
   }
 # The same, when the rebuild failed as a whole before naming any resource.
 search-index-rebuild-failed-job = The last search index rebuild failed before it finished. Searches may miss stored resources until a rebuild succeeds; GET $reindex-status/{ $job } says why.
+# Resource types whose search index misses SearchParameter changes (added,
+# changed or removed since their last rebuild). $types selects the plural;
+# $count is the resource count, grouped for the locale.
+search-index-pending = { $types ->
+    [one] One resource type ({ $count } resources) is not searchable by changed SearchParameters yet: its search index needs a rebuild.
+   *[other] { $types } resource types ({ $count } resources) are not searchable by changed SearchParameters yet: their search index needs a rebuild.
+  }
+search-index-pending-go = Rebuild on IG Packages
 chart-table-toggle = View as table
 chart-table-when = Time
 chart-focus-series = Focus this series
@@ -1780,16 +1788,27 @@ packages-col-resource = Resource
 packages-col-message = Message
 packages-download-report = Download report (JSON)
 packages-view-installed = View installed packages
-packages-reindex-hint = %count% SearchParameters were installed. Existing data becomes searchable by them after a reindex.
-packages-reindex = Start $reindex
-packages-reindex-started = Reindex started.
 packages-reindex-label = Search index rebuild
-packages-reindex-queued = Waiting to start…
-packages-reindex-progress = %done% of %total% resources
+packages-reindex-progress = %done% / %total%
 packages-reindex-done = Search index rebuilt: %count% resources (%duration%)
 packages-reindex-done-errors = %errors% resources could not be indexed; see the server log for the details.
 packages-reindex-cancelled = The search index rebuild was cancelled after %done% of %total% resources.
-packages-reindex-running-elsewhere = A search index rebuild is already running on this endpoint; its progress is shown here.
+packages-reindex-running-elsewhere = A search index rebuild is already running on this endpoint; its progress is shown in the page head.
+packages-reindex-head = Rebuild index (%count% types)
+packages-reindex-head-one = Rebuild index (1 type)
+packages-reindex-why = Why the search index needs a rebuild
+packages-reindex-running = Rebuilding index
+packages-reindex-pop-title = %count% resources need a search index rebuild
+packages-reindex-pop-text = They were stored before these SearchParameter changes, so searches by the changed parameters miss them until the index is rebuilt.
+packages-reindex-pop-count = %count% resources
+packages-reindex-reason-added = %who%: %count% SearchParameters added (%codes%)
+packages-reindex-reason-changed = %who%: %count% SearchParameters changed (%codes%)
+packages-reindex-reason-removed = %who%: %count% SearchParameters removed (%codes%)
+packages-reindex-reason-direct = Written directly
+packages-reindex-sp-notice = This install added %count% SearchParameters. Existing data needs a search index rebuild before these parameters find it — use “Rebuild index” in the page head.
+packages-reindex-sp-notice-go = Go to “Rebuild index”
+packages-reindex-detail-notice = %count% SearchParameters of this package are not applied to the existing data yet: the endpoint's search index needs a rebuild.
+packages-reindex-detail-go = Rebuild on IG Packages
 packages-request-failed = Request failed: %detail%
 packages-sign-in = Sign in with an administrator account to manage packages.
 packages-detail-loading = Loading…

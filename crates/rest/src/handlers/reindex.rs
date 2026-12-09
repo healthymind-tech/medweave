@@ -9,7 +9,7 @@
 //! | `POST /$reindex` | Reindex every resource type in the tenant |
 //! | `POST /{type}/$reindex` | Reindex one resource type |
 //! | `GET /$reindex-status/{job_id}` | Poll progress |
-//! | `GET /$reindex-status` | The tenant's current job (a running one, else the latest), so a console can resume showing it; an empty `Parameters` when there is none |
+//! | `GET /$reindex-status` | The tenant's current job (a running one, else the latest), so a console can resume showing it, plus what the index is missing (`pending`, see below); an empty `Parameters` when there is neither |
 //! | `DELETE /$reindex-status/{job_id}` | Cancel a running job |
 //!
 //! Kick-off returns `202 Accepted` immediately with a job id; the rebuild runs
@@ -35,6 +35,31 @@
 //! | `idStart` | `valueString` | First id to reindex (included); `POST /{type}/$reindex` only |
 //! | `idEnd` | `valueString` | Id where the run stops (not included); `POST /{type}/$reindex` only |
 //! | `updatedSince` | `valueInstant` | Rebuild only resources stored or updated at or after this instant (#945 L3) |
+//! | `type` | `valueCode` (repeatable) | `POST /$reindex` only: rebuild just these resource types, in one job |
+//! | `pending` | `valueBoolean` | `POST /$reindex` only: rebuild exactly the types the index is missing (`pending` below), in one job; `200` with `status = nothing-pending` when there are none |
+//!
+//! # Pending types
+//!
+//! Adding, changing or removing a stored `SearchParameter` (a package
+//! install, upgrade or uninstall, or a REST write) leaves the resources
+//! stored before it indexed under the old definitions. The server tracks,
+//! per tenant and persistently, which resource types that leaves stale —
+//! types with stored resources whose applicable stored parameters differ
+//! from the ones their last successful rebuild ran under
+//! (`helios_persistence::search::reindex_freshness`). A rebuild that covers a
+//! type in full and ends cleanly marks it fresh; one that started before a
+//! newer change does not clear that change.
+//!
+//! `GET /$reindex-status` reports them, when there are any, as a `pending`
+//! parameter (absent otherwise, so the shape is unchanged for a fresh index):
+//!
+//! | Part | Value |
+//! |---|---|
+//! | `resources` | `valueInteger` — resources of the pending types (approximate) |
+//! | `since` | `valueInstant` — when the oldest pending change was seen |
+//! | `type` (repeated) | parts `resourceType` (`valueCode`), `resources` (`valueInteger`), `indexedAt` (`valueInstant`, when it was last rebuilt) |
+//! | `reason` (repeated) | parts `package` (`valueString` `name#version`; absent for a parameter no package owns), `kind` (`valueCode` `added` / `changed` / `removed`), `count` (`valueInteger`), `code` (`valueCode`, repeated) |
+//! | `change` (repeated) | parts `url` (`valueUri`), `code`, `kind`, `package`, `resourceType` (repeated), `since` |
 //!
 //! `updatedSince` is what the automatic rebuild after a `$bulk-submit`
 //! manifest uses to cover what the manifest wrote instead of its whole types;
@@ -184,9 +209,46 @@ where
     check_reindex_scope(principal)?;
     let op = driver(state)?;
     let body = read_optional_json_body(http_request).await?;
-    let whole_tenant = resource_types.is_none();
+    let system_level = resource_types.is_none();
+    let selection = if system_level {
+        parse_type_selection(body.as_ref())?
+    } else {
+        TypeSelection::Whole
+    };
+    let (resource_types, follow_running) = match selection {
+        TypeSelection::Whole => {
+            let whole = resource_types.is_none();
+            (resource_types, whole)
+        }
+        TypeSelection::Named(types) => (Some(types), false),
+        TypeSelection::Pending => {
+            // A second "rebuild what is pending" while one runs follows it,
+            // like a second whole-tenant rebuild.
+            if let Some(running) = running_job(op, tenant.tenant_id()) {
+                return Ok(already_running(&running));
+            }
+            let pending = op
+                .freshness()
+                .pending(tenant.context())
+                .await
+                .map_err(|e| RestError::InternalError {
+                    message: format!("reading the pending reindex types failed: {e}"),
+                })?;
+            if pending.is_empty() {
+                return Ok((
+                    StatusCode::OK,
+                    axum::Json(json!({
+                        "resourceType": "Parameters",
+                        "parameter": [{"name": "status", "valueString": "nothing-pending"}]
+                    })),
+                )
+                    .into_response());
+            }
+            (Some(pending.type_names()), false)
+        }
+    };
     let request = parse_reindex_request(resource_types, body.as_ref())?;
-    if whole_tenant && let Some(running) = running_job(op, tenant.tenant_id()) {
+    if follow_running && let Some(running) = running_job(op, tenant.tenant_id()) {
         return Ok(already_running(&running));
     }
 
@@ -276,11 +338,134 @@ where
             .filter(|p| p.tenant_id.as_deref() == Some(tenant.tenant_id()))
             .max_by(|a, b| a.started_at.cmp(&b.started_at))
     });
-    let body = match current {
+    let mut body = match current {
         Some(progress) => progress.to_parameters(),
         None => json!({"resourceType": "Parameters", "parameter": []}),
     };
+    match op.freshness().pending(tenant.context()).await {
+        Ok(pending) if !pending.is_empty() => {
+            if let Some(list) = body.get_mut("parameter").and_then(|p| p.as_array_mut()) {
+                list.push(pending_parameter(&pending));
+            }
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "reading the pending reindex types failed"),
+    }
     Ok((StatusCode::OK, axum::Json(body)).into_response())
+}
+
+/// Which types a system-level kick-off rebuilds.
+#[derive(Debug, PartialEq)]
+enum TypeSelection {
+    /// Every type (the default).
+    Whole,
+    /// The types named by `type` parameters.
+    Named(Vec<String>),
+    /// The pending types (`pending = true`).
+    Pending,
+}
+
+/// Reads `type` / `pending` from a system-level kick-off body.
+fn parse_type_selection(body: Option<&serde_json::Value>) -> RestResult<TypeSelection> {
+    let bad_request = |message: String| RestError::BadRequest { message };
+    let mut named = Vec::new();
+    let mut pending = false;
+    for param in body
+        .and_then(|params| params.get("parameter"))
+        .and_then(|p| p.as_array())
+        .into_iter()
+        .flatten()
+    {
+        match param.get("name").and_then(|n| n.as_str()) {
+            Some("type") => {
+                let value = param
+                    .get("valueCode")
+                    .or_else(|| param.get("valueString"))
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| bad_request("type requires valueCode".to_string()))?;
+                for t in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+                    if !t.chars().all(|c| c.is_ascii_alphanumeric()) {
+                        return Err(bad_request(format!("type `{t}` is not a resource type")));
+                    }
+                    if !named.iter().any(|n| n == t) {
+                        named.push(t.to_string());
+                    }
+                }
+            }
+            Some("pending") => {
+                pending = param
+                    .get("valueBoolean")
+                    .and_then(serde_json::Value::as_bool)
+                    .ok_or_else(|| bad_request("pending requires valueBoolean".to_string()))?;
+            }
+            _ => {}
+        }
+    }
+    match (pending, named.is_empty()) {
+        (true, false) => Err(bad_request(
+            "pending cannot be combined with type".to_string(),
+        )),
+        (true, true) => Ok(TypeSelection::Pending),
+        (false, false) => Ok(TypeSelection::Named(named)),
+        (false, true) => Ok(TypeSelection::Whole),
+    }
+}
+
+/// The `pending` parameter of `GET /$reindex-status` (see the module docs).
+fn pending_parameter(pending: &helios_persistence::search::PendingIndex) -> serde_json::Value {
+    let int = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+    let mut parts = vec![json!({"name": "resources", "valueInteger": int(pending.resources)})];
+    if let Some(since) = pending.since {
+        parts.push(json!({"name": "since", "valueInstant": since.to_rfc3339()}));
+    }
+    for t in &pending.types {
+        let mut type_parts = vec![
+            json!({"name": "resourceType", "valueCode": t.resource_type}),
+            json!({"name": "resources", "valueInteger": int(t.resources)}),
+        ];
+        if let Some(at) = t.indexed_at {
+            type_parts.push(json!({"name": "indexedAt", "valueInstant": at.to_rfc3339()}));
+        }
+        parts.push(json!({"name": "type", "part": type_parts}));
+    }
+    // Reasons: the changes grouped by package and kind (they arrive sorted
+    // that way).
+    let mut groups: Vec<(Option<&str>, &'static str, Vec<&str>)> = Vec::new();
+    for c in &pending.changes {
+        let key = (c.package.as_deref(), c.kind.as_str());
+        match groups.last_mut() {
+            Some(g) if (g.0, g.1) == key => g.2.push(&c.code),
+            _ => groups.push((key.0, key.1, vec![&c.code])),
+        }
+    }
+    for (package, kind, codes) in groups {
+        let mut reason = Vec::new();
+        if let Some(package) = package {
+            reason.push(json!({"name": "package", "valueString": package}));
+        }
+        reason.push(json!({"name": "kind", "valueCode": kind}));
+        reason.push(json!({"name": "count", "valueInteger": codes.len()}));
+        for code in codes {
+            reason.push(json!({"name": "code", "valueCode": code}));
+        }
+        parts.push(json!({"name": "reason", "part": reason}));
+    }
+    for c in &pending.changes {
+        let mut change = vec![
+            json!({"name": "url", "valueUri": c.url}),
+            json!({"name": "code", "valueCode": c.code}),
+            json!({"name": "kind", "valueCode": c.kind.as_str()}),
+        ];
+        if let Some(package) = &c.package {
+            change.push(json!({"name": "package", "valueString": package}));
+        }
+        for t in &c.types {
+            change.push(json!({"name": "resourceType", "valueCode": t}));
+        }
+        change.push(json!({"name": "since", "valueInstant": c.since.to_rfc3339()}));
+        parts.push(json!({"name": "change", "part": change}));
+    }
+    json!({"name": "pending", "part": parts})
 }
 
 /// Builds the request from the optional `Parameters` body (see the module

@@ -244,6 +244,11 @@ search-index-rebuild-failed = { $errors ->
    *[other] La última reconstrucción del índice de búsqueda dejó { $count } recursos sin indexar. Las búsquedas no los encuentran hasta que una reconstrucción termine bien; GET $reindex-status/{ $job } indica cuáles.
   }
 search-index-rebuild-failed-job = La última reconstrucción del índice de búsqueda falló antes de terminar. Las búsquedas pueden omitir recursos almacenados hasta que una reconstrucción termine bien; GET $reindex-status/{ $job } indica el motivo.
+search-index-pending = { $types ->
+    [one] Un tipo de recurso ({ $count } recursos) aún no se puede buscar por los SearchParameter cambiados: su índice de búsqueda necesita reconstruirse.
+   *[other] { $types } tipos de recurso ({ $count } recursos) aún no se pueden buscar por los SearchParameter cambiados: su índice de búsqueda necesita reconstruirse.
+  }
+search-index-pending-go = Reconstruir en Paquetes IG
 chart-table-toggle = Ver como tabla
 chart-table-when = Momento
 chart-focus-series = Enfocar esta serie
@@ -1663,16 +1668,27 @@ packages-col-resource = Recurso
 packages-col-message = Mensaje
 packages-download-report = Descargar informe (JSON)
 packages-view-installed = Ver paquetes instalados
-packages-reindex-hint = Se instalaron %count% SearchParameter. Los datos existentes se podrán buscar con ellos tras reindexar.
-packages-reindex = Iniciar $reindex
-packages-reindex-started = Reindexación iniciada.
 packages-reindex-label = Reconstrucción del índice de búsqueda
-packages-reindex-queued = Esperando para empezar…
-packages-reindex-progress = %done% de %total% recursos
+packages-reindex-progress = %done% / %total%
 packages-reindex-done = Índice de búsqueda reconstruido: %count% recursos (%duration%)
 packages-reindex-done-errors = %errors% recursos no se pudieron indexar; consulte el registro del servidor.
 packages-reindex-cancelled = La reconstrucción del índice se canceló tras %done% de %total% recursos.
-packages-reindex-running-elsewhere = Ya hay una reconstrucción del índice en curso en este endpoint; aquí se muestra su progreso.
+packages-reindex-running-elsewhere = Ya hay una reconstrucción del índice en curso en este endpoint; su progreso se muestra en la cabecera de la página.
+packages-reindex-head = Reconstruir índice (%count% tipos)
+packages-reindex-head-one = Reconstruir índice (1 tipo)
+packages-reindex-why = Por qué hay que reconstruir el índice de búsqueda
+packages-reindex-running = Reconstruyendo índice
+packages-reindex-pop-title = %count% recursos necesitan reconstruir el índice de búsqueda
+packages-reindex-pop-text = Se guardaron antes de estos cambios de SearchParameter, así que las búsquedas por los parámetros cambiados no los encuentran hasta reconstruir el índice.
+packages-reindex-pop-count = %count% recursos
+packages-reindex-reason-added = %who%: %count% SearchParameter añadidos (%codes%)
+packages-reindex-reason-changed = %who%: %count% SearchParameter cambiados (%codes%)
+packages-reindex-reason-removed = %who%: %count% SearchParameter eliminados (%codes%)
+packages-reindex-reason-direct = Escritos directamente
+packages-reindex-sp-notice = Esta instalación añadió %count% SearchParameter. Los datos existentes necesitan reconstruir el índice de búsqueda para que estos parámetros los encuentren: use «Reconstruir índice» en la cabecera de la página.
+packages-reindex-sp-notice-go = Ir a «Reconstruir índice»
+packages-reindex-detail-notice = %count% SearchParameter de este paquete aún no se aplican a los datos existentes: el índice de búsqueda del endpoint necesita reconstruirse.
+packages-reindex-detail-go = Reconstruir en Paquetes IG
 packages-request-failed = La solicitud falló: %detail%
 packages-sign-in = Inicie sesión con una cuenta de administrador para gestionar paquetes.
 packages-detail-loading = Cargando…
