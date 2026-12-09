@@ -1646,7 +1646,7 @@ impl ReindexProgress {
         if self.total_resources == 0 {
             0.0
         } else {
-            (self.processed_resources as f64 / self.total_resources as f64) * 100.0
+            ((self.processed_resources as f64 / self.total_resources as f64) * 100.0).min(100.0)
         }
     }
 
@@ -4012,9 +4012,14 @@ async fn write_resource_batch(
     let mut jobs_guard = jobs.write();
     if let Some(progress) = jobs_guard.get_mut(job_id) {
         progress.processed_resources += resources.len() as u64 + extra_processed;
+        // The total is counted when the job starts; resources written while it
+        // runs are processed too, so the total grows with them instead of the
+        // count running past it (e.g. 5,880 / 5,090).
+        progress.total_resources = progress.total_resources.max(progress.processed_resources);
         progress.entries_created += entries;
         if let Some(t) = progress.type_mut(resource_type) {
             t.processed += resources.len() as u64 + extra_processed;
+            t.total = t.total.max(t.processed);
             t.entries += entries;
         }
         merge_parameter_tallies(
@@ -4097,9 +4102,14 @@ async fn write_metadata_batch(
     let mut jobs_guard = jobs.write();
     if let Some(progress) = jobs_guard.get_mut(job_id) {
         progress.processed_resources += resources.len() as u64 + extra_processed;
+        // The total is counted when the job starts; resources written while it
+        // runs are processed too, so the total grows with them instead of the
+        // count running past it (e.g. 5,880 / 5,090).
+        progress.total_resources = progress.total_resources.max(progress.processed_resources);
         progress.metadata_updated += updated;
         if let Some(t) = progress.type_mut(resource_type) {
             t.processed += resources.len() as u64 + extra_processed;
+            t.total = t.total.max(t.processed);
         }
         merge_parameter_tallies(
             &mut progress.parameter_warnings,
@@ -10827,6 +10837,16 @@ mod tests {
         assert!(!ReindexStatus::Completed.is_running());
         assert!(ReindexStatus::Completed.is_finished());
         assert!(ReindexStatus::Failed.is_finished());
+    }
+
+    #[test]
+    fn percentage_never_exceeds_100() {
+        // Resources written while a job runs are processed but were not in the
+        // starting count; the percentage must not pass 100.
+        let mut progress = ReindexProgress::new("job-over");
+        progress.total_resources = 5_090;
+        progress.processed_resources = 5_880;
+        assert_eq!(progress.percentage(), 100.0);
     }
 
     #[test]
