@@ -1,0 +1,56 @@
+# cargo-audit configuration. `cargo audit` reads it from this directory, so a
+# local run and the HealthyMind CI `cargo audit` job give the same answer.
+#
+# Policy (docs/ops/ci.md, "Dependency audit"):
+# - Every RustSec vulnerability fails CI, and so does an unsound advisory
+#   (see [output] below). Unmaintained and yanked notices are reported in the
+#   job log but do not fail it.
+# - An advisory may be ignored only after review. Each entry below must carry
+#   a comment block saying which crate and version it is, how it reaches our
+#   tree, why it cannot hurt us (or why no fix exists yet), when it was
+#   reviewed and when to remove it, plus a trailing comment on the id line.
+#   The CI job refuses an ignore entry without a trailing comment.
+# - Re-check the list whenever Cargo.lock changes: delete an entry whose crate
+#   has left the lockfile.
+
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0194 / RUSTSEC-2026-0195: quick-xml 0.37.5 (quadratic
+    # duplicate-attribute check; unbounded namespace declarations in NsReader).
+    # Reaches us only through object_store 0.11.2 (helios-sof, aws/gcp/azure),
+    # which parses the XML responses of S3, GCS and Azure Blob when a SQL on
+    # FHIR data source or sink is a cloud bucket. That XML is produced by the
+    # cloud provider (or the operator-configured S3 endpoint), never by a FHIR
+    # client: listings carry object keys as escaped text, not as attribute
+    # names or namespace declarations. Client FHIR XML goes through
+    # helios-serde, which is already on quick-xml >= 0.41. No fix to take: the
+    # newest object_store (0.14) still pins quick-xml 0.40.
+    # Reviewed 2026-12-09. Remove once object_store ships on quick-xml >= 0.41.
+    "RUSTSEC-2026-0194", # quick-xml 0.37.5 via object_store: cloud responses only
+    "RUSTSEC-2026-0195", # quick-xml 0.37.5 via object_store: cloud responses only
+
+    # RUSTSEC-2026-0387: crypto-bigint 0.4.9 and 0.5.5 (operations meant to be
+    # constant-time may branch on secret data). Not in the production image:
+    # both copies come only from aws-sigv4's `sigv4a` feature (aws-sdk-s3 under
+    # the `s3` feature, aws-config under `cloudwatch`), so only --all-features
+    # builds them. Our own EC code (p256/p384 for bulk-submit JWE, ES384 JWKS)
+    # is on the patched crypto-bigint 0.7. SigV4a signs S3 Multi-Region Access
+    # Point requests with the deployment's own AWS credentials; abusing the
+    # leak needs fine-grained timing of that signing inside our process. No
+    # upgrade exists (aws-sigv4 still requires crypto-bigint ^0.5).
+    # Reviewed 2026-12-09. Remove once aws-sigv4 moves to crypto-bigint >= 0.7.6.
+    "RUSTSEC-2026-0387", # crypto-bigint 0.4/0.5 via aws-sigv4 sigv4a: --all-features only
+
+    # RUSTSEC-2026-0253: lru 0.16.4 (use-after-free when a key's Hash or Eq
+    # panics inside LruCache::pop). Unsound, not a vulnerability. Only in
+    # aws-sdk-s3 (the `s3` feature, not in the production image), which keys
+    # its identity cache by strings, whose Hash and Eq cannot panic. Fixed in
+    # lru >= 0.18.2, which aws-sdk-s3 does not accept yet.
+    # Reviewed 2026-12-09. Remove once aws-sdk-s3 moves to lru >= 0.18.2.
+    "RUSTSEC-2026-0253", # lru 0.16.4 via aws-sdk-s3: s3 feature only
+]
+
+[output]
+# Fail on unsound advisories as well as vulnerabilities.
+deny = ["unsound"]
+quiet = false
