@@ -456,16 +456,18 @@ pub async fn assert_ranged_run_with_a_write_during_it<B: RangedBackend>(
         "{:?}",
         progress.error_message
     );
-    // `total` was counted before the writes. The one ahead of the cursor is
-    // read when the walk fetches its next page after the write; a source that
-    // prefetches that page while the first one is written (SQLite and
+    // `total` was counted before the writes (4). The one ahead of the cursor
+    // is read when the walk fetches its next page after the write; a source
+    // that prefetches that page while the first one is written (SQLite and
     // PostgreSQL do) may already have read past it. Either way at most once,
-    // and it is searchable through its own write.
-    assert_eq!(progress.total_resources, 4);
+    // and it is searchable through its own write. A resource processed beyond
+    // the starting count raises the total with it, so the job never reports
+    // more processed than total.
     let written = writer.written_counts();
     let ahead = written.get("6-during").copied().unwrap_or(0);
     assert!(ahead <= 1, "{written:?}");
     assert_eq!(progress.processed_resources, 4 + ahead as u64);
+    assert_eq!(progress.total_resources, progress.processed_resources);
     assert_eq!(written.get("4-during"), None, "behind the cursor");
     assert_eq!(written.get("c-during"), None, "outside the range");
     assert_eq!(patients_found(backend.as_ref(), &tenant).await, 19);
