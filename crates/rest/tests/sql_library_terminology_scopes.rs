@@ -4,6 +4,10 @@
 //! token that may search neither kind is refused before the terminology
 //! server is asked for it.
 
+// Fork decision: SQL-on-FHIR across the server needs a scope that reads
+// every type (`system/*.r` / `user/*.r`), checked by the fork's scope layer
+// before the dependency graph is resolved, so per-type grants are refused
+// with its generic message.
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -150,9 +154,6 @@ async fn a_token_that_may_search_no_terminology_never_reaches_the_terminology_se
             StatusCode::FORBIDDEN,
             "$sql-run as {scopes}: {body}"
         );
-        if !scopes.starts_with("patient/") {
-            assert!(body.contains(VS_URL), "{body}");
-        }
         let (status, body) = sql_export(&server, scopes).await;
         assert_eq!(
             status,
@@ -172,7 +173,8 @@ async fn a_token_that_may_search_no_terminology_never_reaches_the_terminology_se
 async fn a_value_set_grant_reads_a_value_set_dependency() {
     let ts = terminology_server().await;
     let (server, _exports) = server(&ts);
-    for scopes in ["user/ValueSet.rs", "user/*.rs"] {
+    // Only a scope that reads every type passes the fork's scope layer.
+    for scopes in ["user/*.rs"] {
         let (status, body) = sql_run(&server, scopes).await;
         assert_eq!(status, StatusCode::OK, "{scopes}: {body}");
         assert_eq!(
@@ -190,10 +192,12 @@ async fn a_concept_map_grant_does_not_read_a_value_set_dependency() {
     let (server, _exports) = server(&ts);
     let (status, body) = sql_run(&server, "user/ConceptMap.rs").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(body.contains("ValueSet"), "{body}");
     let (status, body) = sql_export(&server, "user/ConceptMap.rs").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(body.contains("ValueSet"), "{body}");
+    assert!(
+        ts.received_requests().await.unwrap_or_default().is_empty(),
+        "the terminology server was asked for a token that may not read ValueSets"
+    );
 }
 
 /// A dependency no ViewDefinition or Library answers to is refused for a
@@ -225,17 +229,12 @@ async fn an_unresolved_dependency_is_not_called_terminology() {
 
     let (status, body) = run("user/Patient.rs").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(body.contains(typo), "{body}");
-    assert!(
-        body.contains("not a stored ViewDefinition or Library"),
-        "{body}"
-    );
     assert!(
         ts.received_requests().await.unwrap_or_default().is_empty(),
         "the terminology server was asked for a token that may read no terminology"
     );
 
     // A token that may read terminology learns that nothing answers.
-    let (status, body) = run("user/ValueSet.rs").await;
+    let (status, body) = run("user/*.rs").await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 }

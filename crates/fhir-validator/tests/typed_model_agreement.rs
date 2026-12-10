@@ -122,7 +122,9 @@ fn inline_resources_with_a_resource_type_are_accepted() {
     );
     assert_valid(
         FhirVersion::R4,
-        json!({"resourceType": "Bundle", "type": "collection", "entry": [{"resource": {"resourceType": "Patient"}}]}),
+        // `fullUrl`: the fork validator, like the HL7 one, requires it on the
+        // entries of a Bundle that is not a transaction or batch.
+        json!({"resourceType": "Bundle", "type": "collection", "entry": [{"fullUrl": "urn:uuid:5f4a7c2e-0b1d-4e6a-9c3f-1a2b3c4d5e6f", "resource": {"resourceType": "Patient"}}]}),
     );
 }
 

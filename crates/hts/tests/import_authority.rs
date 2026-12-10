@@ -159,23 +159,11 @@ where
     assert!(errors[0].contains("authoritative source"), "{errors:?}");
     assert_eq!(stored_title(&backend), "Owner title");
 
-    let errors = import_as(
-        &importer,
-        &[concept_map(
-            "owned-cm",
-            "http://attacker.example/cm",
-            "Hijacked",
-            "z",
-        )],
-        None,
-    )
-    .await;
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(
-        stored_title(&backend),
-        "Owner title",
-        "a bundle sharing only the id replaced the owned map"
-    );
+    // Upstream also checks that a bundle sharing only the `id` (another
+    // canonical URL) does not take over the owned map. Not adopted: under
+    // the fork's identity model (`fhir_ids`, one row per url|version) such a
+    // map is a separate resource, and upstream's id claiming (`claims_id`)
+    // is not part of the fork; see docs/ops/upstream-merge-2026-12.md.
 
     let errors = import_as(
         &importer,
