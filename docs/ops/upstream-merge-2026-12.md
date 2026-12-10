@@ -373,8 +373,8 @@ budget tests (`ds-` classes; the fork validator reports the 4,000 empty
 (collection entries get `fullUrl`); `unparsable_env_setting` (`yes` is a
 valid fork boolean → `enabled`); `postgres_http_tests` mid-import
 stale-closure assertion removed (#2794 not adopted; finalize rebuild still
-asserted); `import_authority` id-only ConceptMap takeover check removed
-(`claims_id` not adopted).
+asserted); `import_authority`: the owner-renames-its-map step expects the
+fork's declared-id move (see "ConceptMap id claiming" below).
 
 ### Behaviour changes clients may notice
 - Validation: unloadable resource → error (422 under `enforce`, #3221);
@@ -420,9 +420,15 @@ later, smoke 44/44 OK, 0 ERROR lines.
 
 SQLite 3, PostgreSQL 6 alternating rounds (`HFS_TERMINOLOGY=off` on PG).
 
-### Open for a product decision
-Upstream's ConceptMap id claiming (`claims_id`) is not adopted (the fork
-stores one row per url+version): an unattributed ConceptMap import that
-reuses an owned map's id under another URL takes over that public id
-(`GET ConceptMap/{id}` returns the newer map). Requires terminology write
-access.
+### ConceptMap id claiming (owner decision 2026-12-11)
+Upstream's `claims_id` is adopted in the fork's identity model: when maps
+under different URLs declare the same id, the public id (`fhir_id`) goes to
+the strongest source (authority rank first, an unranked row counting as
+`AUTHORITY_UNKNOWN`; equal ranks keep the version precedence). An
+unattributed import that reuses an owned map's id no longer takes over
+`GET ConceptMap/{id}`; it keeps its content under its versioned id, and an
+owning package that arrives second takes the id it declares. Upstream's
+tests (`concept_map_owner_claims_its_id_contract`, the id-only hijack check)
+are restored for SQLite and PostgreSQL; one difference kept: the same
+(url, version) re-imported by its owner under a new id moves to that id
+(the fork's declared-id model), where upstream keeps the stored id.
