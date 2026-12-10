@@ -2620,7 +2620,7 @@ impl PostgresBackend {
         let rows = query_dyn_cached(
             client,
             "SELECT COALESCE((SELECT i.indisvalid AND i.indisready FROM pg_index i \
-             WHERE i.indexrelid = to_regclass($1::text)), FALSE)",
+             WHERE i.indexrelid = to_regclass(format('%I.%I', current_schema(), $1::text))), FALSE)",
             &[&index],
         )
         .await

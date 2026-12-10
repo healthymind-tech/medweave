@@ -114,7 +114,12 @@ pub async fn import_hl7_v2_tables(
             definition: Some("header"),
             ..Default::default()
         };
-        let seed_bytes = build_native_batch(&meta, std::slice::from_ref(&root));
+        let mut seed_bytes = build_native_batch(&meta, std::slice::from_ref(&root));
+        // Unattributed like the batches below (upstream #2906): an owner-ranked
+        // seed would make the later, unranked batches a weaker import.
+        for cs in &mut seed_bytes.code_systems {
+            cs.authority_rank = crate::import::bundle_parser::AUTHORITY_UNKNOWN;
+        }
         let seed_stats = backend.import_parsed(ctx, seed_bytes).await?;
         stats.code_systems += seed_stats.code_systems;
         stats.take_errors(seed_stats);

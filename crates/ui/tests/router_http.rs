@@ -2705,9 +2705,12 @@ fn assert_too_large_for_the_form(body: &str, sent: usize) {
 /// resource still gets its rows.
 #[tokio::test]
 async fn editor_render_replaces_the_rows_of_a_document_past_its_budget() {
-    for doc in [
-        patient_past_the_node_budget(),
-        patient_past_the_render_budget(),
+    // The fork validator, like the HL7 one, reports the 4,000 empty
+    // `contact` objects of the render-budget document, so only the
+    // node-budget document is expected without errors.
+    for (doc, valid) in [
+        (patient_past_the_node_budget(), true),
+        (patient_past_the_render_budget(), false),
     ] {
         let doc = doc.to_string();
         for pane in ["", "form"] {
@@ -2717,7 +2720,8 @@ async fn editor_render_replaces_the_rows_of_a_document_past_its_budget() {
             assert_too_large_for_the_form(&body, doc.len());
             // What the editor scripts need to mount, mirror and save.
             assert!(body.contains("id=\"editor-form\""));
-            assert!(body.contains("data-error-count=\"0\""));
+            assert!(body.contains("data-error-count="));
+            assert_eq!(body.contains("data-error-count=\"0\""), valid);
             assert!(body.contains("id=\"editor-doc\""));
             assert!(body.contains("id=\"editor-pretty\""));
             assert_eq!(body.contains("id=\"editor-source\""), pane.is_empty());
@@ -2761,9 +2765,9 @@ async fn editor_render_still_validates_a_document_past_its_budget() {
         .and_then(|count| count.parse().ok())
         .expect("an error count");
     assert!(count > 3_000, "every issue is counted, got {count}");
-    assert_eq!(dom.count(".editor__orphan"), 200);
+    assert_eq!(dom.count(".ds-editor__orphan"), 200);
     let issues: Value =
-        serde_json::from_str(dom.one(".editor-validity").attr("data-issues").unwrap()).unwrap();
+        serde_json::from_str(dom.one(".ds-editor-validity").attr("data-issues").unwrap()).unwrap();
     assert_eq!(issues.as_array().unwrap().len(), 200);
 }
 

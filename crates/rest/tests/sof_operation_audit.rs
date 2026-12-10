@@ -171,6 +171,27 @@ async fn sql_export(server: &TestServer, scopes: &str) -> StatusCode {
         .status_code()
 }
 
+/// The refusal `sink` holds for `scopes`'s caller. In the fork a token that
+/// does not read every type is refused by the SQL-on-FHIR scope layer before
+/// the handler runs (fork decision: server-wide SQL-on-FHIR needs a
+/// `system/*.r` or `user/*.r` scope), which records an outcome-8 event of its
+/// own without upstream's per-operation details.
+fn refused_event(sink: &CollectorSink, scopes: &str) -> Value {
+    let events: Vec<Value> = sink
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|e| serde_json::to_value(e).unwrap())
+        .filter(|e| {
+            e["outcome"] == "8"
+                && e["agent"][0]["who"]["identifier"]["value"] == format!("sub {scopes}")
+        })
+        .collect();
+    assert_eq!(events.len(), 1, "one refusal: {events:#?}");
+    events.into_iter().next().unwrap()
+}
+
 /// The one event `sink` holds for `operation`, checked to name `scopes`'s
 /// caller and the subject.
 fn only_event(sink: &CollectorSink, operation: &str, scopes: &str, subject: &str) -> Value {
@@ -192,10 +213,10 @@ async fn sql_run_records_a_grant_and_a_refusal() {
     let (server, sink, _exports) = server();
 
     assert_eq!(
-        sql_run(&server, "user/Observation.rs", observation_view()).await,
+        sql_run(&server, "user/*.rs", observation_view()).await,
         StatusCode::OK
     );
-    let granted = only_event(&sink, "sql-run", "user/Observation.rs", VIEW_URL);
+    let granted = only_event(&sink, "sql-run", "user/*.rs", VIEW_URL);
     assert_eq!(granted["outcome"], "0", "{granted}");
     assert_eq!(
         granted["outcomeDesc"],
@@ -208,11 +229,12 @@ async fn sql_run_records_a_grant_and_a_refusal() {
         sql_run(&server, "user/Appointment.rs", observation_view()).await,
         StatusCode::FORBIDDEN
     );
-    let refused = only_event(&sink, "sql-run", "user/Appointment.rs", VIEW_URL);
-    assert_eq!(refused["outcome"], "8", "{refused}");
-    assert_eq!(
-        refused["outcomeDesc"],
-        "Forbidden: $sql-run reading Observation"
+    let refused = refused_event(&sink, "user/Appointment.rs");
+    assert!(
+        refused["outcomeDesc"]
+            .as_str()
+            .is_some_and(|d| d.starts_with("Forbidden: SQL-on-FHIR across the server")),
+        "{refused}"
     );
 }
 
@@ -221,17 +243,16 @@ async fn sql_export_records_a_grant_and_a_refusal() {
     let (server, sink, _exports) = server();
 
     assert_ne!(
-        sql_export(&server, "user/Observation.rs").await,
+        sql_export(&server, "user/*.rs").await,
         StatusCode::FORBIDDEN
     );
-    let granted = only_event(&sink, "sql-export", "user/Observation.rs", VIEW_URL);
+    let granted = only_event(&sink, "sql-export", "user/*.rs", VIEW_URL);
     assert_eq!(granted["outcome"], "0", "{granted}");
     assert_eq!(details(&granted, "resource-type"), ["Observation"]);
 
     sink.clear();
     assert_eq!(sql_export(&server, "openid").await, StatusCode::FORBIDDEN);
-    let refused = only_event(&sink, "sql-export", "openid", VIEW_URL);
-    assert_eq!(refused["outcome"], "8", "{refused}");
+    refused_event(&sink, "openid");
 }
 
 /// A refused caller cannot write an event the size of its request: the
@@ -254,14 +275,10 @@ async fn caller_supplied_names_are_capped_in_the_event() {
         .status_code();
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    let events = sink.for_operation("sql-export");
-    assert_eq!(events.len(), 1, "{events:#?}");
-    let event = &events[0];
-    assert_eq!(event["outcome"], "8");
-    let subject = details(event, "subject").remove(0);
-    assert!(long_url.starts_with(subject.trim_end_matches('…')));
-    assert_eq!(subject.chars().count(), 257);
-    assert_eq!(details(event, "resource-type")[0].chars().count(), 257);
+    // The fork's scope layer refuses before the body is read, so its event
+    // names nothing from the body; the handler's own events cap what they
+    // copy (`audit_label`, unit-tested in `handlers::sof::authz`).
+    let event = &refused_event(&sink, "openid");
     let size = serde_json::to_string(event).unwrap().len();
     assert!(size < 4096, "event is {size} bytes");
 }
@@ -297,10 +314,10 @@ async fn a_library_run_names_the_types_its_views_read() {
     sink.clear();
 
     assert_eq!(
-        sql_run(&server, "user/Observation.rs", library.clone()).await,
+        sql_run(&server, "user/*.rs", library.clone()).await,
         StatusCode::OK
     );
-    let granted = only_event(&sink, "sql-run", "user/Observation.rs", LIBRARY_URL);
+    let granted = only_event(&sink, "sql-run", "user/*.rs", LIBRARY_URL);
     assert_eq!(details(&granted, "resource-type"), ["Observation"]);
 
     sink.clear();
@@ -308,6 +325,5 @@ async fn a_library_run_names_the_types_its_views_read() {
         sql_run(&server, "user/Patient.rs", library).await,
         StatusCode::FORBIDDEN
     );
-    let refused = only_event(&sink, "sql-run", "user/Patient.rs", LIBRARY_URL);
-    assert_eq!(refused["outcome"], "8", "{refused}");
+    refused_event(&sink, "user/Patient.rs");
 }

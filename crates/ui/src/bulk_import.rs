@@ -2359,8 +2359,15 @@ mod tests {
             "http://127.0.0.1:9/token",
             "file:///etc/passwd",
         ] {
+            // Refused by the trusted-provider list (v0.2.11) or, when listed,
+            // by the outbound policy; either way nothing is requested.
             let err = backend_services_token("client", url).await.unwrap_err();
-            assert!(err.contains("refused"), "{url}: {err}");
+            assert!(
+                err.contains("refused")
+                    || err.contains("HFS_BULK_SUBMIT_TRUSTED_PROVIDERS")
+                    || err.contains("not an absolute http or https URL"),
+                "{url}: {err}"
+            );
         }
     }
 

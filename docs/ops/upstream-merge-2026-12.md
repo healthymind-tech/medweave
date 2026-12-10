@@ -235,3 +235,93 @@ create / update / PATCH / history / delete / 410, anonymous write refused
 (403, write-protect), HTS `$expand` and two `$lookup`s, `code:in` through
 HTS, `$reindex-status`. The first write after the migration took ~0.6 s
 (cold cache after the 2.2 GB template copy); repeated: 23–32 ms.
+
+---
+
+## Stage 2 — v0.2.11
+
+Base: `hm/upstream-v0.2.10`. Upstream: 411 commits. **147 conflicted
+paths** (~500 hunks; 14 add/add, 2 modify/delete). Merge `cdc5a8e77`, then
+stage 1's later fixes merged in (`e00aaf815`).
+
+### Conflicts by area and decisions
+
+**Schema** — upstream ladder v56 → **v57** (#2664 `bulk_manifests.attempts`)
+taken. The fork had shipped the same column as `hm-0060-bulk-manifest-attempts`;
+that name stays registered (production has it recorded) and runs the same
+idempotent function, so there is one code path. Stage 1's `hm-0041` kept.
+
+**Persistence** — upstream #2731 (unfiltered date-sorted search walks the
+date index) is chained before the fork's broad-conjunction walk (filtered
+searches); they never apply to the same query. #2962 makes the value
+extractor version-aware (`instant` typing differs between releases); in the
+fork the version is the tenant's endpoint release (R4/R4B/R5 side by side),
+not the backend default — new `TenantSearchRegistries::release_for`.
+`serves_search_param` (#2508, `/metadata` lists only parameters search
+serves) added next to the fork's `distinct_meta_values`.
+
+**Bulk submit / auth** — upstream #2903 (`HFS_BULK_SUBMIT_ALLOW_PRIVATE_NETWORKS`,
+its egress resolver) is **not** adopted: every `$bulk-submit` fetch and
+OAuth call already goes through the fork's outbound policy
+(`HFS_OUTBOUND_ALLOW`), which refuses loopback/private/link-local/metadata
+addresses by literal, DNS resolution and redirect. Upstream's tenant-first
+fetcher trait and `new_with` constructors taken (the fork's `*_for` variants
+removed). #2849 strict reader for non-CLI settings adopted, keeping the
+fork's boolean spellings (yes/no/on/off).
+
+**REST** — fork scope/compartment layers kept (they already held the
+v0.2.11 ports or later forms); `AuthMiddlewareState.public_base_url`
+(session-cookie foreign-write check against `HFS_BASE_URL`); WebSocket
+binding-token cap (16 unused per subscription → 429, single-instance mode);
+validation constraint time budget.
+
+**Subscriptions** — fork cluster engine kept, upstream dispatch scheduler
+still not adopted. Ported: #2814 (a `$purge` of a tenant/type/instance drops
+the derived subscriptions/topics at once — before, until restart; a tenant
+deregistration alone keeps them), 13ce7d2e3 (a rewrite that cannot be
+registered retires the old registration). Auto-merged: skipped routing/
+framing headers, 64-header cap (400), pinned SMTP envelope sender.
+
+**HTS** — fork identity model, pool tuning, caches and tx-ecosystem
+behaviour kept. Adopted: authority checks on CodeSystem/ValueSet/ConceptMap
+writes (#2781/#2905; a weaker import of an owner-ranked artifact is refused,
+409), ConceptMap `authority_rank`, native-rank backfill (#2899),
+`HTS_MAX_EXPANSION_SIZE_CEILING` (100000) capping `X-TOO-COSTLY-THRESHOLD`
+and `limit` (#2778), tree expansions held to the limit (#2779), `$closure`
+≤1000 concepts (#2859), regex filters ≤1024 bytes (#2880, the 30 s default
+statement timeout itself not adopted: admin/IG imports run over HTTP),
+cross-site write refusal on standalone HTS (#2947). Not adopted (follow-up):
+byte-budgeted handler caches (#2790), SQLite expansion cache redesign
+(#2792/#2794).
+
+**FHIRPath / validator / SoF** — fork validator engine (its own linear
+navigation fix) with upstream's parsed-expression cache cap, constraint
+time budget, `ResourceNotLoaded` (#3221), 32-bit integer / integer64 /
+leap-second checks, inline-resource `resourceType` checks; FHIRPath
+`resolution_root` (#2969: `#id` resolves only within the record's own
+contained resources); terminology error text limited to OperationOutcome
+text (#2960); SoF source hardening (#3140 final form,
+`SOF_SERVER_SOURCE_MAX_BYTES`).
+
+**Console UI** — fork design system and navigation. Adopted: #2943 path
+segment checks on self-calls, cross-site form-post refusal, unverified
+session tokens get no tenant reads, editor size budget (5,000 nodes /
+20,000 render items → JSON view), Import page token URL must be a trusted
+Data Provider origin (`HFS_BULK_SUBMIT_TRUSTED_PROVIDERS`; production does
+not configure the Import page's client assertion). #2930 htmx history
+cache **off** (no PHI in localStorage) with Back/Forward restored **in
+place**: on a history miss the shell fetches the page with
+`HX-History-Restore-Request` and swaps `#main` through the same pipeline as
+an in-place navigation (title, metas, body classes, page type, sidebar),
+`refreshOnHistoryMiss:false`, leftover `htmx-history-cache` entries are
+deleted at startup; the nav-state guard asserts no document navigation and
+an empty htmx history key.
+
+### Owner decisions (2026-12-11)
+1. #3221 unloadable resource → error (422 under `enforce`): accepted.
+2. HTS re-imports bundled `.tgz` packages once when `authority_rank` is
+   added: accepted only as background work — see rehearsal.
+3. Unparsable numeric settings stop startup: accepted; every numeric
+   `HFS_*`/`HTS_*` value in the production compose is a plain integer and
+   parses.
+4. History cache off, but no reload on Back/Forward (above).

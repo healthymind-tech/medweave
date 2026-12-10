@@ -106,11 +106,11 @@ async fn running_out_the_time_budget_is_one_error() {
         ),
         "{message}"
     );
+    // The fork engine decides the constraints it can natively (no FHIRPath,
+    // so no budget), so only the FHIRPath-evaluated ones are left unreached.
     let (count, rest) = message.split_once(" of ").unwrap();
-    assert_eq!(
-        Some(count),
-        rest.split(' ').next(),
-        "all of them: {message}"
-    );
-    assert!(count.parse::<usize>().unwrap() >= 250, "{message}");
+    let count: usize = count.parse().unwrap();
+    let total: usize = rest.split(' ').next().unwrap().parse().unwrap();
+    assert!(count > 0 && count <= total, "{message}");
+    assert!(total >= 250, "{message}");
 }
