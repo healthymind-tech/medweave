@@ -136,7 +136,12 @@ New, all optional with safe defaults (added to `crates/hfs/src/env_names.rs`):
 change required.
 
 ### Migrations
-HFS PostgreSQL 55 → 56 (above); hm-* track unchanged. HTS: no schema change.
+HFS PostgreSQL 55 → 56 (above), plus fork migration
+`hm-0041-drop-quantity-high-indexes`. HTS: no schema change.
+
+### Dependencies
+lettre 0.11.24 → 0.11.26 (RUSTSEC-2026-0665..0669, published during this
+stage; `cargo audit` in hm-ci).
 
 ### Tests adapted
 - `postgres_integration_fresh_schema_records_fork_migrations_by_name`: pins
@@ -152,14 +157,55 @@ HFS PostgreSQL 55 → 56 (above); hm-* track unchanged. HTS: no schema change.
   an outbound-auth provider (#2692).
 - No test ignored.
 
-### Performance fix found by the bench
-#2602 converts every bound of every indexed quantity (value, high and a
-probe, twice per row) and octofhir-ucum 0.9.3 re-parses the unit expression
-on each call. Quantity-bearing writes lost 5–14% (bisected: Patient and
-Observation-without-value creates unchanged). `canonicalize_quantity` now
-remembers each unit's affine canonical form per thread (≤1024 units,
-emptied when full) — commit `perf(fhirpath): remember each unit's UCUM
-canonical form per thread`.
+### Performance fixes found by the bench
+#2602 made every quantity-bearing write slower (Observation create −14% on
+SQLite, −13% on PostgreSQL; Patient creates and Observations without a
+value unchanged). Two fork-side fixes keep upstream's search semantics:
+
+1. `perf(fhirpath)`: octofhir-ucum 0.9.3 re-parses the unit on each call and
+   #2602 converts every bound of every quantity row several times;
+   `canonicalize_quantity` now remembers each unit's affine canonical form
+   per thread (≤1024 units, emptied when full).
+2. `perf(persistence): keep point quantities out of the v56 high indexes`
+   (`50cc4ebd1`): every point quantity entered `idx_search_quantity_high`
+   and `idx_search_quantity_canonical_high`. Upper-bound terms are now
+   rendered so a point is answered on the value column (existing
+   `idx_search_quantity`) and only a proper Range on `high` through
+   upstream's small `*_range` indexes; the two indexes are not created on
+   SQLite and are dropped on PostgreSQL by fork migration
+   `hm-0041-drop-quantity-high-indexes` (ladder v56 itself untouched;
+   revisit if upstream later relies on them). 36 count searches over every
+   prefix on points, Ranges, open Ranges and mg/g match upstream v0.2.10
+   exactly; one deliberate difference: a legacy row whose `high` was never
+   written matches as a point (upstream skipped it on upper-bound
+   comparisons). SQLite and PostgreSQL plans use the quantity indexes (no
+   full scan).
+
+Known v0.2.10 search change (not from the fork): UCUM 0.9.3 boundary — a
+`0.07 g` value now matches `70 mg` (ge70 mg 5→6, lt70 mg 4→3, eb70 mg 4→3 in
+the check data).
+
+### Bench (release builds, k6, base = production `85f6ebbbf`)
+`scripts/bench.sh` (hfs pinned to 8 cores, k6 in docker on 8 others), fresh
+database per run, alternating order. The PostgreSQL leg runs with
+`HFS_TERMINOLOGY=off` (production uses the remote HTS): with the embedded
+terminology server on, its ValueSet bootstrap writes into the same database
+during the run and dominated the difference between builds.
+
+| rps | SQLite base | SQLite stage 1 | Δ | PG base | PG stage 1 | Δ (medians) | Δ (median of paired rounds) |
+|---|---|---|---|---|---|---|---|
+| create, 1 VU | 434.3 | 430.7 | −0.8% | 135.5 | 136.9 | +1.0% | −1.9% |
+| create, 8 VUs | 438.5 | 430.1 | −1.9% | 1178.7 | 1184.7 | +0.5% | +1.8% |
+| read, 8 VUs | 9739 | 9757 | +0.2% | 6178 | 5980 | −3.2% | +0.2% |
+
+SQLite: 3 alternating rounds each; PostgreSQL: 12 alternating rounds each.
+The box is shared (load average 12–27 during the runs) and single
+PostgreSQL rounds swing by up to ±35%, so the PostgreSQL read figure is
+within noise: the PostgreSQL read path (storage/backend code) is
+byte-identical to production in this stage. Before the two fixes stage 1
+measured SQLite create −14% and PostgreSQL create −13%. Idle RSS of the
+stage-1 binary is ~100 MB higher on SQLite runs (≈155 → 265 MB) — to be
+watched in stage 2.
 
 ### Production-data rehearsal (2026-12-10 dumps)
 PostgreSQL 16.15 throwaway container, dumps restored as non-superuser
