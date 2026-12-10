@@ -767,6 +767,10 @@ pub fn contains_rxnorm_rrf(path: &std::path::Path) -> bool {
 mod tests {
     use super::*;
 
+    /// `progress` is process-wide; the tests that run a sync (and so move
+    /// its counters) take this lock so they do not see each other's counts.
+    static PROGRESS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     /// Write a minimal FHIR Bundle wrapping a single CodeSystem to `dir/name`.
     fn write_bundle(dir: &std::path::Path, name: &str, cs_url: &str, version: &str) {
         let bundle = serde_json::json!({
@@ -829,6 +833,7 @@ mod tests {
     /// the sync while it runs and its file counts once it is done.
     #[tokio::test]
     async fn a_background_sync_reports_its_progress_on_health() {
+        let _progress = PROGRESS_LOCK.lock().await;
         use axum::{Router, body::Body, http::Request, routing::get};
         use tower::ServiceExt;
 
@@ -896,6 +901,7 @@ mod tests {
 
     #[tokio::test]
     async fn bootstrap_sync_imports_new_and_changed_files_only() {
+        let _progress = PROGRESS_LOCK.lock().await;
         let db = tempfile::NamedTempFile::new().unwrap();
         let backend = SqliteTerminologyBackend::new(db.path().to_str().unwrap()).unwrap();
         let ctx = TenantContext::system();
@@ -968,6 +974,7 @@ mod tests {
     /// is imported unconditionally on each invocation.
     #[tokio::test]
     async fn import_without_tracker_always_imports() {
+        let _progress = PROGRESS_LOCK.lock().await;
         let db = tempfile::NamedTempFile::new().unwrap();
         let backend = SqliteTerminologyBackend::new(db.path().to_str().unwrap()).unwrap();
         let ctx = TenantContext::system();
