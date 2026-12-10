@@ -667,13 +667,10 @@ gMMPIjEueYREkCGj6cILnLaP5hAey+Q7JjRgVO6Xqf0u2uCO6yn8UTU=\n\
         .expect("origins parse");
         assert_eq!(
             trusted,
-            TrustedProviders {
-                origins: vec![
-                    "https://auth.example.org".to_string(),
-                    "https://files.example.org:8443".to_string(),
-                ],
-                private_networks: false,
-            }
+            TrustedProviders(vec![
+                "https://auth.example.org".to_string(),
+                "https://files.example.org:8443".to_string(),
+            ])
         );
         assert!(trusted.contains("https://auth.example.org"));
         assert!(!trusted.contains("http://auth.example.org"));

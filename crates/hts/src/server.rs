@@ -246,9 +246,13 @@ where
     )
     // Writes a page on another origin sends are refused (#2947).
     .layer(axum::middleware::from_fn({
-        let allowed =
-            crate::cross_origin::AllowedOrigins::from_config(config.enable_cors, &config.cors_origins);
-        move |request, next| crate::cross_origin::refuse_foreign_writes(allowed.clone(), request, next)
+        let allowed = crate::cross_origin::AllowedOrigins::from_config(
+            config.enable_cors,
+            &config.cors_origins,
+        );
+        move |request, next| {
+            crate::cross_origin::refuse_foreign_writes(allowed.clone(), request, next)
+        }
     }));
 
     // Merge the optional UI router before wrapping the whole app in the

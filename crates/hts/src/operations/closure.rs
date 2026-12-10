@@ -408,5 +408,4 @@ mod tests {
         assert_eq!(st, 422);
         assert_eq!(json["issue"][0]["code"], "too-costly", "{json}");
     }
-
 }

@@ -133,7 +133,10 @@ impl WriteObserver for SubscriptionWriteObserver {
             // derived from them, as it does for a FHIR delete (upstream #2814).
             WriteEvent::Erased { tenant, scope } => {
                 let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-                    debug!(tenant = tenant.as_str(), "No Tokio runtime; purge not applied to subscriptions");
+                    debug!(
+                        tenant = tenant.as_str(),
+                        "No Tokio runtime; purge not applied to subscriptions"
+                    );
                     return;
                 };
                 let engine = Arc::clone(&self.engine);

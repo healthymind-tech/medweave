@@ -424,11 +424,9 @@ impl ValidationService {
         let empty_fails = config.empty_invariant == "fail";
         Self {
             mode,
-            constraint_evaluator: config
-                .constraints
-                .then(|| {
-                    constraint_evaluator(config.constraint_budget_ms).with_empty_fails(empty_fails)
-                }),
+            constraint_evaluator: config.constraints.then(|| {
+                constraint_evaluator(config.constraint_budget_ms).with_empty_fails(empty_fails)
+            }),
             terminology,
             suppress_constraints: config.suppress_constraints.clone(),
             terminology_fail,

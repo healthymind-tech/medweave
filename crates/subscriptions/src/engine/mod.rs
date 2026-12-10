@@ -421,11 +421,7 @@ impl SubscriptionEngine {
     /// Not called for a deregistration alone: that keeps the tenant's data,
     /// and unless `HFS_TENANT_REQUIRE_PROVISIONED` is set the tenant stays
     /// usable, so its stored subscriptions keep delivering.
-    pub async fn on_erased(
-        &self,
-        tenant_id: &str,
-        scope: &helios_persistence::core::ErasedScope,
-    ) {
+    pub async fn on_erased(&self, tenant_id: &str, scope: &helios_persistence::core::ErasedScope) {
         use helios_persistence::core::ErasedScope;
         match scope {
             ErasedScope::Instance { resource_type, id } => {

@@ -106,7 +106,7 @@ where
         "{errors:?}"
     );
     for (kind, id) in [("CodeSystem", "owned-cs"), ("ValueSet", "owned-vs")] {
-        let stored = backend.resource_by_id(kind, id).unwrap().unwrap();
+        let stored = backend.resource_json_by_id(kind, id).unwrap();
         assert_eq!(stored["title"], "Owner title", "{kind} was replaced");
     }
 
@@ -121,7 +121,7 @@ where
     .await;
     assert!(errors.is_empty(), "{errors:?}");
     for (kind, id) in [("CodeSystem", "owned-cs"), ("ValueSet", "owned-vs")] {
-        let stored = backend.resource_by_id(kind, id).unwrap().unwrap();
+        let stored = backend.resource_json_by_id(kind, id).unwrap();
         assert_eq!(stored["title"], "Owner update", "{kind} not updated");
     }
 }
@@ -137,8 +137,7 @@ where
     let owned_url = format!("{OWNER_BASE}/ConceptMap/owned");
     let stored_title = |backend: &B| {
         backend
-            .resource_by_id("ConceptMap", "owned-cm")
-            .unwrap()
+            .resource_json_by_id("ConceptMap", "owned-cm")
             .expect("the owned map is still stored")["title"]
             .clone()
     };
@@ -222,8 +221,7 @@ where
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("authoritative source"), "{errors:?}");
     let stored = backend
-        .resource_by_id("CodeSystem", "icd-10-cm")
-        .unwrap()
+        .resource_json_by_id("CodeSystem", "icd-10-cm")
         .unwrap();
     assert_eq!(stored["title"], "Native title");
 }
@@ -250,9 +248,6 @@ async fn postgres_unattributed_import_cannot_replace_a_native_import() {
 async fn sqlite_unattributed_import_cannot_replace_owned_content() {
     authority_contract(helios_hts::backends::SqliteTerminologyBackend::in_memory().unwrap()).await;
 }
-
-
-
 
 #[cfg(feature = "sqlite")]
 #[tokio::test]

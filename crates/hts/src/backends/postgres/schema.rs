@@ -713,7 +713,6 @@ mod tests {
     }
 }
 
-
 /// Apply the HTS PostgreSQL schema to the given client connection.
 ///
 /// Safe to call on every startup — all statements are idempotent. Concurrent

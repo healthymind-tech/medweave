@@ -1874,7 +1874,7 @@ fn evaluate_term(
                     item // Return the item if Some
                 } else if let Some(this_context) = context.this.as_deref() {
                     // Use the explicitly set 'this' context if available (for testing)
-                    (**this_context).clone()
+                    (*this_context).clone()
                 } else {
                     // Return the default context if None
                     if context.resources.is_empty() {

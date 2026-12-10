@@ -87,10 +87,10 @@ mod subscriptions;
 mod sync_pages;
 // Public but hidden: the coordinator's counters and view are what #1849's
 // integration tests and evidence harnesses observe.
+mod cross_site;
 /// The console-wide search (topbar, `/ui/find`).
 #[doc(hidden)]
 pub mod global_search;
-mod cross_site;
 #[doc(hidden)]
 pub mod tenant_inventory;
 mod tenants;

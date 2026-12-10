@@ -360,37 +360,3 @@ mod tests {
         assert!(background_retry_delay(Duration::from_secs(10), 1) >= Duration::from_millis(7500));
     }
 }
-
-/// How long the background task waits before asking a failing identity
-/// provider again: `floor` doubled per consecutive failure, capped at
-/// [`BACKGROUND_RETRY_CEILING`], with a quarter of jitter either way so
-/// replicas restarted together do not retry in step.
-fn background_retry_delay(floor: Duration, failures: u32) -> Duration {
-    use rand::Rng;
-    let doubled = floor
-        .saturating_mul(1u32 << failures.saturating_sub(1).min(16))
-        .min(BACKGROUND_RETRY_CEILING);
-    doubled
-        .mul_f64(rand::thread_rng().gen_range(0.75..=1.25))
-        .min(BACKGROUND_RETRY_CEILING)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn retries_back_off_from_the_floor_to_the_ceiling() {
-        let floor = Duration::from_secs(1);
-        for (failures, expected_secs) in [(1, 1), (2, 2), (3, 4), (6, 32)] {
-            let delay = background_retry_delay(floor, failures);
-            let expected = Duration::from_secs(expected_secs);
-            assert!(
-                delay >= expected.mul_f64(0.75) && delay <= expected.mul_f64(1.25),
-                "{failures} failures: {delay:?}"
-            );
-        }
-        assert!(background_retry_delay(floor, 40) <= BACKGROUND_RETRY_CEILING);
-        assert!(background_retry_delay(Duration::from_secs(10), 1) >= Duration::from_millis(7500));
-    }
-}

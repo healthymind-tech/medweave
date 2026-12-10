@@ -397,9 +397,9 @@ fn write_code_system(
     }
     // The declared id the row had before this write: a re-import under a
     // different id moves the row to another declared-id group.
-    let previous_declared = existing_for_url_version
-        .as_ref()
-        .and_then(|(sid, _)| crate::backends::sqlite::fhir_ids::declared_of(conn, "code_systems", sid));
+    let previous_declared = existing_for_url_version.as_ref().and_then(|(sid, _)| {
+        crate::backends::sqlite::fhir_ids::declared_of(conn, "code_systems", sid)
+    });
     let storage_id = if let Some((id, _)) = existing_for_url_version {
         id
     } else {
@@ -729,9 +729,9 @@ fn write_value_set(
             vs.authority_rank,
         )?;
     }
-    let previous_declared = existing_for_url_version
-        .as_ref()
-        .and_then(|(sid, _)| crate::backends::sqlite::fhir_ids::declared_of(conn, "value_sets", sid));
+    let previous_declared = existing_for_url_version.as_ref().and_then(|(sid, _)| {
+        crate::backends::sqlite::fhir_ids::declared_of(conn, "value_sets", sid)
+    });
     let storage_id = if let Some((id, _)) = existing_for_url_version {
         id
     } else {

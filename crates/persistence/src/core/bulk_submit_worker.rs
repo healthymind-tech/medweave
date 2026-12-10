@@ -1899,11 +1899,6 @@ pub fn abandoned_manifest_message(attempts: u32) -> String {
 /// Logs a run abandoned because its lease is gone. A lost lease is never
 /// silent: whoever reclaims the manifest walks it again from its first file,
 /// which on a large corpus costs hours (#1127).
-/// The terminal message of a manifest whose run panicked; the payload is in
-/// the server log.
-const MANIFEST_PANIC_TEXT: &str =
-    "internal error while processing the manifest; the server log has the detail";
-
 fn warn_lease_lost(lease: &ManifestLease, step: &str) {
     tracing::warn!(
         submission = %lease.submission_id,
@@ -1991,19 +1986,6 @@ where
     /// run used the engine default. Honouring it does not change that default.
     pub fn with_batch_size(mut self, batch_size: u32) -> Self {
         self.batch_size = Some(batch_size.max(1));
-        self
-    }
-
-    /// Sets how many claims one manifest may use
-    /// (`HFS_BULK_SUBMIT_MAX_ATTEMPTS`). Values below 1 are treated as 1.
-    ///
-    /// A run that crashes the worker, hangs, or otherwise loses its lease
-    /// leaves the manifest to be claimed again. The claim past this cap fails
-    /// the manifest with an error artifact, before anything is fetched,
-    /// instead of running it again. A graceful-shutdown release does not
-    /// count (see [`SubmitClaimStrategy::release`]).
-    pub fn with_max_attempts(mut self, max_attempts: u32) -> Self {
-        self.max_attempts = max_attempts.max(1);
         self
     }
 

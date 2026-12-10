@@ -67,6 +67,7 @@ struct Fetcher(Vec<u8>);
 impl SubmitInputFetcher for Fetcher {
     async fn fetch_manifest(
         &self,
+        _tenant: &helios_persistence::tenant::TenantId,
         _url: &str,
         _headers: &[(String, String)],
         _oauth: &[String],
@@ -85,6 +86,7 @@ impl SubmitInputFetcher for Fetcher {
 
     async fn open_file_stream(
         &self,
+        _tenant: &helios_persistence::tenant::TenantId,
         _url: &str,
         _headers: &[(String, String)],
         _requires_access_token: bool,
@@ -604,6 +606,7 @@ struct DirFetcher {
 impl SubmitInputFetcher for DirFetcher {
     async fn fetch_manifest(
         &self,
+        _tenant: &helios_persistence::tenant::TenantId,
         _url: &str,
         _headers: &[(String, String)],
         _oauth: &[String],
@@ -626,6 +629,7 @@ impl SubmitInputFetcher for DirFetcher {
 
     async fn open_file_stream(
         &self,
+        _tenant: &helios_persistence::tenant::TenantId,
         url: &str,
         _headers: &[(String, String)],
         _requires_access_token: bool,

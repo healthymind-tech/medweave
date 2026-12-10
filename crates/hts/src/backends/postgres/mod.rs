@@ -1519,7 +1519,7 @@ impl BundleImportBackend for PostgresTerminologyBackend {
         if !parsed.chunked && !parsed.fresh_load {
             let mut keep = Vec::with_capacity(parsed.code_systems.len());
             for cs in std::mem::take(&mut parsed.code_systems) {
-                match truncated_copy_check(&client, &cs).await? {
+                match truncated_copy_check(&*client, &cs).await? {
                     Some(w) => {
                         tracing::warn!("{w}");
                         policy_warnings.push(w);
@@ -1616,10 +1616,10 @@ impl BundleImportBackend for PostgresTerminologyBackend {
         // Unique reported ids across the versions sharing each written id.
         let cs_ids: Vec<String> = parsed.code_systems.iter().map(|cs| cs.id.clone()).collect();
         let vs_ids: Vec<String> = parsed.value_sets.iter().map(|vs| vs.id.clone()).collect();
-        fhir_ids::reassign(&**client, "code_systems", &cs_ids).await?;
-        fhir_ids::reassign(&**client, "value_sets", &vs_ids).await?;
+        fhir_ids::reassign(&***client, "code_systems", &cs_ids).await?;
+        fhir_ids::reassign(&***client, "value_sets", &vs_ids).await?;
         let cm_ids: Vec<String> = parsed.concept_maps.iter().map(|cm| cm.id.clone()).collect();
-        fhir_ids::reassign(&**client, "concept_maps", &cm_ids).await?;
+        fhir_ids::reassign(&***client, "concept_maps", &cm_ids).await?;
 
         // Closure maintenance, as SQLite does it (`import_parsed_sync`):
         // `write_code_system` dropped the closure of every row it wrote.
@@ -2161,7 +2161,10 @@ async fn write_code_system(
         )
         .await
         .map_err(|e| HtsError::StorageError(error_chain(&e)))?
-        .and_then(|r| r.get::<_, Option<String>>(0).map(|id| (id, r.get::<_, Option<i32>>(1))));
+        .and_then(|r| {
+            r.get::<_, Option<String>>(0)
+                .map(|id| (id, r.get::<_, Option<i32>>(1)))
+        });
     // A weaker source cannot replace content an owning package wrote (#2781).
     if let Some((_, Some(existing_rank))) = &existing_for_url_version {
         bundle_parser::check_authority(
@@ -2532,7 +2535,10 @@ async fn write_value_set(
         )
         .await
         .map_err(|e| HtsError::StorageError(error_chain(&e)))?
-        .and_then(|r| r.get::<_, Option<String>>(0).map(|id| (id, r.get::<_, Option<i32>>(1))));
+        .and_then(|r| {
+            r.get::<_, Option<String>>(0)
+                .map(|id| (id, r.get::<_, Option<i32>>(1)))
+        });
     // A weaker source cannot replace content an owning package wrote (#2781).
     if let Some((_, Some(existing_rank))) = &existing_for_url_version {
         bundle_parser::check_authority(

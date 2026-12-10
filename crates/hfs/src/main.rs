@@ -4071,8 +4071,7 @@ async fn build_bulk_submit(
     // go (HFS_BULK_SUBMIT_TRUSTED_PROVIDERS); empty permits every origin.
     let trusted_providers =
         helios_rest::bulk_submit_oauth::TrustedProviders::parse(&cfg.trusted_providers)
-            .map_err(|e| anyhow::anyhow!("HFS_BULK_SUBMIT_TRUSTED_PROVIDERS is invalid: {e}"))?
-            ;
+            .map_err(|e| anyhow::anyhow!("HFS_BULK_SUBMIT_TRUSTED_PROVIDERS is invalid: {e}"))?;
     if trusted_providers.is_empty() {
         tracing::info!(
             "$bulk-submit fetches from any public origin a submitter names; list the Data Providers in HFS_BULK_SUBMIT_TRUSTED_PROVIDERS to confine it"

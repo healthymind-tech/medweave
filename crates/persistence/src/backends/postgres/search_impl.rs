@@ -1149,7 +1149,8 @@ impl PostgresBackend {
         // Fork (hm/p3-pgops2): a conjunction of broad memberships walks one
         // of them. Not for a version-restricted search, which takes the
         // general statement like the fast path does (#2254).
-        let broad = if walked.is_none() && fast_index_pred.is_none() && query.fhir_version.is_none() {
+        let broad = if walked.is_none() && fast_index_pred.is_none() && query.fhir_version.is_none()
+        {
             self.broad_conjunction(
                 client,
                 tenant,

@@ -2047,8 +2047,10 @@ mod tests {
         assert_eq!(strip_outer_parens("((a.b))"), "a.b");
         assert_eq!(strip_outer_parens("(a) | (b)"), "(a) | (b)");
         assert_eq!(strip_outer_parens(" (a.ofType(X)) "), "a.ofType(X)");
-        let ex =
-            SearchParameterExtractor::new(Arc::new(RwLock::new(SearchParameterRegistry::new())));
+        let ex = SearchParameterExtractor::new(
+            Arc::new(RwLock::new(SearchParameterRegistry::new())),
+            FhirVersion::R4,
+        );
         let expr = "(ActivityDefinition.useContext.value.ofType(Quantity)) | \
                     (ValueSet.useContext.value.ofType(Quantity)) | \
                     (ValueSet.useContext.value.ofType(Range)) | (ValueSetX.a as Range)";

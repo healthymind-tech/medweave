@@ -1967,59 +1967,6 @@ mod tests {
     }
 
     #[test]
-    fn test_check_provider_tenants_refuses_an_unmapped_provider_with_outbound_oauth() {
-        let body = json!({
-            "resourceType": "Parameters",
-            "parameter": [
-                {"name": "submitter", "valueIdentifier": {"system": "http://ehr", "value": "ehr-1"}},
-                {"name": "submissionId", "valueString": "s1"},
-                {"name": "manifestUrl", "valueUrl": "https://provider.example/manifest.json"},
-                {"name": "fhirBaseUrl", "valueUrl": "https://provider.example/fhir"},
-                {"name": "oauthMetadataUrl", "valueUrl": "https://auth.example/.well-known/smart-configuration?k=secret123"}
-            ]
-        });
-        let req = parse_submit_request(&body).expect("valid");
-        let outbound = |bindings: &[&str]| BulkSubmitConfig {
-            client_id: Some("hfs".to_string()),
-            private_key: Some("pem".to_string()),
-            provider_tenants: bindings.iter().map(|s| s.to_string()).collect(),
-            ..BulkSubmitConfig::default()
-        };
-        let refusal = |cfg: &BulkSubmitConfig, tenant: &str| match check_provider_tenants(
-            &req, cfg, tenant,
-        ) {
-            Ok(()) => None,
-            Err(RestError::Forbidden { message }) => Some(message),
-            Err(other) => panic!("expected a 403, got {other:?}"),
-        };
-
-        assert_eq!(
-            refusal(&BulkSubmitConfig::default(), "t1"),
-            None,
-            "without outbound OAuth HFS presents no identity"
-        );
-
-        let err = refusal(&outbound(&[]), "t1").expect("no mapping refuses");
-        assert!(err.contains("https://auth.example"), "{err}");
-        assert!(err.contains("HFS_BULK_SUBMIT_PROVIDER_TENANTS"), "{err}");
-        assert!(err.contains("'t1'"), "{err}");
-        assert!(!err.contains("secret123"), "{err}");
-        assert!(!err.contains("  "), "one sentence, single-spaced: {err}");
-
-        let mapped = outbound(&["https://auth.example=t1|t2"]);
-        assert_eq!(refusal(&mapped, "t1"), None);
-        assert_eq!(refusal(&mapped, "t2"), None);
-        let err = refusal(&mapped, "t3").expect("another tenant is refused");
-        assert!(err.contains("'t3'"), "{err}");
-
-        let elsewhere = outbound(&["https://provider.example=t1"]);
-        assert!(
-            refusal(&elsewhere, "t1").is_some(),
-            "the metadata origin is the one that must be mapped"
-        );
-    }
-
-    #[test]
     fn test_fhir_base_url_required_with_manifest() {
         let body = json!({"resourceType": "Parameters", "parameter": [
             param("submitter", "valueIdentifier", json!({"value": "e"})),

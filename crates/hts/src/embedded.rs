@@ -748,7 +748,7 @@ mod tests {
             .with_resource_store(store)
             .with_hts_pool(pool)
             .with_max_expansion_size(config.max_expansion_size)
-        .with_max_expansion_size_ceiling(config.max_expansion_size_ceiling);
+            .with_max_expansion_size_ceiling(config.max_expansion_size_ceiling);
         let standalone = crate::server::create_app(&config, state);
         let embedded = nest_at(axum::Router::new(), "/tx", hts.api.clone());
 

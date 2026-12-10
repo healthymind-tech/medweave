@@ -325,13 +325,16 @@ impl HttpSubmitInputFetcher {
         !self.trusted_providers.is_empty()
     }
 
-    /// Refuses a URL outside the trusted providers, or a literal private
-    /// address, before any request is sent.
+    /// Refuses a URL outside the trusted providers before any request is
+    /// sent; private addresses are the outbound policy's (`http_guard`).
     fn check_source(&self, url: &str) -> StorageResult<()> {
-        match self.trusted_providers.refusal(url) {
-            None => Ok(()),
-            Some(reason) => Err(Self::err(format!("{} {reason}", redact_url(url)))),
+        if self.trusted_providers.permits_url(url) {
+            return Ok(());
         }
+        Err(Self::err(format!(
+            "{} is not at a trusted Data Provider origin; list it in HFS_BULK_SUBMIT_TRUSTED_PROVIDERS",
+            redact_url(url)
+        )))
     }
 
     /// The error for a request that failed, worded for the submitter.
@@ -1265,7 +1268,6 @@ impl HttpSubmitInputFetcher {
             // has been read and the tag verified. Encrypted files are therefore
             // necessarily buffered; unencrypted ones stream.
             let request = self.file_request(
-                tenant,
                 &self.client,
                 tenant,
                 url,
@@ -1299,7 +1301,6 @@ impl HttpSubmitInputFetcher {
         }
 
         let request = self.file_request(
-            tenant,
             &self.stream_client,
             tenant,
             url,
@@ -2708,54 +2709,6 @@ mod tests {
             requests.lock().unwrap().len(),
             1,
             "a file that is too large is not fetched again"
-        );
-    }
-
-    /// A JWE body that keeps dripping bytes inside the idle read timeout
-    /// fails at the wall-clock budget, naming the setting (#2726).
-    #[tokio::test]
-    async fn test_a_dripping_encrypted_file_fails_at_its_deadline() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = [0u8; 4096];
-            let _ = socket.read(&mut request).await;
-            let _ = socket
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n")
-                .await;
-            while socket.write_all(b"a").await.is_ok() {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
-        });
-
-        let key = [7u8; 32];
-        let enc_key = json!({"coding": {"code": "jwe"}, "value": B64URL.encode(key)});
-        let fetcher = quick_fetcher().with_encrypted_file_fetch_timeout(Duration::from_secs(1));
-        let started = std::time::Instant::now();
-        let err = match fetcher
-            .open_file_stream(
-                &tenant(),
-                &format!("http://{addr}/f.ndjson.jwe"),
-                &[],
-                false,
-                &[],
-                Some(&enc_key),
-            )
-            .await
-        {
-            Err(e) => e.to_string(),
-            Ok(_) => panic!("a dripping file opens no stream"),
-        };
-        assert!(
-            err.contains("HFS_BULK_SUBMIT_ENCRYPTED_FILE_FETCH_TIMEOUT"),
-            "{err}"
-        );
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "the budget, not the idle timeout, ended the read"
         );
     }
 

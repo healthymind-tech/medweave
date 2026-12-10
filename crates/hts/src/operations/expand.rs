@@ -2015,7 +2015,9 @@ fn adopt_limit_param(params: &mut Vec<Value>, ceiling: u32) {
         .find(|p| p.get("name").and_then(Value::as_str) == Some("limit"))
         .and_then(|p| p.get("valueInteger").and_then(Value::as_u64));
     if let (false, Some(n)) = (has_threshold, limit) {
-        params.push(json!({"name": "__max_expansion_size__", "valueInteger": n.min(u64::from(ceiling))}));
+        params.push(
+            json!({"name": "__max_expansion_size__", "valueInteger": n.min(u64::from(ceiling))}),
+        );
     }
     params.retain(|p| p.get("name").and_then(Value::as_str) != Some("limit"));
 }

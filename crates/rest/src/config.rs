@@ -1078,11 +1078,12 @@ impl ValidationConfig {
             shadow_core: env.flag("HFS_VALIDATION_SHADOW_CORE", d.shadow_core),
             ig_global: env.flag("HFS_VALIDATION_IG_GLOBAL", d.ig_global),
             rehydrate: env.flag("HFS_VALIDATION_REHYDRATE", d.rehydrate),
-            rehydrate_batch_size: env.u64(
-                "HFS_VALIDATION_REHYDRATE_BATCH_SIZE",
-                u64::from(d.rehydrate_batch_size),
-            )
-            .clamp(1, u64::from(u32::MAX)) as u32,
+            rehydrate_batch_size: env
+                .u64(
+                    "HFS_VALIDATION_REHYDRATE_BATCH_SIZE",
+                    u64::from(d.rehydrate_batch_size),
+                )
+                .clamp(1, u64::from(u32::MAX)) as u32,
             rehydrate_wait_ms: env.u64("HFS_VALIDATION_REHYDRATE_WAIT_MS", d.rehydrate_wait_ms),
             profile_cache: env.string("HFS_VALIDATION_PROFILE_CACHE"),
             signatures: env
@@ -1658,8 +1659,6 @@ impl fmt::Debug for BulkSubmitConfig {
             max_attempts,
             encrypted_file_fetch_timeout_secs,
             manifest_fetch_timeout_secs,
-            max_attempts,
-            encrypted_file_fetch_timeout_secs,
             max_manifest_bytes,
             max_encrypted_file_bytes,
             skip_unchanged,
@@ -1777,9 +1776,6 @@ impl Default for BulkSubmitConfig {
                 helios_persistence::core::bulk_submit_worker::DEFAULT_MAX_MANIFEST_ATTEMPTS,
             encrypted_file_fetch_timeout_secs: 600,
             manifest_fetch_timeout_secs: 600,
-            max_attempts:
-                helios_persistence::core::bulk_submit_worker::DEFAULT_MAX_MANIFEST_ATTEMPTS,
-            encrypted_file_fetch_timeout_secs: 600,
             max_manifest_bytes: crate::bulk_submit_fetcher::DEFAULT_MAX_MANIFEST_BYTES,
             max_encrypted_file_bytes: crate::bulk_submit_fetcher::DEFAULT_MAX_ENCRYPTED_FILE_BYTES,
             skip_unchanged: false,
@@ -1957,10 +1953,8 @@ impl BulkSubmitConfig {
                 d.max_encrypted_file_bytes,
             ),
             skip_unchanged: env.flag("HFS_BULK_SUBMIT_SKIP_UNCHANGED", d.skip_unchanged),
-            allow_subscriptions: env.flag(
-                "HFS_BULK_SUBMIT_ALLOW_SUBSCRIPTIONS",
-                d.allow_subscriptions,
-            ),
+            allow_subscriptions: env
+                .flag("HFS_BULK_SUBMIT_ALLOW_SUBSCRIPTIONS", d.allow_subscriptions),
             status_waits_for_index: env.flag(
                 "HFS_BULK_SUBMIT_STATUS_WAITS_FOR_INDEX",
                 d.status_waits_for_index,
