@@ -114,10 +114,15 @@ pub async fn import_hl7_v2_tables(
             definition: Some("header"),
             ..Default::default()
         };
-        let seed_bytes = build_native_batch(&meta, std::slice::from_ref(&root));
+        let mut seed_bytes = build_native_batch(&meta, std::slice::from_ref(&root));
+        // Unattributed like the batches below (upstream #2906): an owner-ranked
+        // seed would make the later, unranked batches a weaker import.
+        for cs in &mut seed_bytes.code_systems {
+            cs.authority_rank = crate::import::bundle_parser::AUTHORITY_UNKNOWN;
+        }
         let seed_stats = backend.import_parsed(ctx, seed_bytes).await?;
         stats.code_systems += seed_stats.code_systems;
-        stats.errors.extend(seed_stats.errors);
+        stats.take_errors(seed_stats);
 
         let total = table.entries.len();
         let total_batches = total.div_ceil(batch_size).max(1);
@@ -132,9 +137,14 @@ pub async fn import_hl7_v2_tables(
                     ..Default::default()
                 })
                 .collect();
-            let bytes = build_native_batch(&meta, &builder);
+            let mut bytes = build_native_batch(&meta, &builder);
+            // Not owned: these URLs sit under terminology.hl7.org, which the
+            // THO package owns (upstream #2906).
+            for cs in &mut bytes.code_systems {
+                cs.authority_rank = crate::import::bundle_parser::AUTHORITY_UNKNOWN;
+            }
             let chunk = backend.import_parsed(ctx, bytes).await?;
-            stats.errors.extend(chunk.errors);
+            stats.take_errors(chunk);
 
             eprintln!(
                 "[hl7-v2-tables] table {} ({}) batch {}/{total_batches} — +{} codes",

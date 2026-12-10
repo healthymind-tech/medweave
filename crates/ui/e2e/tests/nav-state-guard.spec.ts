@@ -183,6 +183,10 @@ class Tour {
     const got = await settled(this.page, want);
     const at = `${this.width} ${this.name} — ${step} (${path})`;
     if (inPlace && !(await marked(this.page))) this.problems.push(`${at}: reloaded the document (not in place)`);
+    // #2930: no page snapshot (patient data) in localStorage, ever.
+    if (await ev(this.page, () => localStorage.getItem("htmx-history-cache") !== null)) {
+      this.problems.push(`${at}: htmx-history-cache is in localStorage`);
+    }
     for (const k of Object.keys(want)) {
       if (got[k] !== want[k]) this.problems.push(`${at}: ${k} = ${JSON.stringify(got[k])}, fresh load ${JSON.stringify(want[k])}`);
     }
@@ -309,6 +313,24 @@ test.describe("navigation state guard", () => {
       }
       problems.push(...t.problems);
     }
+    expect(problems, `stale navigation state:\n${problems.join("\n")}`).toEqual([]);
+  });
+
+  test("Back / Forward restore every page type in place, with no htmx snapshot", async ({ page }) => {
+    // htmx keeps no history cache (#2930), so each step below is a history
+    // miss the shell fetches and swaps in place (shell.js restoreFromServer):
+    // the document must survive every Back and Forward (the window marker),
+    // across sidebars too, and localStorage must hold no snapshot.
+    const problems: string[] = [];
+    const t = new Tour(page, 1440, "history miss");
+    await t.start("/ui");
+    const steps = BY_TYPE.map(([, path]) => path);
+    for (const path of steps) await t.follow(path);
+    for (let i = 0; i < steps.length; i++) await t.back();
+    for (let i = 0; i < steps.length; i++) await t.forward();
+    const documents = await ev(page, () => performance.getEntriesByType("navigation").length);
+    if (documents !== 1) problems.push(`history miss: ${documents} document navigations (want 1)`);
+    problems.push(...t.problems);
     expect(problems, `stale navigation state:\n${problems.join("\n")}`).toEqual([]);
   });
 

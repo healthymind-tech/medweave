@@ -548,7 +548,8 @@ async fn websocket_binding_token_lifecycle() {
     // Generate a binding token.
     let (token, expiry) = engine
         .ws_token_manager()
-        .generate_token(TENANT_ID, "sub-ws-1");
+        .generate_token(TENANT_ID, "sub-ws-1")
+        .unwrap();
 
     assert!(!token.is_empty());
     assert!(expiry > Utc::now());

@@ -439,11 +439,10 @@ fn check_sources(req: &SubmitRequest, cfg: &BulkSubmitConfig) -> RestResult<()> 
 
 /// Refuses a kick-off that would have HFS present its outbound client
 /// identity at a Data Provider the operator has not mapped to the request's
-/// tenant (`HFS_BULK_SUBMIT_PROVIDER_TENANTS`, upstream #3004), before
-/// anything is stored. HFS presents that identity only for an
-/// `oauthMetadataUrl` and only with outbound OAuth configured, so a kick-off
-/// without either is not checked. The worker checks the token endpoint the
-/// metadata names again.
+/// tenant (`HFS_BULK_SUBMIT_PROVIDER_TENANTS`), before anything is stored.
+/// HFS presents that identity only for an `oauthMetadataUrl` and only with
+/// outbound OAuth configured, so a kick-off without either is not checked.
+/// The worker checks the token endpoint the metadata names again.
 fn check_provider_tenants(
     req: &SubmitRequest,
     cfg: &BulkSubmitConfig,

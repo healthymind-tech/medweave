@@ -734,6 +734,8 @@ ui-combobox-loading = 正在載入建議…
 ui-combobox-results-updated = 可用的建議：
 ui-combobox-error = 無法載入建議。請再試一次。
 editor-orphans-title = 這些問題尚無對應欄位——請新增相關元素以修正
+editor-too-large = 此文件過大，無法以引導式表單編輯。請在 JSON 檢視中編輯：輸入時仍會檢查，也可以儲存。
+editor-too-large-issues = 此文件的前幾個問題
 editor-hint-date = FHIR date：YYYY、YYYY-MM 或 YYYY-MM-DD
 editor-hint-datetime = FHIR dateTime：YYYY、YYYY-MM、YYYY-MM-DD，或含時區的完整時間戳記（2024-05-17T14:30:00+02:00）
 editor-hint-time = FHIR time：HH:MM:SS
@@ -1470,6 +1472,8 @@ sql-param-default = 預設值
 
 
 ## Bearer-only authentication (#1560): auth is on, no browser sign-in configured
+auth-admin-scope = 此頁面管理整個伺服器的租戶與大量匯入提交。你的登入不包含具備所需權限的系統範圍（檢視需 system/*.r、建立需 system/*.c、刪除需 system/*.d），因此請求已被拒絕。
+auth-unverified-session = 此伺服器無法驗證你登入的存取權杖，因此無法判斷你可檢視的租戶，此頁面已被拒絕。請登出後重新登入；若問題持續，請管理員檢查伺服器的權杖驗證設定（簽發者、受眾與簽章金鑰）。
 auth-bearer-only = 此伺服器已啟用身分驗證，但未設定瀏覽器登入。從瀏覽器呼叫 FHIR API 的頁面——資源、批次／交易、已儲存的查詢與偏好設定——會被以 401 拒絕。請設定 HFS_UI_LOGIN_CLIENT_ID 以啟用登入，或直接以 bearer token 使用 API。
 batch-sign-in-required = 此伺服器未設定瀏覽器登入，因此本頁面無法為請求進行身分驗證。請設定 HFS_UI_LOGIN_CLIENT_ID，才能從此處執行 bundle。
 batch-too-large = 此 bundle 超過伺服器可接受的大小。請將其拆成較小的 bundle，或提高伺服器的 HFS_MAX_BODY_SIZE。

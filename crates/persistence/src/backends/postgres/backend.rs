@@ -1806,6 +1806,21 @@ impl PostgresBackend {
         FROM resources \
         WHERE tenant_id = $1 AND resource_type = 'SearchParameter' AND is_deleted = FALSE";
 
+    /// An extractor over `registry` for `tenant_id`'s FHIR release (its
+    /// endpoint's, else this backend's), whose element types decide which
+    /// date values are `instant`s (#2962).
+    fn extractor_over(
+        &self,
+        tenant_id: &str,
+        registry: Arc<RwLock<SearchParameterRegistry>>,
+    ) -> SearchParameterExtractor {
+        let version = self
+            .registries
+            .release_for(tenant_id)
+            .unwrap_or(self.config.fhir_version);
+        SearchParameterExtractor::new(registry, version)
+    }
+
     /// Builds a fresh tenant registry using the caller's guarded transaction.
     ///
     /// The process-local overlay cache can lag writes from another HFS process.
@@ -1863,13 +1878,13 @@ impl PostgresBackend {
             .registries
             .authoritative_cached(tenant_id, &fingerprint)
         {
-            return Ok(SearchParameterExtractor::new(registry));
+            return Ok(self.extractor_over(tenant_id, registry));
         }
         let definitions = self.read_stored_overlay(client, tenant_id).await?;
         let registry = self.overlay_registry(tenant_id, &definitions);
         self.registries
             .cache_authoritative(tenant_id, fingerprint, registry.clone());
-        Ok(SearchParameterExtractor::new(registry))
+        Ok(self.extractor_over(tenant_id, registry))
     }
 
     /// The extractor a write hands to its index step.
@@ -1933,9 +1948,7 @@ impl PostgresBackend {
         C: GenericClient + Sync + ?Sized,
     {
         if !extracts {
-            return Ok(SearchParameterExtractor::new(
-                self.registries.base_for(tenant_id),
-            ));
+            return Ok(self.extractor_over(tenant_id, self.registries.base_for(tenant_id)));
         }
         // Fast path: this overlay was validated moments ago and this
         // transaction has no uncommitted SearchParameter of its own, so skip
@@ -1948,7 +1961,7 @@ impl PostgresBackend {
                 self.overlay_fingerprint_ttl,
             )
         {
-            return Ok(SearchParameterExtractor::new(registry));
+            return Ok(self.extractor_over(tenant_id, registry));
         }
         let fingerprint = self.overlay_fingerprint(client, tenant_id).await?;
         let cached = self
@@ -1967,7 +1980,7 @@ impl PostgresBackend {
             {
                 overlay.validated_at = Some(std::time::Instant::now());
             }
-            return Ok(SearchParameterExtractor::new(registry));
+            return Ok(self.extractor_over(tenant_id, registry));
         }
         let definitions = self.read_stored_overlay(client, tenant_id).await?;
         let registry = self.overlay_registry(tenant_id, &definitions);
@@ -1985,7 +1998,7 @@ impl PostgresBackend {
             // previous overlay; drop it so it rebuilds from the fresh one.
             self.registries.invalidate(tenant_id);
         }
-        Ok(SearchParameterExtractor::new(registry))
+        Ok(self.extractor_over(tenant_id, registry))
     }
 
     /// TTL-cache refresh (#235): reload the stored-param cache from storage and

@@ -243,6 +243,8 @@ fn read_reach(scopes: &ScopeSet, ty: &str) -> Reach {
 struct Ctx {
     principal: Principal,
     registry: Arc<RwLock<SearchParameterRegistry>>,
+    /// The request's FHIR release, whose element types the extractor uses.
+    fhir_version: helios_fhir::FhirVersion,
 }
 
 impl Ctx {
@@ -261,7 +263,8 @@ impl Ctx {
             // know can never be shown to hold.
             return false;
         };
-        let extractor = SearchParameterExtractor::new(Arc::clone(&self.registry));
+        let extractor =
+            SearchParameterExtractor::new(Arc::clone(&self.registry), self.fhir_version);
         let Ok(values) = extractor.extract_for_param(resource, &definition) else {
             return false;
         };
@@ -499,6 +502,7 @@ where
     let ctx = Ctx {
         principal: principal.clone(),
         registry: state.storage().search_param_registry(tenant.context()),
+        fhir_version: state.request_fhir_version(),
     };
     let max_body = state.config().max_body_size;
     let request = Request::from_parts(parts, body);

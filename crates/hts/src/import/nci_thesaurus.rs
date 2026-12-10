@@ -23,8 +23,8 @@ use crate::import::bundle_builder::{
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const NCI_URL: &str = "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl";
-const NCI_ID: &str = "nci-thesaurus";
+pub(crate) const NCI_URL: &str = "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl";
+pub(crate) const NCI_ID: &str = "nci-thesaurus";
 const NCI_NAME: &str = "NCIt";
 const NCI_TITLE: &str = "NCI Thesaurus (NCIt)";
 
@@ -90,7 +90,7 @@ pub async fn import_nci_thesaurus(
     let seed = build_native_batch(&meta, &[]);
     let seed_stats = backend.import_parsed(ctx, seed).await?;
     stats.code_systems = seed_stats.code_systems;
-    stats.errors.extend(seed_stats.errors);
+    stats.take_errors(seed_stats);
 
     let total = concepts.len();
     let total_batches = total.div_ceil(batch_size).max(1);
@@ -127,7 +127,7 @@ pub async fn import_nci_thesaurus(
 
         let bytes = build_native_batch(&meta, &builder);
         let chunk = backend.import_parsed(ctx, bytes).await?;
-        stats.errors.extend(chunk.errors);
+        stats.take_errors(chunk);
 
         eprintln!(
             "[nci-thesaurus] batch {}/{total_batches} — +{} concepts (total: {})",

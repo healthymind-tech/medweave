@@ -419,6 +419,27 @@ For a capability-by-capability narrative of FHIR Search against the [spec](https
 | [Bulk Submit ingest](https://build.fhir.org/ig/HL7/bulk-data/en/submit.html)                | ✓      | ✓          | ✓       | ○         | ○     | ○             | ✓   |
 | [Bulk Submit REST worker](https://build.fhir.org/ig/HL7/bulk-data/en/submit.html)           | ✓      | ✓          | ✓       | ✗         | ✗     | ✗             | ‡✓  |
 
+**What `/metadata` lists.** Each resource's `searchParam` list keeps only the parameters the
+configured backend's `SearchProvider::serves_search_param` serves (#2593). For the common `_text`
+and `_content` it follows the Special Parameters rows above. `_filter` is not listed on any
+backend, SQLite included: `/metadata` lists no registered parameter whose code starts with `_`
+other than the common ones.
+
+- SQLite, PostgreSQL and Elasticsearch list `_text` and `_content` but no `special` parameter
+  they build no condition for: `Location.near`, and from R5 `Location.contains` and
+  `Composition.section-text`. A search for one answers `400`.
+- MongoDB lists no `special` parameter except `_list`: `_text` and `_content` answer `501` (the
+  ○ cells above), and `near`, `contains` and `section-text` answer `400`.
+- `_list`, and from R5 `_in`, are listed wherever the backend serves `_id`: the REST layer
+  resolves both into an `_id` filter before the backend runs.
+- A composite parameter is listed only when each of its components is in the registry and
+  served. So no backend lists `Composition.section-code-text` (R5 and later), whose
+  `section-text` component no backend evaluates, nor the R5 and R6 composites whose component
+  definitions the spec bundles do not publish (`Ingredient.strength-concentration-ratio` in
+  both, `ResearchStudy.progress-status-state-actual` in R5 only, ...; #2774 lists them).
+- A composite backend answers for the backend its search reaches, so `sqlite-elasticsearch`
+  follows Elasticsearch.
+
 **Notes on partial cells:**
 
 - **Sorting** — SQLite and PostgreSQL sort by any indexed search parameter (string, token,
@@ -2873,7 +2894,7 @@ cargo test -p helios-persistence --test s3_tests --features s3
 - [x] History provider traits (instance, type, system)
 - [x] Search provider traits (basic, chained, \_include, terminology)
 - [x] Transaction traits (ACID, bundles)
-- [x] `CapabilityProvider` summary trait (not what `/metadata` is built from: the REST layer reads `SearchProvider::supports_search`, `ConditionalStorage::supports_conditional` and the other per-capability methods)
+- [x] `CapabilityProvider` summary trait (not what `/metadata` is built from: the REST layer reads `SearchProvider::supports_search`, `SearchProvider::serves_search_param`, `ConditionalStorage::supports_conditional` and the other per-capability methods)
 
 ### Phase 3: Tenant Isolation
 
@@ -3016,6 +3037,13 @@ and resolves every Quantity-typed parameter from the search-parameter registry
 custom ones); a builder without a registry falls back to the spec's quantity
 names.
 
+SQLite bounds a `_filter`. A search is refused with `400` when one expression
+is longer than 64 KiB, nests `( … )` groups deeper than 32, or holds more than
+256 comparisons, and when the `_filter` expressions of the search hold more
+than 256 comparisons together (a value is split at unescaped commas, and the
+parameter can repeat). The limits are `MAX_FILTER_LEN`, `MAX_FILTER_DEPTH` and
+`MAX_FILTER_COMPARISONS` in `backends/sqlite/search/filter_parser.rs`.
+
 **Upgrading from a build before #2602.** Each backend gains a high bound on the
 quantity row (SQLite schema 49 and PostgreSQL schema 56 migrate and backfill
 `high = value`; MongoDB backfills at startup under search index generation 8, in
@@ -3128,9 +3156,24 @@ only rewritten by a reindex. MongoDB does not canonicalize and is unaffected.
 
 **Date prefix semantics (range targets, #1391):**
 
-- Every indexed date value is a range `[start, end)`. A point value such as
-  `birthDate` or `effectiveDateTime` runs to the end of its own precision
-  (`2020-03` is `[2020-03-01, 2020-04-01)`). A `Period`, and a `Timing`'s
+- Every indexed date value is a range `[start, end)`. A `date` or `dateTime`
+  value such as `birthDate` or `effectiveDateTime` runs to the end of its own
+  precision (`2020-03` is `[2020-03-01, 2020-04-01)`). An `instant` value such
+  as `DiagnosticReport.issued` or `Observation.effectiveInstant` is a point, "an
+  interval with an effective width of 0"
+  ([search.html#date](https://hl7.org/fhir/R4/search.html#date)): it runs for
+  one unit of the backend's storage resolution, whatever precision it is
+  written to, so `2020-01-01T10:00:00Z` is `[10:00:00.000, 10:00:00.001)` on
+  SQLite, MongoDB and Elasticsearch and `[10:00:00, 10:00:00.000001)` on
+  PostgreSQL (#2962). The element type comes from the backend's FHIR version
+  (`DiagnosticReport.issued` is a `dateTime` in R6), for a union member that
+  is a plain path to the element, including the `instant` arm of a choice
+  (`Observation.effective`, `effective.ofType(instant)`); a member of any other
+  shape, such as R5's `(start | requestedPeriod.start).first()` for
+  `Appointment.date`, keeps the range of its written precision. A value too
+  coarse to be a valid `instant` (`2020-01-01`) also keeps its range. Rows
+  indexed before #2962 keep the one-unit range until the resource is written
+  again or `$reindex` runs. A `Period`, and a `Timing`'s
   `repeat.boundsPeriod`, is **one** range from its `start` to the end of its
   `end` at that value's precision. A missing `start` or `end` is unbounded,
   stored as the supported-range limit (year 1 / year 9999). One rule for all

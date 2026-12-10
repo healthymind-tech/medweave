@@ -158,6 +158,12 @@ pub struct HtsConfig {
         value_parser = helios_env_switch::arg::default_on
     )]
     pub auto_supplements: bool,
+    /// Largest expansion size a request may ask for through the
+    /// `X-TOO-COSTLY-THRESHOLD` header. The header lowers the limit for its
+    /// own request or raises it up to this value, never beyond. A value
+    /// below `HTS_MAX_EXPANSION_SIZE` is treated as `HTS_MAX_EXPANSION_SIZE`.
+    #[arg(long, env = "HTS_MAX_EXPANSION_SIZE_CEILING", default_value = "100000")]
+    pub max_expansion_size_ceiling: u32,
 
     /// Directory of terminology distribution files to auto-import on first
     /// run. When set and pointing at an existing directory, the server
@@ -357,6 +363,7 @@ impl fmt::Debug for HtsConfig {
             cors_origins,
             max_body_size,
             max_expansion_size,
+            max_expansion_size_ceiling,
             bootstrap_dir,
             bootstrap_batch_size,
             import_languages,
@@ -387,6 +394,7 @@ impl fmt::Debug for HtsConfig {
             .field("cors_origins", cors_origins)
             .field("max_body_size", max_body_size)
             .field("max_expansion_size", max_expansion_size)
+            .field("max_expansion_size_ceiling", max_expansion_size_ceiling)
             .field("bootstrap_dir", bootstrap_dir)
             .field("bootstrap_batch_size", bootstrap_batch_size)
             .field("import_languages", import_languages)
@@ -432,6 +440,7 @@ impl Default for HtsConfig {
             request_timeout: 30,
             max_expansion_size: 10_000,
             auto_supplements: true,
+            max_expansion_size_ceiling: 100_000,
             bootstrap_dir: String::new(),
             cache_sync_interval_ms: 1000,
             bootstrap_batch_size: 5000,

@@ -377,21 +377,30 @@ fn write_code_system(
     // letting the second import collide on the primary key and silently get
     // dropped by INSERT OR IGNORE.
     let preferred_id = storage_id_for(&cs.id, cs.version.as_deref());
-    let existing_for_url_version: Option<String> = conn
+    let existing_for_url_version: Option<(String, Option<i32>)> = conn
         .query_row(
-            "SELECT id FROM code_systems \
+            "SELECT id, authority_rank FROM code_systems \
              WHERE url = ?1 AND COALESCE(version, '') = COALESCE(?2, '')",
             rusqlite::params![cs.url, cs.version],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
+    if let Some((_, Some(existing_rank))) = &existing_for_url_version {
+        bundle_parser::check_authority(
+            "CodeSystem",
+            &cs.url,
+            cs.version.as_deref(),
+            *existing_rank,
+            cs.authority_rank,
+        )?;
+    }
     // The declared id the row had before this write: a re-import under a
     // different id moves the row to another declared-id group.
-    let previous_declared = existing_for_url_version
-        .as_deref()
-        .and_then(|sid| crate::backends::sqlite::fhir_ids::declared_of(conn, "code_systems", sid));
-    let storage_id = if let Some(id) = existing_for_url_version {
+    let previous_declared = existing_for_url_version.as_ref().and_then(|(sid, _)| {
+        crate::backends::sqlite::fhir_ids::declared_of(conn, "code_systems", sid)
+    });
+    let storage_id = if let Some((id, _)) = existing_for_url_version {
         id
     } else {
         let preferred_taken: bool = conn
@@ -702,19 +711,28 @@ fn write_value_set(
     // existing row for the matching (url, version) or mint a fresh UUID so
     // the second import doesn't silently get dropped by INSERT OR IGNORE.
     let preferred_id = storage_id_for(&vs.id, vs.version.as_deref());
-    let existing_for_url_version: Option<String> = conn
+    let existing_for_url_version: Option<(String, Option<i32>)> = conn
         .query_row(
-            "SELECT id FROM value_sets \
+            "SELECT id, authority_rank FROM value_sets \
              WHERE url = ?1 AND COALESCE(version, '') = COALESCE(?2, '')",
             rusqlite::params![vs.url, vs.version],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
-    let previous_declared = existing_for_url_version
-        .as_deref()
-        .and_then(|sid| crate::backends::sqlite::fhir_ids::declared_of(conn, "value_sets", sid));
-    let storage_id = if let Some(id) = existing_for_url_version {
+    if let Some((_, Some(existing_rank))) = &existing_for_url_version {
+        bundle_parser::check_authority(
+            "ValueSet",
+            &vs.url,
+            vs.version.as_deref(),
+            *existing_rank,
+            vs.authority_rank,
+        )?;
+    }
+    let previous_declared = existing_for_url_version.as_ref().and_then(|(sid, _)| {
+        crate::backends::sqlite::fhir_ids::declared_of(conn, "value_sets", sid)
+    });
+    let storage_id = if let Some((id, _)) = existing_for_url_version {
         id
     } else {
         let preferred_taken: bool = conn
@@ -852,15 +870,26 @@ fn write_concept_map(
     // keyed on the unique url replaced whatever version was there, so the
     // last import won); a re-import of the same version replaces its row.
     // Storage id: the FHIR id when free, else `<id>|<version>`, else a UUID.
-    let existing: Option<String> = conn
+    let existing: Option<(String, Option<i32>)> = conn
         .query_row(
-            "SELECT id FROM concept_maps \
+            "SELECT id, authority_rank FROM concept_maps \
              WHERE url = ?1 AND COALESCE(version, '') = COALESCE(?2, '')",
             rusqlite::params![cm.url, cm.version],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
+    // A weaker source cannot replace a map an owning package wrote (#2905).
+    if let Some((_, Some(existing_rank))) = &existing {
+        bundle_parser::check_authority(
+            "ConceptMap",
+            &cm.url,
+            cm.version.as_deref(),
+            *existing_rank,
+            cm.authority_rank,
+        )?;
+    }
+    let existing = existing.map(|(id, _)| id);
     let previous_declared = existing
         .as_deref()
         .and_then(|sid| crate::backends::sqlite::fhir_ids::declared_of(conn, "concept_maps", sid));
@@ -888,7 +917,8 @@ fn write_concept_map(
                 .map_err(|e| HtsError::StorageError(e.to_string()))?;
             conn.execute(
                 "UPDATE concept_maps SET name = ?2, title = ?3, source_uri = ?4, \
-                 target_uri = ?5, status = ?6, resource_json = ?7, version_sort = ?8 \
+                 target_uri = ?5, status = ?6, resource_json = ?7, version_sort = ?8, \
+                 authority_rank = MIN(COALESCE(authority_rank, ?10), ?9) \
                  WHERE id = ?1",
                 rusqlite::params![
                     id,
@@ -899,6 +929,8 @@ fn write_concept_map(
                     cm.status,
                     resource_json,
                     version_sort_key(cm.version.as_deref()),
+                    cm.authority_rank,
+                    bundle_parser::AUTHORITY_UNCLAIMED,
                 ],
             )
             .map_err(|e| HtsError::StorageError(e.to_string()))?;
@@ -916,8 +948,8 @@ fn write_concept_map(
             conn.execute(
                 "INSERT INTO concept_maps
                  (id, url, version, name, title, source_uri, target_uri, status, resource_json,
-                  created_at, version_sort)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                  created_at, version_sort, authority_rank)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 rusqlite::params![
                     id,
                     cm.url,
@@ -930,6 +962,7 @@ fn write_concept_map(
                     resource_json,
                     now,
                     version_sort_key(cm.version.as_deref()),
+                    cm.authority_rank,
                 ],
             )
             .map_err(|e| HtsError::StorageError(e.to_string()))?;

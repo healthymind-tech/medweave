@@ -56,6 +56,9 @@ async fn start_http_postgres_for_test()
         // postgres:11, which is EOL and predates `plan_cache_mode` — a GUC
         // the backend sends as a startup option, so PG 11 rejects every
         // connection FATAL. The rest of the repo runs 16.
+        //
+        // The default 60 s startup timeout is too short on a loaded CI Docker
+        // host. 120 s matches the other testcontainer suites (upstream #3173).
         match container_cleanup::with_cleanup_label(
             Postgres::default().with_tag("16-alpine").with_cmd([
                 "-c",
@@ -64,6 +67,7 @@ async fn start_http_postgres_for_test()
                 "max_connections=2000",
             ]),
         )
+        .with_startup_timeout(std::time::Duration::from_secs(120))
         .start()
         .await
         {
@@ -622,6 +626,30 @@ impl TestAppPg {
     #[allow(dead_code)]
     pub fn database_url(&self) -> &str {
         &self.url
+    }
+
+    /// POST a FHIR JSON body to `path` with one extra request header,
+    /// returning only the status.
+    pub async fn post_fhir_status_with_header(
+        &self,
+        path: &str,
+        body: impl Into<String>,
+        header: (&str, &str),
+    ) -> StatusCode {
+        self.router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(path)
+                    .header("content-type", "application/fhir+json")
+                    .header(header.0, header.1)
+                    .body(Body::from(body.into()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
     }
 
     /// POST a FHIR JSON body to `path`, returning `(status, response_body)`.

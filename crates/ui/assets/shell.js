@@ -1300,7 +1300,13 @@
   });
 
   document.addEventListener("htmx:afterSettle", function (event) {
-    if (!navigated) {
+    // Only the navigation's own swap (boosted, or a history restore, which
+    // swaps as a boosted request) finishes the navigation. A fragment (a
+    // list's live refresh, say) that settles between a navigation's
+    // `beforeSwap` and its settle must not consume `navigated`: the
+    // navigation would then finish as a fragment, without its sidebar,
+    // title, body classes or active entry.
+    if (!navigated || !isBoosted(event.detail || {})) {
       // A fragment swap: its old elements' pages end, its new ones start.
       sweepPages();
       var t = event.detail && event.detail.target;
@@ -1706,9 +1712,9 @@
      every page script in this document (a second, dead code editor; every
      document listener bound twice — a Delete sent twice). Its snapshot is
      never saved (`hx-history="false"` on #main while it is shown, also
-     dropping a snapshot saved before this rule), and a cache miss reloads
-     the address instead of fetching it into the live page
-     (`refreshOnHistoryMiss` in the layout's htmx-config). */
+     dropping a snapshot saved before this rule), and a history miss that
+     lands on such a page reloads the address instead of swapping it into
+     the live page (`restoreFromServer`). */
 
   function needsFreshDocument(main) {
     if (!main) return false;
@@ -1729,6 +1735,112 @@
       var kept = cache.filter(function (item) { return item && item.url !== here; });
       if (kept.length !== cache.length) localStorage.setItem(key, JSON.stringify(kept));
     } catch (e) {}
+  }
+
+  /* ---- Back/Forward without a reload ------------------------------------
+     htmx keeps no history snapshots (`historyCacheSize:0`, upstream #2930:
+     a snapshot of a page is patient data in localStorage), so every
+     Back/Forward is a cache miss. With `refreshOnHistoryMiss:false` htmx
+     would fetch the page itself and swap it raw into `#main-host`, running
+     the page's scripts a second time and skipping the body classes, the
+     sidebar of another endpoint and the per-endpoint metas. Its request is
+     taken over instead (the miss event hands out the XHR before it is
+     sent): the page is fetched with `HX-History-Restore-Request` (the
+     server answers the full page, see `shell::boosted_is_a_page`) and goes
+     through the same swap as an in-place navigation — `#main` replaced,
+     scripts marked and loaded once, `htmx:afterSettle` finishing the
+     navigation (title, metas, body classes, sidebar, active entry, page
+     inits). No document navigation happens; only a page that needs a
+     fresh document (or a sign-in page, a non-HTML answer, a build change)
+     is loaded as one. */
+  var scrollByUrl = {};
+  document.addEventListener("htmx:beforeHistorySave", function () {
+    // In memory only: where the page being left was scrolled to.
+    scrollByUrl[shownUrl] = window.scrollY;
+  });
+
+  document.addEventListener("htmx:historyCacheMiss", function (event) {
+    var detail = event.detail || {};
+    var xhr = detail.xhr;
+    if (!xhr) return;
+    var path = detail.path || location.pathname + location.search;
+    xhr.send = function () {
+      restoreFromServer(path);
+    };
+  });
+
+  function restoreFromServer(path) {
+    var seq = ++navSeq;
+    var url = new URL(path, location.href).href;
+    var scroll = scrollByUrl[url];
+    startProgress();
+    var headers = { "HX-Request": "true", "HX-History-Restore-Request": "true", "HX-Current-URL": location.href };
+    if (build) headers["X-HM-Build"] = build;
+    fetch(url, { credentials: "same-origin", cache: "no-store", headers: headers })
+      .then(function (response) {
+        return response.text().then(function (text) {
+          return { response: response, text: text };
+        });
+      })
+      .then(function (r) {
+        if (seq !== navSeq) return;
+        var type = r.response.headers.get("Content-Type") || "";
+        var doc = type.indexOf("text/html") >= 0 ? parser.parseFromString(r.text, "text/html") : null;
+        var next = doc && doc.getElementById("main");
+        var current = document.getElementById("main");
+        // As for an in-place navigation (`htmx:beforeSwap`): any console page
+        // with a `#main` is swapped, an error page (404 …) included; a sign-in
+        // page, a bare error, a new build or a page whose scripts need a
+        // document of their own loads as one.
+        if (r.response.headers.get("HX-Refresh") === "true" || !next || !current || needsFreshDocument(next)) {
+          stopProgress();
+          if (next && needsFreshDocument(next)) learn(new URL(url).pathname);
+          location.reload();
+          return;
+        }
+        markScripts(next);
+        var key = doc.body ? doc.body.getAttribute("data-nav-key") : null;
+        nextNav = null;
+        if (key && key !== document.body.getAttribute("data-nav-key")) {
+          nextNav = { key: key, nav: doc.getElementById("sidebar-nav") };
+        }
+        var heads = {};
+        HEAD_METAS.forEach(function (name) {
+          var m = doc.querySelector('meta[name="' + name + '"]');
+          if (m) heads[name] = m.getAttribute("content");
+        });
+        viewTransition = false;
+        navDir = null;
+        document.documentElement.removeAttribute("data-nav-dir");
+        navigated = {
+          heads: heads,
+          title: doc.title,
+          bodyClass: doc.body ? doc.body.getAttribute("class") || "" : "",
+          method: "get",
+        };
+        destroyPages(current);
+        stopProgress();
+        window.htmx.swap(
+          current,
+          next.outerHTML,
+          { swapStyle: "outerHTML", swapDelay: 0, settleDelay: 0 },
+          {
+            eventInfo: {
+              target: current,
+              historyRestore: true,
+              pathInfo: { requestPath: path, responsePath: path },
+              requestConfig: { boosted: true, verb: "get", path: path },
+            },
+          }
+        );
+        window.scrollTo(0, typeof scroll === "number" ? scroll : 0);
+      })
+      .catch(function () {
+        if (seq !== navSeq) return;
+        stopProgress();
+        var data = document.body.dataset;
+        panel(data.msgNavOffline || "The server could not be reached.", url);
+      });
   }
 
   /* Back/Forward with an unsaved draft asks first, like a link does: htmx
@@ -1764,6 +1876,10 @@
   document.addEventListener("htmx:load", guardHistory);
 
   function start() {
+    // Snapshots an older build (or another tab before #2930) left behind.
+    try {
+      localStorage.removeItem("htmx-history-cache");
+    } catch (e) {}
     guardHistory();
     keepOutOfHistory(document.getElementById("main"));
     autoExpand(document.getElementById("main"));

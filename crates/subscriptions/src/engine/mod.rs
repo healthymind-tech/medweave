@@ -414,6 +414,87 @@ impl SubscriptionEngine {
                 .has_matching_topic(tenant_id, resource_type, event_type)
     }
 
+    /// A purge erased stored resources with no per-resource delete notice
+    /// (upstream #2814): drop the topics, subscriptions and bound clients
+    /// derived from them, the way a FHIR delete notice does.
+    ///
+    /// Not called for a deregistration alone: that keeps the tenant's data,
+    /// and unless `HFS_TENANT_REQUIRE_PROVISIONED` is set the tenant stays
+    /// usable, so its stored subscriptions keep delivering.
+    pub async fn on_erased(&self, tenant_id: &str, scope: &helios_persistence::core::ErasedScope) {
+        use helios_persistence::core::ErasedScope;
+        match scope {
+            ErasedScope::Instance { resource_type, id } => {
+                self.forget_resource(tenant_id, resource_type, id).await
+            }
+            ErasedScope::Type(resource_type) => self.forget_type(tenant_id, resource_type).await,
+            ErasedScope::Tenant => {
+                for resource_type in ["Subscription", "SubscriptionTopic", "Basic"] {
+                    self.forget_type(tenant_id, resource_type).await;
+                }
+                for url in self.topic_registry.list_topics(tenant_id) {
+                    self.topic_registry.remove_topic(tenant_id, &url);
+                }
+            }
+        }
+    }
+
+    async fn forget_type(&self, tenant_id: &str, resource_type: &str) {
+        let ids: Vec<String> = match resource_type {
+            "Subscription" => self
+                .manager
+                .all_subscriptions()
+                .into_iter()
+                .filter(|s| s.tenant_id == tenant_id)
+                .map(|s| s.id)
+                .collect(),
+            "SubscriptionTopic" | "Basic" => self
+                .topic_resource_index
+                .iter()
+                .filter(|entry| entry.key().0 == tenant_id && entry.key().1 == resource_type)
+                .map(|entry| entry.key().2.clone())
+                .collect(),
+            _ => return,
+        };
+        for id in ids {
+            self.forget_resource(tenant_id, resource_type, &id).await;
+        }
+    }
+
+    /// Routes an erased Subscription, SubscriptionTopic or R4 Basic topic
+    /// through the path a payload-free delete event takes.
+    async fn forget_resource(&self, tenant_id: &str, resource_type: &str, id: &str) {
+        if !Self::is_lifecycle_type(resource_type) {
+            return;
+        }
+        let event = ResourceEvent {
+            tenant_id: TenantId::new(tenant_id.to_string()),
+            // `default_enabled`, not `default`: this compiles without R4. It
+            // is R4 whenever R4 is enabled, the only version with `Basic`
+            // topics.
+            fhir_version: FhirVersion::default_enabled(),
+            resource_type: resource_type.to_string(),
+            resource_id: id.to_string(),
+            version_id: String::new(),
+            event_type: ResourceEventType::Delete,
+            resource: None,
+            previous_resource: None,
+            timestamp: Utc::now(),
+        };
+        match resource_type {
+            "Subscription" => {
+                self.handle_subscription_event(&event).await;
+                // After the deregistration, so a delivery still in flight
+                // cannot record into the counters again.
+                self.delivery_stats.remove(tenant_id, id);
+            }
+            "SubscriptionTopic" => self.handle_topic_event(&event).await,
+            _ => {
+                self.handle_r4_basic_topic_event(&event).await;
+            }
+        }
+    }
+
     /// Called after a resource write has been committed.
     ///
     /// This method:
@@ -817,11 +898,21 @@ impl SubscriptionEngine {
             {
                 Ok(sub) => sub,
                 Err(e) => {
+                    // The stored resource is the record of truth. When the
+                    // engine cannot represent it, it must hold no serving
+                    // registration for the id either: the previous
+                    // generation would otherwise keep delivering with the
+                    // previous channel while GET shows the rewrite (status
+                    // off, a new endpoint). Upstream #2811.
+                    let retired = self.manager.deregister(tenant_id, subscription_id);
+                    self.ws_manager
+                        .remove_all_clients(tenant_id, subscription_id);
                     warn!(
                         tenant_id,
                         subscription_id,
                         error = %e,
-                        "Failed to register subscription"
+                        retired,
+                        "Failed to register subscription; previous registration retired"
                     );
                     return None;
                 }
@@ -1871,11 +1962,14 @@ impl SubscriptionEngine {
 
     /// Mints a single-use WebSocket binding token — in the shared store
     /// when clustered (redeemable on any instance), else in the local map.
+    /// `Ok(None)`: the subscription already holds
+    /// [`MAX_PENDING_TOKENS_PER_SUBSCRIPTION`](crate::channels::ws_token::MAX_PENDING_TOKENS_PER_SUBSCRIPTION)
+    /// unused local tokens (upstream v0.2.11, #2844).
     pub async fn generate_ws_token(
         &self,
         tenant_id: &str,
         subscription_id: &str,
-    ) -> Result<(String, DateTime<Utc>), crate::error::SubscriptionError> {
+    ) -> Result<Option<(String, DateTime<Utc>)>, crate::error::SubscriptionError> {
         match &self.cluster {
             Some(cluster) => {
                 cluster
@@ -1888,6 +1982,7 @@ impl SubscriptionEngine {
                         ),
                     )
                     .await
+                    .map(Some)
                     .map_err(|e| {
                         crate::error::SubscriptionError::Internal(format!(
                             "failed to mint binding token: {e}"
@@ -2739,6 +2834,58 @@ mod tests {
         // Subscription should be registered.
         let sub = engine.manager().get_subscription("t1", "sub-1");
         assert!(sub.is_some());
+    }
+
+    /// A committed rewrite the engine cannot register (here: a topic the
+    /// tenant does not hold) retires the previous registration instead of
+    /// leaving it delivering while the stored resource says otherwise.
+    #[tokio::test]
+    async fn a_rewrite_the_engine_cannot_register_retires_the_previous_registration() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let engine = make_engine("http://localhost:8080");
+        engine.topic_registry().add_topic("t1", encounter_topic());
+        let endpoint = format!("{}/webhook", server.uri());
+        let event = |version: &str, event_type: ResourceEventType, topic: &str| ResourceEvent {
+            tenant_id: TenantId::new("t1"),
+            fhir_version: FhirVersion::default(),
+            resource_type: "Subscription".to_string(),
+            resource_id: "sub-1".to_string(),
+            version_id: version.to_string(),
+            event_type,
+            resource: Some(crate::manager::tests::build_subscription_json(
+                topic,
+                "rest-hook",
+                Some(&endpoint),
+            )),
+            previous_resource: None,
+            timestamp: Utc::now(),
+        };
+
+        engine
+            .on_resource_event(event(
+                "1",
+                ResourceEventType::Create,
+                "http://example.org/topic/encounter-start",
+            ))
+            .await;
+        assert!(engine.manager().get_subscription("t1", "sub-1").is_some());
+
+        engine
+            .on_resource_event(event(
+                "2",
+                ResourceEventType::Update,
+                "http://example.org/topic/not-in-this-tenant",
+            ))
+            .await;
+        assert!(
+            engine.manager().get_subscription("t1", "sub-1").is_none(),
+            "the previous registration must not keep serving"
+        );
     }
 
     #[tokio::test]

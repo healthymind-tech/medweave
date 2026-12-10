@@ -749,6 +749,17 @@ where
                     )
                     .await?;
                 }
+                if let Some(principal) = principal {
+                    admit_subscription_authority_entry(
+                        state,
+                        &tenant,
+                        fhir_version,
+                        index,
+                        &bundle_entry,
+                        principal,
+                    )
+                    .await?;
+                }
                 // An instance read runs inside the storage transaction on
                 // `bundle_entry.url`; it reads the address judged above and
                 // nothing else.

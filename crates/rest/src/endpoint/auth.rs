@@ -77,6 +77,9 @@ pub struct AuthBase {
     pub admin: Option<helios_admin_auth::AdminGate>,
     /// URL-path tenant routing (`url_path`/`both`).
     pub tenant_url_routing: bool,
+    /// The server's public base URL (`HFS_BASE_URL`), whose origin a
+    /// session-cookie write must come from.
+    pub public_base_url: String,
 }
 
 impl AuthBase {
@@ -88,6 +91,7 @@ impl AuthBase {
             audit_exclusion_filter: state.audit_exclusion_filter.clone(),
             admin: state.admin.clone(),
             tenant_url_routing: state.tenant_url_routing,
+            public_base_url: state.public_base_url.clone(),
         }
     }
 
@@ -99,6 +103,7 @@ impl AuthBase {
             audit_exclusion_filter: ExclusionFilter::new(vec![]),
             admin: None,
             tenant_url_routing: false,
+            public_base_url: String::new(),
         }
     }
 }
@@ -607,6 +612,7 @@ impl AuthHook {
                         // The web UI login (#1449) holds tokens of the
                         // environment's IdP; it is not a credential here.
                         sessions: None,
+                        public_base_url: self.base.public_base_url.clone(),
                         admin: if auth.accept_admin_credential {
                             self.admin_gate()
                         } else {

@@ -781,7 +781,11 @@ impl SqliteBackend {
     /// A value extractor over a tenant's registry, for indexing that tenant's
     /// resources.
     pub(crate) fn tenant_extractor(&self, tenant_id: &str) -> SearchParameterExtractor {
-        SearchParameterExtractor::new(self.tenant_registry(tenant_id))
+        let version = self
+            .registries
+            .release_for(tenant_id)
+            .unwrap_or(self.config.fhir_version);
+        SearchParameterExtractor::new(self.tenant_registry(tenant_id), version)
     }
 
     /// Configure connection settings.

@@ -477,6 +477,7 @@ async fn build_overlay<B: TerminologyBackend>(
         .await?;
     let mut overlay = AppState::new(overlay_backend)
         .with_max_expansion_size(state.max_expansion_size)
+        .with_max_expansion_size_ceiling(state.max_expansion_size_ceiling)
         .with_auto_supplements(state.auto_supplements);
     overlay.is_tx_overlay = true;
     overlay.auto_supplements_skip = Arc::new(

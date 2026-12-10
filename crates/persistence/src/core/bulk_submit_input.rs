@@ -99,9 +99,8 @@ pub enum FileTokenError {
         token_origin: String,
     },
     /// The Data Provider at `origin` is not mapped to the submission's
-    /// tenant (`HFS_BULK_SUBMIT_PROVIDER_TENANTS`, upstream #3004), so HFS
-    /// does not spend its outbound client identity there on that tenant's
-    /// behalf.
+    /// tenant (`HFS_BULK_SUBMIT_PROVIDER_TENANTS`), so HFS does not spend its
+    /// outbound client identity there on that tenant's behalf.
     UnboundProvider {
         /// The metadata URL or token endpoint, reduced to its origin.
         origin: String,
@@ -157,7 +156,7 @@ pub trait FileTokenProvider: Send + Sync {
     /// travel to a host the submitter chose. `tenant` is the tenant the
     /// submission belongs to: HFS uses its outbound identity only at a
     /// provider the operator mapped to that tenant, and a token obtained for
-    /// one tenant is never served to another (upstream #3004).
+    /// one tenant is never served to another.
     async fn token(
         &self,
         tenant: &TenantId,
@@ -176,8 +175,13 @@ pub trait SubmitInputFetcher: Send + Sync {
     /// `encryption_key` carries the `fileEncryptionKey` descriptor: the submit
     /// spec has the Data Provider encrypt the manifest as well as the files it
     /// lists, so implementations decrypt the response before parsing it.
+    ///
+    /// `tenant` is the tenant the submission belongs to, the one any token
+    /// is obtained for (see [`FileTokenProvider::token`]); the same holds for
+    /// the other methods.
     async fn fetch_manifest(
         &self,
+        tenant: &TenantId,
         url: &str,
         request_headers: &[(String, String)],
         oauth_metadata_urls: &[String],
@@ -196,6 +200,7 @@ pub trait SubmitInputFetcher: Send + Sync {
     /// `fileEncryptionKey` descriptor for JWE-encrypted files.
     async fn open_file_stream(
         &self,
+        tenant: &TenantId,
         url: &str,
         request_headers: &[(String, String)],
         requires_access_token: bool,
@@ -215,71 +220,13 @@ pub trait SubmitInputFetcher: Send + Sync {
     /// to lazy accumulation.
     async fn file_size(
         &self,
+        _tenant: &TenantId,
         _url: &str,
         _request_headers: &[(String, String)],
         _requires_access_token: bool,
         _oauth_metadata_urls: &[String],
     ) -> StorageResult<Option<u64>> {
         Ok(None)
-    }
-    /// [`Self::fetch_manifest`] for a submission of `tenant`, the tenant any
-    /// access token is obtained for (see [`FileTokenProvider::token`]). The
-    /// worker calls this form. The default ignores the tenant, which suits a
-    /// fetcher that obtains no token; one that does overrides it, and its
-    /// tenant-less [`Self::fetch_manifest`] then obtains none (upstream #3004).
-    async fn fetch_manifest_for(
-        &self,
-        tenant: &TenantId,
-        url: &str,
-        request_headers: &[(String, String)],
-        oauth_metadata_urls: &[String],
-        encryption_key: Option<&Value>,
-    ) -> StorageResult<RemoteManifest> {
-        let _ = tenant;
-        self.fetch_manifest(url, request_headers, oauth_metadata_urls, encryption_key)
-            .await
-    }
-
-    /// [`Self::open_file_stream`] for a submission of `tenant`; see
-    /// [`Self::fetch_manifest_for`].
-    async fn open_file_stream_for(
-        &self,
-        tenant: &TenantId,
-        url: &str,
-        request_headers: &[(String, String)],
-        requires_access_token: bool,
-        oauth_metadata_urls: &[String],
-        encryption_key: Option<&Value>,
-    ) -> StorageResult<(Box<dyn AsyncBufRead + Send + Unpin>, Option<u64>)> {
-        let _ = tenant;
-        self.open_file_stream(
-            url,
-            request_headers,
-            requires_access_token,
-            oauth_metadata_urls,
-            encryption_key,
-        )
-        .await
-    }
-
-    /// [`Self::file_size`] for a submission of `tenant`; see
-    /// [`Self::fetch_manifest_for`].
-    async fn file_size_for(
-        &self,
-        tenant: &TenantId,
-        url: &str,
-        request_headers: &[(String, String)],
-        requires_access_token: bool,
-        oauth_metadata_urls: &[String],
-    ) -> StorageResult<Option<u64>> {
-        let _ = tenant;
-        self.file_size(
-            url,
-            request_headers,
-            requires_access_token,
-            oauth_metadata_urls,
-        )
-        .await
     }
 }
 

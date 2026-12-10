@@ -594,8 +594,9 @@ async fn ele1_fires_on_an_id_only_element() {
 }
 
 /// A resource the typed model cannot read (gender as an array) reports its
-/// structural error plus one note that invariants could not run — not one
-/// warning per invariant.
+/// structural error plus one error that invariants did not run — not one
+/// issue per invariant. An error, not a warning, since upstream v0.2.11
+/// (#3221): invariants that never ran must not let the resource pass.
 #[tokio::test]
 async fn unparseable_resources_report_unevaluated_invariants_once() {
     let errors = validate(
@@ -612,7 +613,7 @@ async fn unparseable_resources_report_unevaluated_invariants_once() {
     assert_eq!(not_evaluated[0].path, "Patient");
     assert_eq!(
         not_evaluated[0].severity,
-        helios_fhir_validator::Severity::Warning
+        helios_fhir_validator::Severity::Error
     );
     assert!(
         errors.iter().any(|e| e.kind == ErrorKind::NotSingular),

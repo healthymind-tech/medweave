@@ -342,11 +342,15 @@ where
 
     // Shorthand: a bare ViewDefinition body is a single unnamed subject.
     if rt == "ViewDefinition" {
-        super::authz::check_read_scopes(
+        super::authz::authorize_reads(
+            state,
+            tenant.context(),
             principal,
             "$sql-export",
+            body,
             super::authz::view_resource_type(body),
-        )?;
+        )
+        .await?;
         work.views.push(NamedView {
             name: subject_output_name(None, body, 0),
             view: body.clone(),
@@ -436,11 +440,15 @@ where
         let output_name = subject_output_name(name.as_deref(), &subject.resource, index);
         match subject.kind {
             SubjectKind::ViewDefinition => {
-                super::authz::check_read_scopes(
+                super::authz::authorize_reads(
+                    state,
+                    tenant.context(),
                     principal,
                     "$sql-export",
+                    &subject.resource,
                     super::authz::view_resource_type(&subject.resource),
-                )?;
+                )
+                .await?;
                 work.views.push(NamedView {
                     name: output_name,
                     view: subject.resource,
@@ -503,22 +511,27 @@ async fn prepare_named_sqlquery<S>(
 where
     S: ResourceStorage + SearchProvider + Send + Sync + 'static,
 {
-    let library =
-        helios_sof::sqlquery::parse_sqlquery_library(library_json).map_err(sqlquery_err_to_rest)?;
+    // A backend that speaks SQL runs the Library's SQL itself, so the SQL is
+    // read (and parsed) in that database's dialect.
+    let native_sql = state.sof_runner().and_then(|r| r.native_sql_dialect());
+    let library = helios_sof::sqlquery::parse_sqlquery_library_for(library_json, native_sql)
+        .map_err(sqlquery_err_to_rest)?;
 
-    validate_select_only(&library.sql)?;
+    validate_select_only(&library.sql, native_sql)?;
 
     let is_sql_view = matches!(
         super::subject::classify_subject(library_json)?,
         super::subject::SubjectKind::SqlView
     );
     let subject_url = library_json.get("url").and_then(|v| v.as_str());
-    let fetcher = super::graph::StorageArtifactFetcher::new(state, tenant.context());
+    let fetcher = super::graph::StorageArtifactFetcher::new(state, tenant.context())
+        .reading_as(principal, "$sql-export");
     let max_vds = state.config().sof_sqlquery_max_vds;
     let subject_node = super::graph::SubjectNode {
         identity: subject_url,
         is_sql_view,
         parameters_empty: library.parameters.is_empty(),
+        native_sql,
         depends_on: &library.depends_on,
         max_depends_on: super::input_limits::max_depends_on(max_vds),
         max_nodes: max_vds,
@@ -529,12 +542,17 @@ where
 
     super::graph::check_max_nodes(&plan, max_vds)?;
 
-    // Every leaf ViewDefinition in the plan reads the resource type it names.
-    super::authz::check_read_scopes(
+    // Every leaf ViewDefinition in the plan reads the resource type it names,
+    // and every terminology dependency its kind.
+    super::authz::authorize_reads(
+        state,
+        tenant.context(),
         principal,
         "$sql-export",
+        library_json,
         super::authz::plan_resource_types(&plan),
-    )?;
+    )
+    .await?;
 
     let bindings = helios_sof::sqlquery::bind_supplied_params(&library.parameters, supplied_params)
         .map_err(sqlquery_err_to_rest)?;

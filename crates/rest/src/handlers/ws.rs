@@ -468,7 +468,7 @@ mod tests {
     #[test]
     fn binding_token_tenant_must_match_request_tenant() {
         let manager = helios_subscriptions::WsBindingTokenManager::new(30);
-        let (token, _) = manager.generate_token("acme", "subscription-1");
+        let (token, _) = manager.generate_token("acme", "subscription-1").unwrap();
 
         assert_eq!(
             validate_binding_token_for_request(&manager, &token, "other"),
@@ -482,7 +482,7 @@ mod tests {
     #[test]
     fn binding_token_matching_request_tenant_is_accepted() {
         let manager = helios_subscriptions::WsBindingTokenManager::new(30);
-        let (token, _) = manager.generate_token("acme", "subscription-1");
+        let (token, _) = manager.generate_token("acme", "subscription-1").unwrap();
 
         assert_eq!(
             validate_binding_token_for_request(&manager, &token, "acme"),

@@ -27,8 +27,8 @@ use crate::import::bundle_builder::{BuilderConcept, CodeSystemMeta, build_native
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const DICOM_URL: &str = "http://dicom.nema.org/resources/ontology/DCM";
-const DICOM_ID: &str = "dicom";
+pub(crate) const DICOM_URL: &str = "http://dicom.nema.org/resources/ontology/DCM";
+pub(crate) const DICOM_ID: &str = "dicom";
 const DICOM_NAME: &str = "DCM";
 const DICOM_TITLE: &str = "DICOM Controlled Terminology";
 const ROOT_CODE: &str = "DCM";
@@ -98,7 +98,7 @@ pub async fn import_dicom(
     let seed = build_native_batch(&meta, std::slice::from_ref(&root));
     let seed_stats = backend.import_parsed(ctx, seed).await?;
     stats.code_systems = seed_stats.code_systems;
-    stats.errors.extend(seed_stats.errors);
+    stats.take_errors(seed_stats);
 
     let total = concepts.len();
     let total_batches = total.div_ceil(batch_size).max(1);
@@ -115,7 +115,7 @@ pub async fn import_dicom(
             .collect();
         let bytes = build_native_batch(&meta, &builder);
         let chunk = backend.import_parsed(ctx, bytes).await?;
-        stats.errors.extend(chunk.errors);
+        stats.take_errors(chunk);
 
         eprintln!(
             "[dicom] batch {}/{total_batches} — +{} codes",

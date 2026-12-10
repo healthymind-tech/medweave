@@ -235,6 +235,11 @@ pub struct EvaluationContext {
     /// When set (gated by FHIRPATH_DEBUG_TRACE env var), records every evaluate() step.
     pub debug_tracer: Option<Arc<Mutex<crate::debug_trace::DebugTracer>>>,
 
+    /// The `(resourceType, id)` of the record being evaluated when
+    /// [`Self::set_resolution_scope`] widened `resources` to a pool of several
+    /// records. `resolve()` matches a `#id` reference only against what this
+    /// record contains, never against another record's contained resources.
+    pub(crate) resolution_root: Option<(Option<String>, Option<String>)>,
     /// Opt-in memo of `%resource`-rooted navigation chains (see
     /// [`EvaluationContext::enable_root_memo`]); shared by clones.
     pub root_memo: Option<RootMemo>,
@@ -282,6 +287,7 @@ impl Clone for EvaluationContext {
             debug_tracer: self.debug_tracer.clone(), // Share the same tracer across clones
             root_memo: self.root_memo.clone(),
             member_of: self.member_of.clone(),
+            resolution_root: self.resolution_root.clone(),
         }
     }
 }
@@ -352,6 +358,7 @@ impl EvaluationContext {
             debug_tracer: None,
             root_memo: None,
             member_of: None,
+            resolution_root: None,
         }
     }
 
@@ -391,6 +398,7 @@ impl EvaluationContext {
             debug_tracer: None,
             root_memo: None,
             member_of: None,
+            resolution_root: None,
         }
     }
 
@@ -425,6 +433,7 @@ impl EvaluationContext {
             debug_tracer: None,
             root_memo: None,
             member_of: None,
+            resolution_root: None,
         }
     }
 
@@ -576,7 +585,27 @@ impl EvaluationContext {
     /// (and per-iteration) contexts SOF creates, and it survives `Clone` into
     /// lambda/child contexts.
     pub fn set_resolution_scope(&mut self, resources: Arc<Vec<FhirResource>>) {
+        if self.resolution_root.is_none() {
+            self.resolution_root = self.resources.first().map(|record| {
+                let EvaluationResult::Object { map, .. } = record.to_evaluation_result() else {
+                    return (None, None);
+                };
+                let field = |name: &str| match map.get(name) {
+                    Some(EvaluationResult::String(value, _, _)) => Some(value.clone()),
+                    _ => None,
+                };
+                (field("resourceType"), field("id"))
+            });
+        }
         self.resources = resources;
+    }
+
+    /// Takes `parent`'s record under evaluation (see [`Self::set_resolution_scope`])
+    /// for a context built for one of its elements, such as a SQL-on-FHIR
+    /// `forEach` item, so `resolve()` there keeps to that record's contained
+    /// resources.
+    pub fn inherit_resolution_root(&mut self, parent: &EvaluationContext) {
+        self.resolution_root = parent.resolution_root.clone();
     }
 
     /// Sets a variable in the context to a string value
@@ -701,6 +730,7 @@ impl EvaluationContext {
             debug_tracer: self.debug_tracer.clone(),                    // Share tracer with child
             root_memo: self.root_memo.clone(),
             member_of: self.member_of.clone(),
+            resolution_root: self.resolution_root.clone(),
         }
     }
 
@@ -727,6 +757,7 @@ impl EvaluationContext {
             debug_tracer: None,
             root_memo: self.root_memo.clone(),
             member_of: self.member_of.clone(),
+            resolution_root: None,
         }
     }
 
@@ -1841,9 +1872,9 @@ fn evaluate_term(
             if *invocation == Invocation::This {
                 return Ok(if let Some(item) = current_item.cloned() {
                     item // Return the item if Some
-                } else if let Some(this_context) = &context.this {
+                } else if let Some(this_context) = context.this.as_deref() {
                     // Use the explicitly set 'this' context if available (for testing)
-                    (**this_context).clone()
+                    (*this_context).clone()
                 } else {
                     // Return the default context if None
                     if context.resources.is_empty() {
@@ -6924,7 +6955,7 @@ fn call_function(
             crate::reference_key_functions::get_reference_key_function(invocation_base, args)
         }
         "section" | "entry" | "entryIn" | "resources" | "resourcesIn" | "sameSubject"
-        | "hasCoding" => {
+        | "isKnown" | "hasData" | "hasCoding" => {
             // FHIR document functions: an extension of the HL7 Java reference
             // implementation, not FHIRPath or the FHIR specification. See
             // document_functions.rs.
@@ -7201,6 +7232,8 @@ fn call_function(
                 "resources",
                 "resourcesIn",
                 "sameSubject",
+                "isKnown",
+                "hasData",
                 "hasCoding",
                 "sum",
                 "min",

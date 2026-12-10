@@ -1842,8 +1842,12 @@ impl MongoBackend {
             || self.date_end_index_ready()
     }
 
-    /// The new descending-date walk waits for the full current build. Keeping
-    /// this separate prevents the existing-index flag from enabling its hint.
+    /// Every use of `idx_search_date_end` waits for the full current build:
+    /// the descending-date walks (filtered and unfiltered) and the hint on
+    /// date filters bounded on the range end (`gt`; `ge`/`ne` leave the choice
+    /// to the planner). Until then those searches keep their previous plan,
+    /// `idx_search_date_v3` included. Keeping this separate prevents the
+    /// existing-index flag from enabling them.
     pub(super) fn date_end_index_ready(&self) -> bool {
         matches!(
             self.search_index_rx.borrow().as_ref(),
@@ -2168,7 +2172,7 @@ impl MongoBackend {
 
     /// A value extractor over a tenant's registry.
     pub(crate) fn tenant_extractor(&self, tenant_id: &str) -> SearchParameterExtractor {
-        SearchParameterExtractor::new(self.tenant_registry(tenant_id))
+        SearchParameterExtractor::new(self.tenant_registry(tenant_id), self.config.fhir_version)
     }
 
     /// Returns whether search indexing is offloaded to a secondary backend.

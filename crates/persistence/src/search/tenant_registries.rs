@@ -175,6 +175,13 @@ impl TenantSearchRegistries {
         self.invalidate_all();
     }
 
+    /// The FHIR release `tenant_id`'s resources are indexed in when it is not
+    /// the default one (its endpoint serves another release), else `None`.
+    /// Extractors use it to type `instant` elements per release (#2962).
+    pub fn release_for(&self, tenant_id: &str) -> Option<FhirVersion> {
+        self.other_release(tenant_id)
+    }
+
     /// The release `tenant_id` resolves in, when it differs from the default
     /// release and a base of it can be built.
     fn other_release(&self, tenant_id: &str) -> Option<FhirVersion> {

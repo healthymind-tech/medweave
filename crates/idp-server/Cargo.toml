@@ -15,8 +15,8 @@ keywords = ["helios-software", "fhir", "smart-on-fhir", "oauth2", "openid-connec
 # introspect,revoke,userinfo,jwks,.well-known/*} and the
 # AuthorizationCompleter the hosted pages (helios-idp-pages) finish with.
 [dependencies]
-helios-idp = { path = "../idp", version = "0.2.10" }
-helios-endpoints = { path = "../endpoints", version = "0.2.10" }
+helios-idp = { path = "../idp", version = "0.2.11" }
+helios-endpoints = { path = "../endpoints", version = "0.2.11" }
 axum = { version = "0.8", features = ["form", "query"] }
 tokio = { version = "1", features = ["sync", "time", "rt", "macros", "net"] }
 async-trait = "0.1"
@@ -39,6 +39,6 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 jsonwebtoken = "9"
-helios-persistence = { path = "../persistence", version = "0.2.10", default-features = false, features = ["R4", "postgres"] }
+helios-persistence = { path = "../persistence", version = "0.2.11", default-features = false, features = ["R4", "postgres"] }
 tokio-postgres = "0.7"
 uuid = { version = "1", features = ["v4"] }

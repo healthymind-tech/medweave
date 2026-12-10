@@ -21,6 +21,10 @@
        crates/ui-chrome/templates/partials/theme-boot.html. -->
   {{ chrome.theme_boot()?|safe }}
   <script src="/ui/hts/assets/theme.js" defer></script>
+  <!-- htmx keeps no page snapshots in localStorage, where they would outlive
+       the session and the sign-out: a back navigation reloads the page
+       (upstream #2930). Must precede htmx. -->
+  <meta name="htmx-config" content='{"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
   <!-- Vendored, pinned htmx (no runtime CDN). Served from the embedded asset store. -->
   <script src="/ui/hts/assets/htmx.min.js" defer></script>
   <!-- Loading feedback for htmx requests slower than 300ms (aria-busy, a

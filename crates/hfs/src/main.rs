@@ -2286,11 +2286,13 @@ async fn init_auth_with_audit(
     // The web UI's browser login (#1449) shares one session store between the
     // REST auth layer (which turns the session cookie into a bearer) and the
     // UI (which establishes sessions). Built here, before either is mounted.
+    let provider: Arc<dyn helios_auth::AuthProvider> = Arc::new(provider);
     let sessions = init_login_sessions(&auth_config, public_base_url).await?;
     #[cfg(feature = "ui")]
     if let Some(sessions) = &sessions {
         helios_ui::set_interactive_login(helios_ui::LoginRuntime {
             sessions: Arc::clone(sessions),
+            provider: Arc::clone(&provider),
         });
     }
     #[cfg(feature = "ui")]
@@ -2299,7 +2301,7 @@ async fn init_auth_with_audit(
     );
 
     let auth_state = Arc::new(AuthMiddlewareState {
-        provider: Arc::new(provider),
+        provider,
         config: Arc::new(auth_config.clone()),
         audit_sink,
         audit_source_observer: audit_config.source_observer.clone(),
@@ -2307,6 +2309,7 @@ async fn init_auth_with_audit(
         tenant_url_routing,
         sessions,
         admin: Some(admin).filter(|gate| gate.auth().is_some()),
+        public_base_url: public_base_url.to_string(),
     });
     // Admin tokens on the console admin API are validated with this state.
     manager::console_auth::record_auth_state(Arc::clone(&auth_state));
@@ -4071,7 +4074,7 @@ async fn build_bulk_submit(
             .map_err(|e| anyhow::anyhow!("HFS_BULK_SUBMIT_TRUSTED_PROVIDERS is invalid: {e}"))?;
     if trusted_providers.is_empty() {
         tracing::info!(
-            "$bulk-submit fetches from any origin a submitter names; list the Data Providers in HFS_BULK_SUBMIT_TRUSTED_PROVIDERS to confine it"
+            "$bulk-submit fetches from any public origin a submitter names; list the Data Providers in HFS_BULK_SUBMIT_TRUSTED_PROVIDERS to confine it"
         );
     }
     // Which tenants may have HFS present its outbound identity at which
@@ -4086,11 +4089,18 @@ async fn build_bulk_submit(
                 "HFS_BULK_SUBMIT_CLIENT_ID and HFS_BULK_SUBMIT_PRIVATE_KEY are set but HFS_BULK_SUBMIT_PROVIDER_TENANTS maps no Data Provider to a tenant: every $bulk-submit kick-off that names an oauthMetadataUrl is refused with 403 until it does (origin=tenant1|tenant2, comma-separated)"
             );
         }
+        if !AuthConfig::from_env().enabled {
+            tracing::warn!(
+                "authentication is disabled and $bulk-submit outbound OAuth is configured: any caller can kick off a submission for a tenant mapped in HFS_BULK_SUBMIT_PROVIDER_TENANTS and have HFS fetch from that tenant's providers with its client identity"
+            );
+        }
     } else if !provider_tenants.is_empty() {
         tracing::info!(
             "HFS_BULK_SUBMIT_PROVIDER_TENANTS has no effect: outbound OAuth is not configured (HFS_BULK_SUBMIT_CLIENT_ID and HFS_BULK_SUBMIT_PRIVATE_KEY)"
         );
     }
+    #[cfg(feature = "ui")]
+    helios_ui::set_bulk_submit_trusted_providers(&cfg.trusted_providers);
     let token_provider: Option<Arc<dyn helios_persistence::core::FileTokenProvider>> = match (
         cfg.client_id.as_deref(),
         cfg.private_key.as_deref(),
@@ -4101,9 +4111,8 @@ async fn build_bulk_submit(
                     pem,
                     &cfg.signing_alg,
                     trusted_providers.clone(),
-                )
-                .and_then(|p| p.with_provider_tenants(provider_tenants))
-                {
+                    provider_tenants,
+                ) {
                     Some(p) => Some(p),
                     None => anyhow::bail!(
                         "HFS_BULK_SUBMIT_PRIVATE_KEY could not be parsed as a {} PEM key",

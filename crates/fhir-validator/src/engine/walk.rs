@@ -933,38 +933,48 @@ pub(super) fn validate_node<'a>(ctx: &mut WalkCtx<'a>, set: &SchemaSet, data: &'
             .any(|s| s.type_.as_deref() == Some(RESOURCE_TYPE_NAME))
     {
         extended = set.clone();
-        if let Some(rt) = data.get("resourceType").and_then(Value::as_str) {
-            match ctx.resolver.resolve(rt) {
-                Some(schema) => add_schemas_to_set(ctx, &mut extended, schema, rt),
-                None => {
-                    // Not a resource of this FHIR version (an R4B
-                    // SubscriptionStatus in an R4 Bundle): the HL7 validator
-                    // reports it once and does not look inside, so neither
-                    // is every member reported as unknown.
-                    let message = format!(
-                        "Contained resource does not appear to be a FHIR resource (unknown name '{rt}')"
-                    );
-                    let here = ctx.path.render_dotted();
-                    // A type profile of the element may have tried the type
-                    // already ("could not resolve schema"): one report.
-                    let unresolved = errors::msg_unknown_schema(rt);
-                    ctx.errors.retain(|e| {
-                        !(e.kind == ErrorKind::UnknownSchema
-                            && e.path == here
-                            && e.message == unresolved)
-                    });
-                    ctx.error(ErrorKind::ResourceRule, message);
-                    ctx.unknown_resource_paths.insert(here);
-                    return;
+        match data.get("resourceType") {
+            Some(Value::String(rt)) => {
+                match ctx.resolver.resolve(rt) {
+                    Some(schema) => add_schemas_to_set(ctx, &mut extended, schema, rt),
+                    None => {
+                        // Not a resource of this FHIR version (an R4B
+                        // SubscriptionStatus in an R4 Bundle): the HL7
+                        // validator reports it once and does not look
+                        // inside, so neither is every member reported as
+                        // unknown.
+                        let message = format!(
+                            "Contained resource does not appear to be a FHIR resource (unknown name '{rt}')"
+                        );
+                        let here = ctx.path.render_dotted();
+                        // A type profile of the element may have tried the
+                        // type already ("could not resolve schema"): one
+                        // report.
+                        let unresolved = errors::msg_unknown_schema(rt);
+                        ctx.errors.retain(|e| {
+                            !(e.kind == ErrorKind::UnknownSchema
+                                && e.path == here
+                                && e.message == unresolved)
+                        });
+                        ctx.error(ErrorKind::ResourceRule, message);
+                        ctx.unknown_resource_paths.insert(here);
+                        return;
+                    }
                 }
+                // A nested resource (Bundle entry, contained, Parameters
+                // part) is held to the profiles it claims, as the root
+                // resource is: a TW Core Patient POSTed inside a transaction
+                // must meet TW Core.
+                add_meta_profiles(ctx, &mut extended, data);
             }
-            // A nested resource (Bundle entry, contained, Parameters part)
-            // is held to the profiles it claims, as the root resource is: a
-            // TW Core Patient POSTed inside a transaction must meet TW Core.
-            add_meta_profiles(ctx, &mut extended, data);
+            // Not a string: the base `Resource` layer reports the type.
+            Some(_) => {}
+            // An inline resource has to say what it is. Without the type
+            // there is no schema to check it against, and the typed model
+            // cannot load the resource that holds it (upstream v0.2.11). The
+            // static layers (e.g. the base `Resource` schema) still apply.
+            None => ctx.error(ErrorKind::Required, errors::msg_required("resourceType")),
         }
-        // No resourceType on a Resource-typed node: nothing to resolve; the
-        // static layers (e.g. the base `Resource` schema) still apply.
         &extended
     } else {
         set

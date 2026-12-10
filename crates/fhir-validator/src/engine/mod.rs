@@ -30,7 +30,8 @@ pub(crate) mod messages {
     pub(crate) use super::errors::{
         hl7_slice_max, hl7_slice_min, msg_code_system_unknown as code_system_unknown,
         msg_constraint_not_evaluable as constraint_not_evaluable,
-        msg_constraints_not_evaluable as constraints_not_evaluable,
+        msg_constraints_not_reached as constraints_not_reached,
+        msg_constraints_not_run as constraints_not_run,
         msg_extensible_binding as extensible_binding,
         msg_fhirpath_constraint as fhirpath_constraint,
         msg_slice_closed_unmatched as slice_closed_unmatched, msg_slice_max as slice_max,

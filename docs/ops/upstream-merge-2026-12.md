@@ -235,3 +235,200 @@ create / update / PATCH / history / delete / 410, anonymous write refused
 (403, write-protect), HTS `$expand` and two `$lookup`s, `code:in` through
 HTS, `$reindex-status`. The first write after the migration took ~0.6 s
 (cold cache after the 2.2 GB template copy); repeated: 23–32 ms.
+
+---
+
+## Stage 2 — v0.2.11
+
+Base: `hm/upstream-v0.2.10`. Upstream: 411 commits. **147 conflicted
+paths** (~500 hunks; 14 add/add, 2 modify/delete). Merge `cdc5a8e77`, then
+stage 1's later fixes merged in (`e00aaf815`).
+
+### Conflicts by area and decisions
+
+**Schema** — upstream ladder v56 → **v57** (#2664 `bulk_manifests.attempts`)
+taken. The fork had shipped the same column as `hm-0060-bulk-manifest-attempts`;
+that name stays registered (production has it recorded) and runs the same
+idempotent function, so there is one code path. Stage 1's `hm-0041` kept.
+
+**Persistence** — upstream #2731 (unfiltered date-sorted search walks the
+date index) is chained before the fork's broad-conjunction walk (filtered
+searches); they never apply to the same query. #2962 makes the value
+extractor version-aware (`instant` typing differs between releases); in the
+fork the version is the tenant's endpoint release (R4/R4B/R5 side by side),
+not the backend default — new `TenantSearchRegistries::release_for`.
+`serves_search_param` (#2508, `/metadata` lists only parameters search
+serves) added next to the fork's `distinct_meta_values`.
+
+**Bulk submit / auth** — upstream #2903 (`HFS_BULK_SUBMIT_ALLOW_PRIVATE_NETWORKS`,
+its egress resolver) is **not** adopted: every `$bulk-submit` fetch and
+OAuth call already goes through the fork's outbound policy
+(`HFS_OUTBOUND_ALLOW`), which refuses loopback/private/link-local/metadata
+addresses by literal, DNS resolution and redirect. Upstream's tenant-first
+fetcher trait and `new_with` constructors taken (the fork's `*_for` variants
+removed). #2849 strict reader for non-CLI settings adopted, keeping the
+fork's boolean spellings (yes/no/on/off).
+
+**REST** — fork scope/compartment layers kept (they already held the
+v0.2.11 ports or later forms); `AuthMiddlewareState.public_base_url`
+(session-cookie foreign-write check against `HFS_BASE_URL`); WebSocket
+binding-token cap (16 unused per subscription → 429, single-instance mode);
+validation constraint time budget.
+
+**Subscriptions** — fork cluster engine kept, upstream dispatch scheduler
+still not adopted. Ported: #2814 (a `$purge` of a tenant/type/instance drops
+the derived subscriptions/topics at once — before, until restart; a tenant
+deregistration alone keeps them), 13ce7d2e3 (a rewrite that cannot be
+registered retires the old registration). Auto-merged: skipped routing/
+framing headers, 64-header cap (400), pinned SMTP envelope sender.
+
+**HTS** — fork identity model, pool tuning, caches and tx-ecosystem
+behaviour kept. Adopted: authority checks on CodeSystem/ValueSet/ConceptMap
+writes (#2781/#2905; a weaker import of an owner-ranked artifact is refused,
+409), ConceptMap `authority_rank`, native-rank backfill (#2899),
+`HTS_MAX_EXPANSION_SIZE_CEILING` (100000) capping `X-TOO-COSTLY-THRESHOLD`
+and `limit` (#2778), tree expansions held to the limit (#2779), `$closure`
+≤1000 concepts (#2859), regex filters ≤1024 bytes (#2880, the 30 s default
+statement timeout itself not adopted: admin/IG imports run over HTTP),
+cross-site write refusal on standalone HTS (#2947). Not adopted (follow-up):
+byte-budgeted handler caches (#2790), SQLite expansion cache redesign
+(#2792/#2794).
+
+**FHIRPath / validator / SoF** — fork validator engine (its own linear
+navigation fix) with upstream's parsed-expression cache cap, constraint
+time budget, `ResourceNotLoaded` (#3221), 32-bit integer / integer64 /
+leap-second checks, inline-resource `resourceType` checks; FHIRPath
+`resolution_root` (#2969: `#id` resolves only within the record's own
+contained resources); terminology error text limited to OperationOutcome
+text (#2960); SoF source hardening (#3140 final form,
+`SOF_SERVER_SOURCE_MAX_BYTES`).
+
+**Console UI** — fork design system and navigation. Adopted: #2943 path
+segment checks on self-calls, cross-site form-post refusal, unverified
+session tokens get no tenant reads, editor size budget (5,000 nodes /
+20,000 render items → JSON view), Import page token URL must be a trusted
+Data Provider origin (`HFS_BULK_SUBMIT_TRUSTED_PROVIDERS`; production does
+not configure the Import page's client assertion). #2930 htmx history
+cache **off** (no PHI in localStorage) with Back/Forward restored **in
+place**: on a history miss the shell fetches the page with
+`HX-History-Restore-Request` and swaps `#main` through the same pipeline as
+an in-place navigation (title, metas, body classes, page type, sidebar),
+`refreshOnHistoryMiss:false`, leftover `htmx-history-cache` entries are
+deleted at startup; the nav-state guard asserts no document navigation and
+an empty htmx history key.
+
+### Owner decisions (2026-12-11)
+1. #3221 unloadable resource → error (422 under `enforce`): accepted.
+2. HTS re-imports bundled `.tgz` packages once when `authority_rank` is
+   added: accepted only as background work — see rehearsal.
+3. Unparsable numeric settings stop startup: accepted; every numeric
+   `HFS_*`/`HTS_*` value in the production compose is a plain integer and
+   parses.
+4. History cache off, but no reload on Back/Forward (above).
+
+### HTS bootstrap re-import moved to the background (owner decision 2)
+The v0.2.11 HTS migration adds `concept_maps.authority_rank` and clears the
+`.tgz` bootstrap ledger, so the bundled packages are imported again once.
+On the production dump this kept HTS from listening for **7 min 6 s**.
+`fix(hts): re-import bundled terminology in the background when the store
+has content` (`33b1b4b98`): with terminology already stored, HTS serves at
+once and the directory sync + closure rebuild run in a background task
+(statement-timeout guard kept; `hts import` CLI unchanged). An empty store
+is still filled before listening. Each bundle is one PostgreSQL
+transaction, caches are dropped per bundle and once more at the end; a
+failed background sync is logged as ERROR and shown in `/health`, which
+now carries `bootstrap {state, background, files_done, files_total,
+elapsed_seconds}`. Remaining window: a CodeSystem whose closure is rebuilt
+after its bundle commits can briefly answer hierarchy queries without it
+(not exercised: SNOMED/ICD zips are unchanged and skipped).
+
+Rehearsal: HTS listening after **11 s**; background import 346 s (17/17
+files); 35 probe rounds during the import (`$expand` administrative-gender,
+`$lookup` observation-category, `$validate-code` against VSAC 1.1) all 200
+and identical to the post-import answers. The import reports 3 non-fatal
+errors: OpenAPI JSON files inside the us.core and ips packages (not FHIR
+resources; a fresh import on production `85f6ebbbf` hits the same).
+
+### Fixes after the merge
+- build: auto-merge duplicates (dependency, JWKS retry helper, bulk-submit
+  fields, tests), `AuthBase.public_base_url`, the smart_access extractor
+  takes the request's FHIR release (#2962), HTS maintenance connection.
+- runtime: the #2731 date-walk index probe pins `current_schema()`; HL7 v2
+  table import seeds unattributed like its batches (otherwise every batch
+  was refused as a weaker import by #2781).
+- console: Back/Forward to an error page restores in place; only a boosted
+  swap (link or history restore) finishes a navigation — a live-refresh
+  fragment settling mid-navigation had taken the flag (stale sidebar).
+- validator schema packs R4/R4B/R5 regenerated (v0.2.11 converter);
+  `env_names` regenerated (`HFS_AUDIT_OVERFLOW`, `HFS_AUDIT_WRITE_RETRIES`,
+  `HFS_BULK_SUBMIT_ALLOW_PRIVATE_NETWORKS` are not read by the fork).
+
+### Tests adapted (none ignored)
+`constraint_scaling` (fork engine decides some constraints natively, outside
+the time budget); `sof_operation_audit`, `sql_library_terminology_scopes`
+(server-wide SQL-on-FHIR needs a token that reads every type in the fork);
+`bulk_import` token test (trusted-provider list); `router_http` editor
+budget tests (`ds-` classes; the fork validator reports the 4,000 empty
+`contact` objects like the HL7 validator); `typed_model_agreement`
+(collection entries get `fullUrl`); `unparsable_env_setting` (`yes` is a
+valid fork boolean → `enabled`); `postgres_http_tests` mid-import
+stale-closure assertion removed (#2794 not adopted; finalize rebuild still
+asserted); `import_authority`: the owner-renames-its-map step expects the
+fork's declared-id move (see "ConceptMap id claiming" below).
+
+### Behaviour changes clients may notice
+- Validation: unloadable resource → error (422 under `enforce`, #3221);
+  out-of-range integer / bad integer64 / leap second are errors; inline
+  resource without `resourceType` is an error; constraints past the 10 s
+  budget (`HFS_VALIDATION_CONSTRAINT_BUDGET_MS`) reported as one error.
+- Startup refuses an unparsable or blank numeric setting (#2849).
+- HTS: weaker import of an owner-ranked artifact refused (409); expansion
+  threshold/`limit` capped at `HTS_MAX_EXPANSION_SIZE_CEILING` (100000);
+  hierarchical expansions over the limit → 422 even with `count`;
+  `$closure` >1000 concepts → 422; regex filter >1024 bytes → 400;
+  cross-site browser writes to standalone HTS → 403.
+- Subscriptions: `$purge` stops delivery of erased subscriptions at once;
+  >16 unused WebSocket binding tokens per subscription → 429; >64 channel
+  headers → 400; routing/framing headers not forwarded.
+- FHIRPath `#id` resolves only within the record's own contained resources.
+- Console: Back/Forward restore in place (no reload, nothing in
+  localStorage); cross-site form posts refused; very large documents open in
+  the JSON view.
+
+### Environment
+New, optional: `HTS_MAX_EXPANSION_SIZE_CEILING` (100000),
+`HFS_VALIDATION_CONSTRAINT_BUDGET_MS` (10000), `SOF_SERVER_SOURCE_MAX_BYTES`
+(standalone sof-server only). Not read: `HFS_BULK_SUBMIT_ALLOW_PRIVATE_NETWORKS`
+(#2903 covered by `HFS_OUTBOUND_ALLOW`). Production compose: no change.
+
+### Migrations
+HFS PostgreSQL 56 → 57 (#2664; the fork's `hm-0060` is the same idempotent
+step). HTS: `concept_maps.authority_rank` (+ one-time native-rank backfill
+and the background package re-import above).
+
+### Production-data rehearsal
+Final binary (`33b1b4b98`): HFS schema 56→57 (from 55 on the dump: 55→57),
+18 hm migrations, 0 invalid indexes, HTS listening after 11 s, HFS 2 s
+later, smoke 44/44 OK, 0 ERROR lines.
+
+### Bench (base = production `85f6ebbbf`)
+| rps | SQLite base | SQLite stage 2 | Δ | PG base | PG stage 2 | Δ (medians) | Δ (paired) |
+|---|---|---|---|---|---|---|---|
+| create, 1 VU | 425.7 | 436.9 | +2.7% | 122.2 | 122.2 | 0.0% | −2.0% |
+| create, 8 VUs | 422.4 | 423.8 | +0.3% | 992.3 | 984.6 | −0.8% | −1.1% |
+| read, 8 VUs | 9536 | 9423 | −1.2% | 4252 | 4220 | −0.7% | −1.0% |
+
+SQLite 3, PostgreSQL 6 alternating rounds (`HFS_TERMINOLOGY=off` on PG).
+
+### ConceptMap id claiming (owner decision 2026-12-11)
+Upstream's `claims_id` is adopted in the fork's identity model: when maps
+under different URLs declare the same id, the public id (`fhir_id`) goes to
+the strongest source (authority rank first, an unranked row counting as
+`AUTHORITY_UNKNOWN`; equal ranks keep the version precedence). An
+unattributed import that reuses an owned map's id no longer takes over
+`GET ConceptMap/{id}`; it keeps its content under its versioned id, and an
+owning package that arrives second takes the id it declares. Upstream's
+tests (`concept_map_owner_claims_its_id_contract`, the id-only hijack check)
+are restored for SQLite and PostgreSQL; one difference kept: the same
+(url, version) re-imported by its owner under a new id moves to that id
+(the fork's declared-id model), where upstream keeps the stored id.

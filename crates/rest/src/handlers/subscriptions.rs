@@ -324,13 +324,26 @@ where
     }
 
     // Generate binding token (in the shared store when clustered, so the
-    // WebSocket upgrade may land on any instance).
-    let (token, expiration) = engine
+    // WebSocket upgrade may land on any instance). A subscription holds at
+    // most `MAX_PENDING_TOKENS_PER_SUBSCRIPTION` unused tokens (upstream
+    // v0.2.11): past that the engine mints none and the caller is told to
+    // use one or let it expire.
+    let minted = engine
         .generate_ws_token(tenant.tenant_id(), &id)
         .await
         .map_err(|e| RestError::InternalError {
             message: format!("failed to mint WebSocket binding token: {e}"),
         })?;
+    let Some((token, expiration)) = minted else {
+        return Err(RestError::TooManyRequests {
+            message: format!(
+                "this subscription already has {} unused binding tokens; use one or let it \
+                 expire",
+                helios_subscriptions::channels::ws_token::MAX_PENDING_TOKENS_PER_SUBSCRIPTION
+            ),
+            retry_after_secs: Some(engine.ws_token_manager().token_lifetime_secs().max(1) as u64),
+        });
+    };
 
     // Build WebSocket URL from the base URL.
     let ws_http_url = state.public_url_for_request(&tenant, ["ws", "subscriptions", "bind"]);

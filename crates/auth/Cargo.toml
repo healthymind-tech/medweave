@@ -12,11 +12,11 @@ description = "Authentication and authorization for the Helios FHIR Server"
 default = []
 
 [dependencies]
-helios-env-switch = { path = "../env-switch", version = "0.2.10" }
+helios-env-switch = { path = "../env-switch", version = "0.2.11" }
 # Per-endpoint auth settings and the outbound (SSRF) policy of the FHIR server
 # manager (docs/design/fhir-server-manager.md §6). A light crate with no
 # workspace dependencies of its own.
-helios-endpoints = { path = "../endpoints", version = "0.2.10" }
+helios-endpoints = { path = "../endpoints", version = "0.2.11" }
 
 # JWT validation
 jsonwebtoken = "9"
@@ -55,6 +55,6 @@ thiserror = "2"
 # Internal-realm tests mint real access tokens with the IdP core's signer
 # (docs/design/authorization-server.md §14: tokens signed by helios-idp
 # verify here). Dev-only: helios-auth itself never depends on the IdP.
-helios-idp = { path = "../idp", version = "0.2.10" }
+helios-idp = { path = "../idp", version = "0.2.11" }
 tokio = { version = "1", features = ["full", "test-util"] }
 wiremock = "0.6"

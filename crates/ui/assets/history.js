@@ -77,6 +77,15 @@
   var focusVersion = "";
 
   function load(type, id) {
+    /* The type and id come from the deep link or the form and go into the
+     * fetch path: anything but a resource type and an id ("/host", "x/..")
+     * would leave the FHIR API, or this origin. */
+    if (!window.HfsSaveTarget.isValidType(type) || !window.HfsSaveTarget.isValidId(id)) {
+      versionsEl.textContent = "";
+      controls.hidden = true;
+      diffEl.innerHTML = '<p class="history__empty">' + messages.msgNotFound + "</p>";
+      return;
+    }
     resourceType = type;
     resourceId = id;
     pathEl.textContent = fhirUrl("/" + type + "/" + id + "/_history");

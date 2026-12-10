@@ -19,7 +19,21 @@ fn storage(e: rusqlite::Error) -> HtsError {
 /// default-version order, so the row reporting the plain id is the row the
 /// versionless resolvers pick.
 fn group_order_by(table: &str) -> std::borrow::Cow<'static, str> {
-    precedence(table, table)
+    match table {
+        // Upstream's ConceptMap id claiming (`bundle_parser::claims_id`):
+        // when maps under different URLs declare the same id, the strongest
+        // source reports it — an unattributed import cannot take an owned
+        // map's public id, and an owning package takes the id it declares
+        // from a weaker map that got there first (which keeps its content
+        // under its versioned id). An unranked row counts as
+        // `AUTHORITY_UNKNOWN`. Equal ranks keep the precedence order.
+        "concept_maps" => std::borrow::Cow::Owned(format!(
+            "COALESCE({table}.authority_rank, {}) ASC, {}",
+            crate::import::bundle_parser::AUTHORITY_UNKNOWN,
+            precedence(table, table)
+        )),
+        _ => precedence(table, table),
+    }
 }
 
 /// The precedence order of `table` rows, with the table aliased `alias`.

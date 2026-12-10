@@ -215,14 +215,14 @@ async fn run_server(config: HtsConfig) -> anyhow::Result<()> {
     let backend = SqliteTerminologyBackend::new_without_fts_prebuild(&config.database_url)?;
     let hts_pool = backend.pool().clone();
 
-    helios_hts::bootstrap::bootstrap_sync_sqlite(&backend, &config).await?;
-
-    // Rebuild closures invalidated by bootstrap re-import and materialize the
-    // FTS index on the final data, matching the post-import steps the CLI
-    // `hts import` path performs. Runs before the server accepts requests.
-    backend
-        .finalize_after_bootstrap()
-        .map_err(|e| anyhow::anyhow!("post-bootstrap finalization failed: {e}"))?;
+    // Bootstrap sync, then closures and the FTS index on the final data (the
+    // CLI `hts import` post-import steps). As for PostgreSQL: a store with
+    // content keeps serving while a re-import runs in the background; an
+    // empty one is filled before the server listens.
+    let background_bootstrap = helios_hts::bootstrap::store_has_content_sqlite(&backend);
+    if !background_bootstrap {
+        helios_hts::bootstrap::sync_and_finalize_sqlite(&backend, &config, false).await?;
+    }
 
     let resource_store = SqliteBackend::open(&config.database_url)
         .map_err(|e| anyhow::anyhow!("Failed to open resource store: {e}"))?;
@@ -236,18 +236,30 @@ async fn run_server(config: HtsConfig) -> anyhow::Result<()> {
         .with_resource_store(resource_store)
         .with_hts_pool(hts_pool)
         .with_max_expansion_size(config.max_expansion_size)
+        .with_max_expansion_size_ceiling(config.max_expansion_size_ceiling)
         .with_auto_supplements(config.auto_supplements);
     let audit = helios_hts::audit::init(&config, state.resource_store.clone()).await?;
     audit_startup(&audit, "sqlite").await;
     let state = state.with_audit(audit.clone());
 
     helios_hts::explore::spawn_warmup(state.clone());
+    let bootstrap_state = background_bootstrap.then(|| state.clone());
     let app = helios_hts::server::create_app(&config, state);
 
     let addr = config.socket_addr();
     info!(address = %addr, "HTS listening");
 
     let listener = tokio::net::TcpListener::bind(&addr).await?;
+    if let Some(st) = bootstrap_state {
+        let config = config.clone();
+        tokio::spawn(async move {
+            use helios_hts::traits::TerminologyCaches;
+            let _ =
+                helios_hts::bootstrap::sync_and_finalize_sqlite(st.backend(), &config, true).await;
+            st.clear_expand_cache();
+            st.backend().invalidate_caches();
+        });
+    }
     serving();
     axum::serve(
         listener,
@@ -289,22 +301,17 @@ async fn run_server_postgres(config: HtsConfig) -> anyhow::Result<()> {
 
     let backend = PostgresTerminologyBackend::new(&config.database_url).await?;
 
-    helios_hts::bootstrap::bootstrap_sync_postgres(&backend, &config).await?;
-
-    // Rebuild any concept closures invalidated by bootstrap re-import, matching
-    // the post-import step the CLI `hts import` path performs. Without this a
-    // bootstrapped server can come up with chunked SNOMED/LOINC closure data
-    // wiped during import and never rebuilt. Idempotent — only systems missing
-    // closure rows are recomputed.
-    let rebuilt = backend
-        .rebuild_missing_closures()
-        .await
-        .map_err(|e| anyhow::anyhow!("post-bootstrap closure rebuild failed: {e}"))?;
-    if rebuilt > 0 {
-        info!(
-            systems = rebuilt,
-            "Rebuilt concept closures after bootstrap"
-        );
+    // Bootstrap sync + closure rebuild. A store that already holds
+    // terminology keeps serving from its rows while a re-import (a changed
+    // bundled package, or a migration that resets the ledger) runs in the
+    // background after the listener is up: each bundle is written in one
+    // transaction, so a concurrent request sees a resource's old or new rows,
+    // never half of them, and the import drops the response caches and bumps
+    // the terminology epoch after each bundle. An empty store (first start)
+    // is filled before the server listens, as before.
+    let background_bootstrap = helios_hts::bootstrap::store_has_content_postgres(&backend).await;
+    if !background_bootstrap {
+        helios_hts::bootstrap::sync_and_rebuild_postgres(&backend, &config, false).await?;
     }
 
     let resource_store =
@@ -337,6 +344,7 @@ async fn run_server_postgres(config: HtsConfig) -> anyhow::Result<()> {
         .with_resource_store_pg(resource_store)
         .with_terminology_importer(Arc::new(backend.clone()))
         .with_max_expansion_size(config.max_expansion_size)
+        .with_max_expansion_size_ceiling(config.max_expansion_size_ceiling)
         .with_auto_supplements(config.auto_supplements);
     let audit = helios_hts::audit::init(&config, state.resource_store_pg.clone()).await?;
     audit_startup(&audit, "postgres").await;
@@ -380,12 +388,25 @@ async fn run_server_postgres(config: HtsConfig) -> anyhow::Result<()> {
     }
 
     helios_hts::explore::spawn_warmup(state.clone());
+    let bootstrap_state = background_bootstrap.then(|| state.clone());
     let app = helios_hts::server::create_app(&config, state);
 
     let addr = config.socket_addr();
     info!(address = %addr, "HTS (PostgreSQL) listening");
 
     let listener = tokio::net::TcpListener::bind(&addr).await?;
+    if let Some(st) = bootstrap_state {
+        let config = config.clone();
+        tokio::spawn(async move {
+            use helios_hts::traits::TerminologyCaches;
+            // Errors are logged and reported by /health; the server keeps
+            // answering from the rows it already has.
+            let _ =
+                helios_hts::bootstrap::sync_and_rebuild_postgres(st.backend(), &config, true).await;
+            st.clear_expand_cache();
+            st.backend().invalidate_caches();
+        });
+    }
     serving();
     axum::serve(
         listener,
@@ -493,6 +514,8 @@ async fn run_import(args: ImportArgs) -> anyhow::Result<i32> {
         #[cfg(feature = "postgres")]
         {
             let backend = PostgresTerminologyBackend::new(&args.database_url).await?;
+            // No request waits on a CLI import: no statement timeout.
+            let _maintenance = backend.begin_maintenance();
             let result = run_import_for_path(&backend, &ctx, &args, rxnorm_dir).await?;
 
             // Pre-build concept closures now so server startup only needs to

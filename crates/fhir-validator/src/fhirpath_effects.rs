@@ -36,6 +36,13 @@
 //! `%rootResource` the container of `%resource` when that is a contained
 //! resource, else `%resource`. helios-fhirpath resolves all three to the root
 //! resource unless bound, so they are bound whenever they differ from it.
+//!
+//! An evaluator may carry a time budget for one resource's constraints
+//! ([`FhirPathConstraintEvaluator::with_time_budget`]); constraints it does
+//! not reach are reported as not evaluated, never as passed. A resource that
+//! does not load into the typed model is [`ConstraintOutcome::ResourceNotLoaded`]
+//! (one error for the resource, upstream #3221): invariants that never ran
+//! must not pass.
 
 use crate::effects::{
     CodedValue, ConstraintEvaluator, ConstraintOutcome, ConstraintSession, DeferredConstraint,
@@ -50,6 +57,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 /// Evaluates invariants with helios-fhirpath. Cheap to construct; hold one
 /// per service for the lifetime of the process to benefit from the AST
@@ -67,7 +75,15 @@ pub struct FhirPathConstraintEvaluator {
     empty_fails: bool,
     /// Typed parses done so far (see [`Self::typed_parses`]).
     parses: AtomicUsize,
+    /// See [`FhirPathConstraintEvaluator::with_time_budget`].
+    time_budget: Option<Duration>,
 }
+
+/// The most invariant ASTs the cache keeps. Past it a new expression is
+/// parsed for its own evaluation and not kept, so stored tenant profiles
+/// with ever more distinct invariants cannot grow the cache without bound
+/// (upstream #2971).
+const MAX_CACHED_ASTS: usize = 4096;
 
 impl FhirPathConstraintEvaluator {
     pub fn new() -> Self {
@@ -77,6 +93,18 @@ impl FhirPathConstraintEvaluator {
     /// See [`Self::empty_fails`](FhirPathConstraintEvaluator).
     pub fn with_empty_fails(mut self, empty_fails: bool) -> Self {
         self.empty_fails = empty_fails;
+        self
+    }
+
+    /// Bound the time one resource's constraints may take (`None`, the
+    /// default, is no bound). The clock starts when an evaluation pass is
+    /// handed the resource and is read before each constraint: once it is
+    /// past `budget` the remaining constraints are not evaluated and come
+    /// back as [`ConstraintOutcome::BudgetExhausted`]. A constraint that has
+    /// started runs to its end, so the bound is on how many are evaluated
+    /// and not on a single expensive expression.
+    pub fn with_time_budget(mut self, budget: Option<Duration>) -> Self {
+        self.time_budget = budget;
         self
     }
 
@@ -98,11 +126,12 @@ impl FhirPathConstraintEvaluator {
             return Ok(Arc::clone(ast));
         }
         let ast = Arc::new(helios_fhirpath::parse_expression(expression)?);
-        self.asts
-            .write()
-            .expect("ast cache lock")
-            .entry(expression.to_string())
-            .or_insert_with(|| Arc::clone(&ast));
+        let mut cache = self.asts.write().expect("ast cache lock");
+        if cache.len() < MAX_CACHED_ASTS {
+            cache
+                .entry(expression.to_string())
+                .or_insert_with(|| Arc::clone(&ast));
+        }
         Ok(ast)
     }
 }
@@ -185,12 +214,14 @@ impl ConstraintSession for TypedSession<'_> {
         let base = match base {
             Ok(base) => base,
             Err(e) => {
-                // Structural errors are already on the report when the
-                // typed parse fails; constraints simply cannot run.
+                // No constraint can run. The structural walk usually has an
+                // error for whatever the typed model refused, but that is not
+                // relied on: the effects layer reports this as an error of
+                // its own (fail closed, upstream #3221).
                 let detail = format!("resource does not parse into the typed model: {e}");
                 return constraints
                     .iter()
-                    .map(|_| ConstraintOutcome::NotEvaluable(detail.clone()))
+                    .map(|_| ConstraintOutcome::ResourceNotLoaded(detail.clone()))
                     .collect();
             }
         };
@@ -331,28 +362,42 @@ impl FhirPathConstraintEvaluator {
         // life of the evaluator, which outlives this context.
         context.enable_root_memo();
         let mut nodes = NodeCache::default();
+        let started = Instant::now();
 
-        constraints
-            .iter()
-            .map(|c| {
-                let expression = effective_expression(c.id, c.expression);
-                match self.ast(&expression) {
-                    Ok(ast) => evaluate_at(
-                        &ast,
-                        &Scope {
-                            path: c.path,
-                            own_resource: c.own_resource,
-                            expression: &expression,
-                            raw: resource,
-                            empty_fails: self.empty_fails,
-                        },
-                        &context,
-                        &mut nodes,
-                    ),
-                    Err(e) => ConstraintOutcome::NotEvaluable(format!("parse error: {e}")),
-                }
-            })
-            .collect()
+        let mut outcomes = Vec::with_capacity(constraints.len());
+        for (done, c) in constraints.iter().enumerate() {
+            if let Some(budget) = self.time_budget
+                && started.elapsed() >= budget
+            {
+                let detail = format!(
+                    "the time budget for one resource's constraints ({} ms) ran out",
+                    budget.as_millis()
+                );
+                outcomes.extend(
+                    constraints[done..]
+                        .iter()
+                        .map(|_| ConstraintOutcome::BudgetExhausted(detail.clone())),
+                );
+                break;
+            }
+            let expression = effective_expression(c.id, c.expression);
+            outcomes.push(match self.ast(&expression) {
+                Ok(ast) => evaluate_at(
+                    &ast,
+                    &Scope {
+                        path: c.path,
+                        own_resource: c.own_resource,
+                        expression: &expression,
+                        raw: resource,
+                        empty_fails: self.empty_fails,
+                    },
+                    &context,
+                    &mut nodes,
+                ),
+                Err(e) => ConstraintOutcome::NotEvaluable(format!("parse error: {e}")),
+            });
+        }
+        outcomes
     }
 }
 
@@ -752,8 +797,9 @@ mod session_tests {
         assert_eq!(evaluator.typed_parses(), 2);
     }
 
-    /// A resource the typed model rejects: every constraint is not
-    /// evaluable, and the failed parse is not retried within the session.
+    /// A resource the typed model rejects: no constraint is loaded (an
+    /// error for the resource), and the failed parse is not retried within
+    /// the session.
     #[test]
     fn a_failed_parse_is_remembered_for_the_session() {
         let evaluator = FhirPathConstraintEvaluator::new();
@@ -763,10 +809,61 @@ mod session_tests {
             let out = session.evaluate(&[constraint("Patient", "active.exists()")], None);
             assert!(matches!(
                 out.as_slice(),
-                [ConstraintOutcome::NotEvaluable(_)]
+                [ConstraintOutcome::ResourceNotLoaded(_)]
             ));
         }
         assert_eq!(evaluator.typed_parses(), 1);
+    }
+
+    #[test]
+    fn constraints_past_the_time_budget_are_not_evaluated() {
+        let patient = json!({
+            "resourceType": "Patient",
+            "contact": [{ "gender": "male" }],
+            "name": [{ "given": ["a", "b"] }]
+        });
+        let constraints: Vec<_> = ["name.exists()", "gender.exists()", "true"]
+            .into_iter()
+            .map(|expression| constraint("Patient.contact.0", expression))
+            .collect();
+        let evaluate = |budget| {
+            FhirPathConstraintEvaluator::new()
+                .with_time_budget(budget)
+                .evaluate_all(&patient, FhirVersion::R4, &constraints)
+        };
+
+        let ran = vec![
+            ConstraintOutcome::Failed,
+            ConstraintOutcome::Passed,
+            ConstraintOutcome::Passed,
+        ];
+        assert_eq!(evaluate(None), ran);
+        assert_eq!(evaluate(Some(std::time::Duration::from_secs(3600))), ran);
+
+        let outcomes = evaluate(Some(std::time::Duration::ZERO));
+        assert_eq!(outcomes.len(), 3);
+        for outcome in outcomes {
+            assert!(
+                matches!(&outcome, ConstraintOutcome::BudgetExhausted(detail) if detail.contains("0 ms")),
+                "got {outcome:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_ast_cache_is_capped() {
+        use super::MAX_CACHED_ASTS;
+        let evaluator = FhirPathConstraintEvaluator::new();
+        let patient = json!({ "resourceType": "Patient" });
+        for i in 0..MAX_CACHED_ASTS + 10 {
+            let expression = format!("{i} = {i}");
+            let _ = evaluator.evaluate_all(
+                &patient,
+                FhirVersion::R4,
+                &[constraint("Patient", &expression)],
+            );
+        }
+        assert_eq!(evaluator.cached_expressions(), MAX_CACHED_ASTS);
     }
 }
 
@@ -786,7 +883,7 @@ mod tests {
                 let detail = format!("resource does not parse into the typed model: {e}");
                 return constraints
                     .iter()
-                    .map(|_| ConstraintOutcome::NotEvaluable(detail.clone()))
+                    .map(|_| ConstraintOutcome::ResourceNotLoaded(detail.clone()))
                     .collect();
             }
         };

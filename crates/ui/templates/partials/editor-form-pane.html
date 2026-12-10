@@ -128,6 +128,10 @@
     <button type="button" class="ds-editor-add__undo" data-add-undo>{{ i18n.t("editor-add-undo") }}</button>
   </p>
 
+  {% if too_large %}
+  <div class="ds-alert ds-alert--warn" role="status" data-editor-too-large><p class="ds-alert__text">{{ i18n.t("editor-too-large") }}</p></div>
+  {% endif %}
+
   <div class="ds-editor-tree">
     {% for row in rows %}
     <div class="ds-editor-row{% if row.collection.is_some() %} ds-editor-row--collection{% endif %}{% if row.is_extension %} ds-editor-row--extension{% endif %}{% if row.must_support %} ds-editor-row--must-support{% endif %}{% if row.is_modifier %} ds-editor-row--modifier{% endif %}{% if row.is_unknown %} editor-row--unknown{% endif %}{% if !row.errors.is_empty() || row.check.is_some() %} ds-editor-row--error{% endif %}{% if row.ghost %} ds-editor-row--ghost{% endif %}{% if row.required %} ds-editor-row--required{% endif %}"
@@ -397,7 +401,7 @@
 
   {% if !orphan_errors.is_empty() %}
   <div class="ds-editor__orphans" role="alert">
-    <div class="ds-editor__orphans-title">{{ i18n.t("editor-orphans-title") }}</div>
+    <div class="ds-editor__orphans-title">{% if too_large %}{{ i18n.t("editor-too-large-issues") }}{% else %}{{ i18n.t("editor-orphans-title") }}{% endif %}</div>
     {% for message in orphan_errors %}
     <p class="ds-editor__orphan">{{ message }}</p>
     {% endfor %}

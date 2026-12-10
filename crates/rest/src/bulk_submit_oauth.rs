@@ -307,27 +307,31 @@ impl JwtClientCredentialsTokenProvider {
     /// token until [`Self::with_provider_tenants`]), with the default
     /// [`ClientTimeouts`]. Returns `None` if the key can't be parsed.
     pub fn new(client_id: &str, private_key_pem: &str, signing_alg: &str) -> Option<Arc<Self>> {
-        Self::new_with_options(
+        Self::new_with(
             client_id,
             private_key_pem,
             signing_alg,
             TrustedProviders::default(),
+            ProviderTenants::default(),
             ClientTimeouts::default(),
         )
     }
 
-    /// [`Self::new`] with the operator's trusted provider origins.
+    /// [`Self::new`] with the operator's trusted provider origins and the
+    /// providers mapped to each tenant.
     pub fn new_with_trusted_providers(
         client_id: &str,
         private_key_pem: &str,
         signing_alg: &str,
         trusted_providers: TrustedProviders,
+        provider_tenants: ProviderTenants,
     ) -> Option<Arc<Self>> {
-        Self::new_with_options(
+        Self::new_with(
             client_id,
             private_key_pem,
             signing_alg,
             trusted_providers,
+            provider_tenants,
             ClientTimeouts::default(),
         )
     }
@@ -339,21 +343,24 @@ impl JwtClientCredentialsTokenProvider {
         signing_alg: &str,
         timeouts: ClientTimeouts,
     ) -> Option<Arc<Self>> {
-        Self::new_with_options(
+        Self::new_with(
             client_id,
             private_key_pem,
             signing_alg,
             TrustedProviders::default(),
+            ProviderTenants::default(),
             timeouts,
         )
     }
 
-    /// [`Self::new`] with trusted provider origins and request bounds.
-    pub fn new_with_options(
+    /// [`Self::new`] with the trusted provider origins, the providers mapped
+    /// to each tenant, and the request bounds.
+    pub fn new_with(
         client_id: &str,
         private_key_pem: &str,
         signing_alg: &str,
         trusted_providers: TrustedProviders,
+        provider_tenants: ProviderTenants,
         timeouts: ClientTimeouts,
     ) -> Option<Arc<Self>> {
         let (alg, key) = match signing_alg {
@@ -379,7 +386,7 @@ impl JwtClientCredentialsTokenProvider {
             encoding_key: key,
             kid,
             trusted_providers,
-            provider_tenants: ProviderTenants::default(),
+            provider_tenants,
             cache: Mutex::new(HashMap::new()),
         }))
     }

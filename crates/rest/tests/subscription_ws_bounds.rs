@@ -127,7 +127,11 @@ async fn connect(url: &str) -> Ws {
 /// Connects and binds to `sub`, returning the socket after the handshake
 /// notification.
 async fn bind(url: &str, engine: &SubscriptionEngine, sub: &str) -> Ws {
-    let (token, _) = engine.generate_ws_token(TENANT, sub).await.unwrap();
+    let (token, _) = engine
+        .generate_ws_token(TENANT, sub)
+        .await
+        .unwrap()
+        .unwrap();
     let mut ws = connect(url).await;
     ws.send(Message::text(format!("bind-with-token {token}")))
         .await

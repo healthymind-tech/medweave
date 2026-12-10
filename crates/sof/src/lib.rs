@@ -221,10 +221,10 @@ pub use remote_resolver::{
 };
 pub use sqlquery::{
     BINDABLE_PARAMETER_TYPES, BoundParam, ColumnFhirType, DependsOnView, InMemorySqlEngine,
-    LibraryParameter, Placeholder, QueryResult, ScanError, ScanResult, SourcePosition,
-    SqlQueryError, SqlQueryLibrary, SqlQueryRunParams, TableRef, TableSchema, bind_supplied_params,
-    extract_sqlquery_params_from_json, format_fhir_parameters, parse_sqlquery_library, scan_sql,
-    undeclared_tables,
+    LibraryParameter, NativeDialect, Placeholder, QueryResult, ScanError, ScanResult,
+    SourcePosition, SqlQueryError, SqlQueryLibrary, SqlQueryRunParams, TableRef, TableSchema,
+    bind_supplied_params, extract_sqlquery_params_from_json, format_fhir_parameters,
+    parse_sqlquery_library, parse_sqlquery_library_for, scan_sql, undeclared_tables,
 };
 
 use chrono::{DateTime, Utc};
@@ -4041,7 +4041,7 @@ fn evaluate_path_on_item(
             // Convert the iteration item to a resource-like structure for FHIRPath evaluation
             // For simplicity, we'll create a basic context where the item is available for evaluation
             let mut context = EvaluationContext::new(vec![]);
-            context.this = Some(std::sync::Arc::new(item.clone()));
+            context.set_this(item.clone());
             context
         }
         _ => EvaluationContext::new(vec![]),
@@ -4051,6 +4051,7 @@ fn evaluate_path_on_item(
     // then a column that resolves a nested reference) can still reach sibling
     // resources, and terminology lookups share the run's cache and call budget.
     temp_context.set_resolution_scope(std::sync::Arc::clone(&parent.resources));
+    temp_context.inherit_resolution_root(parent);
     temp_context.set_terminology_session(parent.terminology_session());
 
     // Add variables to the temporary context
@@ -4092,11 +4093,12 @@ fn create_iteration_context(
 ) -> EvaluationContext {
     // Create a new context with the iteration item as the root
     let mut context = EvaluationContext::new(vec![]);
-    context.this = Some(std::sync::Arc::new(item.clone()));
+    context.set_this(item.clone());
     // Keep the run's resolution pool available to nested selects/columns evaluated
     // against this iteration item, so `resolve()` still works here, and share the
     // run's terminology session so lookups use one cache and call budget.
     context.set_resolution_scope(std::sync::Arc::clone(&parent.resources));
+    context.inherit_resolution_root(parent);
     context.set_terminology_session(parent.terminology_session());
 
     // Preserve variables from the parent context

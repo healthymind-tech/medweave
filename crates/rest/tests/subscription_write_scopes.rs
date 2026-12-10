@@ -146,8 +146,10 @@ fn subscription(version: FhirVersion, topic_url: &str) -> Value {
 
 async fn server(version: FhirVersion) -> TestServer {
     let engine = Arc::new(SubscriptionEngine::new(
-        // Fork: the default config (no outbound policy) delivers anywhere.
-        SubscriptionConfig::default(),
+        SubscriptionConfig {
+            allow_private_endpoints: true,
+            ..Default::default()
+        },
         "https://public.example/fhir".to_string(),
     ));
     for (id, topic) in [
@@ -198,6 +200,7 @@ async fn server(version: FhirVersion) -> TestServer {
         tenant_url_routing: false,
         sessions: None,
         admin: None,
+        public_base_url: "http://localhost:8080".to_string(),
     });
     let app = helios_rest::routing::fhir_routes::create_routes(state)
         .layer(axum::middleware::from_fn_with_state(

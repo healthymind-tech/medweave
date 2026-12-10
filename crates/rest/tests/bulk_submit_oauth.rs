@@ -276,6 +276,7 @@ fn provider(trusted: &[&str], mapped: &[&str]) -> Arc<JwtClientCredentialsTokenP
             TEST_ES384_PKCS8,
             "ES384",
             TrustedProviders::parse(trusted).expect("test origins parse"),
+            ProviderTenants::default(),
         )
         .expect("parse ES384 key")
         .with_outbound_policy(loopback())

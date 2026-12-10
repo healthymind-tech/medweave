@@ -87,6 +87,7 @@ mod subscriptions;
 mod sync_pages;
 // Public but hidden: the coordinator's counters and view are what #1849's
 // integration tests and evidence harnesses observe.
+mod cross_site;
 /// The console-wide search (topbar, `/ui/find`).
 #[doc(hidden)]
 pub mod global_search;
@@ -99,6 +100,7 @@ mod validation_scan;
 mod vd_complete;
 
 pub use admin_login::ADMIN_COOKIE;
+pub use bulk_import::set_bulk_submit_trusted_providers;
 pub use login::{LoginRuntime, SignedIn, set_interactive_login};
 pub use tenants::{register_tenant_purge_export_jobs, register_tenant_purge_output};
 
@@ -293,6 +295,17 @@ const SETTINGS_VERSION_KEY: &str = "fhirVersion";
 const SETTINGS_TENANT_KEY: &str = "tenantId";
 const LOCAL_USER_KEY: &str = "l2:";
 
+/// Whether the settings document `user_key` names is withheld from this
+/// request (#2802): in the bearer-only posture no principal ever reaches
+/// `/ui`, so every caller resolves to the `l2:` document reserved for the
+/// auth-disabled deployment. The pages that stay open there neither read it
+/// (the stored FHIR version, tenant, rail and dashboard state) nor write it
+/// (a page load recording a rail or chart selection); they render from the
+/// server defaults instead.
+pub(crate) fn settings_withheld(user_key: &str) -> bool {
+    user_key == LOCAL_USER_KEY && bearer_only_auth()
+}
+
 fn settings_user_key(principal: Option<&helios_auth::Principal>) -> String {
     match principal {
         Some(p) => format!("u2:{}:{}:{}", p.issuer().len(), p.issuer(), p.subject()),
@@ -358,6 +371,11 @@ pub(crate) struct RequestTenant {
     /// The page this one was opened from (`return_to`, validated by
     /// [`navigation::origin_in_query`]): the page head's back link (C8).
     pub(crate) return_to: Option<String>,
+    /// The session's token was not accepted by the provider
+    /// (`login::Unverified`), so `id` is not backed by a verified claim and
+    /// nothing may be read for it from process state: see
+    /// [`RequestTenant::live_counts`].
+    pub(crate) unverified: bool,
 }
 
 /// The sidebar context of a request: the roles that filter its entries and
@@ -378,6 +396,19 @@ impl Default for NavCtx {
             endpoint: None,
             key_extra: "",
         }
+    }
+}
+
+impl RequestTenant {
+    /// The tenant's live per-type figures for a type rail, read from process
+    /// state. `None` for a session with no verified tenant, so the rail
+    /// renders without counts instead of with the default tenant's.
+    pub(crate) async fn live_counts(&self) -> Option<DashboardSnapshot> {
+        if self.unverified {
+            return None;
+        }
+        helios_observability::dashboard::snapshot(DashboardWindow::default(), &self.id, &[], false)
+            .await
     }
 }
 
@@ -406,7 +437,47 @@ where
                 csrf: None,
                 nav: NavCtx::default(),
                 return_to: navigation::origin_in_query(parts.uri.query()),
+                unverified: false,
             }))
+    }
+}
+
+/// The tenant a signed-in principal is bound to: its token's tenant claim,
+/// else the server default. Without a login installed there is no principal
+/// to bind, and the default applies.
+fn claimed_tenant(state: &WebState, principal: Option<&helios_auth::Principal>) -> String {
+    match principal {
+        Some(principal) if state.login.is_some() => principal
+            .tenant_id
+            .clone()
+            .unwrap_or_else(|| state.default_tenant.clone()),
+        _ => state.default_tenant.clone(),
+    }
+}
+
+/// Whether this request may act in `choice`. With a login installed the
+/// answer comes from the verified token the session gate stamped: a
+/// `system/*.r` scope spans every registered tenant, as it does for the
+/// `/admin/tenants` roster; anything else is confined to the claimed tenant.
+/// Without a login installed every registered tenant stays selectable, as the
+/// bearer-only posture refuses the selector outright and the open posture has
+/// no principal to confine.
+fn tenant_allowed(
+    state: &WebState,
+    principal: Option<&helios_auth::Principal>,
+    choice: &str,
+) -> bool {
+    if state.login.is_none() {
+        return true;
+    }
+    match principal {
+        Some(principal) => {
+            principal
+                .scopes
+                .has_system_scope(helios_auth::SmartPermissions::READ)
+                || claimed_tenant(state, Some(principal)) == choice
+        }
+        None => false,
     }
 }
 
@@ -427,7 +498,11 @@ async fn resolve_prefs(
         return next.run(request).await;
     }
 
-    let user_key = settings_user_key(request.extensions().get::<helios_auth::Principal>());
+    let principal = request
+        .extensions()
+        .get::<helios_auth::Principal>()
+        .cloned();
+    let user_key = settings_user_key(principal.as_ref());
     // Stamped by the session gate (`login::require_session`), which runs
     // before this middleware, when the request carries a valid session.
     let signed_in = request
@@ -438,6 +513,7 @@ async fn resolve_prefs(
         .extensions()
         .get::<helios_admin_auth::AdminUser>()
         .map(|u| u.0.clone());
+    let unverified = request.extensions().get::<login::Unverified>().is_some();
     let mut version = state.fhir_version;
     let scope = request
         .extensions()
@@ -491,7 +567,7 @@ async fn resolve_prefs(
     };
     let return_to = navigation::origin_in_query(request.uri().query());
     let mut tenant = RequestTenant {
-        id: state.default_tenant.clone(),
+        id: claimed_tenant(&state, principal.as_ref()),
         display: None,
         multi: false,
         signed_in: signed_in.clone(),
@@ -501,13 +577,16 @@ async fn resolve_prefs(
         csrf: csrf.clone(),
         nav: nav.clone(),
         return_to: return_to.clone(),
+        unverified,
     };
     // The single settings read every rail page's state (`rail_state::RequestSettings`,
     // stamped below) is built from too — reading it again per page would break
     // that module's zero-extra-reads contract.
     let stored = match &state.settings {
-        Some(store) => store.get_settings(&user_key).await.ok().flatten(),
-        None => None,
+        Some(store) if !settings_withheld(&user_key) => {
+            store.get_settings(&user_key).await.ok().flatten()
+        }
+        _ => None,
     };
     if let Some(stored) = &stored {
         let document = &stored.document;
@@ -520,6 +599,7 @@ async fn resolve_prefs(
         }
         if let Some(choice) = document.get(SETTINGS_TENANT_KEY).and_then(|v| v.as_str())
             && choice != tenant.id
+            && tenant_allowed(&state, principal.as_ref(), choice)
             && let Some(registry) = &state.tenants
             && let Ok(Some(record)) = registry.get_tenant(choice).await
         {
@@ -534,6 +614,7 @@ async fn resolve_prefs(
                 csrf: csrf.clone(),
                 nav: nav.clone(),
                 return_to: return_to.clone(),
+                unverified,
             };
         }
     }
@@ -2860,6 +2941,21 @@ pub fn mount_with_conformance_source_and_runtime(
         // than act for an anonymous caller (#1619). Inside the locale layer
         // so the refusal is worded in the request's language.
         .layer(middleware::from_fn(refuse_anonymous_storage_access))
+        // With a login installed, the tenant registry and the bulk-import
+        // workspace act for the session only when its verified token carries
+        // a `system/*` scope with the method's permission, as `/admin/tenants`
+        // requires; a session without one is answered `403`. Inside the
+        // locale layer so the refusal is worded in the request's language.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            login::require_system_scope,
+        ))
+        // A session whose token the provider did not accept has no verified
+        // tenant, so the pages that read a tenant's figures from process
+        // state refuse it rather than fall back to the default tenant.
+        // Inside the locale layer so the refusal is worded in the request's
+        // language.
+        .layer(middleware::from_fn(login::refuse_unverified_tenant_reads))
         // Emit `Vary: HX-Request` on handlers that read the header, so caches
         // don't cross a fragment response with a full-page one.
         .layer(AutoVaryLayer)
@@ -2906,6 +3002,13 @@ pub fn mount_with_conformance_source_and_runtime(
         .layer(middleware::from_fn_with_state(
             state.clone(),
             login::require_session,
+        ))
+        // Outside the session gate: a form posted by a page on another site
+        // is refused before it can ride the browser's session or, with
+        // authentication off, act for anyone who can reach the UI.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            cross_site::refuse_cross_site_writes,
         ))
         .with_state(state)
         // Registered after the UI layers so neither arm of `/` picks them up:
@@ -3098,24 +3201,37 @@ fn acts_on_storage_directly(path: &str) -> bool {
         || path.starts_with("/ui/bulk-import/")
         || path == "/ui/bulk-export"
         || path.starts_with("/ui/bulk-export/")
+        || path == "/ui/subscriptions"
+}
+
+/// The UI routes that read or write the caller's settings document with
+/// nothing but the request to key it on: the SQL Export workspace (its job
+/// records live in that document) and the preference writes. In the
+/// bearer-only posture no principal ever reaches `/ui`, so every caller,
+/// including one presenting a bearer, would share the `l2:` document that
+/// is reserved for the auth-disabled deployment; these are refused there.
+fn keeps_shared_settings(method: &axum::http::Method, path: &str) -> bool {
+    path == "/ui/sql/export"
+        || path.starts_with("/ui/sql/export/")
+        || (*method == axum::http::Method::POST
+            && matches!(path, "/ui/version" | "/ui/sql/views" | "/ui/sql/queries"))
 }
 
 /// Middleware (#1619): in the bearer-only posture — authentication enabled,
 /// no interactive login installed, so no session principal can ever be
-/// stamped — a request for a route that acts on storage directly is refused
-/// with `401` and the same notice the shell shows. With a login installed
-/// `require_session` gates every page instead, and with authentication off
-/// there is nothing to refuse.
+/// stamped — a request for a route that acts on storage directly, or that
+/// keeps settings for a caller it cannot name, is refused with `401` and the
+/// same notice the shell shows. With a login installed `require_session`
+/// gates every page instead, and with authentication off there is nothing to
+/// refuse.
 async fn refuse_anonymous_storage_access(
     request: axum::extract::Request,
     next: middleware::Next,
 ) -> Response {
     if bearer_only_auth()
-        && acts_on_storage_directly(request.uri().path())
-        && request
-            .extensions()
-            .get::<helios_auth::SessionPrincipal>()
-            .is_none()
+        && (acts_on_storage_directly(request.uri().path())
+            || keeps_shared_settings(request.method(), request.uri().path()))
+        && request.extensions().get::<login::SignedIn>().is_none()
     {
         let locale = request
             .extensions()
@@ -3291,12 +3407,20 @@ fn initials_of(label: &str) -> String {
 
 /// `GET /ui/tenant/options` â€” the registry's provisioned tenants as selector
 /// options, with the effective tenant marked current.
-async fn tenant_options(State(state): State<WebState>, rt: RequestTenant) -> Response {
+async fn tenant_options(
+    State(state): State<WebState>,
+    principal: Option<axum::Extension<helios_auth::Principal>>,
+    rt: RequestTenant,
+) -> Response {
+    let principal = principal.as_ref().map(|e| &e.0);
     let mut options = Vec::new();
     if let Some(registry) = &state.tenants
         && let Ok(records) = registry.list_tenants().await
     {
-        for record in records {
+        for record in records
+            .into_iter()
+            .filter(|record| tenant_allowed(&state, principal, &record.id))
+        {
             let label = record
                 .display_name
                 .clone()
@@ -3340,6 +3464,13 @@ async fn set_tenant(
     axum::Form(form): axum::Form<TenantForm>,
 ) -> Response {
     let choice = form.tenant.trim();
+    if !tenant_allowed(&state, principal.as_ref().map(|e| &e.0), choice) {
+        return (
+            StatusCode::FORBIDDEN,
+            "tenant not permitted for this session",
+        )
+            .into_response();
+    }
     let known = choice == state.default_tenant
         || match &state.tenants {
             Some(registry) => matches!(registry.get_tenant(choice).await, Ok(Some(_))),
@@ -3883,9 +4014,7 @@ async fn search(
     let selected_type = explicit_type
         .map(str::to_string)
         .unwrap_or_else(|| resolve_stored_type(rail.last.as_deref(), &resource_types, "Patient"));
-    let live =
-        helios_observability::dashboard::snapshot(DashboardWindow::default(), &rt.id, &[], false)
-            .await;
+    let live = rt.live_counts().await;
     let counts = rail_counts(&live);
     let rail_base = data_page_href(&rt, "/search");
     let rail_entries = build_rail_entries(
@@ -3989,9 +4118,7 @@ async fn resources(
     } else {
         i18n.t_arg("resources-create-typed", "type", selected_type.clone())
     };
-    let live =
-        helios_observability::dashboard::snapshot(DashboardWindow::default(), &rt.id, &[], false)
-            .await;
+    let live = rt.live_counts().await;
     let counts = rail_counts(&live);
     let rail_base = data_page_href(&rt, "/resources");
     let rail_entries = build_rail_entries(
@@ -5013,6 +5140,7 @@ fn invalid_form_pane(
         needs_js: true, // #843: every caller's own inline render, always needs-js
         show_all: false,
         profile: String::new(),
+        too_large: false,
     }
 }
 
@@ -12043,12 +12171,18 @@ mod tests {
     #[test]
     fn bughunt_shell_and_confirm_wiring() {
         let shell = embedded("shell.js");
-        // A full-load page stays out of htmx's snapshot cache and a cache
-        // miss reloads (its scripts never run twice in one document).
+        // A full-load page stays out of htmx's snapshot cache; a history
+        // miss (every Back/Forward: the cache is off, #2930) is fetched by
+        // the shell and swapped like an in-place navigation, and only a
+        // page that needs a fresh document reloads (its scripts never run
+        // twice in one document).
         assert!(shell.contains("keepOutOfHistory"));
         assert!(shell.contains(r#"main.setAttribute("hx-history", "false")"#));
+        assert!(shell.contains("htmx:historyCacheMiss") && shell.contains("restoreFromServer"));
+        assert!(shell.contains(r#"localStorage.removeItem("htmx-history-cache")"#));
         let base = include_str!("../templates/layouts/base.html");
-        assert!(base.contains(r#""refreshOnHistoryMiss":true"#));
+        assert!(base.contains(r#""historyCacheSize":0"#));
+        assert!(base.contains(r#""refreshOnHistoryMiss":false"#));
         // An in-place endpoint switch carries the per-endpoint metas over.
         for name in ["hfs-tenant", "hfs-fhir-base", "hfs-user-settings"] {
             assert!(shell.contains(name), "{name}");
