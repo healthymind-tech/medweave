@@ -37,26 +37,26 @@ R6 = ["helios-fhir/R6", "helios-persistence/R6", "helios-hts-ui/R6", "helios-aud
 otel = ["helios-observability/otel"]
 
 [dependencies]
-helios-env-switch = { path = "../env-switch", version = "0.2.11" }
+helios-env-switch = { path = "../env-switch", version = "0.2.12" }
 helios-fhir = { workspace = true }
-helios-persistence = { path = "../persistence", version = "0.2.11", default-features = false, features = ["sqlite"] }
-helios-observability = { path = "../observability", version = "0.2.11" }
+helios-persistence = { path = "../persistence", version = "0.2.12", default-features = false, features = ["sqlite"] }
+helios-observability = { path = "../observability", version = "0.2.12" }
 # FHIR AuditEvent trail (`HTS_AUDIT_*`), shared with HFS.
-helios-audit = { path = "../audit", version = "0.2.11", default-features = false }
+helios-audit = { path = "../audit", version = "0.2.12", default-features = false }
 # Optional administrative UI. Compiled in unconditionally so that the mount
 # gate in server.rs is a single runtime `if HTS_UI_ENABLED`, not a cfg-ladder.
 # The UI ships no HTML at boot when disabled and adds negligible binary size
 # relative to the terminology payload.
-helios-hts-ui = { path = "../hts-ui", version = "0.2.11", default-features = false }
+helios-hts-ui = { path = "../hts-ui", version = "0.2.12", default-features = false }
 # Password sign-in for `/admin` and the console's management pages
 # (`HTS_ADMIN_PASSWORD`), shared with HFS.
-helios-admin-auth = { path = "../admin-auth", version = "0.2.11" }
+helios-admin-auth = { path = "../admin-auth", version = "0.2.12" }
 # SMART/OIDC bearer tokens as an alternative credential for terminology writes.
-helios-auth = { path = "../auth", version = "0.2.11" }
+helios-auth = { path = "../auth", version = "0.2.12" }
 # The TerminologyService contract (TxPrincipal, LoopbackTerminology) for the
 # embedded service of `hfs` (docs/design/unified-server.md U2).
-helios-terminology = { path = "../terminology", version = "0.2.11" }
-helios-endpoints = { path = "../endpoints", version = "0.2.11" }
+helios-terminology = { path = "../terminology", version = "0.2.12" }
+helios-endpoints = { path = "../endpoints", version = "0.2.12" }
 
 async-trait = "0.1"
 axum = { version = "0.8", features = ["json", "query"] }

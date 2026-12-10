@@ -50,29 +50,29 @@ bulk-submit-jwe = []
 otel = ["helios-observability/otel"]
 
 [dependencies]
-helios-env-switch = { path = "../env-switch", version = "0.2.11" }
+helios-env-switch = { path = "../env-switch", version = "0.2.12" }
 # Core dependencies
-helios-fhir = { path = "../fhir", version = "0.2.11", default-features = false }
-helios-persistence = { path = "../persistence", version = "0.2.11", default-features = false }
-helios-serde = { path = "../serde", version = "0.2.11", optional = true, default-features = false }
-helios-sof = { path = "../sof", version = "0.2.11", default-features = false }
-helios-auth = { path = "../auth", version = "0.2.11" }
+helios-fhir = { path = "../fhir", version = "0.2.12", default-features = false }
+helios-persistence = { path = "../persistence", version = "0.2.12", default-features = false }
+helios-serde = { path = "../serde", version = "0.2.12", optional = true, default-features = false }
+helios-sof = { path = "../sof", version = "0.2.12", default-features = false }
+helios-auth = { path = "../auth", version = "0.2.12" }
 # `Secret` (redacted Debug) for HFS_TERMINOLOGY_SERVER_TOKEN.
-helios-admin-auth = { path = "../admin-auth", version = "0.2.11", features = ["console"] }
+helios-admin-auth = { path = "../admin-auth", version = "0.2.12", features = ["console"] }
 # FHIR server manager P6: the sync admin API (`/admin/sync/**`) is a thin
 # layer over helios-sync's service.
-helios-sync = { path = "../sync", version = "0.2.11", default-features = false }
-helios-validation-scan = { path = "../validation-scan", version = "0.2.11", default-features = false }
-helios-audit = { path = "../audit", version = "0.2.11", default-features = false }
-helios-subscriptions = { path = "../subscriptions", version = "0.2.11", optional = true, default-features = false }
-helios-fhir-validator = { path = "../fhir-validator", version = "0.2.11", default-features = false, features = ["fhirpath"] }
-helios-observability = { path = "../observability", version = "0.2.11" }
+helios-sync = { path = "../sync", version = "0.2.12", default-features = false }
+helios-validation-scan = { path = "../validation-scan", version = "0.2.12", default-features = false }
+helios-audit = { path = "../audit", version = "0.2.12", default-features = false }
+helios-subscriptions = { path = "../subscriptions", version = "0.2.12", optional = true, default-features = false }
+helios-fhir-validator = { path = "../fhir-validator", version = "0.2.12", default-features = false, features = ["fhirpath"] }
+helios-observability = { path = "../observability", version = "0.2.12" }
 # FHIR server manager contracts (endpoint model, routing snapshot, registry).
-helios-endpoints = { path = "../endpoints", version = "0.2.11", features = ["http-guard"] }
+helios-endpoints = { path = "../endpoints", version = "0.2.12", features = ["http-guard"] }
 # One terminology contract for search, SoF, validation, FHIRPath and the
 # package manager (docs/design/unified-server.md U2).
-helios-terminology = { path = "../terminology", version = "0.2.11" }
-helios-fhirpath = { path = "../fhirpath", version = "0.2.11", default-features = false }
+helios-terminology = { path = "../terminology", version = "0.2.12" }
+helios-fhirpath = { path = "../fhirpath", version = "0.2.12", default-features = false }
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
@@ -180,12 +180,12 @@ libc = "0.2"
 http-body = "1"
 # Endpoints bound to an internal realm (docs/design/authorization-server.md
 # §5.2): tests mint access tokens with the IdP core's signer.
-helios-idp = { path = "../idp", version = "0.2.11" }
+helios-idp = { path = "../idp", version = "0.2.12" }
 wiremock = "0.6" # terminology server stub for SQL query terminology dependencies
 # HTTP testing
 axum-test = "18.0"
 # The real console session resolver (P3) for the console-principal tests.
-helios-admin-auth = { path = "../admin-auth", version = "0.2.11", features = ["console"] }
+helios-admin-auth = { path = "../admin-auth", version = "0.2.12", features = ["console"] }
 
 # Inject synthetic request-log traffic in console-metrics tests (the same
 # in-process request log the handlers read for per-tenant traffic).

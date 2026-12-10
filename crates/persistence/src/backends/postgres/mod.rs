@@ -97,6 +97,7 @@ pub(crate) mod schema;
 pub mod search;
 mod search_impl;
 mod sof_terminology;
+mod sof_views;
 mod storage;
 mod subscription_fanout;
 mod subscription_outbox;
@@ -119,6 +120,7 @@ pub use schema::{
 };
 /// SQL of fork migration `hm-0020-idp-core` (checked against helios-idp).
 pub use schema::{FORK_IDP_ACCOUNTS, FORK_IDP_ACCOUNTS_SQL, FORK_IDP_CORE, FORK_IDP_CORE_SQL};
+pub use sof_views::StoredViewsReport;
 pub use tls::{PostgresSslMode, PostgresTlsSettings};
 
 pub use tenant_copy::{

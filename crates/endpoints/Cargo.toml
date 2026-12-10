@@ -48,7 +48,7 @@ http-guard = ["dep:reqwest", "tokio/net"]
 tokio = { version = "1", features = ["sync", "time", "rt", "rt-multi-thread", "macros", "test-util", "net", "io-util"] }
 # PG integration tests (`postgres_integration_*`, feature `postgres`): the
 # real fork migrations create the tables.
-helios-persistence = { path = "../persistence", version = "0.2.11", default-features = false, features = ["R4", "postgres"] }
+helios-persistence = { path = "../persistence", version = "0.2.12", default-features = false, features = ["R4", "postgres"] }
 
 [[test]]
 name = "http_guard"

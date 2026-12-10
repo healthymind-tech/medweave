@@ -74,36 +74,36 @@ otel = ["helios-observability/otel", "helios-hts?/otel"]
 reqwest = { version = "0.12", features = ["blocking"] }
 
 [dependencies]
-helios-env-switch = { path = "../env-switch", version = "0.2.11" }
-helios-fhir = { path = "../fhir", version = "0.2.11", default-features = false }
-helios-rest = { path = "../rest", version = "0.2.11", default-features = false }
-helios-persistence = { path = "../persistence", version = "0.2.11", default-features = false }
-helios-sof = { path = "../sof", version = "0.2.11", default-features = false }
-helios-auth = { path = "../auth", version = "0.2.11" }
+helios-env-switch = { path = "../env-switch", version = "0.2.12" }
+helios-fhir = { path = "../fhir", version = "0.2.12", default-features = false }
+helios-rest = { path = "../rest", version = "0.2.12", default-features = false }
+helios-persistence = { path = "../persistence", version = "0.2.12", default-features = false }
+helios-sof = { path = "../sof", version = "0.2.12", default-features = false }
+helios-auth = { path = "../auth", version = "0.2.12" }
 # Built-in authorization server (HFS_IDP, docs/design/authorization-server.md).
-helios-idp = { path = "../idp", version = "0.2.11" }
-helios-idp-server = { path = "../idp-server", version = "0.2.11" }
-helios-idp-pages = { path = "../idp-pages", version = "0.2.11" }
+helios-idp = { path = "../idp", version = "0.2.12" }
+helios-idp-server = { path = "../idp-server", version = "0.2.12" }
+helios-idp-pages = { path = "../idp-pages", version = "0.2.12" }
 # Console service + /admin/idp + the diagnostic (I6/I7).
-helios-idp-admin = { path = "../idp-admin", version = "0.2.11" }
+helios-idp-admin = { path = "../idp-admin", version = "0.2.12" }
 # Administrator sign-in for `/admin` and the console's admin pages
 # (`HFS_ADMIN_PASSWORD`).
-helios-admin-auth = { path = "../admin-auth", version = "0.2.11", features = ["console"] }
+helios-admin-auth = { path = "../admin-auth", version = "0.2.12", features = ["console"] }
 # Console sign-in (FHIR server manager P3): the console's public origin.
 url = "2.5"
-helios-audit = { path = "../audit", version = "0.2.11", default-features = false }
-helios-subscriptions = { path = "../subscriptions", version = "0.2.11", optional = true, default-features = false }
-helios-ui = { path = "../ui", version = "0.2.11", optional = true, default-features = false }
-helios-observability = { path = "../observability", version = "0.2.11" }
+helios-audit = { path = "../audit", version = "0.2.12", default-features = false }
+helios-subscriptions = { path = "../subscriptions", version = "0.2.12", optional = true, default-features = false }
+helios-ui = { path = "../ui", version = "0.2.12", optional = true, default-features = false }
+helios-observability = { path = "../observability", version = "0.2.12" }
 # FHIR server manager: endpoint store, registry, secrets, outbound policy
 # (P1), the console sign-in stores and contracts (P3), the sync service (P6).
-helios-endpoints = { path = "../endpoints", version = "0.2.11" }
-helios-sync = { path = "../sync", version = "0.2.11", default-features = false }
-helios-validation-scan = { path = "../validation-scan", version = "0.2.11", default-features = false }
+helios-endpoints = { path = "../endpoints", version = "0.2.12" }
+helios-sync = { path = "../sync", version = "0.2.12", default-features = false }
+helios-validation-scan = { path = "../validation-scan", version = "0.2.12", default-features = false }
 # Unified server (docs/design/unified-server.md): the terminology contract and
 # the embedded HTS (feature `terminology`).
-helios-terminology = { path = "../terminology", version = "0.2.11" }
-helios-hts = { path = "../hts", version = "0.2.11", optional = true, default-features = false }
+helios-terminology = { path = "../terminology", version = "0.2.12" }
+helios-hts = { path = "../hts", version = "0.2.12", optional = true, default-features = false }
 tower-http = { version = "0.6", features = ["compression-full", "cors"] }
 metrics = "0.24"
 libc = "0.2"
