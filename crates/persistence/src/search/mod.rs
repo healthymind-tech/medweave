@@ -135,7 +135,8 @@ pub use numeric_value::{
 };
 pub use range::{
     Cmp, QUANTITY_OPEN_HIGH, QUANTITY_OPEN_LOW, QuantityBound, QuantityIntervalPredicate,
-    approx_range, canonical_range, implicit_precision, implicit_range, quantity_interval_predicate,
+    SqlQuantityGroup, approx_range, canonical_range, implicit_precision, implicit_range,
+    quantity_interval_predicate, sql_quantity_groups,
 };
 pub use registry::{
     RegistryUpdate, SearchParameterDefinition, SearchParameterRegistry, SearchParameterSource,

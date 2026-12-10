@@ -32,7 +32,7 @@ pub const SCHEMA_VERSION: i32 = 49;
 ///
 /// Keep each entry's SQL byte-for-byte what the migration ladder creates,
 /// normalised to one line, so the self-heal on startup and the ladder agree.
-pub(crate) const SEARCH_VALUE_INDEXES: [(&str, &str); 22] = [
+pub(crate) const SEARCH_VALUE_INDEXES: [(&str, &str); 20] = [
     (
         "idx_search_string",
         "CREATE INDEX IF NOT EXISTS idx_search_string ON search_index(tenant_id, resource_type, param_name, value_string) WHERE value_string IS NOT NULL",
@@ -84,14 +84,6 @@ pub(crate) const SEARCH_VALUE_INDEXES: [(&str, &str); 22] = [
     (
         "idx_search_quantity_canonical",
         "CREATE INDEX IF NOT EXISTS idx_search_quantity_canonical ON search_index(tenant_id, resource_type, param_name, value_quantity_canonical_unit, value_quantity_canonical_value) WHERE value_quantity_canonical_value IS NOT NULL",
-    ),
-    (
-        "idx_search_quantity_high",
-        "CREATE INDEX IF NOT EXISTS idx_search_quantity_high ON search_index(tenant_id, resource_type, param_name, value_quantity_high, value_quantity_value, resource_key) WHERE value_quantity_high IS NOT NULL",
-    ),
-    (
-        "idx_search_quantity_canonical_high",
-        "CREATE INDEX IF NOT EXISTS idx_search_quantity_canonical_high ON search_index(tenant_id, resource_type, param_name, value_quantity_canonical_unit, value_quantity_canonical_high, value_quantity_canonical_value) WHERE value_quantity_canonical_high IS NOT NULL",
     ),
     (
         "idx_search_quantity_range",
@@ -336,6 +328,27 @@ pub fn initialize_schema(conn: &Connection) -> StorageResult<()> {
 
     ensure_keyed_token_index(conn)?;
 
+    drop_point_quantity_high_indexes(conn)?;
+
+    Ok(())
+}
+
+/// The v49 (#2602) indexes that lead with a quantity's upper bound over every
+/// quantity row. The fork does not keep them: a point is searched on its
+/// value (`idx_search_quantity`) and only a proper Range on `high`, through
+/// the Range-only indexes (`crate::search::sql_quantity_groups`). Each was two
+/// more index entries per indexed quantity: 7-14% of an Observation create.
+pub(crate) const DROPPED_QUANTITY_HIGH_INDEXES: [&str; 2] = [
+    "idx_search_quantity_high",
+    "idx_search_quantity_canonical_high",
+];
+
+/// Drops [`DROPPED_QUANTITY_HIGH_INDEXES`]; a no-op once they are gone.
+fn drop_point_quantity_high_indexes(conn: &Connection) -> StorageResult<()> {
+    for name in DROPPED_QUANTITY_HIGH_INDEXES {
+        conn.execute(&format!("DROP INDEX IF EXISTS {name}"), [])
+            .map_err(|e| migration_err(format!("drop {name}: {e}")))?;
+    }
     Ok(())
 }
 
@@ -4687,10 +4700,6 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         initialize_schema(&conn).unwrap();
         conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
-        conn.execute("DROP INDEX idx_search_quantity_high", [])
-            .unwrap();
-        conn.execute("DROP INDEX idx_search_quantity_canonical_high", [])
-            .unwrap();
         conn.execute("DROP INDEX idx_search_quantity_range", [])
             .unwrap();
         conn.execute("DROP INDEX idx_search_quantity_canonical_range", [])
@@ -4747,7 +4756,9 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(index_count, 4);
+        // The fork keeps only the Range-only pair (see
+        // `DROPPED_QUANTITY_HIGH_INDEXES`).
+        assert_eq!(index_count, 2);
         // The Range-only indexes hold no row of a database that never indexed
         // a Range: every migrated row is a point.
         for index in [

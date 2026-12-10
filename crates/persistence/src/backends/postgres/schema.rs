@@ -80,7 +80,20 @@ pub const FORK_MIGRATIONS: &[&str] = &[
     FORK_VALIDATION_SCANS,
     FORK_IDP_ACCOUNTS,
     FORK_BULK_MANIFEST_ATTEMPTS,
+    FORK_DROP_QUANTITY_HIGH_INDEXES,
 ];
+
+/// Drops upstream v56's `idx_search_quantity_high` and
+/// `idx_search_quantity_canonical_high` (#2602), which hold every quantity
+/// row. The fork answers a point quantity on its value
+/// (`idx_search_quantity`) and only a proper Range on `high`, through v56's
+/// small Range-only indexes (`crate::search::sql_quantity_groups`), so the two
+/// were pure write cost: two more index entries per indexed quantity. The
+/// columns and the other v56 indexes stay. Runs after the ladder, so a fresh
+/// database builds and then drops them once. If a later upstream release
+/// relies on these indexes, revisit this migration when merging it. The
+/// performance line owns `hm-0040`…`hm-0049`.
+pub const FORK_DROP_QUANTITY_HIGH_INDEXES: &str = "hm-0041-drop-quantity-high-indexes";
 
 /// `bulk_manifests.attempts`: how many times a bulk-submit manifest was
 /// claimed (upstream #2841, ladder v57 there).
@@ -473,6 +486,7 @@ async fn run_fork_migrations(client: &mut deadpool_postgres::Client) -> StorageR
             FORK_AUDIT_EVENT_TABLE => super::audit_table::fork_audit_event_table(client).await?,
             FORK_VALIDATION_SCANS => fork_validation_scans(client).await?,
             FORK_BULK_MANIFEST_ATTEMPTS => fork_bulk_manifest_attempts(client).await?,
+            FORK_DROP_QUANTITY_HIGH_INDEXES => fork_drop_quantity_high_indexes(client).await?,
             other => return Err(pg_error(format!("Unknown fork migration: {other}"))),
         }
         client
@@ -934,6 +948,27 @@ async fn fork_bulk_manifest_attempts(client: &deadpool_postgres::Client) -> Stor
                 "Fork migration {FORK_BULK_MANIFEST_ATTEMPTS} failed: {e}"
             ))
         })
+}
+
+/// Fork migration [`FORK_DROP_QUANTITY_HIGH_INDEXES`]. `CONCURRENTLY`, one
+/// statement each (it refuses a transaction block), so writers are not
+/// blocked; `IF EXISTS` keeps a replay a no-op.
+async fn fork_drop_quantity_high_indexes(client: &deadpool_postgres::Client) -> StorageResult<()> {
+    for name in [
+        "idx_search_quantity_high",
+        "idx_search_quantity_canonical_high",
+    ] {
+        let qualified = in_store_schema(client, name).await?;
+        client
+            .batch_execute(&format!("DROP INDEX CONCURRENTLY IF EXISTS {qualified}"))
+            .await
+            .map_err(|e| {
+                pg_error(format!(
+                    "Fork migration {FORK_DROP_QUANTITY_HIGH_INDEXES} failed ({name}): {e}"
+                ))
+            })?;
+    }
+    Ok(())
 }
 
 /// v53 -> v54: index `bulk_submissions(updated_at)` for the expired-submission
@@ -10417,7 +10452,7 @@ mod postgres_integration_migrations {
         let indexes: i64 = client
             .query_one(
                 "SELECT count(*) FROM pg_indexes
-                 WHERE indexname IN ('idx_search_quantity_high', 'idx_search_quantity_recent',
+                 WHERE indexname IN ('idx_search_quantity_recent',
                                      'idx_search_quantity_range',
                                      'idx_search_quantity_canonical_range')",
                 &[],
@@ -10425,7 +10460,18 @@ mod postgres_integration_migrations {
             .await
             .unwrap()
             .get(0);
-        assert_eq!(indexes, 4, "the v56 indexes exist on a fresh database");
+        assert_eq!(indexes, 3, "the kept v56 indexes exist on a fresh database");
+        let dropped: i64 = client
+            .query_one(
+                "SELECT count(*) FROM pg_indexes
+                 WHERE indexname IN ('idx_search_quantity_high',
+                                     'idx_search_quantity_canonical_high')",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(dropped, 0, "hm-0041 drops the point-heavy high indexes");
         let triggers: i64 = client
             .query_one(
                 "SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_search_index_quantity_high'",
@@ -10456,8 +10502,8 @@ mod postgres_integration_migrations {
             .batch_execute(
                 "DROP TRIGGER IF EXISTS trg_search_index_quantity_high ON search_index;
                  DROP FUNCTION IF EXISTS hfs_search_index_quantity_high();
-                 DROP INDEX idx_search_quantity_high;
-                 DROP INDEX idx_search_quantity_canonical_high;
+                 DROP INDEX IF EXISTS idx_search_quantity_high;
+                 DROP INDEX IF EXISTS idx_search_quantity_canonical_high;
                  DROP INDEX idx_search_quantity_range;
                  DROP INDEX idx_search_quantity_canonical_range;
                  ALTER TABLE search_index
@@ -11395,15 +11441,28 @@ mod postgres_integration_migrations {
                 Cmp::Ge => stored >= bound,
             }
         }
+        // The fork's SQL (`sql_quantity_groups`) under SQL NULL rules: a
+        // point arm reads the value column, guarded by `high IS NULL OR high
+        // <= value`; a Range arm needs `high > value`. On rows with both
+        // bounds this is exactly the interval predicate (see
+        // `sql_quantity_groups_agree_with_the_predicate_on_points_and_ranges`);
+        // a legacy row with `high` NULL matches as a point, and a row with no
+        // value (no writer produces one) matches nothing.
         fn matches(p: &QuantityIntervalPredicate, low: Option<f64>, high: Option<f64>) -> bool {
-            p.any_of.iter().any(|group| {
-                group.iter().all(|bound| match *bound {
-                    QuantityBound::Low(c, v) => low.is_some_and(|l| holds(c, l, v)),
-                    QuantityBound::High(c, v) => high.is_some_and(|h| holds(c, h, v)),
-                    QuantityBound::RangeOnly => {
-                        matches!((low, high), (Some(l), Some(h)) if l < h)
-                    }
-                })
+            crate::search::sql_quantity_groups(p).iter().any(|group| {
+                let guard = match (low, high) {
+                    (_, None) => true,
+                    (Some(l), Some(h)) => h <= l,
+                    (None, Some(_)) => false,
+                };
+                (!group.point_only || guard)
+                    && group.bounds.iter().all(|bound| match *bound {
+                        QuantityBound::Low(c, v) => low.is_some_and(|l| holds(c, l, v)),
+                        QuantityBound::High(c, v) => high.is_some_and(|h| holds(c, h, v)),
+                        QuantityBound::RangeOnly => {
+                            matches!((low, high), (Some(l), Some(h)) if l < h)
+                        }
+                    })
             })
         }
 
@@ -11411,9 +11470,9 @@ mod postgres_integration_migrations {
             ("default", "BEGIN"),
             (
                 "recent only",
-                "BEGIN; DROP INDEX idx_search_quantity; DROP INDEX idx_search_quantity_high; \
+                "BEGIN; DROP INDEX idx_search_quantity; DROP INDEX IF EXISTS idx_search_quantity_high; \
                  DROP INDEX idx_search_quantity_range; DROP INDEX idx_search_quantity_canonical; \
-                 DROP INDEX idx_search_quantity_canonical_high; \
+                 DROP INDEX IF EXISTS idx_search_quantity_canonical_high; \
                  DROP INDEX idx_search_quantity_canonical_range; SET LOCAL enable_seqscan = off; \
                  SET LOCAL enable_bitmapscan = off",
             ),
