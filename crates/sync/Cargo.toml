@@ -26,10 +26,10 @@ R6 = ["helios-fhir/R6", "helios-persistence/R6", "R4B"]
 postgres = ["helios-persistence/postgres", "helios-endpoints/postgres"]
 
 [dependencies]
-helios-env-switch = { path = "../env-switch", version = "0.2.9" }
-helios-endpoints = { path = "../endpoints", version = "0.2.9" }
-helios-persistence = { path = "../persistence", version = "0.2.9", default-features = false }
-helios-fhir = { path = "../fhir", version = "0.2.9", default-features = false }
+helios-env-switch = { path = "../env-switch", version = "0.2.10" }
+helios-endpoints = { path = "../endpoints", version = "0.2.10" }
+helios-persistence = { path = "../persistence", version = "0.2.10", default-features = false }
+helios-fhir = { path = "../fhir", version = "0.2.10", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
@@ -51,9 +51,9 @@ p384 = { version = "0.14", features = ["pem", "pkcs8"] }
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "test-util"] }
 axum = "0.8"
-helios-persistence = { path = "../persistence", version = "0.2.9", default-features = false, features = ["R4", "sqlite"] }
+helios-persistence = { path = "../persistence", version = "0.2.10", default-features = false, features = ["R4", "sqlite"] }
 # A second, real HFS instance for the two-instance tests (dev-dependency
 # cycle with helios-rest is fine: tests only talk to it over HTTP).
-helios-rest = { path = "../rest", version = "0.2.9" }
+helios-rest = { path = "../rest", version = "0.2.10" }
 testcontainers = "0.27"
 testcontainers-modules = { version = "0.15", features = ["postgres"] }

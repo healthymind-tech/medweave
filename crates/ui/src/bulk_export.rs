@@ -546,9 +546,9 @@ fn public_status_url(
 /// export runs as the user who asked for it: the browser's own
 /// `Authorization` when it sent one; else the signed-in session's bearer
 /// (#1480) — a browser signed in through the web UI carries the session
-/// cookie, not a header, and its exports must still run as that user; else
-/// the process's outbound service credential (#1438). Every request here
-/// targets this server, never a third party.
+/// cookie, not a header, and its exports must still run as that user. A
+/// caller with neither sends nothing (#2692). Every request here targets
+/// this server, never a third party.
 pub(crate) async fn forward_identity(
     state: &WebState,
     request: reqwest::RequestBuilder,
@@ -561,9 +561,18 @@ pub(crate) async fn forward_identity(
 }
 
 /// The credential half of [`forward_identity`]: the browser's own
-/// `Authorization`, else the signed-in session's bearer, else the process's
-/// outbound service credential. Shared with the Import page, whose
-/// self-calls set their tenant themselves.
+/// `Authorization`, else the signed-in session's bearer, else nothing.
+/// Shared with the Import page, whose self-calls set their tenant
+/// themselves.
+///
+/// Never the process's outbound service credential
+/// (`HFS_OUTBOUND_BEARER_TOKEN`): these self-calls read and write tenant data
+/// (`$export`, its manifest and files, Patient and Group lookups,
+/// `$bulk-submit`), and lending them the server's own authority let an
+/// anonymous visitor act as the server whenever authentication was on but no
+/// browser sign-in was configured (#2692). Without a caller credential the
+/// API answers `401` under authentication, and needs none with it off.
+/// `audience`, the target URL, is the audience of a console-session token.
 pub(crate) async fn forward_credential(
     state: &WebState,
     request: reqwest::RequestBuilder,
@@ -581,11 +590,7 @@ pub(crate) async fn forward_credential(
     if let Some(session) = crate::conformance::ConsoleSessionCredential::from_headers(headers) {
         return Ok(session.apply(request, audience));
     }
-    state
-        .outbound_auth
-        .authorize(request, audience)
-        .await
-        .map_err(|e| format!("outbound credential unavailable: {e}"))
+    Ok(request)
 }
 
 // ---------------------------------------------------------------------------

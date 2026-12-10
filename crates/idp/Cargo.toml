@@ -23,8 +23,8 @@ default = []
 postgres = ["dep:deadpool-postgres", "dep:tokio-postgres"]
 
 [dependencies]
-helios-env-switch = { path = "../env-switch", version = "0.2.9" }
-helios-endpoints = { path = "../endpoints", version = "0.2.9" }
+helios-env-switch = { path = "../env-switch", version = "0.2.10" }
+helios-endpoints = { path = "../endpoints", version = "0.2.10" }
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
@@ -58,7 +58,7 @@ tokio-postgres = { version = "0.7", features = ["with-serde_json-1", "with-chron
 jsonwebtoken = "9"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
 # PG integration tests (feature `postgres`): the real fork migrations create the tables.
-helios-persistence = { path = "../persistence", version = "0.2.9", default-features = false, features = ["R4", "postgres"] }
+helios-persistence = { path = "../persistence", version = "0.2.10", default-features = false, features = ["R4", "postgres"] }
 uuid = { version = "1", features = ["v4"] }
 
 [[test]]

@@ -17,16 +17,16 @@ keywords = ["helios-software", "fhir", "smart-on-fhir", "oauth2", "openid-connec
 # BALP AuditEvents. Both crates meet only through the helios-idp contracts
 # (`interaction`, `store`); the `hfs` binary wires them together.
 [dependencies]
-helios-idp = { path = "../idp", version = "0.2.9" }
+helios-idp = { path = "../idp", version = "0.2.10" }
 # BALP AuditEvents for authentication / consent / token events (§10.1).
-helios-audit = { path = "../audit", version = "0.2.9" }
+helios-audit = { path = "../audit", version = "0.2.10" }
 # The console's design system: brand header, language control, theme
 # button, footer and the theme boot script of the standalone pages.
-helios-ui-chrome = { path = "../ui-chrome", version = "0.2.9" }
+helios-ui-chrome = { path = "../ui-chrome", version = "0.2.10" }
 # Cluster-wide lockout counters (`admin_login_failures`, scope `IDP`).
-helios-admin-auth = { path = "../admin-auth", version = "0.2.9" }
+helios-admin-auth = { path = "../admin-auth", version = "0.2.10" }
 # Sealed TOTP seeds and SMTP passwords; outbound SSRF policy of back-channel logout.
-helios-endpoints = { path = "../endpoints", version = "0.2.9" }
+helios-endpoints = { path = "../endpoints", version = "0.2.10" }
 # SMTP for the account e-mail flows (same features as helios-subscriptions).
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls-tls", "builder", "hostname"] }
 # IdP Prometheus counters/histograms (the server installs the recorder).
@@ -59,7 +59,7 @@ metrics-exporter-prometheus = { version = "0.16", default-features = false }
 ring = "0.17"
 # Real browser-shaped flows: /authorize and /token of the protocol server,
 # finished through these pages (the pages never depend on it otherwise).
-helios-idp-server = { path = "../idp-server", version = "0.2.9" }
+helios-idp-server = { path = "../idp-server", version = "0.2.10" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 axum-test = "18.0"
 tower = "0.5"

@@ -14,7 +14,7 @@ keywords = ["helios-software", "fhir", "admin", "authentication"]
 # terminology management pages of `/ui/hts`). Every dependency below is
 # already in the workspace lock; the crate adds no new third-party code.
 [dependencies]
-helios-env-switch = { path = "../env-switch", version = "0.2.9" }
+helios-env-switch = { path = "../env-switch", version = "0.2.10" }
 axum = "0.8"
 # Session tokens: 256 bits from the operating system's CSPRNG.
 rand = "0.8"
@@ -32,9 +32,9 @@ deadpool-postgres = { version = "0.14", optional = true }
 # ---- feature `console`: the web console sign-in (none / oidc / local modes,
 # roles, CSRF tokens, local accounts) of docs/design/fhir-server-manager.md
 # §7 (package P3). HTS keeps the plain password gate and does not enable it.
-helios-endpoints = { path = "../endpoints", version = "0.2.9", optional = true }
+helios-endpoints = { path = "../endpoints", version = "0.2.10", optional = true }
 # The OIDC Authorization Code + PKCE client (#1449) is reused for the console.
-helios-auth = { path = "../auth", version = "0.2.9", optional = true }
+helios-auth = { path = "../auth", version = "0.2.10", optional = true }
 # Local account passwords: argon2id (OWASP 2024 parameters). The only new
 # third-party dependency of the server manager design.
 argon2 = { version = "0.5", optional = true, features = ["std"] }
