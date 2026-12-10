@@ -346,7 +346,10 @@ fn cluster_handles_of(backend: &PostgresBackend, instance_id: &str) -> ClusterHa
 
 fn pg_cluster_engine(backend: &PostgresBackend, instance_id: &str) -> SubscriptionEngine {
     SubscriptionEngine::new(
-        SubscriptionConfig::default(),
+        SubscriptionConfig {
+            allow_private_endpoints: true, // receivers are on loopback
+            ..SubscriptionConfig::default()
+        },
         "http://localhost:8080".to_string(),
     )
     .with_cluster_handles(cluster_handles_of(backend, instance_id))
@@ -724,6 +727,8 @@ async fn pg_cluster_ws_event_reaches_socket_on_other_instance() {
         .expect("persist subscription resource");
     let ws_config = SubscriptionConfig {
         supported_channel_types: vec!["rest-hook".to_string(), "websocket".to_string()],
+        allow_private_endpoints: true,
+
         ..SubscriptionConfig::default()
     };
     let engine_a = std::sync::Arc::new(

@@ -303,7 +303,10 @@ async fn rest_hook_handshake_and_event_notifications_follow_expected_flow() {
 #[tokio::test]
 async fn message_channel_is_rejected_when_only_rest_hook_is_supported() {
     let engine = SubscriptionEngine::new(
-        SubscriptionConfig::default(),
+        SubscriptionConfig {
+            allow_private_endpoints: true, // receivers are on loopback
+            ..SubscriptionConfig::default()
+        },
         "http://localhost:8080".to_string(),
     );
     engine.on_resource_event(topic_create_event()).await;

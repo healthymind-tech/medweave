@@ -8665,9 +8665,9 @@ mod postgres_integration_migrations {
         initialize_schema(&mut client).await.expect("initialize");
 
         assert_eq!(get_schema_version(&client).await.unwrap(), SCHEMA_VERSION);
-        // The ladder number is upstream's (v0.2.8); fork changes go by name.
+        // The ladder number is upstream's (v0.2.10); fork changes go by name.
         assert_eq!(
-            SCHEMA_VERSION, 55,
+            SCHEMA_VERSION, 56,
             "the fork must not take upstream numbers"
         );
         assert_eq!(

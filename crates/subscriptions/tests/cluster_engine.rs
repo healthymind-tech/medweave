@@ -216,7 +216,11 @@ impl SharedStores {
 
 fn cluster_engine(stores: &SharedStores, instance_id: &str) -> SubscriptionEngine {
     SubscriptionEngine::new(
-        SubscriptionConfig::default(),
+        SubscriptionConfig {
+            // The mock receivers listen on loopback.
+            allow_private_endpoints: true,
+            ..SubscriptionConfig::default()
+        },
         "http://localhost:8080".to_string(),
     )
     .with_cluster_handles(stores.handles(instance_id))
@@ -224,7 +228,11 @@ fn cluster_engine(stores: &SharedStores, instance_id: &str) -> SubscriptionEngin
 
 fn local_engine() -> SubscriptionEngine {
     SubscriptionEngine::new(
-        SubscriptionConfig::default(),
+        SubscriptionConfig {
+            // The mock receivers listen on loopback.
+            allow_private_endpoints: true,
+            ..SubscriptionConfig::default()
+        },
         "http://localhost:8080".to_string(),
     )
 }
@@ -416,7 +424,11 @@ async fn scattered_failures_reach_thresholds_on_both_engines() {
     let stores = SharedStores::new();
     let a = cluster_engine(&stores, "instance-a");
     let b = cluster_engine(&stores, "instance-b");
-    let config = SubscriptionConfig::default();
+    let config = SubscriptionConfig {
+        // The mock receivers listen on loopback.
+        allow_private_endpoints: true,
+        ..SubscriptionConfig::default()
+    };
 
     for engine in [&a, &b] {
         engine.on_resource_event(topic_event()).await;
@@ -573,6 +585,7 @@ async fn ws_event_fans_out_to_other_instances_sockets() {
     // websocket channel (the server enables both).
     let ws_config = SubscriptionConfig {
         supported_channel_types: vec!["rest-hook".to_string(), "websocket".to_string()],
+        allow_private_endpoints: true,
         ..SubscriptionConfig::default()
     };
     let a = Arc::new(
@@ -651,6 +664,7 @@ async fn outbox_retryable_failure_requeues_then_delivers() {
     // schedule itself is pinned at T2 against the database clock.
     let config = SubscriptionConfig {
         retry_initial_delay: std::time::Duration::ZERO,
+        allow_private_endpoints: true,
         ..SubscriptionConfig::default()
     };
     let engine = SubscriptionEngine::new(config, "http://localhost:8080".to_string())
