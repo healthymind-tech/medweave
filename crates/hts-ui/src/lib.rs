@@ -403,11 +403,6 @@ pub fn router_with_admin(
         .layer(axum::Extension(gate))
         .layer(axum::middleware::from_fn(i18n::negotiate_locale))
         .layer(AutoVaryLayer)
-        .layer(axum::middleware::from_fn(
-            move |request: axum::extract::Request, next: axum::middleware::Next| {
-                framing::restrict_framing(framing_headers.clone(), request, next)
-            },
-        ))
 }
 
 /// Adds `Cache-Control: no-store` to every page and htmx fragment response

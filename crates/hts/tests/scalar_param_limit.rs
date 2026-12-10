@@ -35,7 +35,7 @@ fn assert_refused(status: StatusCode, body: &Value, param: &str, context: &str) 
 }
 
 async fn seeded_app() -> TestApp {
-    let app = TestApp::new();
+    let app = TestApp::new().await;
     app.import_bundle_ok(bundles::r4_bundle()).await;
     app
 }

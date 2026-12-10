@@ -566,16 +566,13 @@ impl SubscriptionEngine {
                             topic_url = %topic.canonical_url,
                             "Rehydrated SubscriptionTopic"
                         );
-                        if self.register_topic(
+                        self.register_topic(
                             tenant.tenant_id().as_str(),
                             resource_type,
                             resource.get("id").and_then(Value::as_str),
                             topic,
-                        ) {
-                            report.topics_registered += 1;
-                        } else {
-                            report.topics_conflicting += 1;
-                        }
+                        );
+                        report.topics_registered += 1;
                     }
                     Err(e) => {
                         warn!(

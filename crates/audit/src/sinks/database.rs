@@ -20,7 +20,6 @@ use async_trait::async_trait;
 use helios_fhir::FhirVersion;
 
 use crate::limits;
-use crate::metrics;
 use crate::sink::AuditSink;
 use helios_observability::audit_metrics as m;
 

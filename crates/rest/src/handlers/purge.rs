@@ -158,11 +158,6 @@ where
 
     match purge.purge(tenant.context(), &resource_type, &id).await {
         Ok(()) => {
-            if resource_type == "StructureDefinition" {
-                state
-                    .validation()
-                    .remove_stored_profile(tenant.tenant_id(), &id);
-            }
             // The purge erased live rows *and* history; consumers holding
             // figures for them (the dashboard counters) treat them as stale.
             state.write_observer().on_write(&WriteEvent::Erased {
@@ -234,9 +229,6 @@ where
 
     match purge.purge_all(tenant.context(), &resource_type).await {
         Ok(count) => {
-            if resource_type == "StructureDefinition" {
-                state.validation().reset_stored_profiles(tenant.tenant_id());
-            }
             // As for the instance purge: live rows and history are gone.
             state.write_observer().on_write(&WriteEvent::Erased {
                 tenant: tenant.context().tenant_id().clone(),

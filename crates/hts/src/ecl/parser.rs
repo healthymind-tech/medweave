@@ -141,6 +141,7 @@ impl EclExpr {
             EclExpr::And(left, right) | EclExpr::Or(left, right) | EclExpr::Minus(left, right) => {
                 left.focus_concept_count() + right.focus_concept_count()
             }
+            EclExpr::MemberOf(inner) => inner.focus_concept_count(),
         }
     }
 }

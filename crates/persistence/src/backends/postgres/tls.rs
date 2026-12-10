@@ -679,6 +679,7 @@ pub fn driver_config(
         root_cert: params.root_cert,
         cert: params.cert,
         key: params.key,
+        channel_binding: params.channel_binding.unwrap_or_default(),
     };
     Ok((config, settings))
 }

@@ -1077,12 +1077,9 @@ impl SubscriptionEngine {
                 }
 
                 for canonical_url in candidate_urls {
-                    let removed = self.release_topic(
-                        event.tenant_id.as_ref(),
-                        event.resource_type,
-                        event.resource_id,
-                        &canonical_url,
-                    );
+                    let removed = self
+                        .topic_registry
+                        .remove_topic(event.tenant_id.as_ref(), &canonical_url);
                     info!(
                         resource_id = %event.resource_id,
                         topic_url = %canonical_url,
@@ -1226,12 +1223,9 @@ impl SubscriptionEngine {
                 candidate_urls.dedup();
 
                 for canonical_url in candidate_urls {
-                    let removed = self.release_topic(
-                        event.tenant_id.as_ref(),
-                        event.resource_type,
-                        event.resource_id,
-                        &canonical_url,
-                    );
+                    let removed = self
+                        .topic_registry
+                        .remove_topic(event.tenant_id.as_ref(), &canonical_url);
                     info!(
                         resource_id = %event.resource_id,
                         topic_url = %canonical_url,

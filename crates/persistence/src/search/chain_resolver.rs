@@ -857,7 +857,6 @@ where
             terminal_param,
             &forward_chain_display(param),
             &raw,
-            &forward_chain_display(param),
             &mut terminal,
         )
         .await?;
@@ -1263,7 +1262,6 @@ where
                 search_param,
                 &format!("{level}{search_param}"),
                 raw_value,
-                &format!("{level}{search_param}"),
                 &mut terminal,
             )
             .await?;
@@ -1542,7 +1540,6 @@ async fn expand_terminal<S>(
     param_name: &str,
     display: &str,
     raw: &str,
-    display: &str,
     terminal: &mut TerminalSearch,
 ) -> StorageResult<bool>
 where

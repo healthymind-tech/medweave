@@ -147,7 +147,7 @@ pub(super) const PG_META_CACHE_MAX: usize = 50_000;
 /// Memoise `compute` in `map` under `key` (bounded, random eviction).
 pub(super) async fn memo<K, V, F>(map: &RwLock<HashMap<K, V>>, key: K, compute: F) -> V
 where
-    K: std::hash::Hash + Eq + Clone,
+    K: std::hash::Hash + Eq + Clone + crate::backends::CacheKeyBytes,
     V: Clone,
     F: std::future::Future<Output = V>,
 {
@@ -662,7 +662,7 @@ impl PostgresTerminologyBackend {
             let mut client = MaintenanceConnection::unbounded(pool.get().await.map_err(|e| {
                 HtsError::StorageError(format!(
                     "Failed to acquire PG connection: {}",
-                    tls_settings.explain_connection_error(error_chain(&e))
+                    tls_pool.settings.explain_connection_error(error_chain(&e))
                 ))
             })?)
             .await?;
@@ -1160,6 +1160,7 @@ pub(crate) fn error_chain(e: &dyn std::error::Error) -> String {
 /// MedWeave: the pool size is configurable (`HTS_PG_POOL_SIZE`), so the
 /// slots are a quarter of the configured size ([`expansion_slots_for`]);
 /// this is the count for [`DEFAULT_POOL_SIZE`].
+#[allow(dead_code)] // documents the default; the pool computes its own
 pub(crate) const EXPANSION_SLOTS: usize = DEFAULT_POOL_SIZE / 4;
 
 /// A quarter of `pool_size`, at least one (upstream #3332).
@@ -1434,8 +1435,8 @@ mod channel_binding_tests {
     use super::*;
 
     fn settings(url: &str) -> Result<PostgresTlsSettings, String> {
-        build_pool(url)
-            .map(|(_, _, settings)| settings)
+        TlsPool::from_url(url)
+            .map(|pool| pool.settings)
             .map_err(|e| e.to_string())
     }
 

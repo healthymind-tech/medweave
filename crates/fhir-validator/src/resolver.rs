@@ -153,20 +153,6 @@ impl SchemaRegistry {
         true
     }
 
-    /// Remove the schema reachable under `reference`, together with every
-    /// other key (url, name, explicit key) that aliases the same schema.
-    ///
-    /// Returns `true` if something was removed. Removing an alias that
-    /// pointed at a schema also registered under a *different* schema's key
-    /// only drops the aliases of the schema actually found.
-    pub fn remove(&mut self, reference: &str) -> bool {
-        let Some(target) = self.map.get(reference).cloned() else {
-            return false;
-        };
-        self.map.retain(|_, schema| !Arc::ptr_eq(schema, &target));
-        true
-    }
-
     /// Build a registry from `(key, schema)` pairs.
     pub fn from_named(iter: impl IntoIterator<Item = (String, FhirSchema)>) -> Self {
         let mut reg = Self::new();

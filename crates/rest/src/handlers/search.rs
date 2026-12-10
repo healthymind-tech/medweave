@@ -26,8 +26,7 @@ use helios_persistence::search::{
     TerminologyExpander, TerminologyExpansion, param_requires_terminology, validate_modifier,
 };
 use helios_persistence::types::{
-    IncludeDirective, IncludeType, SearchBundle, SearchModifier, SearchParamType, StoredResource,
-    TotalMode,
+    IncludeDirective, SearchBundle, SearchModifier, SearchParamType, StoredResource, TotalMode,
 };
 use tracing::{debug, warn};
 
@@ -811,7 +810,7 @@ where
                 .as_ref()
                 .map(|g| g as &dyn helios_persistence::search::ChainHopGuard),
         };
-        let resolved = helios_persistence::search::resolve_chains_with(
+        helios_persistence::search::resolve_chains_with(
             state.storage(),
             tenant.context(),
             &query,
@@ -963,121 +962,19 @@ where
         // resource cap. Emitted here (post-subsetting) rather than by leaving
         // the marker in `included`, so `_elements`/`_summary` cannot strip it.
         append_truncation_outcomes(&mut bundle_json, &includes.truncation);
-        append_omitted_types_outcome(&mut bundle_json, &omitted_include_types);
-        // #3466: a terminology expansion failed under lenient handling and its
-        // parameter was dropped — the results are wider than asked for, and
-        // the client must be told so.
-        append_terminology_dropped_outcome(&mut bundle_json, &terminology_dropped);
+        append_omitted_types_outcome(&mut bundle_json, &includes.omitted_types);
     }
 
     Ok(bundle_json)
 }
 
 /// What [`finish_includes`] took out of `included` and why: the #1061
-/// truncation markers' diagnostics.
+/// truncation markers' diagnostics, and the resource types the token's
+/// scopes do not let it read, in type order.
 #[derive(Debug, Default)]
 pub(crate) struct IncludeReport {
     pub(crate) truncation: Vec<String>,
-}
-
-/// Removes from `includes`, before anything is resolved, the directives whose
-/// resources the token may never read, and returns the resource types left
-/// out, in type order. Call it before the backend's `search()`.
-///
-/// The answer depends only on the directives, the search parameter
-/// definitions and the token's scopes, never on what is stored, so the
-/// outcome built from it ([`append_omitted_types_outcome`]) does not tell a
-/// token whether resources it may not read exist. A removed directive costs
-/// no resolution pass and takes none of the include cap (#1061).
-///
-/// Without a [`helios_auth::Principal`] (authentication disabled) nothing is
-/// removed.
-pub(crate) fn narrow_includes<S>(
-    state: &AppState<S>,
-    tenant: &TenantExtractor,
-    chains: &ChainAccess,
-    includes: &mut Vec<IncludeDirective>,
-) -> Vec<String>
-where
-    S: ResourceStorage + SearchProvider + Send + Sync,
-{
-    let Some(principal) = chains.principal() else {
-        return Vec::new();
-    };
-    if includes.is_empty() {
-        return Vec::new();
-    }
-    let reg = state.storage().search_param_registry(tenant.context());
-    let registry = reg.read();
-    narrow_includes_for(principal, &registry, includes)
-}
-
-/// [`narrow_includes`] for a known principal and registry.
-///
-/// - `_revinclude=Source:param` returns `Source` resources: the directive is
-///   kept when the token may read `Source`.
-/// - `_include=Source:param:Target` returns `Target` resources: the directive
-///   is kept when the token may read `Target`.
-/// - `_include=Source:param` returns the types the parameter's definition
-///   lists as targets. With every target readable the directive is kept as
-///   it is; otherwise it is replaced by one typed directive per readable
-///   target, and the unreadable targets are reported. A parameter with no
-///   usable target list (unknown, none declared, or the abstract `Resource`)
-///   is kept as it is and left to the per-resource filter in
-///   [`finish_includes`].
-///
-/// A type granted only by a `patient/` scope counts as readable here; its
-/// resources are confined to the launch patient after resolution.
-fn narrow_includes_for(
-    principal: &helios_auth::Principal,
-    registry: &helios_persistence::search::SearchParameterRegistry,
-    includes: &mut Vec<IncludeDirective>,
-) -> Vec<String> {
-    let readable = |resource_type: &str| {
-        helios_auth::SmartScopePolicy::check(
-            principal,
-            resource_type,
-            helios_auth::FhirOperation::Read,
-        )
-        .is_ok()
-    };
-    let mut omitted = std::collections::BTreeSet::new();
-    let mut kept = Vec::with_capacity(includes.len());
-    for directive in includes.drain(..) {
-        let fixed_type = match directive.include_type {
-            IncludeType::Revinclude => Some(directive.source_type.clone()),
-            IncludeType::Include => directive.target_type.clone(),
-        };
-        if let Some(resource_type) = fixed_type {
-            if readable(&resource_type) {
-                kept.push(directive);
-            } else {
-                omitted.insert(resource_type);
-            }
-            continue;
-        }
-        let targets = registry
-            .get_param(&directive.source_type, &directive.search_param)
-            .and_then(|def| def.target.clone())
-            .unwrap_or_default();
-        if targets.is_empty() || targets.iter().any(|t| t == "Resource") {
-            kept.push(directive);
-            continue;
-        }
-        let (permitted, refused): (Vec<String>, Vec<String>) =
-            targets.into_iter().partition(|t| readable(t));
-        if refused.is_empty() {
-            kept.push(directive);
-            continue;
-        }
-        omitted.extend(refused);
-        kept.extend(permitted.into_iter().map(|target| IncludeDirective {
-            target_type: Some(target),
-            ..directive.clone()
-        }));
-    }
-    *includes = kept;
-    omitted.into_iter().collect()
+    pub(crate) omitted_types: Vec<String>,
 }
 
 /// Completes the `_include` / `_revinclude` side of a search result, for the
@@ -1104,10 +1001,6 @@ fn narrow_includes_for(
 ///    references wherever they lead; under a compartment-confined grant only
 ///    the launch patient's resources may come back (#1618, #2618). A no-op for
 ///    an unconfined request.
-/// 4. Keeps only the resources of types the token may read. `includes` is
-///    expected to have been through [`narrow_includes`], which reports the
-///    omitted types; this filter covers what a directive cannot say in
-///    advance and reports nothing.
 pub(crate) async fn finish_includes<S>(
     state: &AppState<S>,
     tenant: &TenantExtractor,
@@ -1164,17 +1057,14 @@ where
     // reference types such a scope reads (fork): `compartment` above is the
     // path type's grant, which is unconfined when the path type is granted by
     // a `user/` or `system/` scope (`user/Patient.rs patient/Observation.rs`).
-    //
-    // [`narrow_includes`] has already removed the directives the token may
-    // never read and reported their types from the request alone. What is
-    // dropped here is dropped without a report: naming a type only because a
-    // resource of it was found would tell the token that it exists.
+    let mut omitted = std::collections::BTreeSet::new();
     if let Some(principal) = chains.principal() {
         let mut registry = None;
         result.included.retain(|resource| {
+            let resource_type = resource.resource_type();
             match helios_auth::SmartScopePolicy::check(
                 principal,
-                resource.resource_type(),
+                resource_type,
                 helios_auth::FhirOperation::Read,
             ) {
                 Ok(helios_auth::AccessScope::Unrestricted) => true,
@@ -1194,16 +1084,22 @@ where
                                 resource.content(),
                             )
                 }
-                Err(_) => false,
+                Err(_) => {
+                    omitted.insert(resource_type.to_string());
+                    false
+                }
             }
         });
     }
-    Ok(IncludeReport { truncation })
+    Ok(IncludeReport {
+        truncation,
+        omitted_types: omitted.into_iter().collect(),
+    })
 }
 
 /// Appends one `information` outcome naming the included resource types the
-/// token's scopes do not cover ([`narrow_includes`]), when there are any.
-/// Call it after subsetting, like the other outcomes.
+/// token's scopes do not cover, when any were left out. Call it after
+/// subsetting, like the other outcomes.
 pub(crate) fn append_omitted_types_outcome(
     bundle_json: &mut serde_json::Value,
     omitted: &[String],
@@ -1321,35 +1217,6 @@ pub(crate) fn append_ignored_params_outcome(
     );
 }
 
-/// Appends one `search.mode = outcome` warning entry naming the search
-/// parameters dropped because their terminology expansion failed under lenient
-/// handling (#3466). Nothing is appended when none were dropped.
-///
-/// The issue type is `incomplete`: the filter the client asked for was not
-/// applied, so the matches are not the answer to the query as written.
-fn append_terminology_dropped_outcome(
-    bundle_json: &mut serde_json::Value,
-    dropped: &[DroppedTerminologyParam],
-) {
-    if dropped.is_empty() {
-        return;
-    }
-    let list = dropped
-        .iter()
-        .map(|d| format!("{} ({})", d.param, d.reason))
-        .collect::<Vec<_>>()
-        .join("; ");
-    append_warning_outcome_with_code(
-        bundle_json,
-        crate::responses::operation_outcome::IssueType::Incomplete,
-        &format!(
-            "search parameter(s) dropped because their terminology expansion failed; \
-             the results are not filtered by them (send Prefer: handling=strict to \
-             fail the search instead): {list}"
-        ),
-    );
-}
-
 /// Appends one `search.mode = outcome`, `code = not-supported` warning entry
 /// to the searchset. Prefer [`append_warning_outcome_with_code`] for a
 /// warning whose FHIR issue type isn't "not supported" (e.g. #1061
@@ -1395,7 +1262,6 @@ where
 {
     // A parameter with no value is ignored, as in a type-level search (#1380).
     let pairs = crate::extractors::drop_empty_parameters(pairs);
-    crate::extractors::check_search_request_size(&pairs)?;
     // `_in` is resolved against one searched type; the multi-type path has no
     // resolver, and strict validation is skipped here, so it must not reach a
     // backend unresolved.
@@ -1647,7 +1513,12 @@ struct ChainTerminologyExpander<'a> {
 
 #[async_trait::async_trait]
 impl TerminologyExpander for ChainTerminologyExpander<'_> {
-    async fn expand(&self, modifier: &SearchModifier, value: &str) -> TerminologyExpansion {
+    async fn expand(
+        &self,
+        _param: &str,
+        modifier: &SearchModifier,
+        value: &str,
+    ) -> TerminologyExpansion {
         match rewrite_terminology_modifier(self.terminology, self.policy, modifier, value).await {
             Rewrite::Tokens(tokens) => TerminologyExpansion::Tokens(tokens),
             Rewrite::NegatedTokens(tokens) => TerminologyExpansion::NegatedTokens(tokens),
@@ -1754,7 +1625,7 @@ async fn expand_terminology_params(
         result.push(ExpandedPair { original, applied });
     }
 
-    Ok((result, dropped))
+    Ok(result)
 }
 
 /// One search parameter as the client sent it and as the search applies it.
@@ -1892,7 +1763,6 @@ async fn rewrite_terminology_modifier(
     } else {
         Rewrite::Tokens(joined)
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1929,148 +1799,6 @@ mod tests {
             target_type: Some("Patient".to_string()),
             iterate,
         }
-    }
-
-    fn scoped_principal(scopes: &str) -> helios_auth::Principal {
-        helios_auth::Principal {
-            subject: "s".to_string(),
-            issuer: "https://idp.example.com".to_string(),
-            scopes: helios_auth::ScopeSet::parse(scopes),
-            expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
-            launch_context: Some(helios_auth::LaunchContext {
-                patient: Some("p1".to_string()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }
-    }
-
-    fn directive(
-        include_type: IncludeType,
-        source_type: &str,
-        search_param: &str,
-        target_type: Option<&str>,
-    ) -> IncludeDirective {
-        IncludeDirective {
-            include_type,
-            source_type: source_type.to_string(),
-            search_param: search_param.to_string(),
-            target_type: target_type.map(str::to_string),
-            iterate: false,
-        }
-    }
-
-    /// The directives as request text, for assertions.
-    fn labels(includes: &[IncludeDirective]) -> Vec<String> {
-        includes
-            .iter()
-            .map(|d| {
-                let name = match d.include_type {
-                    IncludeType::Include => "_include",
-                    IncludeType::Revinclude => "_revinclude",
-                };
-                match &d.target_type {
-                    Some(t) => format!("{name}={}:{}:{t}", d.source_type, d.search_param),
-                    None => format!("{name}={}:{}", d.source_type, d.search_param),
-                }
-            })
-            .collect()
-    }
-
-    /// #2992: a directive whose type is fixed by the request is dropped
-    /// before resolution when the token may not read that type, and the type
-    /// is reported from the request alone.
-    #[test]
-    fn narrow_includes_drops_fixed_types_the_token_may_not_read() {
-        let registry = crate::test_support::spec_registry_r4();
-        let principal = scoped_principal("user/Patient.rs");
-        let mut includes = vec![
-            directive(IncludeType::Revinclude, "Encounter", "subject", None),
-            directive(IncludeType::Revinclude, "Patient", "link", None),
-            directive(
-                IncludeType::Include,
-                "Observation",
-                "performer",
-                Some("Practitioner"),
-            ),
-            directive(
-                IncludeType::Include,
-                "Observation",
-                "subject",
-                Some("Patient"),
-            ),
-        ];
-        let omitted = narrow_includes_for(&principal, &registry, &mut includes);
-        assert_eq!(omitted, ["Encounter", "Practitioner"]);
-        assert_eq!(
-            labels(&includes),
-            [
-                "_revinclude=Patient:link",
-                "_include=Observation:subject:Patient"
-            ]
-        );
-    }
-
-    /// #2992: an untyped `_include` is narrowed to the targets the token may
-    /// read; the others are reported whether or not anything references them.
-    #[test]
-    fn narrow_includes_splits_an_untyped_include_by_readable_target() {
-        let registry = crate::test_support::spec_registry_r4();
-        let untyped = || directive(IncludeType::Include, "Observation", "subject", None);
-
-        // Some targets readable: one typed directive per readable target.
-        let principal = scoped_principal("user/Observation.rs user/Patient.rs");
-        let mut includes = vec![untyped()];
-        includes[0].iterate = true;
-        let omitted = narrow_includes_for(&principal, &registry, &mut includes);
-        assert_eq!(omitted, ["Device", "Group", "Location"]);
-        assert_eq!(labels(&includes), ["_include=Observation:subject:Patient"]);
-        assert!(includes[0].iterate);
-
-        // No target readable: the directive goes.
-        let principal = scoped_principal("user/Observation.rs");
-        let mut includes = vec![untyped()];
-        let omitted = narrow_includes_for(&principal, &registry, &mut includes);
-        assert_eq!(omitted, ["Device", "Group", "Location", "Patient"]);
-        assert!(includes.is_empty(), "{:?}", labels(&includes));
-
-        // Every target readable: untouched, nothing reported.
-        for scopes in ["user/*.rs", "system/*.rs", "patient/*.rs"] {
-            let principal = scoped_principal(scopes);
-            let mut includes = vec![untyped()];
-            let omitted = narrow_includes_for(&principal, &registry, &mut includes);
-            assert!(omitted.is_empty(), "{scopes}: {omitted:?}");
-            assert_eq!(
-                labels(&includes),
-                ["_include=Observation:subject"],
-                "{scopes}"
-            );
-        }
-
-        // A type granted only by a patient/ scope is readable here.
-        let principal = scoped_principal("user/Observation.rs patient/Patient.rs");
-        let mut includes = vec![directive(
-            IncludeType::Include,
-            "Observation",
-            "subject",
-            Some("Patient"),
-        )];
-        let omitted = narrow_includes_for(&principal, &registry, &mut includes);
-        assert!(omitted.is_empty(), "{omitted:?}");
-        assert_eq!(includes.len(), 1);
-
-        // A parameter the registry does not know has no target list to
-        // judge: the directive is kept for the per-resource filter.
-        let principal = scoped_principal("user/Observation.rs");
-        let mut includes = vec![directive(
-            IncludeType::Include,
-            "Observation",
-            "no-such-param",
-            None,
-        )];
-        let omitted = narrow_includes_for(&principal, &registry, &mut includes);
-        assert!(omitted.is_empty(), "{omitted:?}");
-        assert_eq!(includes.len(), 1);
     }
 
     fn real_resource() -> StoredResource {
@@ -2442,8 +2170,7 @@ mod tests {
         )];
         let result = expand(params, &url, ExpansionFailurePolicy::Closed)
             .await
-            .unwrap()
-            .0;
+            .unwrap();
 
         // Modifier consumed; rewritten to a plain token OR list of descendants.
         let map = as_map(&result);

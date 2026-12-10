@@ -73,7 +73,7 @@ fn assert_too_costly(status: StatusCode, resp: &Value) {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn constraint_filters_at_the_budget_expand() {
-    let app = TestApp::new();
+    let app = TestApp::new().await;
     app.import_bundle_ok(bundles::ecl_bundle()).await;
 
     let chain = descendant_chain(256);
@@ -92,7 +92,7 @@ async fn constraint_filters_at_the_budget_expand() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn constraint_filters_of_one_include_past_the_budget_are_refused() {
-    let app = TestApp::new();
+    let app = TestApp::new().await;
     app.import_bundle_ok(bundles::ecl_bundle()).await;
 
     let chain = descendant_chain(256);
@@ -114,7 +114,7 @@ async fn constraint_filters_of_one_include_past_the_budget_are_refused() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn constraint_filters_spread_over_includes_and_excludes_are_refused() {
-    let app = TestApp::new();
+    let app = TestApp::new().await;
     app.import_bundle_ok(bundles::ecl_bundle()).await;
 
     let chain = descendant_chain(300);
@@ -134,7 +134,7 @@ async fn constraint_filters_spread_over_includes_and_excludes_are_refused() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn is_a_includes_past_the_budget_are_refused() {
-    let app = TestApp::new();
+    let app = TestApp::new().await;
     app.import_bundle_ok(bundles::ecl_bundle()).await;
 
     let include = json!({
@@ -155,7 +155,7 @@ async fn is_a_includes_past_the_budget_are_refused() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn is_a_includes_past_the_budget_are_refused_when_paged() {
-    let app = TestApp::new();
+    let app = TestApp::new().await;
     app.import_bundle_ok(bundles::ecl_bundle()).await;
 
     let include = json!({
@@ -177,7 +177,7 @@ async fn is_a_includes_past_the_budget_are_refused_when_paged() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn the_budget_applies_to_an_expansion_with_a_text_filter() {
-    let app = TestApp::new();
+    let app = TestApp::new().await;
     app.import_bundle_ok(bundles::ecl_bundle()).await;
 
     let chain = descendant_chain(256);

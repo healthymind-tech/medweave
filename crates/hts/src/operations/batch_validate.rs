@@ -261,7 +261,7 @@ mod tests {
             HtsError::Internal("JSON serialization failed: key must be a string".into()),
             HtsError::StorageError("Pool error: unable to open database file hts.db".into()),
         ] {
-            let outcome = err_to_outcome(&error);
+            let outcome = error.to_operation_outcome();
             assert_eq!(outcome["issue"][0]["code"], "exception");
             assert_eq!(outcome["issue"][0]["details"]["text"], SERVER_FAULT_MESSAGE);
             let text = outcome.to_string();
@@ -270,7 +270,7 @@ mod tests {
             assert!(!text.contains("serialization"));
         }
 
-        let outcome = err_to_outcome(&HtsError::NotSupported("post-coordination".into()));
+        let outcome = HtsError::NotSupported("post-coordination".into()).to_operation_outcome();
         assert_eq!(
             outcome["issue"][0]["details"]["text"],
             "Operation not supported: post-coordination"

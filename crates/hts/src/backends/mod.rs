@@ -213,6 +213,13 @@ impl CacheKeyBytes for &str {
 }
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+impl CacheKeyBytes for u8 {
+    fn key_bytes(&self) -> usize {
+        0
+    }
+}
+
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
 impl<T: CacheKeyBytes> CacheKeyBytes for Option<T> {
     fn key_bytes(&self) -> usize {
         self.as_ref().map_or(0, CacheKeyBytes::key_bytes)

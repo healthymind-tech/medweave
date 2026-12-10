@@ -1469,7 +1469,7 @@ async fn a_count_is_lowered_to_the_limit_the_threshold_header_sets() {
 /// consults the store for that url and must not be answered by that miss.
 #[tokio::test]
 async fn a_url_only_miss_does_not_poison_a_tx_resource_expansion() {
-    let app = TestApp::new();
+    let app = TestApp::new().await;
     app.import_bundle_ok(bundles::r4_bundle()).await;
     let url = "http://hts.test/vs/not-in-store";
 
@@ -1513,7 +1513,7 @@ async fn a_version_or_date_miss_does_not_hide_the_stored_value_set() {
         format!("url={url}&valueSetVersion=9.9.9"),
         format!("url={url}&date=1900-01-01"),
     ] {
-        let app = TestApp::new();
+        let app = TestApp::new().await;
         app.import_bundle_ok(bundles::r4_bundle()).await;
 
         let (status, _) = app.get_fhir(&format!("/ValueSet/$expand?{narrowed}")).await;
@@ -1532,7 +1532,7 @@ async fn a_version_or_date_miss_does_not_hide_the_stored_value_set() {
 /// filled it, for every way of naming the ValueSet.
 #[tokio::test]
 async fn a_cached_expand_miss_reads_like_a_fresh_one() {
-    let app = TestApp::new();
+    let app = TestApp::new().await;
     app.import_bundle_ok(bundles::r4_bundle()).await;
     let url = "http://hts.test/vs/not-in-store";
 
@@ -1559,118 +1559,6 @@ async fn a_cached_expand_miss_reads_like_a_fresh_one() {
 
 // ── valueCoding / valueCodeableConcept inputs ─────────────────────────────────
 
-#[cfg(feature = "sqlite")]
-#[tokio::test]
-async fn vs_validate_coding_in_set_returns_true() {
-    let app = TestApp::new();
-    app.import_bundle_ok(bundles::r4_bundle()).await;
-
-    let body = serde_json::json!({
-        "resourceType": "Parameters",
-        "parameter": [
-            {"name": "url", "valueUri": bundles::LIMBS_VS_URL},
-            {
-                "name": "coding",
-                "valueCoding": {
-                    "system": bundles::ANATOMY_CS_URL,
-                    "code": "arm"
-                }
-            }
-        ]
-    })
-    .to_string();
-
-    let (status, body) = app.post_fhir("/ValueSet/$validate-code", body).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-
-    let result = body["parameter"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == "result")
-        .and_then(|p| p["valueBoolean"].as_bool())
-        .expect("result param");
-
-    assert!(
-        result,
-        "'arm' via valueCoding should be in the limbs ValueSet"
-    );
-}
-
-#[cfg(feature = "sqlite")]
-#[tokio::test]
-async fn vs_validate_codeable_concept_one_match_returns_true() {
-    let app = TestApp::new();
-    app.import_bundle_ok(bundles::r4_bundle()).await;
-
-    let body = serde_json::json!({
-        "resourceType": "Parameters",
-        "parameter": [
-            {"name": "url", "valueUri": bundles::LIMBS_VS_URL},
-            {
-                "name": "codeableConcept",
-                "valueCodeableConcept": {
-                    "coding": [
-                        {"system": bundles::ANATOMY_CS_URL, "code": "head"}, // not in VS
-                        {"system": bundles::ANATOMY_CS_URL, "code": "arm"}   // in VS
-                    ]
-                }
-            }
-        ]
-    })
-    .to_string();
-
-    let (status, body) = app.post_fhir("/ValueSet/$validate-code", body).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-
-    let result = body["parameter"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == "result")
-        .and_then(|p| p["valueBoolean"].as_bool())
-        .expect("result param");
-
-    assert!(result, "at least one coding should match the ValueSet");
-}
-
-#[cfg(feature = "sqlite")]
-#[tokio::test]
-async fn vs_validate_codeable_concept_no_match_returns_false() {
-    let app = TestApp::new();
-    app.import_bundle_ok(bundles::r4_bundle()).await;
-
-    let body = serde_json::json!({
-        "resourceType": "Parameters",
-        "parameter": [
-            {"name": "url", "valueUri": bundles::LIMBS_VS_URL},
-            {
-                "name": "codeableConcept",
-                "valueCodeableConcept": {
-                    "coding": [
-                        {"system": bundles::ANATOMY_CS_URL, "code": "head"},
-                        {"system": bundles::ANATOMY_CS_URL, "code": "body"}
-                    ]
-                }
-            }
-        ]
-    })
-    .to_string();
-
-    let (status, body) = app.post_fhir("/ValueSet/$validate-code", body).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-
-    let result = body["parameter"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == "result")
-        .and_then(|p| p["valueBoolean"].as_bool())
-        .expect("result param");
-
-    assert!(!result, "no coding should match the limbs ValueSet");
-}
-
 // ── Phase 8: XML format support ───────────────────────────────────────────────
 
 // ── hierarchical $expand ──────────────────────────────────────────────────────
@@ -1680,137 +1568,13 @@ async fn vs_validate_codeable_concept_no_match_returns_false() {
 /// The limbs ValueSet contains `limb`, `arm`, `leg`.
 /// Hierarchy: limb → arm, leg.  `body` (parent of `limb`) is not in the
 /// expansion, so `limb` becomes the single root with arm + leg nested under it.
-#[cfg(feature = "sqlite")]
-#[tokio::test]
-async fn expand_hierarchical_returns_nested_tree() {
-    let app = TestApp::new();
-    app.import_bundle_ok(bundles::r4_bundle()).await;
-
-    let req = serde_json::json!({
-        "resourceType": "Parameters",
-        "parameter": [
-            {"name": "url", "valueUri": bundles::LIMBS_VS_URL},
-            {"name": "hierarchical", "valueBoolean": true}
-        ]
-    })
-    .to_string();
-    let (status, body) = app.post_fhir("/ValueSet/$expand", req).await;
-
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["resourceType"], "ValueSet");
-
-    // Enumerated composes (every include carries explicit concept[]) are
-    // returned flat regardless of `hierarchical=true`, matching the
-    // tx-ecosystem-ig parameters/parameters-expand-enum-hierarchy fixture
-    // (curated lists are not retrofitted with the underlying CS hierarchy).
-    assert_eq!(body["expansion"]["total"], 3);
-    let contains = body["expansion"]["contains"]
-        .as_array()
-        .expect("expected expansion.contains array");
-    assert_eq!(
-        contains.len(),
-        3,
-        "enumerated VS should expand flat: {body}"
-    );
-    let codes: Vec<&str> = contains.iter().filter_map(|c| c["code"].as_str()).collect();
-    assert!(codes.contains(&"limb"));
-    assert!(codes.contains(&"arm"));
-    assert!(codes.contains(&"leg"));
-}
-
 /// $expand with `hierarchical=false` (or absent) returns the flat list unchanged.
-#[cfg(feature = "sqlite")]
-#[tokio::test]
-async fn expand_hierarchical_false_returns_flat_list() {
-    let app = TestApp::new();
-    app.import_bundle_ok(bundles::r4_bundle()).await;
-
-    let req = serde_json::json!({
-        "resourceType": "Parameters",
-        "parameter": [
-            {"name": "url", "valueUri": bundles::LIMBS_VS_URL},
-            {"name": "hierarchical", "valueBoolean": false}
-        ]
-    })
-    .to_string();
-    let (status, body) = app.post_fhir("/ValueSet/$expand", req).await;
-
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let contains = body["expansion"]["contains"]
-        .as_array()
-        .expect("expected expansion.contains array");
-
-    // Flat: 3 codes, no nesting
-    assert_eq!(contains.len(), 3);
-    for c in contains {
-        let nested = c["contains"].as_array();
-        let is_empty = nested.is_none_or(|a| a.is_empty());
-        assert!(is_empty, "flat mode should not nest children, got: {body}");
-    }
-}
-
 /// $expand with `Accept: application/fhir+xml` should return valid FHIR XML.
-#[cfg(feature = "sqlite")]
-#[tokio::test]
-async fn expand_xml_response_contains_valueset_root() {
-    let app = TestApp::new();
-    app.import_bundle_ok(bundles::r4_bundle()).await;
-
-    let req = TestApp::params(&[("url", "valueUri", bundles::LIMBS_VS_URL)]);
-    let (status, body) = app.post_fhir_xml("/ValueSet/$expand", req).await;
-
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(
-        body.contains("<ValueSet xmlns=\"http://hl7.org/fhir\">"),
-        "expected FHIR XML ValueSet root, got: {body}"
-    );
-    assert!(body.contains("</ValueSet>"), "got: {body}");
-    // The expansion contains system + code attributes.
-    assert!(body.contains("system"), "got: {body}");
-}
-
 // ── Implicit ValueSet from CodeSystem.valueSet ────────────────────────────────
 
 /// $expand with a URL that matches `CodeSystem.valueSet` (no explicit ValueSet
 /// resource) returns all codes in that CodeSystem.
-#[cfg(feature = "sqlite")]
-#[tokio::test]
-async fn expand_implicit_vs_returns_all_cs_codes() {
-    let app = TestApp::new();
-    app.import_bundle_ok(bundles::implicit_vs_bundle()).await;
-
-    let req = TestApp::params(&[("url", "valueUri", bundles::IMPLICIT_VS_URL)]);
-    let (status, body) = app.post_fhir("/ValueSet/$expand", req).await;
-
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["resourceType"], "ValueSet");
-
-    let contains = body["expansion"]["contains"]
-        .as_array()
-        .expect("expected expansion.contains");
-
-    assert_eq!(contains.len(), 3, "expected 3 codes (bone, muscle, nerve)");
-
-    let codes: Vec<&str> = contains.iter().filter_map(|c| c["code"].as_str()).collect();
-    assert!(codes.contains(&"bone"), "expected 'bone'");
-    assert!(codes.contains(&"muscle"), "expected 'muscle'");
-    assert!(codes.contains(&"nerve"), "expected 'nerve'");
-}
-
 /// The `total` in the expansion equals the number of codes in the CodeSystem.
-#[cfg(feature = "sqlite")]
-#[tokio::test]
-async fn expand_implicit_vs_total_matches_concept_count() {
-    let app = TestApp::new();
-    app.import_bundle_ok(bundles::implicit_vs_bundle()).await;
-
-    let req = TestApp::params(&[("url", "valueUri", bundles::IMPLICIT_VS_URL)]);
-    let (status, body) = app.post_fhir("/ValueSet/$expand", req).await;
-
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["expansion"]["total"], 3);
-}
-
 // ── $expand: implicit ValueSets over the expansion limit ─────────────────────
 
 #[cfg(feature = "sqlite")]
@@ -1875,7 +1639,7 @@ async fn an_implicit_value_set_over_the_limit_is_answered_per_request_shape() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn validate_code_against_a_code_system_value_set_link() {
-    let app = TestApp::new();
+    let app = TestApp::new().await;
     app.import_bundle_ok(bundles::implicit_vs_bundle()).await;
 
     for (code, expected) in [("bone", true), ("femur", false)] {

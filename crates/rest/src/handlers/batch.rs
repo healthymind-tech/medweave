@@ -111,11 +111,55 @@ fn body_too_large(max_body_size: usize) -> RestError {
 struct RestPatchValidator<'a> {
     validation: &'a crate::validation::ValidationService,
     default_fhir_version: FhirVersion,
-    authority: &'a (dyn Fn(&str, &Value) -> RestResult<()> + Send + Sync),
+    authority: &'a dyn PatchAuthority,
     /// The authority refusal of the entry that failed the transaction, kept
     /// so the bundle answers with it rather than with the `422` a rejected
     /// candidate is given.
     authority_refusal: std::sync::Mutex<Option<RestError>>,
+}
+
+/// Judges a PATCH candidate that would write a Subscription or topic by the
+/// writer's read authority (upstream #3433 path). Async: the fork's
+/// [`super::subscription_authority::admit_write`] may consult stored topics.
+#[async_trait::async_trait]
+trait PatchAuthority: Send + Sync {
+    async fn judge(&self, resource_type: &str, candidate: &Value) -> RestResult<()>;
+}
+
+#[async_trait::async_trait]
+impl<F> PatchAuthority for F
+where
+    F: Fn(&str, &Value) -> RestResult<()> + Send + Sync,
+{
+    async fn judge(&self, resource_type: &str, candidate: &Value) -> RestResult<()> {
+        self(resource_type, candidate)
+    }
+}
+
+/// [`PatchAuthority`] by the request's state, tenant and principal.
+struct WriteAuthority<'s, S> {
+    state: &'s AppState<S>,
+    tenant: &'s TenantExtractor,
+    fhir_version: FhirVersion,
+    principal: Option<&'s Principal>,
+}
+
+#[async_trait::async_trait]
+impl<S> PatchAuthority for WriteAuthority<'_, S>
+where
+    S: ResourceStorage + SearchProvider + Send + Sync,
+{
+    async fn judge(&self, resource_type: &str, candidate: &Value) -> RestResult<()> {
+        super::subscription_authority::admit_write(
+            self.state,
+            self.tenant,
+            self.fhir_version,
+            resource_type,
+            candidate,
+            self.principal,
+        )
+        .await
+    }
 }
 
 impl RestPatchValidator<'_> {
@@ -164,7 +208,7 @@ impl PatchCandidateValidator for RestPatchValidator<'_> {
         super::sof::reject_unknown_view_definition_resource(resource_type, candidate)
             .map_err(|error| error.client_outcome().1)?;
         if super::subscription_authority::is_judged(resource_type)
-            && let Err(refusal) = (self.authority)(resource_type, candidate)
+            && let Err(refusal) = self.authority.judge(resource_type, candidate).await
         {
             let outcome = refusal.client_outcome().1;
             *self
@@ -272,7 +316,7 @@ where
                     tenant,
                     fhir_version,
                     &prefer,
-                    &bundle,
+                    std::mem::take(&mut bundle),
                     principal.as_ref(),
                 ),
             )
@@ -330,6 +374,17 @@ const MAX_BATCH_CONCURRENCY: usize = 64;
 /// The floor of 1 is load-bearing: `buffered(0)` never polls its inner futures,
 /// so a zero bound would hang the request until the timeout — precisely the
 /// symptom this bound exists to remove.
+/// The entries of a Bundle, taken out of it (empty when it has none).
+fn bundle_entries(bundle: Value) -> Vec<Value> {
+    match bundle {
+        Value::Object(mut object) => match object.remove("entry") {
+            Some(Value::Array(entries)) => entries,
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
 fn batch_concurrency<S>(state: &AppState<S>, entries: &[Value]) -> usize
 where
     S: ResourceStorage + Send + Sync,
@@ -1075,15 +1130,11 @@ where
         transaction_profiles_to_unregister(state, &tenant, &json_entries, &indexed_entries).await;
 
     // Call the persistence layer
-    let patch_authority = |resource_type: &str, candidate: &Value| {
-        super::subscription_authority::admit_write(
-            state,
-            &tenant,
-            fhir_version,
-            resource_type,
-            candidate,
-            principal,
-        )
+    let patch_authority = WriteAuthority {
+        state,
+        tenant: &tenant,
+        fhir_version,
+        principal,
     };
     let patch_validator = RestPatchValidator {
         validation: state.validation(),
@@ -1138,19 +1189,6 @@ where
                         fhir_version,
                         resource,
                     );
-                }
-                if entry.method == BundleMethod::Delete
-                    && let Ok((resource_type, id)) =
-                        parse_bundle_request_url(&entry.method, &entry.url)
-                    && resource_type == "StructureDefinition"
-                {
-                    if id.is_empty() {
-                        state.validation().reset_stored_profiles(tenant.tenant_id());
-                    } else {
-                        state
-                            .validation()
-                            .remove_stored_profile(tenant.tenant_id(), &id);
-                    }
                 }
                 if entry.method == BundleMethod::Patch
                     && let Ok((resource_type, id)) = parse_request_url(&entry.url)
@@ -1274,9 +1312,9 @@ where
             let public_base = state.public_base_url_for_request(&tenant);
             let response_entries: Vec<Value> = owned_results
                 .into_iter()
-                .map(|(orig_idx, _, result)| {
+                .map(|(orig_idx, result)| {
                     if withheld_patch_bodies.contains(&orig_idx) {
-                        bundle_entry_result_to_json(&without_resource(result), &public_base, prefer)
+                        bundle_entry_result_to_json(without_resource(&result), &public_base, prefer)
                     } else {
                         bundle_entry_result_to_json(result, &public_base, prefer)
                     }
@@ -2175,11 +2213,6 @@ where
                     .await
                 {
                     Ok(ConditionalDeleteResult::Deleted(deleted)) => {
-                        if resource_type == "StructureDefinition" {
-                            state
-                                .validation()
-                                .remove_stored_profile(tenant.tenant_id(), deleted.id());
-                        }
                         // Announced like the unconditional DELETE below (#862),
                         // naming the resource the criteria resolved to, with the
                         // pre-delete content the result carries.
@@ -2279,11 +2312,6 @@ where
             };
             match deleted {
                 Ok(()) => {
-                    if resource_type == "StructureDefinition" {
-                        state
-                            .validation()
-                            .remove_stored_profile(tenant.tenant_id(), &id);
-                    }
                     super::write_event::report(
                         state,
                         tenant.context(),

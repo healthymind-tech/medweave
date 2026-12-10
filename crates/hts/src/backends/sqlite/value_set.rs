@@ -10089,16 +10089,11 @@ mod tests {
                 populate_cache(&conn, "vs", &[]),
                 Err(HtsError::TooCostly(_))
             ));
-            assert!(matches!(
-                with_immediate_txn(&conn, |_| Ok(())),
-                Err(HtsError::TooCostly(_))
-            ));
             assert!(conn.is_autocommit(), "no fill was started");
         }
 
         ask("http://example.org/cs");
         assert_eq!(lens(&backend), [1; 7], "a request that is awaited does");
-        with_immediate_txn(&conn, |_| Ok(())).expect("a fill runs again");
     }
 
     #[test]

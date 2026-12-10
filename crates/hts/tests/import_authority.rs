@@ -257,8 +257,7 @@ where
     let url = "http://snomed.info/sct?fhir_cm=900000000000526001";
     let stored_title = |backend: &B| {
         backend
-            .resource_by_id("ConceptMap", id)
-            .unwrap()
+            .resource_json_by_id("ConceptMap", id)
             .expect("the native map is still stored")["title"]
             .clone()
     };

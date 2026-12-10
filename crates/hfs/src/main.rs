@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 mod env_check;
 mod env_names;
+#[cfg(feature = "elasticsearch")]
 mod env_values;
 mod worker_shutdown;
 

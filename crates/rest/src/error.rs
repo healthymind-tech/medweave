@@ -851,6 +851,7 @@ impl RestError {
 /// The reason of a `403` rendered from a [`RestError::Forbidden`], placed in
 /// the response extensions.
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // read by the audit of handler 403s (upstream #3290), a pending port
 pub(crate) struct ForbiddenReason(pub(crate) String);
 
 impl IntoResponse for RestError {

@@ -1086,6 +1086,8 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(parent_of(&other, "1002-5"), None);
+    }
+
     #[test]
     fn first_invalid_element_name_finds_nested_keys() {
         let valid = serde_json::json!({

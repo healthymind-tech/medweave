@@ -56,13 +56,17 @@ pub(crate) fn nest_expansion(
 
     let mut ordered: Vec<ConceptKey> = flat
         .iter()
-        .map(|c| (c.system.clone(), c.code.clone()))
+        .map(|c| (c.system.clone(), c.code.clone(), c.version.clone()))
         .collect();
-    ordered.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    ordered.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| a.0.cmp(&b.0))
+            .then_with(|| a.2.cmp(&b.2))
+    });
 
     let items_map: HashMap<ConceptKey, ExpansionContains> = flat
         .into_iter()
-        .map(|c| ((c.system.clone(), c.code.clone()), c))
+        .map(|c| ((c.system.clone(), c.code.clone(), c.version.clone()), c))
         .collect();
 
     let mut placed: HashSet<ConceptKey> = HashSet::new();
@@ -164,7 +168,12 @@ fn build_subtree(
             }
         }
         path.remove(key);
-        child_items.sort_by(|a, b| a.code.cmp(&b.code));
+        child_items.sort_by(|a, b| {
+            a.code
+                .cmp(&b.code)
+                .then_with(|| a.system.cmp(&b.system))
+                .then_with(|| a.version.cmp(&b.version))
+        });
         item.contains = child_items;
     }
     Ok(item)
@@ -272,7 +281,7 @@ fn source_cycle_roots<'a>(
 }
 
 fn collect_keys(node: &ExpansionContains, out: &mut HashSet<ConceptKey>) {
-    out.insert((node.system.clone(), node.code.clone()));
+    out.insert((node.system.clone(), node.code.clone(), node.version.clone()));
     for child in &node.contains {
         collect_keys(child, out);
     }
@@ -285,7 +294,7 @@ mod tests {
     const SYS: &str = "http://snomed.info/sct";
 
     fn key(code: &str) -> ConceptKey {
-        (SYS.to_string(), code.to_string())
+        (SYS.to_string(), code.to_string(), None)
     }
 
     fn node(code: &str) -> ExpansionContains {

@@ -499,7 +499,7 @@ impl NodeCache {
         &mut self,
         relative: &str,
         context: &EvaluationContext,
-    ) -> Result<&EvaluationResult, String> {
+    ) -> Result<&EvaluationResult, EvaluationError> {
         if !self.nodes.contains_key(relative) {
             let value = match relative.rsplit_once('.') {
                 Some((parent, last)) => {
@@ -524,7 +524,7 @@ fn step(
     base: &EvaluationResult,
     segment: &str,
     context: &EvaluationContext,
-) -> Result<EvaluationResult, String> {
+) -> Result<EvaluationResult, EvaluationError> {
     if !segment.is_empty() && segment.chars().all(|c| c.is_ascii_digit()) {
         let index: usize = segment.parse().unwrap_or(usize::MAX);
         return Ok(match base {
@@ -548,7 +548,7 @@ fn step(
     // extension) silently passed.
     let segment = segment.strip_prefix('_').unwrap_or(segment);
     let member = Expression::Term(Term::Invocation(Invocation::Member(segment.to_string())));
-    helios_fhirpath::evaluator::evaluate(&member, context, Some(base)).map_err(|e| e.to_string())
+    helios_fhirpath::evaluator::evaluate(&member, context, Some(base))
 }
 
 /// Evaluate one invariant AST with the node at the dotted validator `path`
@@ -572,7 +572,7 @@ fn scoped_context(
     relative: &str,
     context: &EvaluationContext,
     nodes: &mut NodeCache,
-) -> Result<Option<EvaluationContext>, String> {
+) -> Result<Option<EvaluationContext>, EvaluationError> {
     let segments: Vec<&str> = relative.split('.').collect();
     // Resources along the path: (number of leading segments, contained?).
     let mut resources: Vec<(usize, bool)> = vec![(0, false)];
@@ -613,7 +613,7 @@ fn scoped_context(
     if resource_at == 0 {
         return Ok(None);
     }
-    let mut node = |len: usize| -> Result<EvaluationResult, String> {
+    let mut node = |len: usize| -> Result<EvaluationResult, EvaluationError> {
         if len == 0 {
             return Ok(context
                 .this

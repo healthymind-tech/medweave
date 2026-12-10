@@ -125,22 +125,6 @@ impl ChainAccess {
             registry: registry(),
         })
     }
-
-    /// The guard to hand the `_list` and `_in` resolvers for a search in
-    /// `version`, or `None` when containers are not judged. `registry` is the
-    /// tenant's search parameter registry; it is only called when there is a
-    /// principal.
-    pub fn membership_guard(
-        &self,
-        version: FhirVersion,
-        registry: impl FnOnce() -> Arc<RwLock<SearchParameterRegistry>>,
-    ) -> Option<MembershipAccess<'_>> {
-        self.0.as_ref().map(|principal| MembershipAccess {
-            principal,
-            version,
-            registry: registry(),
-        })
-    }
 }
 
 impl<S> FromRequestParts<S> for ChainAccess
