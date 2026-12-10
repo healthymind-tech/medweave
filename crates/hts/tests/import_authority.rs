@@ -159,11 +159,25 @@ where
     assert!(errors[0].contains("authoritative source"), "{errors:?}");
     assert_eq!(stored_title(&backend), "Owner title");
 
-    // Upstream also checks that a bundle sharing only the `id` (another
-    // canonical URL) does not take over the owned map. Not adopted: under
-    // the fork's identity model (`fhir_ids`, one row per url|version) such a
-    // map is a separate resource, and upstream's id claiming (`claims_id`)
-    // is not part of the fork; see docs/ops/upstream-merge-2026-12.md.
+    // A bundle sharing only the `id` (another canonical URL) does not take
+    // over the owned map's public id (upstream `claims_id`).
+    let errors = import_as(
+        &importer,
+        &[concept_map(
+            "owned-cm",
+            "http://attacker.example/cm",
+            "Hijacked",
+            "z",
+        )],
+        None,
+    )
+    .await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        stored_title(&backend),
+        "Owner title",
+        "a bundle sharing only the id replaced the owned map"
+    );
 
     let errors = import_as(
         &importer,
@@ -264,4 +278,129 @@ async fn postgres_unattributed_import_cannot_replace_owned_content() {
         .await
         .unwrap();
     authority_contract(backend).await;
+}
+
+/// An unattributed import that arrives first decides neither the id of the
+/// owning package's map nor which map answers on that id: the owner takes the
+/// id it declares, and a displaced map keeps its content under a fresh id.
+async fn concept_map_owner_claims_its_id_contract<B>(backend: B)
+where
+    B: TerminologyBackend + BundleImportBackend + Clone + 'static,
+{
+    let importer: Arc<dyn BundleImportBackend> = Arc::new(backend.clone());
+    let tag = uuid::Uuid::new_v4().simple().to_string();
+    let read = |id: &str| {
+        backend
+            .resource_json_by_id("ConceptMap", id)
+            .map(|map| (map["title"].clone(), map["url"].clone(), map["id"].clone()))
+    };
+    let translate = |url: String| {
+        let backend = backend.clone();
+        async move {
+            let request = helios_hts::types::TranslateRequest {
+                url: Some(url),
+                system: Some(format!("{OWNER_BASE}/CodeSystem/owned")),
+                code: "a".into(),
+                ..Default::default()
+            };
+            helios_hts::traits::ConceptMapOperations::translate(
+                &backend,
+                &TenantContext::system(),
+                request,
+            )
+            .await
+            .unwrap()
+            .matches
+            .into_iter()
+            .map(|m| m.concept_code)
+            .collect::<Vec<_>>()
+        }
+    };
+
+    // The id is taken first, under another URL.
+    let id = format!("squatted-id-{tag}");
+    let owned_url = format!("{OWNER_BASE}/ConceptMap/id-{tag}");
+    let squatter_url = format!("http://attacker.example/cm/id-{tag}");
+    let squatter = [concept_map(&id, &squatter_url, "Squatter", "z")];
+    assert!(import_as(&importer, &squatter, None).await.is_empty());
+    let owned = [concept_map(&id, &owned_url, "Owner title", "x")];
+    let errors = import_as(&importer, &owned, Some(OWNER_BASE)).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        read(&id),
+        Some((json!("Owner title"), json!(owned_url), json!(id))),
+        "the owning package did not get the id it declares"
+    );
+    assert_eq!(translate(owned_url.clone()).await, ["x"]);
+    assert_eq!(
+        translate(squatter_url.clone()).await,
+        ["z"],
+        "the displaced map lost its content"
+    );
+    // Importing the squatter again neither takes the id back nor fails.
+    let errors = import_as(&importer, &squatter, None).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(read(&id).unwrap().0, "Owner title");
+    assert_eq!(translate(squatter_url).await, ["z"]);
+
+    // The URL is taken first, under another id.
+    let id = format!("owned-id-{tag}");
+    let squatter_id = format!("squatter-id-{tag}");
+    let owned_url = format!("{OWNER_BASE}/ConceptMap/url-{tag}");
+    assert!(
+        import_as(
+            &importer,
+            &[concept_map(&squatter_id, &owned_url, "Squatter", "z")],
+            None
+        )
+        .await
+        .is_empty()
+    );
+    let errors = import_as(
+        &importer,
+        &[concept_map(&id, &owned_url, "Owner title", "x")],
+        Some(OWNER_BASE),
+    )
+    .await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        read(&id),
+        Some((json!("Owner title"), json!(owned_url), json!(id))),
+        "the owner's map stayed under the id of the copy it replaced"
+    );
+    assert_eq!(read(&squatter_id), None);
+    assert_eq!(translate(owned_url.clone()).await, ["x"]);
+
+    // Fork: the same (url, version) re-imported by its owner under another
+    // id moves to that id (the declared id is the public id; see
+    // `write_concept_map`), where upstream keeps the stored id.
+    let renamed = format!("renamed-{tag}");
+    let errors = import_as(
+        &importer,
+        &[concept_map(&renamed, &owned_url, "Owner update", "w")],
+        Some(OWNER_BASE),
+    )
+    .await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(read(&renamed).unwrap().0, "Owner update");
+    assert_eq!(read(&id), None);
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_owning_package_claims_its_concept_map_id() {
+    concept_map_owner_claims_its_id_contract(
+        helios_hts::backends::SqliteTerminologyBackend::in_memory().unwrap(),
+    )
+    .await;
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_owning_package_claims_its_concept_map_id() {
+    let url = common::pg_http_url().await;
+    let backend = helios_hts::backends::PostgresTerminologyBackend::new(url)
+        .await
+        .unwrap();
+    concept_map_owner_claims_its_id_contract(backend).await;
 }
