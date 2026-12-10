@@ -1300,7 +1300,13 @@
   });
 
   document.addEventListener("htmx:afterSettle", function (event) {
-    if (!navigated) {
+    // Only the navigation's own swap (boosted, or a history restore, which
+    // swaps as a boosted request) finishes the navigation. A fragment (a
+    // list's live refresh, say) that settles between a navigation's
+    // `beforeSwap` and its settle must not consume `navigated`: the
+    // navigation would then finish as a fragment, without its sidebar,
+    // title, body classes or active entry.
+    if (!navigated || !isBoosted(event.detail || {})) {
       // A fragment swap: its old elements' pages end, its new ones start.
       sweepPages();
       var t = event.detail && event.detail.target;
