@@ -203,6 +203,22 @@ fn pct(v: &str) -> String {
 }
 
 /// Run `fut` on the import runtime when there is one.
+/// Spawns `fut` on the import runtime when there is one, else on the current
+/// runtime, without waiting for it.
+fn spawn_on<F>(handle: &Option<tokio::runtime::Handle>, fut: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    match handle {
+        Some(h) => {
+            h.spawn(fut);
+        }
+        None => {
+            tokio::spawn(fut);
+        }
+    }
+}
+
 async fn on<F, T>(handle: &Option<tokio::runtime::Handle>, fut: F) -> anyhow::Result<T>
 where
     F: std::future::Future<Output = anyhow::Result<T>> + Send + 'static,
@@ -256,25 +272,31 @@ async fn start_postgres(options: EmbeddedOptions) -> anyhow::Result<EmbeddedHts>
     .map_err(|e| anyhow::anyhow!("terminology store: {e}"))?;
 
     // Bootstrap sync and closure rebuild: import work, on the import runtime.
-    {
+    // A store that already holds terminology is served while a re-import
+    // runs in the background (spawned below, once the state exists); an
+    // empty store is filled first. See `crate::bootstrap`.
+    let background_bootstrap =
+        !options.readonly && crate::bootstrap::store_has_content_postgres(&backend).await;
+    if !background_bootstrap {
         let backend = backend.clone();
         let config = config.clone();
         let readonly = options.readonly;
         on(&options.import_runtime, async move {
-            if !readonly {
-                crate::bootstrap::bootstrap_sync_postgres(&backend, &config).await?;
+            if readonly {
+                let rebuilt = backend
+                    .rebuild_missing_closures()
+                    .await
+                    .map_err(|e| anyhow::anyhow!("post-bootstrap closure rebuild failed: {e}"))?;
+                if rebuilt > 0 {
+                    tracing::info!(
+                        systems = rebuilt,
+                        "Rebuilt concept closures after bootstrap"
+                    );
+                }
+                Ok(())
+            } else {
+                crate::bootstrap::sync_and_rebuild_postgres(&backend, &config, false).await
             }
-            let rebuilt = backend
-                .rebuild_missing_closures()
-                .await
-                .map_err(|e| anyhow::anyhow!("post-bootstrap closure rebuild failed: {e}"))?;
-            if rebuilt > 0 {
-                tracing::info!(
-                    systems = rebuilt,
-                    "Rebuilt concept closures after bootstrap"
-                );
-            }
-            Ok(())
         })
         .await?;
     }
@@ -385,6 +407,19 @@ async fn start_postgres(options: EmbeddedOptions) -> anyhow::Result<EmbeddedHts>
         );
     }
 
+    if background_bootstrap {
+        let st = state.clone();
+        let config = config.clone();
+        spawn_on(&options.import_runtime, async move {
+            use crate::traits::TerminologyCaches;
+            // Errors are logged and reported by /health; the service keeps
+            // answering from the rows it already has.
+            let _ = crate::bootstrap::sync_and_rebuild_postgres(st.backend(), &config, true).await;
+            st.clear_expand_cache();
+            st.backend().invalidate_caches();
+        });
+    }
+
     Ok(assemble(&options, state, changes_rx, "postgres"))
 }
 
@@ -402,7 +437,11 @@ async fn start_sqlite(options: EmbeddedOptions) -> anyhow::Result<EmbeddedHts> {
     let backend = SqliteTerminologyBackend::new_without_fts_prebuild(&config.database_url)
         .map_err(|e| anyhow::anyhow!("terminology store: {e}"))?;
     let hts_pool = backend.pool().clone();
-    if !options.readonly {
+    // As for PostgreSQL: a store with content is served while a re-import
+    // runs in the background (spawned below); an empty one is filled first.
+    let background_bootstrap =
+        !options.readonly && crate::bootstrap::store_has_content_sqlite(&backend);
+    if !options.readonly && !background_bootstrap {
         crate::bootstrap::bootstrap_sync_sqlite(&backend, &config).await?;
     }
     let backend = {
@@ -436,6 +475,16 @@ async fn start_sqlite(options: EmbeddedOptions) -> anyhow::Result<EmbeddedHts> {
         .with_public_base(options.public_base.clone())
         .with_changes(Arc::new(changes_tx))
         .with_import_runtime(options.import_runtime.clone());
+    if background_bootstrap {
+        let st = state.clone();
+        let config = config.clone();
+        spawn_on(&options.import_runtime, async move {
+            use crate::traits::TerminologyCaches;
+            let _ = crate::bootstrap::sync_and_finalize_sqlite(st.backend(), &config, true).await;
+            st.clear_expand_cache();
+            st.backend().invalidate_caches();
+        });
+    }
     Ok(assemble(&options, state, changes_rx, "sqlite"))
 }
 

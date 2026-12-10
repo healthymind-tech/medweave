@@ -36,6 +36,9 @@ where
             "uptime_seconds": helios_observability::uptime::uptime_seconds(),
             "started_at": helios_observability::uptime::started_at_rfc3339(),
             "timestamp": chrono::Utc::now().to_rfc3339(),
+            // A bootstrap re-import running in the background (the server
+            // already answers from the rows it has): state, files done/total.
+            "bootstrap": crate::bootstrap::progress::snapshot(),
         })),
     )
 }

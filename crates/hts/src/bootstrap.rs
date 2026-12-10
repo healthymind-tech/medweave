@@ -14,6 +14,198 @@ use crate::backends::PostgresTerminologyBackend;
 #[cfg(feature = "sqlite")]
 use crate::backends::SqliteTerminologyBackend;
 
+// ── Progress ──────────────────────────────────────────────────────────────────
+
+/// Progress of this process's bootstrap sync, reported by `/health`
+/// (`bootstrap` field) while a sync runs in the background.
+pub mod progress {
+    use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
+
+    const IDLE: u8 = 0;
+    const RUNNING: u8 = 1;
+    const DONE: u8 = 2;
+    const FAILED: u8 = 3;
+
+    static PHASE: AtomicU8 = AtomicU8::new(IDLE);
+    static BACKGROUND: AtomicU8 = AtomicU8::new(0);
+    static FILES_TOTAL: AtomicUsize = AtomicUsize::new(0);
+    static FILES_DONE: AtomicUsize = AtomicUsize::new(0);
+    static STARTED_UNIX_MS: AtomicU64 = AtomicU64::new(0);
+    static FINISHED_UNIX_MS: AtomicU64 = AtomicU64::new(0);
+
+    fn now_ms() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn start(background: bool) {
+        FILES_TOTAL.store(0, Ordering::SeqCst);
+        FILES_DONE.store(0, Ordering::SeqCst);
+        FINISHED_UNIX_MS.store(0, Ordering::SeqCst);
+        STARTED_UNIX_MS.store(now_ms(), Ordering::SeqCst);
+        BACKGROUND.store(u8::from(background), Ordering::SeqCst);
+        PHASE.store(RUNNING, Ordering::SeqCst);
+    }
+
+    pub(crate) fn files(done: usize, total: usize) {
+        FILES_TOTAL.store(total, Ordering::SeqCst);
+        FILES_DONE.store(done, Ordering::SeqCst);
+    }
+
+    pub(crate) fn finish(ok: bool) {
+        FINISHED_UNIX_MS.store(now_ms(), Ordering::SeqCst);
+        PHASE.store(if ok { DONE } else { FAILED }, Ordering::SeqCst);
+    }
+
+    /// Whether a bootstrap sync is running right now.
+    pub fn running() -> bool {
+        PHASE.load(Ordering::SeqCst) == RUNNING
+    }
+
+    /// The `bootstrap` object of `/health`: `state` is `none` (no bootstrap
+    /// directory, or not run yet), `running`, `done` or `failed`.
+    pub fn snapshot() -> serde_json::Value {
+        let state = match PHASE.load(Ordering::SeqCst) {
+            RUNNING => "running",
+            DONE => "done",
+            FAILED => "failed",
+            _ => "none",
+        };
+        let mut v = serde_json::json!({
+            "state": state,
+            "background": BACKGROUND.load(Ordering::SeqCst) == 1,
+            "files_done": FILES_DONE.load(Ordering::SeqCst),
+            "files_total": FILES_TOTAL.load(Ordering::SeqCst),
+        });
+        let started = STARTED_UNIX_MS.load(Ordering::SeqCst);
+        if started > 0 {
+            let end = match FINISHED_UNIX_MS.load(Ordering::SeqCst) {
+                0 => now_ms(),
+                f => f,
+            };
+            v["elapsed_seconds"] = serde_json::json!(end.saturating_sub(started) / 1000);
+        }
+        v
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset() {
+        PHASE.store(IDLE, Ordering::SeqCst);
+        STARTED_UNIX_MS.store(0, Ordering::SeqCst);
+    }
+}
+
+/// Whether the PostgreSQL terminology store already holds terminology (any
+/// CodeSystem). A store with content keeps serving while a bootstrap
+/// re-import runs in the background; an empty one (first start) is filled
+/// before the server reports ready.
+#[cfg(feature = "postgres")]
+pub async fn store_has_content_postgres(backend: &PostgresTerminologyBackend) -> bool {
+    let Ok(client) = backend.pool().get().await else {
+        return false;
+    };
+    client
+        .query_one("SELECT EXISTS(SELECT 1 FROM code_systems)", &[])
+        .await
+        .map(|row| row.get::<_, bool>(0))
+        .unwrap_or(false)
+}
+
+/// [`store_has_content_postgres`] for SQLite.
+#[cfg(feature = "sqlite")]
+pub fn store_has_content_sqlite(backend: &SqliteTerminologyBackend) -> bool {
+    let Ok(conn) = backend.pool().get() else {
+        return false;
+    };
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM code_systems)", [], |r| {
+        r.get::<_, bool>(0)
+    })
+    .unwrap_or(false)
+}
+
+/// The PostgreSQL bootstrap sync plus the closure rebuild that follows it,
+/// without the statement timeout (#2880 maintenance guard). `background`
+/// only labels the progress report.
+#[cfg(feature = "postgres")]
+pub async fn sync_and_rebuild_postgres(
+    backend: &PostgresTerminologyBackend,
+    config: &HtsConfig,
+    background: bool,
+) -> anyhow::Result<()> {
+    let started = std::time::Instant::now();
+    if resolve_bootstrap_dir(&config.bootstrap_dir).is_some() {
+        progress::start(background);
+    }
+    let maintenance = backend.begin_maintenance();
+    let result = async {
+        bootstrap_sync_postgres(backend, config).await?;
+        // Rebuild any concept closures invalidated by the re-import. Without
+        // this a bootstrapped server can come up with chunked SNOMED/LOINC
+        // closure data wiped during import and never rebuilt. Idempotent —
+        // only systems missing closure rows are recomputed.
+        let rebuilt = backend
+            .rebuild_missing_closures()
+            .await
+            .map_err(|e| anyhow::anyhow!("post-bootstrap closure rebuild failed: {e}"))?;
+        if rebuilt > 0 {
+            info!(
+                systems = rebuilt,
+                "Rebuilt concept closures after bootstrap"
+            );
+        }
+        anyhow::Ok(())
+    }
+    .await;
+    drop(maintenance);
+    finish(background, started, &result);
+    result
+}
+
+/// The SQLite bootstrap sync plus `finalize_after_bootstrap` (closures, FTS).
+#[cfg(feature = "sqlite")]
+pub async fn sync_and_finalize_sqlite(
+    backend: &SqliteTerminologyBackend,
+    config: &HtsConfig,
+    background: bool,
+) -> anyhow::Result<()> {
+    let started = std::time::Instant::now();
+    if resolve_bootstrap_dir(&config.bootstrap_dir).is_some() {
+        progress::start(background);
+    }
+    let result = async {
+        bootstrap_sync_sqlite(backend, config).await?;
+        let b = backend.clone();
+        tokio::task::spawn_blocking(move || b.finalize_after_bootstrap())
+            .await
+            .map_err(|e| anyhow::anyhow!("finalization task: {e}"))?
+            .map_err(|e| anyhow::anyhow!("post-bootstrap finalization failed: {e}"))
+    }
+    .await;
+    finish(background, started, &result);
+    result
+}
+
+fn finish(background: bool, started: std::time::Instant, result: &anyhow::Result<()>) {
+    if progress::running() {
+        progress::finish(result.is_ok());
+    }
+    match result {
+        Ok(()) => info!(
+            background,
+            duration_ms = started.elapsed().as_millis() as u64,
+            "bootstrap: terminology directory sync finished"
+        ),
+        Err(e) => tracing::error!(
+            background,
+            duration_ms = started.elapsed().as_millis() as u64,
+            error = %e,
+            "bootstrap: terminology directory sync failed"
+        ),
+    }
+}
+
 // ── Bootstrap ─────────────────────────────────────────────────────────────────
 
 /// If `bootstrap_dir` is non-empty and points at an existing directory,
@@ -84,6 +276,7 @@ pub async fn bootstrap_sync(
         bootstrap_dir = %dir.display(),
         batch_size,
         import_languages = %languages.canonical_spec(),
+        background = progress::running(),
         "bootstrap: syncing terminology directory"
     );
     let ctx = TenantContext::system();
@@ -380,6 +573,9 @@ pub async fn import_directory_files(
     let total = entries.len();
 
     for (idx, entry) in entries.iter().enumerate() {
+        if tracker.is_some() {
+            progress::files(idx, total);
+        }
         let fname = entry
             .file_name()
             .and_then(|n| n.to_str())
@@ -544,6 +740,9 @@ pub async fn import_directory_files(
         }
     }
 
+    if tracker.is_some() {
+        progress::files(total, total);
+    }
     Ok((stats, imported_count, skipped_count))
 }
 
@@ -625,6 +824,76 @@ mod tests {
     /// The bootstrap sync must import a file the first time, skip it while
     /// unchanged, re-import it when its content changes (e.g. a version bump),
     /// and pick up newly added files — without re-importing the unchanged ones.
+    /// A re-import of a store that already has terminology runs after the
+    /// server is up: the store is recognised as non-empty, `/health` reports
+    /// the sync while it runs and its file counts once it is done.
+    #[tokio::test]
+    async fn a_background_sync_reports_its_progress_on_health() {
+        use axum::{Router, body::Body, http::Request, routing::get};
+        use tower::ServiceExt;
+
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let backend = SqliteTerminologyBackend::new(db.path().to_str().unwrap()).unwrap();
+        assert!(
+            !store_has_content_sqlite(&backend),
+            "a fresh store is empty"
+        );
+        let boot = tempfile::tempdir().unwrap();
+        write_bundle(boot.path(), "cs.json", "http://example.org/cs", "1.0.0");
+        let config = HtsConfig {
+            bootstrap_dir: boot.path().display().to_string(),
+            ..HtsConfig::default()
+        };
+        sync_and_finalize_sqlite(&backend, &config, false)
+            .await
+            .unwrap();
+        assert!(
+            store_has_content_sqlite(&backend),
+            "the first sync filled it"
+        );
+
+        let health = |backend: SqliteTerminologyBackend| async move {
+            let app = Router::new()
+                .route(
+                    "/health",
+                    get(crate::operations::health::health_handler::<SqliteTerminologyBackend>),
+                )
+                .with_state(crate::state::AppState::new(backend));
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .uri("/health")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200, "health answers during a sync");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["bootstrap"].clone()
+        };
+
+        // While a background sync runs, the server answers and says so.
+        progress::start(true);
+        progress::files(0, 1);
+        let running = health(backend.clone()).await;
+        assert_eq!(running["state"], "running", "{running}");
+        assert_eq!(running["background"], true, "{running}");
+
+        // A changed file is re-imported by the background run.
+        write_bundle(boot.path(), "cs.json", "http://example.org/cs", "2.0.0");
+        sync_and_finalize_sqlite(&backend, &config, true)
+            .await
+            .unwrap();
+        let done = health(backend.clone()).await;
+        assert_eq!(done["state"], "done", "{done}");
+        assert_eq!(done["files_done"], 1, "{done}");
+        assert_eq!(done["files_total"], 1, "{done}");
+        progress::reset();
+    }
+
     #[tokio::test]
     async fn bootstrap_sync_imports_new_and_changed_files_only() {
         let db = tempfile::NamedTempFile::new().unwrap();
