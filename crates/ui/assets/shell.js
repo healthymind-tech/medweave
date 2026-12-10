@@ -1782,9 +1782,11 @@
         var doc = type.indexOf("text/html") >= 0 ? parser.parseFromString(r.text, "text/html") : null;
         var next = doc && doc.getElementById("main");
         var current = document.getElementById("main");
-        if (r.response.headers.get("HX-Refresh") === "true" || !r.response.ok || !next || !current || needsFreshDocument(next)) {
-          // A sign-in page, an error, a new build or a page whose scripts
-          // need a document of their own: the address loads as one.
+        // As for an in-place navigation (`htmx:beforeSwap`): any console page
+        // with a `#main` is swapped, an error page (404 …) included; a sign-in
+        // page, a bare error, a new build or a page whose scripts need a
+        // document of their own loads as one.
+        if (r.response.headers.get("HX-Refresh") === "true" || !next || !current || needsFreshDocument(next)) {
           stopProgress();
           if (next && needsFreshDocument(next)) learn(new URL(url).pathname);
           location.reload();
