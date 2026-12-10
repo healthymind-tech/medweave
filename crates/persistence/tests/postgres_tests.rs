@@ -36990,7 +36990,7 @@ mod postgres_integration {
     /// #2602: `gt`/`ge`/`eb` filter on `value_quantity_high`, so a selective
     /// one must be served by `idx_search_quantity_high`, not a scan.
     #[tokio::test]
-    async fn postgres_integration_quantity_high_index_serves_upper_bound_prefixes() {
+    async fn postgres_integration_quantity_indexes_serve_upper_bound_prefixes() {
         use helios_persistence::backends::postgres::search::query_builder::{
             PostgresQueryBuilder, SqlParam,
         };
@@ -37051,9 +37051,11 @@ mod postgres_integration {
             let plan: serde_json::Value =
                 client.query_one(&sql, &[&tenant_id]).await.unwrap().get(0);
             let text = plan.to_string();
+            // Fork (hm-0041): points are read from the value index and only
+            // proper Ranges from the Range-only index; no full scan.
             assert!(
-                text.contains("idx_search_quantity_high"),
-                "{prefix:?}: expected idx_search_quantity_high: {text}\n{sql}"
+                text.contains("idx_search_quantity") && !text.contains("Seq Scan"),
+                "{prefix:?}: expected the quantity indexes, no Seq Scan: {text}\n{sql}"
             );
         }
     }

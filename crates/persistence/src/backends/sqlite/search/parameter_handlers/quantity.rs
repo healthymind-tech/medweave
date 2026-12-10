@@ -198,9 +198,15 @@ impl QuantityHandler {
         let mut params: Vec<SqlParam> = Vec::new();
         let mut seen: Vec<(u64, usize)> = Vec::new();
         let mut groups = Vec::new();
-        for group in &predicate.any_of {
+        // Points are answered on the value column and only proper Ranges on
+        // `high` (fork, see `sql_quantity_groups`): the `*_high` indexes are
+        // not kept.
+        for group in crate::search::sql_quantity_groups(predicate) {
             let mut terms = Vec::new();
-            for bound in group {
+            if group.point_only {
+                terms.push(format!("({high_col} IS NULL OR {high_col} <= {low_col})"));
+            }
+            for bound in &group.bounds {
                 let (col, cmp, v) = match *bound {
                     QuantityBound::Low(cmp, v) => (low_col, cmp, v),
                     QuantityBound::High(cmp, v) => (high_col, cmp, v),
@@ -401,12 +407,104 @@ mod tests {
         assert!(frag.sql.contains("value_quantity_unit"));
     }
 
+    /// Fork (no `idx_search_quantity_high`): open comparators still seek an
+    /// index — the value index for points, the Range-only index for Ranges —
+    /// and answer points and Ranges alike.
+    #[test]
+    fn open_comparators_seek_indexes_and_match_points_and_ranges() {
+        use rusqlite::Connection;
+        let conn = Connection::open_in_memory().unwrap();
+        crate::backends::sqlite::schema::initialize_schema(&conn).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+        // key, value, high: points 50/100/150, Ranges [60,140] and [10,40].
+        for (key, low, high) in [
+            (1, 50.0, 50.0),
+            (2, 100.0, 100.0),
+            (3, 150.0, 150.0),
+            (4, 60.0, 140.0),
+            (5, 10.0, 40.0),
+        ] {
+            conn.execute(
+                "INSERT INTO search_index (resource_key, tenant_id, resource_type, resource_id,
+                     param_name, value_quantity_value, value_quantity_high)
+                 VALUES (?1, 't', 'Observation', ?2, 'value-quantity', ?3, ?4)",
+                rusqlite::params![key, format!("o{key}"), low, high],
+            )
+            .unwrap();
+        }
+        let to_sql = |p: &SqlParam| match p {
+            SqlParam::String(s) => rusqlite::types::Value::Text(s.clone()),
+            SqlParam::Integer(i) => rusqlite::types::Value::Integer(*i),
+            SqlParam::Float(f) => rusqlite::types::Value::Real(*f),
+            SqlParam::Null => rusqlite::types::Value::Null,
+        };
+        for (prefix, value, expected) in [
+            (SearchPrefix::Gt, "100", vec![3, 4]),
+            (SearchPrefix::Ge, "100", vec![2, 3, 4]),
+            (SearchPrefix::Lt, "100", vec![1, 4, 5]),
+            (SearchPrefix::Eb, "100", vec![1, 5]),
+            (SearchPrefix::Sa, "100", vec![3]),
+            (SearchPrefix::Ne, "100", vec![1, 3, 4, 5]),
+            (SearchPrefix::Eq, "100", vec![2]),
+            (SearchPrefix::Ap, "100", vec![2, 4]),
+        ] {
+            let frag = QuantityHandler::build_sql(&SearchValue::new(prefix, value), 0);
+            let where_ = format!(
+                "tenant_id = 't' AND resource_type = 'Observation' \
+                 AND param_name = 'value-quantity' AND ({})",
+                frag.sql
+            );
+            let params: Vec<rusqlite::types::Value> = frag.params.iter().map(to_sql).collect();
+            let mut keys: Vec<i64> = conn
+                .prepare(&format!(
+                    "SELECT resource_key FROM search_index WHERE {where_}"
+                ))
+                .unwrap()
+                .query_map(rusqlite::params_from_iter(params.iter()), |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            keys.sort();
+            assert_eq!(keys, expected, "{prefix:?} {value}: {}", frag.sql);
+            if matches!(prefix, SearchPrefix::Gt | SearchPrefix::Lt) {
+                let plan: Vec<String> = conn
+                    .prepare(&format!(
+                        "EXPLAIN QUERY PLAN SELECT resource_key FROM search_index WHERE {where_}"
+                    ))
+                    .unwrap()
+                    .query_map(rusqlite::params_from_iter(params.iter()), |r| {
+                        r.get::<_, String>(3)
+                    })
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect();
+                assert!(
+                    plan.iter()
+                        .all(|step| !step.starts_with("SCAN search_index")),
+                    "{prefix:?}: {plan:?}"
+                );
+                assert!(
+                    plan.iter().any(|step| step.contains("idx_search_quantity")),
+                    "{prefix:?}: {plan:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn raw_comparators_use_exact_value() {
         // gt/le ignore implicit precision and compare against the exact
         // search value, per the FHIR spec.
         let gt = QuantityHandler::build_sql(&SearchValue::new(SearchPrefix::Gt, "60|kg"), 0);
-        assert!(gt.sql.contains("value_quantity_high > ?1"));
+        // A point answers on its value; only a proper Range on `high`.
+        assert!(gt.sql.contains("value_quantity_value > ?1"), "{}", gt.sql);
+        assert!(
+            gt.sql.contains(
+                "value_quantity_high > ?2 AND value_quantity_high > value_quantity_value"
+            ),
+            "{}",
+            gt.sql
+        );
         match &gt.params[0] {
             SqlParam::Float(f) => assert!((*f - 60.0).abs() < 1e-9),
             _ => panic!("expected float param"),

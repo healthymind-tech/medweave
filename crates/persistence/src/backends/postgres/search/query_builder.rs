@@ -302,10 +302,24 @@ fn interval_sql(
 ) -> Option<String> {
     use crate::search::{Cmp, QuantityBound};
     let start = *next;
-    let mut groups = Vec::with_capacity(predicate.any_of.len());
-    for group in &predicate.any_of {
-        let mut terms = Vec::with_capacity(group.len());
-        for bound in group {
+    let mut groups = Vec::with_capacity(predicate.any_of.len() * 2);
+    // Placeholders of each original group, in bound order: its Range arm
+    // reuses its point arm's, so the binds are upstream's, one per bound.
+    let mut bound_slots: Vec<(usize, Vec<usize>)> = Vec::new();
+    // Points are answered on the value column and only proper Ranges on
+    // `high` (fork, see `sql_quantity_groups`): the fork drops the v56
+    // `idx_search_quantity_high` / `_canonical_high` indexes (hm migration).
+    for group in crate::search::sql_quantity_groups(predicate) {
+        let mut terms = Vec::with_capacity(group.bounds.len() + 1);
+        if group.point_only {
+            terms.push(format!("({high_col} IS NULL OR {high_col} <= {low_col})"));
+        }
+        let reuse = bound_slots
+            .iter()
+            .find(|(origin, _)| *origin == group.origin)
+            .map(|(_, slots)| slots.clone());
+        let mut slots = Vec::new();
+        for bound in &group.bounds {
             let (col, cmp, v) = match *bound {
                 QuantityBound::Low(c, v) => (low_col, c, v),
                 QuantityBound::High(c, v) => (high_col, c, v),
@@ -326,9 +340,19 @@ fn interval_sql(
                 Cmp::Gt => ">",
                 Cmp::Ge => ">=",
             };
-            *next += 1;
-            params.push(SqlParam::Float(v));
-            terms.push(format!("{col} {op} ${next}"));
+            let placeholder = match reuse.as_ref().and_then(|r| r.get(slots.len())) {
+                Some(&n) => n,
+                None => {
+                    *next += 1;
+                    params.push(SqlParam::Float(v));
+                    *next
+                }
+            };
+            slots.push(placeholder);
+            terms.push(format!("{col} {op} ${placeholder}"));
+        }
+        if reuse.is_none() {
+            bound_slots.push((group.origin, slots));
         }
         groups.push(terms.join(" AND "));
     }
@@ -5634,7 +5658,9 @@ mod tests {
 
         assert!(
             frag.sql.contains(
-                "((value_quantity_canonical_value < $7) OR (value_quantity_canonical_high >= $8))"
+                "((value_quantity_canonical_value < $7) OR (value_quantity_canonical_value >= $8) OR \
+                 (value_quantity_canonical_high >= $8 AND \
+                 value_quantity_canonical_high > value_quantity_canonical_value))"
             ),
             "expected a negated canonical range: {}",
             frag.sql

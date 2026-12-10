@@ -236,6 +236,86 @@ pub fn quantity_interval_predicate(
     QuantityIntervalPredicate { any_of }
 }
 
+/// One OR-ed group of a [`QuantityIntervalPredicate`] as the SQL backends
+/// render it (fork, hm perf: keep point quantities out of the v56 `high`
+/// indexes).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SqlQuantityGroup {
+    /// The comparisons, ANDed.
+    pub bounds: Vec<QuantityBound>,
+    /// Also require the row not to be a proper `Range`: `high IS NULL OR
+    /// high <= value` (a point, or a legacy row whose `high` was never
+    /// written, which is read as a point).
+    pub point_only: bool,
+    /// Index of the [`QuantityIntervalPredicate::any_of`] group this comes
+    /// from. The point and Range arms of one group carry its bounds in the
+    /// same order, so a renderer can bind them once (positionally).
+    pub origin: usize,
+}
+
+/// The groups of `predicate` with every `High` comparison answered by the
+/// value column for a point and by the `high` column only for a proper
+/// `Range` (`high > value`).
+///
+/// Upstream (#2602) compares `high` for every row, which needs
+/// `idx_search_quantity_high` / `idx_search_quantity_canonical_high` over
+/// every quantity row: two more index entries per indexed quantity, which
+/// cost SQLite 7-14% and PostgreSQL ~5% on Observation creates. A point has
+/// `high = value`, so each group `G` containing a `High` bound becomes
+///
+/// - `G` with `High(c, v)` read as `Low(c, v)`, served by
+///   `idx_search_quantity`; when a `High` bound is an upper limit (`<`,
+///   `<=`), which a Range with a low enough value would also pass on its
+///   value, the group is held to points ([`SqlQuantityGroup::point_only`]);
+///   an `>`/`>=` bound needs no guard, since `high >= value` makes a Range
+///   passing on its value pass on its high too;
+/// - `G` plus [`QuantityBound::RangeOnly`], served by the small
+///   `idx_search_quantity_range` / `idx_search_quantity_canonical_range`
+///   indexes (their predicate is exactly `high > value`).
+///
+/// A group with no `High` bound, or already marked `RangeOnly` (`ap`), is
+/// unchanged. The union matches exactly the rows `predicate` matches on rows
+/// with `high` written; a legacy row with `high` NULL now matches as a point
+/// instead of failing every `High` comparison.
+pub fn sql_quantity_groups(predicate: &QuantityIntervalPredicate) -> Vec<SqlQuantityGroup> {
+    let mut out = Vec::with_capacity(predicate.any_of.len() * 2);
+    for (origin, group) in predicate.any_of.iter().enumerate() {
+        let has_high = group.iter().any(|b| matches!(b, QuantityBound::High(..)));
+        if !has_high || group.contains(&QuantityBound::RangeOnly) {
+            out.push(SqlQuantityGroup {
+                bounds: group.clone(),
+                point_only: false,
+                origin,
+            });
+            continue;
+        }
+        let mut point_only = false;
+        let point = group
+            .iter()
+            .map(|bound| match *bound {
+                QuantityBound::High(c, v) => {
+                    point_only |= matches!(c, Cmp::Lt | Cmp::Le);
+                    QuantityBound::Low(c, v)
+                }
+                other => other,
+            })
+            .collect();
+        out.push(SqlQuantityGroup {
+            bounds: point,
+            point_only,
+            origin,
+        });
+        let mut range = group.clone();
+        range.push(QuantityBound::RangeOnly);
+        out.push(SqlQuantityGroup {
+            bounds: range,
+            point_only: false,
+            origin,
+        });
+    }
+    out
+}
+
 /// Maps both bounds of a stored interval through `canonicalize` (UCUM
 /// conversion), leaving the open-side sentinels untouched: scaling
 /// `f64::MAX` would overflow to `inf`.
@@ -597,6 +677,77 @@ mod tests {
         assert!(ap.matches(0.0, QUANTITY_OPEN_HIGH));
         assert!(!ap.matches(120.0, QUANTITY_OPEN_HIGH));
         assert!(ap.matches(QUANTITY_OPEN_LOW, QUANTITY_OPEN_HIGH));
+    }
+
+    /// The SQL groups match exactly what the interval predicate matches, for
+    /// points and Ranges (open sides included), under every prefix.
+    #[test]
+    fn sql_quantity_groups_agree_with_the_predicate_on_points_and_ranges() {
+        let eval = |groups: &[SqlQuantityGroup], low: f64, high: f64| {
+            groups.iter().any(|g| {
+                (!g.point_only || high <= low)
+                    && g.bounds.iter().all(|b| match *b {
+                        QuantityBound::Low(c, v) => c.holds(low, v),
+                        QuantityBound::High(c, v) => c.holds(high, v),
+                        QuantityBound::RangeOnly => low < high,
+                    })
+            })
+        };
+        let rows: Vec<(f64, f64)> = [0.0, 50.0, 69.0, 69.5, 70.0, 70.4, 70.5, 71.0, 100.0]
+            .iter()
+            .map(|&x| (x, x))
+            .chain([
+                (60.0, 80.0),
+                (65.0, 70.0),
+                (70.0, 75.0),
+                (10.0, 50.0),
+                (90.0, 120.0),
+                (QUANTITY_OPEN_LOW, 70.0),
+                (QUANTITY_OPEN_LOW, 50.0),
+                (75.0, QUANTITY_OPEN_HIGH),
+                (50.0, QUANTITY_OPEN_HIGH),
+                (69.9, 70.1),
+            ])
+            .collect();
+        use SearchPrefix::*;
+        for prefix in [Eq, Ne, Gt, Ge, Lt, Le, Sa, Eb, Ap] {
+            for (value, text) in [(70.0, "70"), (70.0, "70.0"), (50.0, "50"), (100.0, "100")] {
+                let predicate = quantity_interval_predicate(prefix, value, text);
+                let groups = sql_quantity_groups(&predicate);
+                for &(low, high) in &rows {
+                    assert_eq!(
+                        eval(&groups, low, high),
+                        predicate.matches(low, high),
+                        "{prefix:?} {text} on [{low}, {high}]"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sql_quantity_groups_keep_points_off_the_high_column() {
+        let groups = sql_quantity_groups(&quantity_interval_predicate(SearchPrefix::Gt, 5.0, "5"));
+        assert_eq!(
+            groups,
+            vec![
+                SqlQuantityGroup {
+                    bounds: vec![QuantityBound::Low(Cmp::Gt, 5.0)],
+                    point_only: false,
+                    origin: 0,
+                },
+                SqlQuantityGroup {
+                    bounds: vec![QuantityBound::High(Cmp::Gt, 5.0), QuantityBound::RangeOnly],
+                    point_only: false,
+                    origin: 0,
+                },
+            ]
+        );
+        let eb = sql_quantity_groups(&quantity_interval_predicate(SearchPrefix::Eb, 5.0, "5"));
+        assert!(eb[0].point_only);
+        // `ap` is unchanged: its Range group is already Range-only.
+        let ap = quantity_interval_predicate(SearchPrefix::Ap, 5.0, "5");
+        assert_eq!(sql_quantity_groups(&ap).len(), ap.any_of.len());
     }
 
     #[test]

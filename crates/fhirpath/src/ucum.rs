@@ -27,15 +27,54 @@ pub fn canonicalize_quantity(value: f64, unit: &str) -> Option<(f64, String)> {
     if unit.is_empty() {
         return None;
     }
-    // `get_canonical_units` reduces the unit to its dimension-based base form and
-    // gives the conversion factor/offset, so commensurable units (g, mg, kg)
-    // share the same canonical `unit` string and comparable canonical values.
-    let canonical = octofhir_ucum::get_canonical_units(unit).ok()?;
-    if canonical.unit.is_empty() {
-        return None;
+    let (factor, offset, canonical_unit) = canonical_form(unit)?;
+    Some((value * factor + offset, canonical_unit))
+}
+
+/// Most units [`canonical_form`] remembers per thread. Units come from
+/// stored data, so the memo is bounded: it is emptied when it reaches this.
+const CANONICAL_FORM_MEMO_UNITS: usize = 1024;
+
+/// A unit's affine canonical form: `(factor, offset, canonical unit)`.
+type CanonicalForm = (f64, f64, String);
+
+thread_local! {
+    static CANONICAL_FORMS: std::cell::RefCell<std::collections::HashMap<String, Option<CanonicalForm>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The affine canonical form of `unit`: `(factor, offset, canonical unit)`,
+/// or `None` when the unit is unknown or has no canonical unit.
+///
+/// `get_canonical_units` reduces the unit to its dimension-based base form and
+/// gives the conversion factor/offset, so commensurable units (g, mg, kg)
+/// share the same canonical `unit` string and comparable canonical values.
+/// Parsing the expression dominates the cost and the answer depends on the
+/// unit alone, so it is remembered per thread: the search index converts
+/// every quantity bound of every row (low, high and their probes), which made
+/// a quantity-bearing write parse the same unit several times.
+fn canonical_form(unit: &str) -> Option<CanonicalForm> {
+    if let Some(hit) = CANONICAL_FORMS.with(|memo| memo.borrow().get(unit).cloned()) {
+        return hit;
     }
-    let canonical_value = value * canonical.factor.to_f64() + canonical.offset.to_f64();
-    Some((canonical_value, canonical.unit))
+    let form = octofhir_ucum::get_canonical_units(unit)
+        .ok()
+        .filter(|canonical| !canonical.unit.is_empty())
+        .map(|canonical| {
+            (
+                canonical.factor.to_f64(),
+                canonical.offset.to_f64(),
+                canonical.unit,
+            )
+        });
+    CANONICAL_FORMS.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        if memo.len() >= CANONICAL_FORM_MEMO_UNITS {
+            memo.clear();
+        }
+        memo.insert(unit.to_string(), form.clone());
+    });
+    form
 }
 
 /// Converts a value from one UCUM unit to another
@@ -408,5 +447,28 @@ mod tests {
         assert_eq!(normalize_unit_string("{week}"), "wk");
         assert_eq!(normalize_unit_string("days"), "d");
         assert_eq!(normalize_unit_string("mg"), "mg");
+    }
+}
+
+#[cfg(test)]
+mod canonical_form_memo_tests {
+    use super::*;
+
+    #[test]
+    fn repeated_conversions_agree_and_the_memo_stays_bounded() {
+        let first = canonicalize_quantity(2.5, "mg").expect("mg converts");
+        assert_eq!(canonicalize_quantity(2.5, "mg"), Some(first.clone()));
+        assert_eq!(
+            canonicalize_quantity(2500.0, "ug").map(|(_, u)| u),
+            Some(first.1)
+        );
+        assert_eq!(canonicalize_quantity(1.0, "not-a-unit"), None);
+        assert_eq!(canonicalize_quantity(1.0, "not-a-unit"), None);
+        for i in 0..(CANONICAL_FORM_MEMO_UNITS + 10) {
+            let _ = canonicalize_quantity(1.0, &format!("{i}.g"));
+        }
+        assert!(CANONICAL_FORMS.with(|memo| memo.borrow().len()) <= CANONICAL_FORM_MEMO_UNITS);
+        let celsius = canonicalize_quantity(0.0, "Cel").expect("Cel converts");
+        assert_eq!(canonicalize_quantity(0.0, "Cel"), Some(celsius));
     }
 }
