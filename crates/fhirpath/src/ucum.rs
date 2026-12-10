@@ -35,10 +35,12 @@ pub fn canonicalize_quantity(value: f64, unit: &str) -> Option<(f64, String)> {
 /// stored data, so the memo is bounded: it is emptied when it reaches this.
 const CANONICAL_FORM_MEMO_UNITS: usize = 1024;
 
+/// A unit's affine canonical form: `(factor, offset, canonical unit)`.
+type CanonicalForm = (f64, f64, String);
+
 thread_local! {
-    static CANONICAL_FORMS: std::cell::RefCell<
-        std::collections::HashMap<String, Option<(f64, f64, String)>>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
+    static CANONICAL_FORMS: std::cell::RefCell<std::collections::HashMap<String, Option<CanonicalForm>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 /// The affine canonical form of `unit`: `(factor, offset, canonical unit)`,
@@ -51,7 +53,7 @@ thread_local! {
 /// unit alone, so it is remembered per thread: the search index converts
 /// every quantity bound of every row (low, high and their probes), which made
 /// a quantity-bearing write parse the same unit several times.
-fn canonical_form(unit: &str) -> Option<(f64, f64, String)> {
+fn canonical_form(unit: &str) -> Option<CanonicalForm> {
     if let Some(hit) = CANONICAL_FORMS.with(|memo| memo.borrow().get(unit).cloned()) {
         return hit;
     }
