@@ -325,3 +325,104 @@ an empty htmx history key.
    `HFS_*`/`HTS_*` value in the production compose is a plain integer and
    parses.
 4. History cache off, but no reload on Back/Forward (above).
+
+### HTS bootstrap re-import moved to the background (owner decision 2)
+The v0.2.11 HTS migration adds `concept_maps.authority_rank` and clears the
+`.tgz` bootstrap ledger, so the bundled packages are imported again once.
+On the production dump this kept HTS from listening for **7 min 6 s**.
+`fix(hts): re-import bundled terminology in the background when the store
+has content` (`33b1b4b98`): with terminology already stored, HTS serves at
+once and the directory sync + closure rebuild run in a background task
+(statement-timeout guard kept; `hts import` CLI unchanged). An empty store
+is still filled before listening. Each bundle is one PostgreSQL
+transaction, caches are dropped per bundle and once more at the end; a
+failed background sync is logged as ERROR and shown in `/health`, which
+now carries `bootstrap {state, background, files_done, files_total,
+elapsed_seconds}`. Remaining window: a CodeSystem whose closure is rebuilt
+after its bundle commits can briefly answer hierarchy queries without it
+(not exercised: SNOMED/ICD zips are unchanged and skipped).
+
+Rehearsal: HTS listening after **11 s**; background import 346 s (17/17
+files); 35 probe rounds during the import (`$expand` administrative-gender,
+`$lookup` observation-category, `$validate-code` against VSAC 1.1) all 200
+and identical to the post-import answers. The import reports 3 non-fatal
+errors: OpenAPI JSON files inside the us.core and ips packages (not FHIR
+resources; a fresh import on production `85f6ebbbf` hits the same).
+
+### Fixes after the merge
+- build: auto-merge duplicates (dependency, JWKS retry helper, bulk-submit
+  fields, tests), `AuthBase.public_base_url`, the smart_access extractor
+  takes the request's FHIR release (#2962), HTS maintenance connection.
+- runtime: the #2731 date-walk index probe pins `current_schema()`; HL7 v2
+  table import seeds unattributed like its batches (otherwise every batch
+  was refused as a weaker import by #2781).
+- console: Back/Forward to an error page restores in place; only a boosted
+  swap (link or history restore) finishes a navigation — a live-refresh
+  fragment settling mid-navigation had taken the flag (stale sidebar).
+- validator schema packs R4/R4B/R5 regenerated (v0.2.11 converter);
+  `env_names` regenerated (`HFS_AUDIT_OVERFLOW`, `HFS_AUDIT_WRITE_RETRIES`,
+  `HFS_BULK_SUBMIT_ALLOW_PRIVATE_NETWORKS` are not read by the fork).
+
+### Tests adapted (none ignored)
+`constraint_scaling` (fork engine decides some constraints natively, outside
+the time budget); `sof_operation_audit`, `sql_library_terminology_scopes`
+(server-wide SQL-on-FHIR needs a token that reads every type in the fork);
+`bulk_import` token test (trusted-provider list); `router_http` editor
+budget tests (`ds-` classes; the fork validator reports the 4,000 empty
+`contact` objects like the HL7 validator); `typed_model_agreement`
+(collection entries get `fullUrl`); `unparsable_env_setting` (`yes` is a
+valid fork boolean → `enabled`); `postgres_http_tests` mid-import
+stale-closure assertion removed (#2794 not adopted; finalize rebuild still
+asserted); `import_authority` id-only ConceptMap takeover check removed
+(`claims_id` not adopted).
+
+### Behaviour changes clients may notice
+- Validation: unloadable resource → error (422 under `enforce`, #3221);
+  out-of-range integer / bad integer64 / leap second are errors; inline
+  resource without `resourceType` is an error; constraints past the 10 s
+  budget (`HFS_VALIDATION_CONSTRAINT_BUDGET_MS`) reported as one error.
+- Startup refuses an unparsable or blank numeric setting (#2849).
+- HTS: weaker import of an owner-ranked artifact refused (409); expansion
+  threshold/`limit` capped at `HTS_MAX_EXPANSION_SIZE_CEILING` (100000);
+  hierarchical expansions over the limit → 422 even with `count`;
+  `$closure` >1000 concepts → 422; regex filter >1024 bytes → 400;
+  cross-site browser writes to standalone HTS → 403.
+- Subscriptions: `$purge` stops delivery of erased subscriptions at once;
+  >16 unused WebSocket binding tokens per subscription → 429; >64 channel
+  headers → 400; routing/framing headers not forwarded.
+- FHIRPath `#id` resolves only within the record's own contained resources.
+- Console: Back/Forward restore in place (no reload, nothing in
+  localStorage); cross-site form posts refused; very large documents open in
+  the JSON view.
+
+### Environment
+New, optional: `HTS_MAX_EXPANSION_SIZE_CEILING` (100000),
+`HFS_VALIDATION_CONSTRAINT_BUDGET_MS` (10000), `SOF_SERVER_SOURCE_MAX_BYTES`
+(standalone sof-server only). Not read: `HFS_BULK_SUBMIT_ALLOW_PRIVATE_NETWORKS`
+(#2903 covered by `HFS_OUTBOUND_ALLOW`). Production compose: no change.
+
+### Migrations
+HFS PostgreSQL 56 → 57 (#2664; the fork's `hm-0060` is the same idempotent
+step). HTS: `concept_maps.authority_rank` (+ one-time native-rank backfill
+and the background package re-import above).
+
+### Production-data rehearsal
+Final binary (`33b1b4b98`): HFS schema 56→57 (from 55 on the dump: 55→57),
+18 hm migrations, 0 invalid indexes, HTS listening after 11 s, HFS 2 s
+later, smoke 44/44 OK, 0 ERROR lines.
+
+### Bench (base = production `85f6ebbbf`)
+| rps | SQLite base | SQLite stage 2 | Δ | PG base | PG stage 2 | Δ (medians) | Δ (paired) |
+|---|---|---|---|---|---|---|---|
+| create, 1 VU | 425.7 | 436.9 | +2.7% | 122.2 | 122.2 | 0.0% | −2.0% |
+| create, 8 VUs | 422.4 | 423.8 | +0.3% | 992.3 | 984.6 | −0.8% | −1.1% |
+| read, 8 VUs | 9536 | 9423 | −1.2% | 4252 | 4220 | −0.7% | −1.0% |
+
+SQLite 3, PostgreSQL 6 alternating rounds (`HFS_TERMINOLOGY=off` on PG).
+
+### Open for a product decision
+Upstream's ConceptMap id claiming (`claims_id`) is not adopted (the fork
+stores one row per url+version): an unattributed ConceptMap import that
+reuses an owned map's id under another URL takes over that public id
+(`GET ConceptMap/{id}` returns the newer map). Requires terminology write
+access.
