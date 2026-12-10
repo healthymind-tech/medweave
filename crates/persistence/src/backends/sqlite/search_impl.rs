@@ -28,7 +28,7 @@ use crate::types::{
 
 use super::SqliteBackend;
 use super::search::{
-    KeysetKey, QueryBuilder, SortValueKind, SqlParam, is_parameter_rows,
+    DEFAULT_ORDER_BY, KeysetKey, QueryBuilder, SortValueKind, SqlParam, is_parameter_rows,
     membership_exists_predicate,
 };
 
@@ -348,23 +348,33 @@ fn cursor_value_is_null(cursor: &PageCursor) -> bool {
 /// mirror: the reversed order puts missing values first, so from a present
 /// value none of them qualify (a comparison with NULL is never true), and
 /// from a missing one every present value lies before it.
+///
+/// The `id` tiebreak is ascending forward (descending on `Previous`), except
+/// on the `last_updated` key, where it takes that key's direction
+/// ([`KeysetKey::id_follows_direction`]): `idx_resources_reindex`
+/// `(tenant_id, resource_type, last_updated, id)` then serves the order
+/// forward or backward with no temp B-tree (#2603).
 fn keyset_page_clauses(k: &KeysetKey, cursor_is_null: bool, backward: bool) -> (String, String) {
     let e = &k.expr;
     let asc = k.direction == crate::types::SortDirection::Ascending;
     let at_missing = k.nullable && cursor_is_null;
+    let id_desc = k.id_tiebreak_direction() == "DESC";
     if backward {
+        // The mirror of the forward walk: reversed key and tiebreak.
+        let (id_op, id_dir) = if id_desc { (">", "ASC") } else { ("<", "DESC") };
         let condition = if at_missing {
-            format!("({e} IS NOT NULL OR ({e} IS ?3 AND id < ?4))")
+            format!("({e} IS NOT NULL OR ({e} IS ?3 AND id {id_op} ?4))")
         } else {
             let op = if asc { "<" } else { ">" };
-            format!("({e} {op} ?3 OR ({e} = ?3 AND id < ?4))")
+            format!("({e} {op} ?3 OR ({e} = ?3 AND id {id_op} ?4))")
         };
         let nulls = if k.nullable { " NULLS FIRST" } else { "" };
         let dir = if asc { "DESC" } else { "ASC" };
-        (condition, format!("{e} {dir}{nulls}, id DESC"))
+        (condition, format!("{e} {dir}{nulls}, id {id_dir}"))
     } else {
+        let (id_op, id_dir) = if id_desc { ("<", "DESC") } else { (">", "ASC") };
         let condition = if at_missing {
-            format!("({e} IS ?3 AND id > ?4)")
+            format!("({e} IS ?3 AND id {id_op} ?4)")
         } else {
             let op = if asc { ">" } else { "<" };
             let or_missing = if k.nullable {
@@ -372,11 +382,11 @@ fn keyset_page_clauses(k: &KeysetKey, cursor_is_null: bool, backward: bool) -> (
             } else {
                 String::new()
             };
-            format!("({e} {op} ?3 OR ({e} = ?3 AND id > ?4){or_missing})")
+            format!("({e} {op} ?3 OR ({e} = ?3 AND id {id_op} ?4){or_missing})")
         };
         let nulls = if k.nullable { " NULLS LAST" } else { "" };
         let dir = if asc { "ASC" } else { "DESC" };
-        (condition, format!("{e} {dir}{nulls}, id ASC"))
+        (condition, format!("{e} {dir}{nulls}, id {id_dir}"))
     }
 }
 
@@ -437,6 +447,36 @@ impl SqliteBackend {
         total: Option<u64>,
     ) -> StorageResult<SearchResult> {
         self.search_with_connection_probe(conn, tenant, query, total, probe_enabled())
+    }
+
+    /// The tenant's search-parameter registry for a query that carries a
+    /// `_filter`, the only clause that classifies parameters by registered
+    /// type; `None` for every other query, so they pay nothing.
+    ///
+    /// On a cache miss the tenant's stored overlay is read from `conn`, the
+    /// connection this search already holds, instead of asking the pool for a
+    /// second one (the #787 hazard, and a deadlock on a one-connection pool).
+    /// A failed read yields `None`: `_filter` then uses the name-list fallback.
+    pub(crate) fn filter_registry(
+        &self,
+        conn: &rusqlite::Connection,
+        tenant: &TenantContext,
+        query: &SearchQuery,
+    ) -> Option<std::sync::Arc<parking_lot::RwLock<crate::search::SearchParameterRegistry>>> {
+        if !query.parameters.iter().any(|p| p.name == "_filter") {
+            return None;
+        }
+        let tenant_id = tenant.tenant_id().as_str();
+        if let Some(registry) = self.tenant_registries().cached(tenant_id) {
+            return Some(registry);
+        }
+        let stored = super::backend::load_tenant_stored_params_with_conn(
+            conn,
+            self.config().fhir_version,
+            tenant_id,
+        )
+        .ok()?;
+        Some(self.tenant_registries().build_and_cache(tenant_id, stored))
     }
 
     /// [`Self::search_with_connection`] with the bounded probe forced on or
@@ -500,6 +540,10 @@ impl SqliteBackend {
                 .with_param_offset(param_offset)
                 .with_composite_rewrite(composite_rewrite)
                 .with_reference_targets(self.reference_targets(tenant_id, query));
+            let builder = match self.filter_registry(conn, tenant, query) {
+                Some(registry) => builder.with_registry(registry),
+                None => builder,
+            };
             let fragment = builder.build(query)?;
             if !fragment.sql.is_empty() {
                 Some(fragment)
@@ -561,9 +605,10 @@ impl SqliteBackend {
             None => "id, version_id, data, last_updated, fhir_version".to_string(),
         };
 
-        // ORDER BY for the first-page / offset paths.
+        // ORDER BY for the first-page / offset paths: the same order the
+        // keyset pages continue (see `keyset_page_clauses`).
         let order_by = if query.sort.is_empty() {
-            "ORDER BY last_updated DESC, id ASC".to_string()
+            DEFAULT_ORDER_BY.to_string()
         } else {
             QueryBuilder::new(tenant_id, resource_type).build_order_by(query)
         };
@@ -584,10 +629,10 @@ impl SqliteBackend {
                                  (SELECT rowid AS rk, last_updated AS lu, id AS rid \
                                   FROM resources INDEXED BY idx_resources_reindex \
                                   WHERE tenant_id = ?1 AND resource_type = ?2 AND is_deleted = 0 \
-                                  ORDER BY last_updated DESC, id ASC LIMIT {window}) AS w \
+                                  {DEFAULT_ORDER_BY} LIMIT {window}) AS w \
                                  CROSS JOIN resources ON resources.rowid = w.rk \
                                  WHERE {exists} \
-                                 ORDER BY w.lu DESC, w.rid ASC LIMIT {lim}",
+                                 ORDER BY w.lu DESC, w.rid DESC LIMIT {lim}",
                                 lim = count + 1,
                             )
                         })
@@ -833,7 +878,8 @@ pub(crate) enum FirstPagePlan {
 /// index rows (`SELECT … FROM (<rows> LIMIT 2001)`, a seek that stops early).
 /// Any shape other than one plain parameter membership, and any probe error,
 /// is [`FirstPagePlan::Planner`]: the result of every plan is the same set in
-/// the same `ORDER BY last_updated DESC, id` order, so this only chooses cost.
+/// the same `ORDER BY last_updated DESC, id DESC` order, so this only chooses
+/// cost.
 ///
 /// Only the tests call it; the production path reaches the same plans through
 /// the probe's own keys.
@@ -963,9 +1009,18 @@ fn search_ids_on(
     query: &SearchQuery,
     cursor: Option<PageCursor>,
     targets: &HashMap<String, Vec<String>>,
+    registry: Option<std::sync::Arc<parking_lot::RwLock<crate::search::SearchParameterRegistry>>>,
 ) -> StorageResult<Page<String>> {
     with_composite_rewrite(conn, query, |rewrite| {
-        search_ids_on_plan(conn, tenant, query, cursor.clone(), rewrite, targets)
+        search_ids_on_plan(
+            conn,
+            tenant,
+            query,
+            cursor.clone(),
+            rewrite,
+            targets,
+            registry.clone(),
+        )
     })
 }
 
@@ -976,16 +1031,20 @@ fn search_ids_on_plan(
     cursor: Option<PageCursor>,
     composite_rewrite: bool,
     targets: &HashMap<String, Vec<String>>,
+    registry: Option<std::sync::Arc<parking_lot::RwLock<crate::search::SearchParameterRegistry>>>,
 ) -> StorageResult<Page<String>> {
     let tenant_id = tenant.tenant_id().as_str();
     let resource_type = &query.resource_type;
     let param_offset = if cursor.is_some() { 4 } else { 2 };
     let search_filter = if !query.parameters.is_empty() {
-        let fragment = QueryBuilder::new(tenant_id, resource_type)
+        let mut builder = QueryBuilder::new(tenant_id, resource_type)
             .with_param_offset(param_offset)
             .with_composite_rewrite(composite_rewrite)
-            .with_reference_targets(targets.clone())
-            .build(query)?;
+            .with_reference_targets(targets.clone());
+        if let Some(registry) = registry {
+            builder = builder.with_registry(registry);
+        }
+        let fragment = builder.build(query)?;
         if fragment.sql.is_empty() {
             None
         } else {
@@ -1001,17 +1060,20 @@ fn search_ids_on_plan(
     let search_params = search_filter
         .map(|fragment| fragment.params)
         .unwrap_or_default();
+    // The same order and forward keyset as a default `search`, whose cursors
+    // these interleave with.
     let cursor_clause = if cursor.is_some() {
-        " AND (last_updated < ?3 OR (last_updated = ?3 AND id > ?4))"
+        let (condition, _) = keyset_page_clauses(&KeysetKey::default_last_updated(), false, false);
+        format!(" AND {condition}")
     } else {
-        ""
+        String::new()
     };
     let count = query.count.unwrap_or(100) as usize;
     let version_clause = fhir_version_clause(query, "fhir_version");
     let sql = format!(
         "SELECT id, last_updated FROM resources \
              WHERE tenant_id = ?1 AND resource_type = ?2 AND is_deleted = 0{version_clause}{filter_clause}{cursor_clause} \
-             ORDER BY last_updated DESC, id ASC LIMIT {}",
+             {DEFAULT_ORDER_BY} LIMIT {}",
         count + 1
     );
     let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![
@@ -1084,9 +1146,11 @@ fn search_reference_values_on(
     reference_param: &str,
     max_values: usize,
     targets: &HashMap<String, Vec<String>>,
+    registry: Option<std::sync::Arc<parking_lot::RwLock<crate::search::SearchParameterRegistry>>>,
 ) -> StorageResult<Vec<String>> {
     reject_legacy_composites(conn, tenant, query)?;
-    let (mut sql, params) = reference_values_statement(tenant, query, reference_param, targets)?;
+    let (mut sql, params) =
+        reference_values_statement(tenant, query, reference_param, targets, registry)?;
     // One value past the ceiling is enough to know the hop is too wide; the
     // statement stops there instead of reading every distinct value.
     sql.push_str(&format!(" LIMIT {}", max_values.saturating_add(1)));
@@ -1114,6 +1178,7 @@ fn reference_values_statement(
     query: &SearchQuery,
     reference_param: &str,
     targets: &HashMap<String, Vec<String>>,
+    registry: Option<std::sync::Arc<parking_lot::RwLock<crate::search::SearchParameterRegistry>>>,
 ) -> StorageResult<(String, Vec<Box<dyn rusqlite::ToSql>>)> {
     let tenant_id = tenant.tenant_id().as_str();
     let resource_type = &query.resource_type;
@@ -1121,12 +1186,13 @@ fn reference_values_statement(
     let fragment = if query.parameters.is_empty() {
         None
     } else {
-        Some(
-            QueryBuilder::new(tenant_id, resource_type)
-                .with_param_offset(2)
-                .with_reference_targets(targets.clone())
-                .build(query)?,
-        )
+        let mut builder = QueryBuilder::new(tenant_id, resource_type)
+            .with_param_offset(2)
+            .with_reference_targets(targets.clone());
+        if let Some(registry) = registry {
+            builder = builder.with_registry(registry);
+        }
+        Some(builder.build(query)?)
     };
     let filter = fragment
         .as_ref()
@@ -1173,9 +1239,10 @@ fn search_count_on(
     tenant: &TenantContext,
     query: &SearchQuery,
     targets: &HashMap<String, Vec<String>>,
+    registry: Option<std::sync::Arc<parking_lot::RwLock<crate::search::SearchParameterRegistry>>>,
 ) -> StorageResult<u64> {
     with_composite_rewrite(conn, query, |rewrite| {
-        search_count_on_plan(conn, tenant, query, rewrite, targets)
+        search_count_on_plan(conn, tenant, query, rewrite, targets, registry.clone())
     })
 }
 
@@ -1185,6 +1252,7 @@ fn search_count_on_plan(
     query: &SearchQuery,
     composite_rewrite: bool,
     targets: &HashMap<String, Vec<String>>,
+    registry: Option<std::sync::Arc<parking_lot::RwLock<crate::search::SearchParameterRegistry>>>,
 ) -> StorageResult<u64> {
     reject_legacy_composites(conn, tenant, query)?;
     let tenant_id = tenant.tenant_id().as_str();
@@ -1195,10 +1263,13 @@ fn search_count_on_plan(
     let (sql, all_params): (String, Vec<Box<dyn rusqlite::ToSql>>) = if !query.parameters.is_empty()
         || query.compartment.is_some()
     {
-        let builder = QueryBuilder::new(tenant_id, resource_type)
+        let mut builder = QueryBuilder::new(tenant_id, resource_type)
             .with_param_offset(2)
             .with_composite_rewrite(composite_rewrite)
             .with_reference_targets(targets.clone());
+        if let Some(registry) = registry {
+            builder = builder.with_registry(registry);
+        }
         let fragment = builder.build(query)?;
 
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![
@@ -1318,8 +1389,18 @@ impl SearchProvider for SqliteBackend {
         let targets = self.reference_targets(tenant.tenant_id().as_str(), query);
         let tenant = tenant.clone();
         let query = query.clone();
-        self.run_blocking(move |conn| search_ids_on(conn, &tenant, &query, cursor, &targets))
-            .await
+        let this = self.clone();
+        self.run_blocking(move |conn| {
+            search_ids_on(
+                conn,
+                &tenant,
+                &query,
+                cursor,
+                &targets,
+                this.filter_registry(conn, &tenant, &query),
+            )
+        })
+        .await
     }
 
     async fn search_count(
@@ -1340,8 +1421,17 @@ impl SearchProvider for SqliteBackend {
         let targets = self.reference_targets(tenant.tenant_id().as_str(), query);
         let tenant = tenant.clone();
         let query = query.clone();
-        self.run_blocking(move |conn| search_count_on(conn, &tenant, &query, &targets))
-            .await
+        let this = self.clone();
+        self.run_blocking(move |conn| {
+            search_count_on(
+                conn,
+                &tenant,
+                &query,
+                &targets,
+                this.filter_registry(conn, &tenant, &query),
+            )
+        })
+        .await
     }
 
     async fn search_reference_values(
@@ -1375,6 +1465,7 @@ impl SearchProvider for SqliteBackend {
         let reference_param = reference_param.to_string();
         // Read here, not on the blocking thread (see `max_hop_ids`).
         let max_values = crate::search::chain_resolver::max_hop_ids();
+        let this = self.clone();
         self.run_blocking(move |conn| {
             search_reference_values_on(
                 conn,
@@ -1383,6 +1474,7 @@ impl SearchProvider for SqliteBackend {
                 &reference_param,
                 max_values,
                 &targets,
+                this.filter_registry(conn, &tenant, &query),
             )
         })
         .await
@@ -2206,6 +2298,310 @@ mod tests {
         );
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
         assert!(bind_cursor_value(&mut params, SortValueKind::Timestamp, &ok).is_ok());
+    }
+
+    fn last_updated_key(direction: crate::types::SortDirection) -> KeysetKey {
+        KeysetKey {
+            direction,
+            ..KeysetKey::default_last_updated()
+        }
+    }
+
+    /// #2603: on `last_updated` descending (the default order) the id
+    /// tiebreak is descending too, and `Previous` walks the exact mirror.
+    #[test]
+    fn descending_last_updated_keyset_breaks_ties_by_id_descending() {
+        use crate::types::SortDirection;
+        for key in [
+            KeysetKey::default_last_updated(),
+            last_updated_key(SortDirection::Descending),
+        ] {
+            assert_eq!(
+                keyset_page_clauses(&key, false, false),
+                (
+                    "(last_updated < ?3 OR (last_updated = ?3 AND id < ?4))".to_string(),
+                    "last_updated DESC, id DESC".to_string()
+                )
+            );
+            assert_eq!(
+                keyset_page_clauses(&key, false, true),
+                (
+                    "(last_updated > ?3 OR (last_updated = ?3 AND id > ?4))".to_string(),
+                    "last_updated ASC, id ASC".to_string()
+                )
+            );
+        }
+        // The first page emits the order the cursor pages continue.
+        let (_, order) = keyset_page_clauses(&KeysetKey::default_last_updated(), false, false);
+        assert_eq!(DEFAULT_ORDER_BY, format!("ORDER BY {order}"));
+    }
+
+    /// Ascending `last_updated` keeps `id ASC` forward and its mirror back.
+    #[test]
+    fn ascending_last_updated_keyset_is_unchanged() {
+        let key = last_updated_key(crate::types::SortDirection::Ascending);
+        assert_eq!(
+            keyset_page_clauses(&key, false, false),
+            (
+                "(last_updated > ?3 OR (last_updated = ?3 AND id > ?4))".to_string(),
+                "last_updated ASC, id ASC".to_string()
+            )
+        );
+        assert_eq!(
+            keyset_page_clauses(&key, false, true),
+            (
+                "(last_updated < ?3 OR (last_updated = ?3 AND id < ?4))".to_string(),
+                "last_updated DESC, id DESC".to_string()
+            )
+        );
+    }
+
+    /// #2603: the default and `-_lastUpdated` orders walk
+    /// `idx_resources_reindex` (backward) with no temp B-tree, on the first
+    /// page, a next page and a previous page alike, and the early-exit
+    /// window's inner walk does too.
+    #[tokio::test]
+    async fn descending_last_updated_pages_need_no_temp_btree() {
+        use crate::types::{SortDirection, SortDirective};
+        let backend = create_test_backend();
+        let tenant = create_test_tenant();
+        for i in 0..6 {
+            backend
+                .create(
+                    &tenant,
+                    "Patient",
+                    json!({"resourceType": "Patient", "id": format!("p{i}")}),
+                    FhirVersion::default(),
+                )
+                .await
+                .unwrap();
+        }
+        let mut conn = backend.get_connection().unwrap();
+        conn.trace_v2(
+            rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(record_traced_sql),
+        )
+        .unwrap();
+        let plan_of = |sql: &str| -> Vec<String> {
+            conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap()
+                .query_map([], |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        let assert_walks_the_index = |sql: &str| {
+            let plan = plan_of(sql);
+            assert!(
+                !plan.iter().any(|line| line.contains("TEMP B-TREE")),
+                "{sql}\n{plan:#?}"
+            );
+            assert!(
+                plan.iter()
+                    .any(|line| line.contains("idx_resources_reindex")),
+                "{sql}\n{plan:#?}"
+            );
+        };
+        let page = |query: &SearchQuery| -> (String, SearchResult) {
+            TRACED_SQL.with(|traced| traced.borrow_mut().clear());
+            let result = backend
+                .search_with_connection_probe(&conn, &tenant, query, None, false)
+                .unwrap();
+            let sql = TRACED_SQL
+                .with(|traced| {
+                    traced
+                        .borrow()
+                        .iter()
+                        .find(|sql| sql.starts_with("SELECT id, version_id, data"))
+                        .cloned()
+                })
+                .expect("the page statement");
+            (sql, result)
+        };
+
+        let mut descending = SearchQuery::new("Patient");
+        descending.sort = vec![SortDirective {
+            parameter: "_lastUpdated".to_string(),
+            direction: SortDirection::Descending,
+            param_type: None,
+        }];
+        for query in [SearchQuery::new("Patient"), descending] {
+            let mut query = query;
+            query.count = Some(2);
+            let (first_sql, first) = page(&query);
+            assert!(
+                first_sql.contains("last_updated DESC, id DESC"),
+                "{first_sql}"
+            );
+            assert_walks_the_index(&first_sql);
+
+            query.cursor = first.resources.page_info.next_cursor.clone();
+            assert!(query.cursor.is_some());
+            let (next_sql, next) = page(&query);
+            assert!(next_sql.contains("id < '"), "{next_sql}");
+            assert_walks_the_index(&next_sql);
+
+            query.cursor = next.resources.page_info.previous_cursor.clone();
+            assert!(query.cursor.is_some());
+            let (previous_sql, previous) = page(&query);
+            assert!(
+                previous_sql.contains("last_updated ASC, id ASC"),
+                "{previous_sql}"
+            );
+            assert_walks_the_index(&previous_sql);
+            let ids = |r: &SearchResult| -> Vec<String> {
+                r.resources
+                    .items
+                    .iter()
+                    .map(|x| x.id().to_string())
+                    .collect()
+            };
+            assert_eq!(ids(&previous), ids(&first));
+        }
+
+        // The window's inner walk, as `search_with_connection_plan` writes it.
+        assert_walks_the_index(&format!(
+            "SELECT rowid AS rk, last_updated AS lu, id AS rid \
+             FROM resources INDEXED BY idx_resources_reindex \
+             WHERE tenant_id = 'test-tenant' AND resource_type = 'Patient' AND is_deleted = 0 \
+             {DEFAULT_ORDER_BY} LIMIT 512"
+        ));
+        conn.trace_v2(
+            rusqlite::trace::TraceEventCodes::empty(),
+            None::<fn(rusqlite::trace::TraceEvent<'_>)>,
+        )
+        .unwrap();
+    }
+
+    /// #2603, the filtered side of the shared tie-order suite: with every
+    /// match on one `last_updated`, a filtered search pages through the ties
+    /// in one order whatever the page size, with the probe on (its
+    /// list-driven first page) or off, and `search_ids` walks the same order.
+    #[tokio::test]
+    async fn filtered_tied_timestamps_page_in_one_order() {
+        use crate::core::SearchProvider;
+        use crate::types::{SearchParamType, SearchPrefix};
+        let backend = create_test_backend();
+        let tenant = create_test_tenant();
+        for id in [
+            "t-5", "t-2", "t-9", "t-1", "t-7", "t-3", "t-8", "t-4", "t-6",
+        ] {
+            backend
+                .create(
+                    &tenant,
+                    "Patient",
+                    json!({"resourceType": "Patient", "id": id, "active": true}),
+                    FhirVersion::default(),
+                )
+                .await
+                .unwrap();
+        }
+        backend
+            .create(
+                &tenant,
+                "Patient",
+                json!({"resourceType": "Patient", "id": "t-0", "active": false}),
+                FhirVersion::default(),
+            )
+            .await
+            .unwrap();
+        let conn = backend.get_connection().unwrap();
+        conn.execute(
+            "UPDATE resources SET last_updated = '2001-02-03T04:05:06.789012+00:00' \
+             WHERE resource_type = 'Patient'",
+            [],
+        )
+        .unwrap();
+        let query = |count: u32| {
+            let mut query = SearchQuery::new("Patient").with_parameter(SearchParameter {
+                name: "active".to_string(),
+                param_type: SearchParamType::Token,
+                modifier: None,
+                values: vec![SearchValue::new(SearchPrefix::Eq, "true")],
+                chain: vec![],
+                components: vec![],
+            });
+            query.count = Some(count);
+            query
+        };
+        let ids = |r: &SearchResult| -> Vec<String> {
+            r.resources
+                .items
+                .iter()
+                .map(|x| x.id().to_string())
+                .collect()
+        };
+        // Newest first, then `id DESC` among the ties.
+        let expected: Vec<String> = [
+            "t-9", "t-8", "t-7", "t-6", "t-5", "t-4", "t-3", "t-2", "t-1",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        for probe in [false, true] {
+            let single = backend
+                .search_with_connection_probe(&conn, &tenant, &query(100), None, probe)
+                .unwrap();
+            assert_eq!(ids(&single), expected, "probe={probe}");
+            for count in 1..=4 {
+                let mut walked = Vec::new();
+                let mut q = query(count);
+                loop {
+                    let page = backend
+                        .search_with_connection_probe(&conn, &tenant, &q, None, probe)
+                        .unwrap();
+                    walked.extend(ids(&page));
+                    match page.resources.page_info.next_cursor {
+                        Some(cursor) => q.cursor = Some(cursor),
+                        None => break,
+                    }
+                }
+                assert_eq!(walked, expected, "probe={probe} _count={count}");
+            }
+        }
+        drop(conn);
+
+        // `search_ids` interleaves with `search` cursors: same order.
+        for count in 1..=4 {
+            let mut walked = Vec::new();
+            let mut q = query(count);
+            loop {
+                let page = backend.search_ids(&tenant, &q).await.unwrap();
+                walked.extend(page.items.iter().cloned());
+                match page.page_info.next_cursor {
+                    Some(cursor) => q.cursor = Some(cursor),
+                    None => break,
+                }
+            }
+            assert_eq!(walked, expected, "search_ids _count={count}");
+        }
+    }
+
+    /// Keys other than `last_updated` keep the `id ASC` tiebreak whatever
+    /// their direction.
+    #[test]
+    fn other_keyset_keys_keep_the_ascending_id_tiebreak() {
+        let key = KeysetKey {
+            expr: "x".to_string(),
+            direction: crate::types::SortDirection::Descending,
+            kind: SortValueKind::Text,
+            nullable: true,
+            id_follows_direction: false,
+        };
+        assert_eq!(
+            keyset_page_clauses(&key, false, false),
+            (
+                "(x < ?3 OR (x = ?3 AND id > ?4) OR x IS NULL)".to_string(),
+                "x DESC NULLS LAST, id ASC".to_string()
+            )
+        );
+        assert_eq!(
+            keyset_page_clauses(&key, true, true),
+            (
+                "(x IS NOT NULL OR (x IS ?3 AND id < ?4))".to_string(),
+                "x ASC NULLS FIRST, id DESC".to_string()
+            )
+        );
     }
 
     fn create_test_backend() -> SqliteBackend {
@@ -3493,7 +3889,7 @@ mod tests {
             components: vec![],
         });
         let (sql, params) =
-            reference_values_statement(&tenant, &query, "patient", &HashMap::new()).unwrap();
+            reference_values_statement(&tenant, &query, "patient", &HashMap::new(), None).unwrap();
         let conn = backend.get_connection().unwrap();
         let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
         let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
@@ -3553,7 +3949,7 @@ mod tests {
             let sql = format!(
                 "EXPLAIN QUERY PLAN SELECT id FROM resources \
              WHERE tenant_id = ?1 AND resource_type = ?2 AND is_deleted = 0 \
-             AND rowid IN ({}) ORDER BY last_updated DESC, id ASC LIMIT 101",
+             AND rowid IN ({}) {DEFAULT_ORDER_BY} LIMIT 101",
                 fragment.sql
             );
             let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![
@@ -4010,7 +4406,7 @@ mod tests {
             let rows_sql = format!(
                 "EXPLAIN QUERY PLAN SELECT id FROM resources \
                  WHERE tenant_id = ?1 AND resource_type = ?2 AND is_deleted = 0 \
-                 AND rowid IN ({}) ORDER BY last_updated DESC, id ASC LIMIT 101",
+                 AND rowid IN ({}) {DEFAULT_ORDER_BY} LIMIT 101",
                 fragment.sql
             );
             let plan = plan_of(&rows_sql, &params);
@@ -4196,7 +4592,7 @@ mod tests {
             let sql = format!(
                 "EXPLAIN QUERY PLAN SELECT id FROM resources \
                  WHERE tenant_id = ?1 AND resource_type = ?2 AND is_deleted = 0 \
-                 AND rowid IN ({}) ORDER BY last_updated DESC, id ASC LIMIT 101",
+                 AND rowid IN ({}) {DEFAULT_ORDER_BY} LIMIT 101",
                 fragment.sql
             );
             let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![
@@ -5113,8 +5509,8 @@ mod tests {
             }
             let query = SearchQuery::new("Observation").with_parameter(cvq(&values));
             assert_eq!(
-                search_count_on_plan(&conn, &tenant, &query, false, &HashMap::new()).unwrap(),
-                search_count_on_plan(&conn, &tenant, &query, true, &HashMap::new()).unwrap(),
+                search_count_on_plan(&conn, &tenant, &query, false, &HashMap::new(), None).unwrap(),
+                search_count_on_plan(&conn, &tenant, &query, true, &HashMap::new(), None).unwrap(),
                 "{values:?} total"
             );
         }
@@ -5197,8 +5593,8 @@ mod tests {
         let forced = backend.search_with_connection_plan(&conn, &tenant, &query, None, false, true);
         assert!(forced.unwrap_err().to_string().contains("no such index"));
         assert_eq!(
-            search_count_on(&conn, &tenant, &query, &HashMap::new()).unwrap(),
-            search_count_on_plan(&conn, &tenant, &query, false, &HashMap::new()).unwrap()
+            search_count_on(&conn, &tenant, &query, &HashMap::new(), None).unwrap(),
+            search_count_on_plan(&conn, &tenant, &query, false, &HashMap::new(), None).unwrap()
         );
     }
 

@@ -1066,11 +1066,8 @@ async fn fhir_send(
     ) {
         (Some(a), _) => request.header("Authorization", a),
         (None, Some(session)) => session.apply(request, &state.self_base_url),
-        (None, None) => state
-            .outbound_auth
-            .authorize(request, &state.self_base_url)
-            .await
-            .map_err(|e| e.to_string())?,
+        // Tenant data: never the outbound service credential (#2692).
+        (None, None) => request,
     };
     request.send().await.map_err(|e| e.to_string())
 }

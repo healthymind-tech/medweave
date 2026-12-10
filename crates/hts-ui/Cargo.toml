@@ -20,9 +20,9 @@ R5 = ["helios-fhir/R5"]
 R6 = ["helios-fhir/R6"]
 
 [dependencies]
-helios-env-switch = { path = "../env-switch", version = "0.2.9" }
+helios-env-switch = { path = "../env-switch", version = "0.2.10" }
 # FHIR types for typed request/response shaping in later Phase 2 slices.
-helios-fhir = { path = "../fhir", version = "0.2.9", default-features = false }
+helios-fhir = { path = "../fhir", version = "0.2.10", default-features = false }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -58,15 +58,15 @@ askama = "0.16"
 
 # Chrome shared with the HFS UI (#799): the topbar account menu is rendered
 # from markup that lives in that crate, not copied into this one's templates.
-helios-ui-chrome = { path = "../ui-chrome", version = "0.2.9" }
+helios-ui-chrome = { path = "../ui-chrome", version = "0.2.10" }
 
 # Administrator sign-in for the terminology management pages (`/hts/login`,
 # the guard on `/hts/terminology`, `/hts/jobs`, `/hts/import`), shared with HFS.
-helios-admin-auth = { path = "../admin-auth", version = "0.2.9" }
+helios-admin-auth = { path = "../admin-auth", version = "0.2.10" }
 # The server's terminology service, when the console is embedded in hfs with
 # HFS_TERMINOLOGY=embedded (in-process upstream, `src/in_process.rs`).
-helios-terminology = { path = "../terminology", version = "0.2.9" }
-helios-endpoints = { path = "../endpoints", version = "0.2.9" }
+helios-terminology = { path = "../terminology", version = "0.2.10" }
+helios-endpoints = { path = "../endpoints", version = "0.2.10" }
 bytes = "1"
 tower = { version = "0.5", features = ["util"] }
 

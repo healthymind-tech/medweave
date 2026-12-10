@@ -12,9 +12,9 @@ Use this when working in `helios-subscriptions`, the FHIR topic-based Subscripti
 - Enable with `HFS_SUBSCRIPTIONS_ENABLED=true`.
 - Channels: rest-hook (HTTP callback), websocket, email, and messaging.
 - The messaging channel is separately gated by `HFS_SUBSCRIPTION_MESSAGING_ENABLED`.
-- Endpoint safety: rest-hook delivery to private/loopback endpoints is blocked unless `HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS=true`.
+- Endpoint safety (`channels/egress.rs`, rest-hook and messaging): endpoints that are, or resolve to, private/loopback addresses are refused unless `HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS=true`, and redirects are never followed (a `3xx` is a permanent error). Tests that deliver to a loopback receiver set `SubscriptionConfig::allow_private_endpoints`.
 - Notification bundles follow the topic-based subscription spec; delivery failures retry with backoff (`engine/retry.rs`).
-- WebSocket subscriptions use binding tokens (`ws_token`) managed per connection (`ws_manager`).
+- WebSocket subscriptions use binding tokens (`ws_token`) managed per connection (`ws_manager`). A connection must bind within 10 s; a bound client has a 256-notification queue and 30 s to accept each frame, and is dropped when it stops draining.
 - Cluster mode (Phase 3, #170): with `HFS_SUBSCRIPTIONS_FANOUT=pg-notify` (the default under `HFS_CLUSTER`, Postgres primary) the engine attaches `ClusterHandles` — shared counters/status/tokens/outbox in persistence (migration v17) plus a LISTEN/NOTIFY fan-out. Registries hydrate at boot (`hydrate()`) and sync via lifecycle envelopes; push channels deliver from a durable leased outbox (at-least-once); WS notifications fan out to every instance's local sockets. Topic registry is tenant-scoped (`(tenant_id, canonical_url)`).
 
 ## Channels (`crates/subscriptions/src/channels/`)
@@ -28,7 +28,9 @@ Use this when working in `helios-subscriptions`, the FHIR topic-based Subscripti
 | `HFS_SUBSCRIPTIONS_ENABLED` | Master switch for the subscriptions engine |
 | `HFS_SUBSCRIPTIONS_FANOUT` | `memory` (default) or `pg-notify` (cluster delivery; defaults to `pg-notify` under `HFS_CLUSTER`) |
 | `HFS_SUBSCRIPTION_MESSAGING_ENABLED` | Enable the messaging channel |
-| `HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS` | Allow rest-hook delivery to private/loopback URLs (opt-in) |
+| `HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS` | Allow rest-hook and messaging delivery to private/loopback addresses (opt-in; local dev and CI) |
+| `HFS_SUBSCRIPTION_MESSAGING_CREDENTIAL_HOSTS` | Receivers (`host` or `host:port`, comma-separated) that may be sent the server credential on messaging deliveries; unset means none |
+| `HFS_SUBSCRIPTION_MESSAGING_BEARER_TOKEN` | Bearer for the listed messaging receivers; unset falls back to `HFS_OUTBOUND_BEARER_TOKEN` |
 | `HFS_BASE_URL` | Base URL used in notification links |
 | `HFS_SUBSCRIPTION_PERSIST_STATUS` | Write server-driven status transitions back into the stored `Subscription` (default `true`) |
 | `HFS_SUBSCRIPTION_STATUS_WRITE_TIMEOUT_MS` | Per-write timeout for that write-back (default `5000`) |

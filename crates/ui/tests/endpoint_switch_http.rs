@@ -112,7 +112,6 @@ async fn app() -> Router {
         false,
         None,
         base,
-        Arc::new(helios_auth::outbound::NoOpOutboundAuthProvider),
         helios_ui::PatientNameSearchSupport::Enabled,
         None,
     )

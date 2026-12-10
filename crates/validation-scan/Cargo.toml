@@ -25,9 +25,9 @@ R6 = ["helios-persistence/R6"]
 postgres = ["helios-persistence/postgres", "dep:deadpool-postgres", "dep:tokio-postgres"]
 
 [dependencies]
-helios-env-switch = { path = "../env-switch", version = "0.2.9" }
-helios-endpoints = { path = "../endpoints", version = "0.2.9" }
-helios-persistence = { path = "../persistence", version = "0.2.9", default-features = false }
+helios-env-switch = { path = "../env-switch", version = "0.2.10" }
+helios-endpoints = { path = "../endpoints", version = "0.2.10" }
+helios-persistence = { path = "../persistence", version = "0.2.10", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
@@ -42,7 +42,7 @@ tokio-postgres = { version = "0.7", features = ["with-serde_json-1", "with-chron
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
-helios-persistence = { path = "../persistence", version = "0.2.9", default-features = false, features = ["R4", "sqlite"] }
+helios-persistence = { path = "../persistence", version = "0.2.10", default-features = false, features = ["R4", "sqlite"] }
 testcontainers = "0.27"
 testcontainers-modules = { version = "0.15", features = ["postgres"] }
 
