@@ -137,3 +137,55 @@ change required.
 
 ### Migrations
 HFS PostgreSQL 55 → 56 (above); hm-* track unchanged. HTS: no schema change.
+
+### Tests adapted
+- `postgres_integration_fresh_schema_records_fork_migrations_by_name`: pins
+  the ladder at 56.
+- Subscription suites whose mock receivers listen on loopback
+  (`cluster_engine`, `subscriptions_cluster_pg`, `rest_hook_integration`)
+  set `allow_private_endpoints: true`, as upstream's own suites do: a
+  rest-hook channel without an outbound policy now refuses private and
+  loopback endpoints.
+- `ws_manager`: upstream's duplicate "stops draining" test dropped (the
+  fork's `a_client_that_does_not_drain_is_dropped_at_its_queue_capacity`
+  covers it). `ui/tests/endpoint_switch_http.rs`: the mount no longer takes
+  an outbound-auth provider (#2692).
+- No test ignored.
+
+### Performance fix found by the bench
+#2602 converts every bound of every indexed quantity (value, high and a
+probe, twice per row) and octofhir-ucum 0.9.3 re-parses the unit expression
+on each call. Quantity-bearing writes lost 5–14% (bisected: Patient and
+Observation-without-value creates unchanged). `canonicalize_quantity` now
+remembers each unit's affine canonical form per thread (≤1024 units,
+emptied when full) — commit `perf(fhirpath): remember each unit's UCUM
+canonical form per thread`.
+
+### Production-data rehearsal (2026-12-10 dumps)
+PostgreSQL 16.15 throwaway container, dumps restored as non-superuser
+owners `hfs` / `hts` (only restore error: the `pg_stat_statements`
+extension comment), production compose environment with test secrets
+(`HFS_SECRET_KEYS` is a fresh test key, so sealed secrets in the dump do not
+open; the same holds for the baseline run). Baseline = production binary
+`85f6ebbbf` on the same restore.
+
+| | baseline 85f6ebbbf | stage 1 |
+|---|---|---|
+| schema_version | 55 | **56** |
+| hm_schema_migrations | 17 | 17 (none re-run) |
+| invalid indexes | 0 | 0 |
+| trigger `trg_search_index_quantity_high` | — | present (upgrade path) |
+| startup | HTS 2 s, HFS 2 s | HTS 50 s (migrates the HFS DB 55→56 via its audit store, incl. v56 backfill of 11.5k resources; disk was busy), HFS 1 s |
+| smoke (44 checks) | 44 OK | 44 OK |
+| ERROR lines hfs / hts | 0 / 0 | 0 / 0 |
+
+Smoke = `/metadata`, HTS `/metadata`, console sign-in (break-glass), 26
+console pages (overview, endpoint home, resources, IG packages, config,
+validation scan, search parameters, subscriptions, CQL, capability
+statement, audit, settings/auth, users, account, about, IdP, sync,
+terminology code systems / value sets, a second endpoint), Patient search /
+read, Observation sorted and `value-quantity` search, `_summary=count`,
+create / update / PATCH / history / delete / 410, anonymous write refused
+(403, write-protect), HTS `$expand` and two `$lookup`s, `code:in` through
+HTS, `$reindex-status`. The first write after the migration took ~0.6 s
+(cold cache after the 2.2 GB template copy); repeated: 23–32 ms.
