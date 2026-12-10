@@ -88,9 +88,9 @@ pub type NotFoundCache = Arc<RwLock<HashSet<String>>>;
 /// that influences the response.  Values are stored as `Arc<Value>` so warm
 /// hits clone an Arc rather than re-serialising the whole tree.
 ///
-/// Bounded to [`VALIDATE_CODE_HANDLER_CACHE_MAX`] entries — once full new
-/// entries are dropped silently (the benchmark never exceeds a few hundred
-/// distinct keys per cache).  Cleared alongside [`ExpandCache`] on bundle
+/// Bounded to [`VALIDATE_CODE_HANDLER_CACHE_MAX`] entries — once full a new
+/// entry evicts an existing one (see [`BoundedCache`]).  Cleared alongside
+/// [`ExpandCache`] on bundle
 /// import / CRUD writes via [`AppState::clear_expand_cache`].
 pub type ValidateCodeHandlerCache = Arc<RwLock<HashMap<String, Arc<serde_json::Value>>>>;
 
@@ -109,8 +109,8 @@ pub const VALIDATE_CODE_HANDLER_CACHE_MAX: usize = 16384;
 /// that influences the response.  Values are stored as [`Bytes`] which already
 /// share their backing buffer reference-counted style.
 ///
-/// Bounded to [`EXPAND_HANDLER_CACHE_MAX`] entries — once full new entries are
-/// dropped silently.  Cleared alongside [`ExpandCache`] on bundle import /
+/// Bounded to [`EXPAND_HANDLER_CACHE_MAX`] entries — once full a new entry
+/// evicts an existing one.  Cleared alongside [`ExpandCache`] on bundle import /
 /// CRUD writes via [`AppState::clear_expand_cache`].
 pub type ExpandHandlerCache = Arc<RwLock<HashMap<String, Bytes>>>;
 
@@ -129,8 +129,8 @@ pub const EXPAND_HANDLER_CACHE_MAX: usize = 16384;
 /// supplement resolution, the synthesised `preferredForLanguage` designation,
 /// and the Parameters builder.  This cache short-circuits ALL of that.
 ///
-/// Bounded to [`LOOKUP_HANDLER_CACHE_MAX`] entries — once full new entries
-/// drop silently.  Cleared on bundle import / CRUD writes via
+/// Bounded to [`LOOKUP_HANDLER_CACHE_MAX`] entries — once full a new entry
+/// evicts an existing one.  Cleared on bundle import / CRUD writes via
 /// [`AppState::clear_expand_cache`].
 pub type LookupHandlerCache = Arc<RwLock<HashMap<String, Arc<serde_json::Value>>>>;
 
@@ -192,6 +192,10 @@ pub struct AppState<B: TerminologyBackend> {
     /// Apply stored CodeSystem supplements to `$lookup` / `$expand` without an
     /// explicit `useSupplement` (`HTS_AUTO_SUPPLEMENTS`, default `true`).
     pub auto_supplements: bool,
+    /// Maximum size in bytes of the entries on one search page. A page that
+    /// would exceed it ends early with a `next` link. Defaults to 10 MiB;
+    /// override with `HTS_MAX_SEARCH_PAGE_BYTES`.
+    pub max_search_page_bytes: usize,
 
     /// In-process LRU-style cache for `$expand` responses.
     ///
@@ -346,6 +350,7 @@ impl<B: TerminologyBackend> AppState<B> {
             max_expansion_size: 10_000,
             max_expansion_size_ceiling: 100_000,
             auto_supplements: true,
+            max_search_page_bytes: crate::config::DEFAULT_MAX_SEARCH_PAGE_BYTES,
             expand_cache: Arc::new(RwLock::new(HashMap::new())),
             not_found_urls: Arc::new(RwLock::new(HashSet::new())),
             cs_validate_code_handler_cache: Arc::new(RwLock::new(HashMap::new())),
@@ -499,6 +504,12 @@ impl<B: TerminologyBackend> AppState<B> {
     /// `X-TOO-COSTLY-THRESHOLD` header may ask for (default: 100 000).
     pub fn with_max_expansion_size_ceiling(mut self, ceiling: u32) -> Self {
         self.max_expansion_size_ceiling = ceiling;
+        self
+    }
+
+    /// Override the byte budget of one search page (default: 10 MiB).
+    pub fn with_max_search_page_bytes(mut self, bytes: usize) -> Self {
+        self.max_search_page_bytes = bytes;
         self
     }
 

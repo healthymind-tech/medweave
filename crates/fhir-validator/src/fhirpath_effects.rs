@@ -50,13 +50,14 @@ use crate::effects::{
 };
 use helios_fhir::{FhirResource, FhirVersion};
 use helios_fhirpath::parser::{Expression, Invocation, Term};
-use helios_fhirpath::{EvaluationContext, EvaluationResult};
+use helios_fhirpath::{EvaluationContext, EvaluationError, EvaluationResult};
 use serde::Deserialize;
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Evaluates invariants with helios-fhirpath. Cheap to construct; hold one
@@ -66,9 +67,9 @@ use std::time::{Duration, Instant};
 pub struct FhirPathConstraintEvaluator {
     /// Parse cache, keyed by the invariant's own (effective) expression —
     /// never by the node path, so `ele-1` on the 600th element of a
-    /// snapshot reuses the AST parsed for the first one. Read-mostly, so a
-    /// `RwLock`: concurrent validations only share read access once warm.
-    asts: RwLock<HashMap<String, Arc<Expression>>>,
+    /// snapshot reuses the AST parsed for the first one. Least recently used
+    /// and bounded by count and key bytes (upstream #3336).
+    asts: Mutex<AstCache>,
     /// Treat an empty result as a failed invariant, as the HL7 Java
     /// validator's `evaluateToBoolean` does (default: empty passes, the
     /// FHIRPath boolean coercion).
@@ -79,11 +80,68 @@ pub struct FhirPathConstraintEvaluator {
     time_budget: Option<Duration>,
 }
 
-/// The most invariant ASTs the cache keeps. Past it a new expression is
-/// parsed for its own evaluation and not kept, so stored tenant profiles
-/// with ever more distinct invariants cannot grow the cache without bound
-/// (upstream #2971).
+type Ast = Arc<Expression>;
+
+/// The most invariant ASTs the cache keeps. Past it the least recently used
+/// entry makes room for a new one, so stored tenant profiles with ever more
+/// distinct invariants can neither grow the cache without bound nor keep the
+/// core invariants out of it.
 const MAX_CACHED_ASTS: usize = 4096;
+
+/// The longest expression, in bytes, whose AST is cached. A longer one is
+/// parsed for each evaluation. The longest invariant in the core packs is
+/// about 1 KiB.
+const MAX_CACHED_EXPRESSION_BYTES: usize = 8 * 1024;
+
+/// The most expression text, in bytes, the cache keeps across all entries.
+/// The core packs of all four FHIR versions together carry under 64 KiB.
+const MAX_CACHED_TOTAL_BYTES: usize = 1024 * 1024;
+
+/// Least-recently-used cache of parsed invariants, bounded by entry count
+/// ([`MAX_CACHED_ASTS`]) and by the summed length of its keys
+/// ([`MAX_CACHED_TOTAL_BYTES`]).
+struct AstCache {
+    entries: lru::LruCache<String, Ast>,
+    /// Summed byte length of the keys in `entries`.
+    bytes: usize,
+}
+
+impl Default for AstCache {
+    fn default() -> Self {
+        Self {
+            entries: lru::LruCache::new(
+                NonZeroUsize::new(MAX_CACHED_ASTS).expect("MAX_CACHED_ASTS is not zero"),
+            ),
+            bytes: 0,
+        }
+    }
+}
+
+impl AstCache {
+    /// The cached AST for `expression`, marking it most recently used.
+    fn get(&mut self, expression: &str) -> Option<Ast> {
+        self.entries.get(expression).cloned()
+    }
+
+    /// Keep `ast` for `expression`, evicting least recently used entries
+    /// until both bounds hold. An expression longer than
+    /// [`MAX_CACHED_EXPRESSION_BYTES`] is not kept.
+    fn insert(&mut self, expression: &str, ast: Ast) {
+        if expression.len() > MAX_CACHED_EXPRESSION_BYTES {
+            return;
+        }
+        self.bytes += expression.len();
+        if let Some((displaced, _)) = self.entries.push(expression.to_string(), ast) {
+            self.bytes -= displaced.len();
+        }
+        while self.bytes > MAX_CACHED_TOTAL_BYTES {
+            match self.entries.pop_lru() {
+                Some((evicted, _)) => self.bytes -= evicted.len(),
+                None => break,
+            }
+        }
+    }
+}
 
 impl FhirPathConstraintEvaluator {
     pub fn new() -> Self {
@@ -110,7 +168,7 @@ impl FhirPathConstraintEvaluator {
 
     /// Number of distinct expressions parsed so far (cache size).
     pub fn cached_expressions(&self) -> usize {
-        self.asts.read().expect("ast cache lock").len()
+        self.cache().entries.len()
     }
 
     /// Number of resources parsed into the typed model so far: one per
@@ -121,18 +179,22 @@ impl FhirPathConstraintEvaluator {
     }
 
     /// The parsed AST for `expression`, parsed at most once per process.
-    fn ast(&self, expression: &str) -> Result<Arc<Expression>, String> {
-        if let Some(ast) = self.asts.read().expect("ast cache lock").get(expression) {
-            return Ok(Arc::clone(ast));
+    fn ast(&self, expression: &str) -> Result<Ast, String> {
+        if let Some(ast) = self.cache().get(expression) {
+            return Ok(ast);
         }
+        // Parsed without the lock, so misses on different threads parse
+        // concurrently.
         let ast = Arc::new(helios_fhirpath::parse_expression(expression)?);
-        let mut cache = self.asts.write().expect("ast cache lock");
-        if cache.len() < MAX_CACHED_ASTS {
-            cache
-                .entry(expression.to_string())
-                .or_insert_with(|| Arc::clone(&ast));
-        }
+        self.cache().insert(expression, Arc::clone(&ast));
         Ok(ast)
+    }
+
+    /// The AST cache. A poisoned lock is recovered: the cache is only ever
+    /// touched through [`AstCache`]'s methods, which do not leave it half
+    /// updated.
+    fn cache(&self) -> MutexGuard<'_, AstCache> {
+        self.asts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -358,9 +420,11 @@ impl FhirPathConstraintEvaluator {
         mut context: EvaluationContext,
         constraints: &[DeferredConstraint<'_>],
     ) -> Vec<ConstraintOutcome> {
-        // Sound: every AST evaluated here is held by `self.asts` for the
-        // life of the evaluator, which outlives this context.
+        // The root memo is keyed by AST address, so every AST evaluated in
+        // this context is held in `held` until the context is dropped: the
+        // cache may evict (and free) an entry meanwhile.
         context.enable_root_memo();
+        let mut held: Vec<Ast> = Vec::with_capacity(constraints.len());
         let mut nodes = NodeCache::default();
         let started = Instant::now();
 
@@ -382,18 +446,33 @@ impl FhirPathConstraintEvaluator {
             }
             let expression = effective_expression(c.id, c.expression);
             outcomes.push(match self.ast(&expression) {
-                Ok(ast) => evaluate_at(
-                    &ast,
-                    &Scope {
-                        path: c.path,
-                        own_resource: c.own_resource,
-                        expression: &expression,
-                        raw: resource,
-                        empty_fails: self.empty_fails,
-                    },
-                    &context,
-                    &mut nodes,
-                ),
+                Ok(ast) => {
+                    let outcome = evaluate_at(
+                        &ast,
+                        &Scope {
+                            path: c.path,
+                            own_resource: c.own_resource,
+                            expression: &expression,
+                            raw: resource,
+                            empty_fails: self.empty_fails,
+                        },
+                        &context,
+                        &mut nodes,
+                    );
+                    held.push(ast);
+                    match outcome {
+                        // The error comes from the published expression, not
+                        // from the resource's data (#3329).
+                        ConstraintOutcome::EvaluationFailed(detail)
+                            if DEFECTIVE_AS_PUBLISHED.contains(&c.expression) =>
+                        {
+                            ConstraintOutcome::NotEvaluable(format!(
+                                "{detail} (the expression is defective as published)"
+                            ))
+                        }
+                        outcome => outcome,
+                    }
+                }
                 Err(e) => ConstraintOutcome::NotEvaluable(format!("parse error: {e}")),
             });
         }
@@ -565,21 +644,21 @@ fn evaluate_at(
     if relative.is_empty() {
         return match helios_fhirpath::evaluator::evaluate(ast, context, None) {
             Ok(result) => coerce(result, scope.empty_fails),
-            Err(e) => ConstraintOutcome::NotEvaluable(format!("evaluation error: {e}")),
+            Err(e) => evaluation_error(&e),
         };
     }
     let scoped =
         if scope.expression.contains("%resource") || scope.expression.contains("%rootResource") {
             match scoped_context(scope, relative, context, nodes) {
                 Ok(scoped) => scoped,
-                Err(e) => return ConstraintOutcome::NotEvaluable(format!("evaluation error: {e}")),
+                Err(e) => return evaluation_error(&e),
             }
         } else {
             None
         };
     let focus = match nodes.focus(relative, context) {
         Ok(focus) => focus,
-        Err(e) => return ConstraintOutcome::NotEvaluable(format!("evaluation error: {e}")),
+        Err(e) => return evaluation_error(&e),
     };
     let items: &[EvaluationResult] = match focus {
         EvaluationResult::Collection { items, .. } => items,
@@ -600,7 +679,7 @@ fn evaluate_at(
         };
         let result = match helios_fhirpath::evaluator::evaluate(ast, context, Some(item)) {
             Ok(result) => result,
-            Err(e) => return ConstraintOutcome::NotEvaluable(format!("evaluation error: {e}")),
+            Err(e) => return evaluation_error(&e),
         };
         // `(expr).allTrue()`: empty passes, every item must be `true`.
         let values: &[EvaluationResult] = match &result {
@@ -679,6 +758,51 @@ fn combine(path: &str, expression: &str) -> String {
     }
 }
 
+/// Invariants of the core specification whose expression, as published,
+/// raises an evaluation error on valid resources. They stay not evaluable (a
+/// warning), as they were before evaluation errors took the constraint's
+/// severity: reported as errors they refuse valid writes in enforce mode.
+///
+/// Matched on the whole expression, so a profile's own invariant is never
+/// exempt, and the corrected expression of a later FHIR version is not
+/// either. `tests/constraint_corpus.rs` runs the invariants over the
+/// specification's examples and fails when an entry here is no longer
+/// needed, or when another invariant needs one. Making these evaluate is
+/// #3163.
+const DEFECTIVE_AS_PUBLISHED: &[&str] = &[
+    // R4 dom-3: `as()` over every descendant of the resource. `as()` takes a
+    // single item; R5 publishes the invariant with `ofType()`.
+    "contained.where((('#'+id in (%resource.descendants().reference | %resource.descendants().as(canonical) | %resource.descendants().as(uri) | %resource.descendants().as(url))) or descendants().where(reference = '#').exists() or descendants().where(as(canonical) = '#').exists() or descendants().where(as(canonical) = '#').exists()).not()).trace('unmatched', id).empty()",
+    // R4B dom-3: the same use of `as()`.
+    "contained.where(((id.exists() and ('#'+id in (%resource.descendants().reference | %resource.descendants().as(canonical) | %resource.descendants().as(uri) | %resource.descendants().as(url)))) or descendants().where(reference = '#').exists() or descendants().where(as(canonical) = '#').exists() or descendants().where(as(uri) = '#').exists()).not()).trace('unmatched', id).empty()",
+    // R4B sdf-24: `$this.length()` where `$this` is an ElementDefinition, not
+    // a string; R5 publishes it as `$this.path.length()`.
+    "element.where(type.code='Reference' and id.endsWith('.reference') and type.targetProfile.exists() and id.substring(0,$this.length()-10) in %context.element.where(type.code='CodeableReference').id).exists().not()",
+];
+
+/// The outcome for an error the evaluator raised on an invariant.
+///
+/// An unimplemented function, an undefined variable, a wrong argument count
+/// and a failed terminology operation do not depend on the resource: the
+/// expression is not evaluable. Every other error is one the resource's data
+/// can cause (a function that needs a singleton over a repeated element,
+/// arithmetic past its range, a division by zero) and is an evaluation
+/// failure.
+fn evaluation_error(error: &EvaluationError) -> ConstraintOutcome {
+    let detail = format!("evaluation error: {error}");
+    let independent_of_data = matches!(
+        error,
+        EvaluationError::UnsupportedFunction(_)
+            | EvaluationError::UndefinedVariable(_)
+            | EvaluationError::InvalidArity(_)
+    ) || error.is_terminology_error();
+    if independent_of_data {
+        ConstraintOutcome::NotEvaluable(detail)
+    } else {
+        ConstraintOutcome::EvaluationFailed(detail)
+    }
+}
+
 /// FHIRPath 5.1.1 boolean coercion with FHIR invariant semantics.
 fn coerce(result: EvaluationResult, empty_fails: bool) -> ConstraintOutcome {
     let empty = if empty_fails {
@@ -705,7 +829,7 @@ fn coerce(result: EvaluationResult, empty_fails: bool) -> ConstraintOutcome {
                 }
             }
             [_] => ConstraintOutcome::NotEvaluable("single non-boolean result".to_string()),
-            _ => ConstraintOutcome::NotEvaluable("multiple results".to_string()),
+            _ => ConstraintOutcome::EvaluationFailed("multiple results".to_string()),
         },
         _ => ConstraintOutcome::NotEvaluable("single non-boolean result".to_string()),
     }
@@ -864,6 +988,139 @@ mod session_tests {
             );
         }
         assert_eq!(evaluator.cached_expressions(), MAX_CACHED_ASTS);
+    }
+
+    fn cached(evaluator: &super::FhirPathConstraintEvaluator, expression: &str) -> bool {
+        evaluator.cache().entries.contains(expression)
+    }
+
+    fn key_bytes(evaluator: &super::FhirPathConstraintEvaluator) -> usize {
+        let cache = evaluator.cache();
+        let summed: usize = cache.entries.iter().map(|(key, _)| key.len()).sum();
+        assert_eq!(cache.bytes, summed, "the byte count tracks the keys");
+        summed
+    }
+
+    #[test]
+    fn a_full_cache_evicts_the_least_recently_used_invariant() {
+        use super::{AstCache, MAX_CACHED_ASTS};
+
+        let ast = std::sync::Arc::new(helios_fhirpath::parse_expression("true").unwrap());
+        let mut cache = AstCache::default();
+        cache.insert("name.exists()", std::sync::Arc::clone(&ast));
+        cache.insert("gender.exists()", std::sync::Arc::clone(&ast));
+        for i in 0..MAX_CACHED_ASTS - 2 {
+            cache.insert(&format!("{i} = {i}"), std::sync::Arc::clone(&ast));
+        }
+        assert_eq!(cache.entries.len(), MAX_CACHED_ASTS);
+
+        assert!(cache.get("name.exists()").is_some());
+        cache.insert("'new' = 'new'", ast);
+
+        assert_eq!(cache.entries.len(), MAX_CACHED_ASTS);
+        assert!(
+            cache.entries.contains("'new' = 'new'"),
+            "a full cache admits"
+        );
+        assert!(
+            cache.entries.contains("name.exists()"),
+            "recently used stays"
+        );
+        assert!(
+            !cache.entries.contains("gender.exists()"),
+            "the oldest goes"
+        );
+        let summed: usize = cache.entries.iter().map(|(key, _)| key.len()).sum();
+        assert_eq!(cache.bytes, summed);
+    }
+
+    #[test]
+    fn a_flood_of_invariants_does_not_keep_later_ones_out() {
+        use super::{FhirPathConstraintEvaluator, MAX_CACHED_ASTS};
+
+        let evaluator = FhirPathConstraintEvaluator::new();
+        for i in 0..MAX_CACHED_ASTS + 10 {
+            evaluator.ast(&format!("{i} = {i}")).unwrap();
+        }
+        let first = evaluator.ast("name.exists()").unwrap();
+        let second = evaluator.ast("name.exists()").unwrap();
+        assert!(
+            std::sync::Arc::ptr_eq(&first, &second),
+            "an invariant first seen after the cache filled is reused"
+        );
+    }
+
+    #[test]
+    fn an_oversized_invariant_is_parsed_but_not_cached() {
+        use super::{FhirPathConstraintEvaluator, MAX_CACHED_EXPRESSION_BYTES};
+
+        let evaluator = FhirPathConstraintEvaluator::new();
+        let filler = "a".repeat(MAX_CACHED_EXPRESSION_BYTES);
+        let oversized = format!("'{filler}' = '{filler}'");
+        evaluator.ast(&oversized).unwrap();
+        assert!(!cached(&evaluator, &oversized));
+        assert_eq!(key_bytes(&evaluator), 0);
+
+        let at_limit = format!("'{}'", "a".repeat(MAX_CACHED_EXPRESSION_BYTES - 2));
+        assert_eq!(at_limit.len(), MAX_CACHED_EXPRESSION_BYTES);
+        evaluator.ast(&at_limit).unwrap();
+        assert!(cached(&evaluator, &at_limit));
+        assert_eq!(key_bytes(&evaluator), MAX_CACHED_EXPRESSION_BYTES);
+    }
+
+    #[test]
+    fn cached_expression_text_stays_under_the_byte_bound() {
+        use super::{AstCache, MAX_CACHED_ASTS, MAX_CACHED_TOTAL_BYTES};
+
+        let ast = std::sync::Arc::new(helios_fhirpath::parse_expression("true").unwrap());
+        let mut cache = AstCache::default();
+        let filler = "a".repeat(4000);
+        let expression = |i: usize| format!("'{filler}' = '{i}'");
+        let count = MAX_CACHED_TOTAL_BYTES / 4000 + 20;
+        assert!(count < MAX_CACHED_ASTS, "the byte bound is the one reached");
+        for i in 0..count {
+            cache.insert(&expression(i), std::sync::Arc::clone(&ast));
+        }
+
+        let summed: usize = cache.entries.iter().map(|(key, _)| key.len()).sum();
+        assert_eq!(cache.bytes, summed);
+        assert!(summed <= MAX_CACHED_TOTAL_BYTES);
+        assert!(summed > MAX_CACHED_TOTAL_BYTES - 2 * expression(0).len());
+        assert!(cache.entries.contains(&expression(count - 1)));
+        assert!(!cache.entries.contains(&expression(0)));
+    }
+
+    #[test]
+    fn caching_the_same_invariant_twice_counts_its_bytes_once() {
+        use super::AstCache;
+
+        let ast = std::sync::Arc::new(helios_fhirpath::parse_expression("true").unwrap());
+        let mut cache = AstCache::default();
+        cache.insert("true", std::sync::Arc::clone(&ast));
+        cache.insert("true", ast);
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.bytes, "true".len());
+    }
+
+    /// #3329: an error the resource's data causes is an evaluation failure;
+    /// one the expression causes whatever the data is stays not evaluable,
+    /// and so do the core invariants defective as published.
+    #[test]
+    fn evaluation_errors_are_sorted_by_whether_the_data_can_cause_them() {
+        let evaluator = FhirPathConstraintEvaluator::new();
+        let patient = json!({"resourceType": "Patient", "name": [{"family": "a"}, {"family": "b"}]});
+        let out = evaluator.evaluate_all(
+            &patient,
+            FhirVersion::R4,
+            &[
+                constraint("Patient", "name.family.substring(0, 1) = 'a'"),
+                constraint("Patient", "noSuchFunction()"),
+                constraint("Patient", super::DEFECTIVE_AS_PUBLISHED[0]),
+            ],
+        );
+        assert!(matches!(out[0], ConstraintOutcome::EvaluationFailed(_)), "{:?}", out[0]);
+        assert!(matches!(out[1], ConstraintOutcome::NotEvaluable(_)), "{:?}", out[1]);
+        assert!(!matches!(out[2], ConstraintOutcome::EvaluationFailed(_)), "{:?}", out[2]);
     }
 }
 

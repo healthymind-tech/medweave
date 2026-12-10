@@ -125,6 +125,22 @@ impl ChainAccess {
             registry: registry(),
         })
     }
+
+    /// The guard to hand the `_list` and `_in` resolvers for a search in
+    /// `version`, or `None` when containers are not judged. `registry` is the
+    /// tenant's search parameter registry; it is only called when there is a
+    /// principal.
+    pub fn membership_guard(
+        &self,
+        version: FhirVersion,
+        registry: impl FnOnce() -> Arc<RwLock<SearchParameterRegistry>>,
+    ) -> Option<MembershipAccess<'_>> {
+        self.0.as_ref().map(|principal| MembershipAccess {
+            principal,
+            version,
+            registry: registry(),
+        })
+    }
 }
 
 impl<S> FromRequestParts<S> for ChainAccess
@@ -235,9 +251,11 @@ impl MembershipGuard for MembershipAccess<'_> {
 /// search is refused, and so is one it may search only under a `patient/`
 /// scope, which the worker could not confine to the launch patient.
 ///
-/// Every refusal is kept. A polymorphic hop with one refused candidate goes
-/// on with the others here, as a search does, but the worker would search
-/// all of them, so any refusal refuses the export ([`Self::refusal`]).
+/// The kick-off judges every hop type of the filter, one probe query per type,
+/// and refuses the export on the first refusal. Every refusal is also kept
+/// ([`Self::refusal`]): where a resolver drives this guard, a polymorphic hop
+/// with one refused candidate goes on with the others, as a search does, but
+/// the worker would search all of them.
 pub struct UnconfinedHopAccess<'a> {
     principal: &'a Principal,
     shared_types: Vec<String>,
@@ -395,6 +413,82 @@ mod tests {
                 .confine_hop(&mut SearchQuery::new("Observation"))
                 .is_err()
         );
+    }
+
+    fn membership(access: &ChainAccess) -> MembershipAccess<'_> {
+        access
+            .membership_guard(FhirVersion::R4, || {
+                Arc::new(RwLock::new(crate::test_support::spec_registry_r4()))
+            })
+            .expect("a guard for a principal")
+    }
+
+    fn stored_list(subject: Option<&str>) -> StoredResource {
+        let mut content = serde_json::json!({
+            "resourceType": "List", "id": "l1", "status": "current", "mode": "working"
+        });
+        if let Some(subject) = subject {
+            content["subject"] = serde_json::json!({ "reference": subject });
+        }
+        StoredResource::new(
+            "List",
+            "l1",
+            helios_persistence::tenant::TenantId::new("t"),
+            content,
+            FhirVersion::R4,
+        )
+    }
+
+    #[test]
+    fn without_a_principal_no_container_is_judged() {
+        let access = ChainAccess::unrestricted();
+        let guard = access.membership_guard(FhirVersion::R4, || {
+            panic!("the registry is not needed without a principal")
+        });
+        assert!(guard.is_none());
+    }
+
+    #[test]
+    fn a_container_type_the_token_cannot_read_or_search_is_refused() {
+        let access = ChainAccess::for_principal(Some(&principal("system/Patient.s", None)));
+        let guard = membership(&access);
+        assert!(matches!(
+            guard.admit_type("List"),
+            Err(StorageError::Search(SearchError::ChainHopRefused { .. }))
+        ));
+        assert!(!guard.admit_container(&stored_list(None)));
+
+        let access = ChainAccess::for_principal(Some(&principal("patient/Patient.rs", Some("p1"))));
+        assert!(membership(&access).admit_type("List").is_err());
+    }
+
+    #[test]
+    fn a_read_or_a_search_grant_admits_the_container_type() {
+        for scopes in ["system/*.rs", "system/List.r", "user/List.s"] {
+            let access = ChainAccess::for_principal(Some(&principal(scopes, None)));
+            let guard = membership(&access);
+            assert!(guard.admit_type("List").is_ok(), "{scopes}");
+            assert!(guard.admit_container(&stored_list(None)), "{scopes}");
+            assert_eq!(
+                guard.admit_type("Group").is_ok(),
+                scopes == "system/*.rs",
+                "{scopes}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_patient_scope_admits_only_a_container_in_the_compartment() {
+        let access = ChainAccess::for_principal(Some(&principal("patient/*.rs", Some("p1"))));
+        let guard = membership(&access);
+        assert!(guard.admit_type("List").is_ok());
+        assert!(guard.admit_container(&stored_list(Some("Patient/p1"))));
+        assert!(!guard.admit_container(&stored_list(Some("Patient/p2"))));
+        assert!(!guard.admit_container(&stored_list(None)));
+
+        let access =
+            ChainAccess::for_principal(Some(&principal("user/List.rs patient/*.rs", Some("p1"))));
+        assert!(membership(&access).admit_container(&stored_list(Some("Patient/p2"))));
     }
 
     fn membership(access: &ChainAccess) -> MembershipAccess<'_> {

@@ -22,6 +22,8 @@ pub(crate) type PgClient = deadpool_postgres::ClientWrapper;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tracing::info;
 
 use crate::backends::ExactFilter;
@@ -34,7 +36,9 @@ use crate::string_search::{ResourceSearchRow, ResourceStringSearch, filter_rows}
 use crate::traits::{TerminologyCaches, TerminologyMetadata};
 use crate::types::{LookupResponse, ResourceSearchQuery, SubsumesResponse, TranslateResponse};
 use crate::version_order::version_sort_key;
-use helios_persistence::backends::postgres::tls::{self, PostgresSslMode, PostgresTlsSettings};
+use helios_persistence::backends::postgres::tls::{
+    self, PostgresChannelBinding, PostgresSslMode, PostgresTlsSettings,
+};
 use helios_persistence::core::database_url::redact_database_url;
 use helios_persistence::tenant::TenantContext;
 
@@ -579,6 +583,8 @@ pub struct PostgresTerminologyBackend {
     /// How many [`MaintenanceGuard`]s are alive. While any is, imports and
     /// closure rebuilds run without the statement timeout.
     maintenance: Arc<AtomicUsize>,
+    /// Bounds how many pooled connections uncached ValueSet expansions hold.
+    pub(super) expansion_slots: ExpansionSlots,
     /// Process-local inline-compose expansion cache. Hot path for repeated
     /// POST $expand requests with identical compose bodies — k6 EX02/04/05/06
     /// pool entries hit the same compose hundreds of times during a 30s run.
@@ -656,7 +662,7 @@ impl PostgresTerminologyBackend {
             let mut client = MaintenanceConnection::unbounded(pool.get().await.map_err(|e| {
                 HtsError::StorageError(format!(
                     "Failed to acquire PG connection: {}",
-                    error_chain(&e)
+                    tls_settings.explain_connection_error(error_chain(&e))
                 ))
             })?)
             .await?;
@@ -719,10 +725,15 @@ impl PostgresTerminologyBackend {
             "PostgreSQL terminology backend initialized"
         );
 
+        let expansion_slots = ExpansionSlots::new(
+            expansion_slots_for(pool.status().max_size),
+            EXPANSION_SLOT_WAIT,
+        );
         Ok(Self {
             pool,
             database_url: database_url.to_owned(),
             maintenance: Arc::new(AtomicUsize::new(0)),
+            expansion_slots,
             inline_compose_cache: Arc::new(RwLock::new(HashMap::new())),
             lookup_response_cache: Arc::new(RwLock::new(HashMap::new())),
             cs_resolved_meta_cache: Arc::new(RwLock::new(HashMap::new())),
@@ -740,6 +751,14 @@ impl PostgresTerminologyBackend {
         &self.pool
     }
 
+    /// Replaces the slots uncached ValueSet expansions run in: `slots` of
+    /// them at once, each waiting up to `wait` for one before it is refused
+    /// with [`HtsError::Busy`]. The default is a quarter of the pool and 5 s.
+    pub fn with_expansion_slots(mut self, slots: usize, wait: Duration) -> Self {
+        self.expansion_slots = ExpansionSlots::new(slots, wait);
+        self
+    }
+
     /// Build (or rebuild) `concept_closure` for every system that has
     /// hierarchy edges but no closure rows.
     ///
@@ -755,6 +774,36 @@ impl PostgresTerminologyBackend {
             })?;
         client.release().await;
         Ok(rebuilt)
+    }
+
+    /// Report the CodeSystem, ValueSet and ConceptMap rows that still have no
+    /// `authority_rank` (see [`crate::backends::UnrankedContent`]).
+    pub async fn unranked_content(&self) -> Result<crate::backends::UnrankedContent, HtsError> {
+        use crate::backends::{UNRANKED_COUNTS_SQL, UNRANKED_SAMPLE_SQL, UnrankedContent};
+
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| HtsError::StorageError(format!("Pool error: {}", error_chain(&e))))?;
+        let counts = client
+            .query_one(UNRANKED_COUNTS_SQL, &[])
+            .await
+            .map_err(|e| HtsError::StorageError(error_chain(&e)))?;
+        let mut unranked = UnrankedContent {
+            code_systems: counts.get(0),
+            value_sets: counts.get(1),
+            concept_maps: counts.get(2),
+            sample_urls: Vec::new(),
+        };
+        if !unranked.is_empty() {
+            let rows = client
+                .query(UNRANKED_SAMPLE_SQL, &[])
+                .await
+                .map_err(|e| HtsError::StorageError(error_chain(&e)))?;
+            unranked.sample_urls = rows.iter().map(|row| row.get(0)).collect();
+        }
+        Ok(unranked)
     }
 
     /// Lifts the statement timeout from imports and closure rebuilds for as
@@ -900,6 +949,8 @@ impl TerminologyCaches for PostgresTerminologyBackend {
             // Not caches: the connection pool and its connection string.
             pool: _,
             database_url: _,
+            // Not a cache: the slots uncached expansions run in.
+            expansion_slots: _,
             // Not a cache: the count of live maintenance guards.
             maintenance: _,
             inline_compose_cache,
@@ -1099,6 +1150,97 @@ pub(crate) fn error_chain(e: &dyn std::error::Error) -> String {
     out
 }
 
+/// How many uncached ValueSet expansions may hold a pooled connection at once.
+///
+/// An expansion that is not served from a cache can scan a whole code system
+/// for as long as the statement timeout allows, and a statement can outlive
+/// the request that started it by up to that timeout again. A quarter of the
+/// pool keeps at least half of it free for every other request even then.
+///
+/// MedWeave: the pool size is configurable (`HTS_PG_POOL_SIZE`), so the
+/// slots are a quarter of the configured size ([`expansion_slots_for`]);
+/// this is the count for [`DEFAULT_POOL_SIZE`].
+pub(crate) const EXPANSION_SLOTS: usize = DEFAULT_POOL_SIZE / 4;
+
+/// A quarter of `pool_size`, at least one (upstream #3332).
+pub(crate) fn expansion_slots_for(pool_size: usize) -> usize {
+    (pool_size / 4).max(1)
+}
+
+/// How long an expansion waits for a slot before it is refused. It holds no
+/// connection while it waits.
+const EXPANSION_SLOT_WAIT: Duration = Duration::from_secs(5);
+
+/// The slots uncached ValueSet expansions run in; see [`EXPANSION_SLOTS`].
+#[derive(Clone)]
+pub(super) struct ExpansionSlots {
+    semaphore: Arc<Semaphore>,
+    wait: Duration,
+}
+
+impl ExpansionSlots {
+    fn new(slots: usize, wait: Duration) -> Self {
+        Self {
+            semaphore: Arc::new(Semaphore::new(slots)),
+            wait,
+        }
+    }
+
+    /// A slot if one is free right now.
+    pub(super) fn try_acquire(&self) -> Option<SemaphorePermit<'_>> {
+        self.semaphore.try_acquire().ok()
+    }
+
+    /// Waits for a slot, and refuses with [`HtsError::Busy`] when none frees
+    /// up in time. Call it without a pooled connection in hand, so that
+    /// waiting requests do not occupy the pool.
+    pub(super) async fn acquire(&self) -> Result<SemaphorePermit<'_>, HtsError> {
+        match tokio::time::timeout(self.wait, self.semaphore.acquire()).await {
+            Ok(Ok(permit)) => Ok(permit),
+            _ => Err(HtsError::Busy(
+                "Too many ValueSet expansions are being computed; retry shortly".into(),
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod expansion_slot_tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_expansion_is_refused_when_no_slot_frees_up_in_time() {
+        let slots = ExpansionSlots::new(2, Duration::from_secs(5));
+        let first = slots.acquire().await.expect("first slot");
+        let _second = slots.acquire().await.expect("second slot");
+        assert!(slots.try_acquire().is_none());
+
+        let started = tokio::time::Instant::now();
+        let refused = slots.acquire().await;
+        assert!(matches!(refused, Err(HtsError::Busy(_))));
+        assert!(started.elapsed() >= Duration::from_secs(5));
+
+        drop(first);
+        assert!(slots.try_acquire().is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_expansion_takes_the_slot_another_one_releases() {
+        let slots = ExpansionSlots::new(1, Duration::from_secs(5));
+        let held = slots.acquire().await.expect("the only slot");
+
+        let waiter = {
+            let slots = slots.clone();
+            tokio::spawn(async move { slots.acquire().await.map(drop) })
+        };
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        drop(held);
+
+        assert!(waiter.await.expect("waiter task").is_ok());
+        assert!(slots.try_acquire().is_some());
+    }
+}
+
 /// Default connection pool size; `HTS_PG_POOL_SIZE` overrides it.
 ///
 /// 32 connections: warm requests bypass the pool entirely (see the
@@ -1213,11 +1355,26 @@ impl TlsPool {
             tokio_postgres::config::SslMode::Require => PostgresSslMode::Require,
             _ => PostgresSslMode::Prefer,
         });
+        // `channel_binding` (#3399): the URL's, else what the driver read
+        // from a `key=value` string.
+        let channel_binding =
+            params
+                .channel_binding
+                .unwrap_or(match pg_config.get_channel_binding() {
+                    tokio_postgres::config::ChannelBinding::Disable => {
+                        PostgresChannelBinding::Disable
+                    }
+                    tokio_postgres::config::ChannelBinding::Require => {
+                        PostgresChannelBinding::Require
+                    }
+                    _ => PostgresChannelBinding::Prefer,
+                });
         let settings = PostgresTlsSettings {
             mode,
             root_cert: params.root_cert,
             cert: params.cert,
             key: params.key,
+            channel_binding,
         };
         let host = match pg_config.get_hosts().first() {
             Some(tokio_postgres::config::Host::Tcp(host)) => host.clone(),
@@ -1251,7 +1408,15 @@ impl TlsPool {
         cfg.url = Some(self.url.clone());
         cfg.ssl_mode = Some(self.settings.mode.driver_mode());
         tuning.apply(&mut cfg, size);
-        cfg.create_pool(Some(Runtime::Tokio1), self.connector.clone())
+        // Through the settings, so every connection carries the
+        // `channel_binding` (#3399); `Config::create_pool` would drop it.
+        self.settings
+            .pool_builder(&cfg, self.connector.clone())
+            .map_err(|e| {
+                HtsError::StorageError(format!("Failed to create PG pool: {}", error_chain(&e)))
+            })?
+            .runtime(Runtime::Tokio1)
+            .build()
             .map_err(|e| {
                 HtsError::StorageError(format!("Failed to create PG pool: {}", error_chain(&e)))
             })
@@ -1262,6 +1427,53 @@ fn build_pool(database_url: &str, size: usize) -> Result<(Pool, TlsPool), HtsErr
     let tls_pool = TlsPool::from_url(database_url)?;
     let pool = tls_pool.create_pool(Config::new(), PoolTuning::from_env(), size)?;
     Ok((pool, tls_pool))
+}
+
+#[cfg(test)]
+mod channel_binding_tests {
+    use super::*;
+
+    fn settings(url: &str) -> Result<PostgresTlsSettings, String> {
+        build_pool(url)
+            .map(|(_, _, settings)| settings)
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn channel_binding_is_read_from_the_url_and_defaults_to_prefer() {
+        let default = settings("postgres://u:p@db/hts?sslmode=require").unwrap();
+        assert_eq!(default.channel_binding, PostgresChannelBinding::Prefer);
+
+        let require =
+            settings("postgres://u:p@db/hts?sslmode=require&channel_binding=require").unwrap();
+        assert_eq!(require.mode, PostgresSslMode::Require);
+        assert_eq!(require.channel_binding, PostgresChannelBinding::Require);
+
+        let disable = settings("postgresql://u:p@db/hts?channel_binding=disable").unwrap();
+        assert_eq!(disable.channel_binding, PostgresChannelBinding::Disable);
+
+        let dsn =
+            settings("host=db user=u dbname=hts sslmode=require channel_binding=require").unwrap();
+        assert_eq!(dsn.channel_binding, PostgresChannelBinding::Require);
+    }
+
+    #[test]
+    fn an_unknown_channel_binding_is_refused() {
+        let err = settings("postgres://u:p@db/hts?channel_binding=required").unwrap_err();
+        assert!(
+            err.contains("HTS_DATABASE_URL: channel_binding \"required\""),
+            "{err}"
+        );
+        assert!(err.contains("disable, prefer, require"), "{err}");
+    }
+
+    #[test]
+    fn channel_binding_require_is_refused_with_sslmode_disable() {
+        let err =
+            settings("postgres://u:p@db/hts?sslmode=disable&channel_binding=require").unwrap_err();
+        assert!(err.contains("channel_binding=require needs TLS"), "{err}");
+        assert!(err.contains("sslmode=disable"), "{err}");
+    }
 }
 
 // ── TerminologyMetadata ────────────────────────────────────────────────────────
@@ -1389,6 +1601,29 @@ impl TerminologyMetadata for PostgresTerminologyBackend {
                 let mut resource: serde_json::Value = serde_json::from_str(&raw?).ok()?;
                 crate::resource_ids::apply_id(&mut resource, &reported);
                 Some(resource)
+            })
+        })
+    }
+
+    fn authority_rank_by_id(&self, resource_type: &str, id: &str) -> Option<i32> {
+        let table = match resource_type {
+            "CodeSystem" => "code_systems",
+            "ValueSet" => "value_sets",
+            "ConceptMap" => "concept_maps",
+            _ => return None,
+        };
+        let id = id.to_owned();
+        self.sync_query(move |client| {
+            Box::pin(async move {
+                let (sid, _reported) = fhir_ids::resolve(client, table, &id).await.ok()??;
+                let row = client
+                    .query_opt(
+                        &format!("SELECT authority_rank FROM {table} WHERE id = $1"),
+                        &[&sid],
+                    )
+                    .await
+                    .ok()??;
+                row.get::<_, Option<i32>>(0)
             })
         })
     }

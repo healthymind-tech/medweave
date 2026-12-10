@@ -90,6 +90,18 @@ pub struct HtsConfig {
     #[arg(long, env = "HTS_SERVER_HOST", default_value = "127.0.0.1")]
     pub host: String,
 
+    /// Host names requests may be addressed to (comma-separated, or * for
+    /// any).
+    ///
+    /// A request whose `Host` header names another host is refused with 421,
+    /// which is what stops a web page from reaching a loopback-only server
+    /// through DNS rebinding. Ports are not compared. Left empty, the check
+    /// applies only when `host` is a loopback address, and then allows the
+    /// loopback names; any other bind is not checked. The loopback names
+    /// stay allowed when names are listed.
+    #[arg(long, env = "HTS_ALLOWED_HOSTS", default_value = "")]
+    pub allowed_hosts: String,
+
     /// Log level (error, warn, info, debug, trace)
     #[arg(long, env = "HTS_LOG_LEVEL", default_value = "info")]
     pub log_level: String,
@@ -135,6 +147,13 @@ pub struct HtsConfig {
     /// "database is locked". Mirrors `HFS_REQUEST_TIMEOUT`.
     #[arg(long, env = "HTS_REQUEST_TIMEOUT", default_value = "30")]
     pub request_timeout: u64,
+    /// Maximum size in bytes of the entries on one search page
+    /// (`GET /CodeSystem`, `GET /ValueSet`, `GET /ConceptMap`). A page that
+    /// would exceed it ends early and carries a `next` link for the rest. A
+    /// page always holds at least one entry, so a single resource larger than
+    /// the limit is still returned, alone.
+    #[arg(long, env = "HTS_MAX_SEARCH_PAGE_BYTES", default_value = "10485760")]
+    pub max_search_page_bytes: usize,
 
     /// Maximum number of codes allowed in a single ValueSet expansion.
     /// Requests that would exceed this limit receive HTTP 422 with issue
@@ -356,12 +375,14 @@ impl fmt::Debug for HtsConfig {
         let Self {
             port,
             host,
+            allowed_hosts,
             log_level,
             database_url,
             storage_backend,
             enable_cors,
             cors_origins,
             max_body_size,
+            max_search_page_bytes,
             max_expansion_size,
             max_expansion_size_ceiling,
             bootstrap_dir,
@@ -384,6 +405,7 @@ impl fmt::Debug for HtsConfig {
         f.debug_struct("HtsConfig")
             .field("port", port)
             .field("host", host)
+            .field("allowed_hosts", allowed_hosts)
             .field("log_level", log_level)
             .field(
                 "database_url",
@@ -393,6 +415,7 @@ impl fmt::Debug for HtsConfig {
             .field("enable_cors", enable_cors)
             .field("cors_origins", cors_origins)
             .field("max_body_size", max_body_size)
+            .field("max_search_page_bytes", max_search_page_bytes)
             .field("max_expansion_size", max_expansion_size)
             .field("max_expansion_size_ceiling", max_expansion_size_ceiling)
             .field("bootstrap_dir", bootstrap_dir)
@@ -426,11 +449,15 @@ impl HtsConfig {
     }
 }
 
+/// Default for `HTS_MAX_SEARCH_PAGE_BYTES`: 10 MiB.
+pub const DEFAULT_MAX_SEARCH_PAGE_BYTES: usize = 10 * 1024 * 1024;
+
 impl Default for HtsConfig {
     fn default() -> Self {
         Self {
             port: 8090,
             host: "127.0.0.1".into(),
+            allowed_hosts: String::new(),
             log_level: "info".into(),
             database_url: "./data/hts.db".into(),
             storage_backend: "sqlite".into(),
@@ -438,6 +465,7 @@ impl Default for HtsConfig {
             cors_origins: "*".into(),
             max_body_size: 10 * 1024 * 1024, // 10MB
             request_timeout: 30,
+            max_search_page_bytes: DEFAULT_MAX_SEARCH_PAGE_BYTES,
             max_expansion_size: 10_000,
             auto_supplements: true,
             max_expansion_size_ceiling: 100_000,

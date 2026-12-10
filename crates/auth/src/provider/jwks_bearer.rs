@@ -23,6 +23,7 @@ pub struct JwksBearerAuthProvider {
     fhir_user_claim: String,
     allowed_algorithms: Vec<Algorithm>,
     leeway_secs: u64,
+    require_tenant_claim: bool,
 }
 
 impl JwksBearerAuthProvider {
@@ -44,6 +45,7 @@ impl JwksBearerAuthProvider {
             fhir_user_claim: config.fhir_user_claim.clone(),
             allowed_algorithms,
             leeway_secs: config.clock_skew_secs,
+            require_tenant_claim: config.require_tenant_claim,
         }
     }
 }
@@ -173,6 +175,15 @@ impl AuthProvider for JwksBearerAuthProvider {
                 )));
             }
         };
+
+        // With the claim required, only a token whose scopes are all
+        // `system/` scopes may go without one.
+        if self.require_tenant_claim && tenant_id.is_none() && !scopes.is_system_only() {
+            return Err(AuthError::ValidationError(format!(
+                "Missing required tenant claim '{}'",
+                self.tenant_claim
+            )));
+        }
 
         // 10. SMART launch context from the configured claims. The claims also
         // stay in `custom_claims` below, where callers found them before.

@@ -746,16 +746,45 @@ fn add_profile(
     }
 }
 
+/// Longest chain of `base`, `type` and `elementReference` hops
+/// [`add_schemas_to_set`] follows from one schema.
+///
+/// The closure recurses once per hop, so the registry's content would
+/// otherwise set the stack it needs, and a tenant profile can declare a chain
+/// of any length. Chains in the core packs and published profiles are a
+/// handful of hops long.
+pub(crate) const MAX_SCHEMA_CHAIN_DEPTH: usize = 64;
+
 /// Pull `schema` into `set` together with everything it references:
 /// its `base` chain first (ancestors-first ordering), then its complex
 /// `type` (skipped for primitive leaves), then any `elementReference`
 /// target, then the schema itself.
+///
+/// A chain longer than [`MAX_SCHEMA_CHAIN_DEPTH`] is reported as an
+/// [`ErrorKind::UnknownSchema`] error and not followed further.
 pub(super) fn add_schemas_to_set(
     ctx: &mut WalkCtx<'_>,
     set: &mut SchemaSet,
     schema: Arc<FhirSchema>,
     key: &str,
 ) {
+    add_schemas_at_depth(ctx, set, schema, key, 0);
+}
+
+fn add_schemas_at_depth(
+    ctx: &mut WalkCtx<'_>,
+    set: &mut SchemaSet,
+    schema: Arc<FhirSchema>,
+    key: &str,
+    depth: usize,
+) {
+    if depth > MAX_SCHEMA_CHAIN_DEPTH {
+        ctx.error(
+            ErrorKind::UnknownSchema,
+            errors::msg_schema_chain_too_deep(key, MAX_SCHEMA_CHAIN_DEPTH),
+        );
+        return;
+    }
     let identity = Arc::as_ptr(&schema) as usize;
     if !set.seen.insert(identity) {
         return;
@@ -765,7 +794,7 @@ pub(super) fn add_schemas_to_set(
         && !set.contains_key(&base)
     {
         match ctx.resolver.resolve(&base) {
-            Some(base_schema) => add_schemas_to_set(ctx, set, base_schema, &base),
+            Some(base_schema) => add_schemas_at_depth(ctx, set, base_schema, &base, depth + 1),
             // A profile whose base profile is not installed (mCODE 3.0.0 on
             // US Core 5.0.1's `us-core-observation-clinical-test` when only
             // US Core 7 is there) still carries its own snapshot, which
@@ -793,7 +822,9 @@ pub(super) fn add_schemas_to_set(
         && !set.contains_key(&type_ref)
     {
         match ctx.resolver.resolve(&type_ref) {
-            Some(type_schema) => add_schemas_to_set(ctx, set, type_schema, &type_ref),
+            Some(type_schema) => {
+                add_schemas_at_depth(ctx, set, type_schema, &type_ref, depth + 1)
+            }
             // An unknown nested resource type is reported once, where the
             // node's resourceType is read (see `validate_node`).
             None if ctx
@@ -817,7 +848,7 @@ pub(super) fn add_schemas_to_set(
             Some(target) => {
                 if set.followed.insert(Arc::as_ptr(&target) as usize) {
                     let stripped = Arc::new(target.without_cardinality());
-                    add_schemas_to_set(ctx, set, stripped, &ref_key);
+                    add_schemas_at_depth(ctx, set, stripped, &ref_key, depth + 1);
                 }
             }
             None => ctx.error(
@@ -2955,6 +2986,23 @@ pub(crate) fn is_partial_match(data: &Value, pattern: &Value) -> bool {
     }
 }
 
+/// Slice membership for a `value`/`pattern` discriminator. The discriminator
+/// path is FHIRPath, so it reaches every item of a repeating element: where
+/// the data holds an array and the converter could not infer that shape from
+/// a sparse differential, one matching item is enough.
+pub(crate) fn is_slice_match(data: &Value, pattern: &Value) -> bool {
+    match (data, pattern) {
+        (Value::Array(items), p) if !p.is_array() => items.iter().any(|d| is_slice_match(d, p)),
+        (Value::Array(items), Value::Array(p)) => p
+            .iter()
+            .all(|pv| items.iter().any(|d| is_slice_match(d, pv))),
+        (Value::Object(d), Value::Object(p)) => p
+            .iter()
+            .all(|(k, pv)| d.get(k).is_some_and(|dv| is_slice_match(dv, pv))),
+        _ => is_partial_match(data, pattern),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3684,5 +3732,28 @@ mod tests {
             { "system": "http://example.org/other", "code": "vital-signs" }
         ]});
         assert!(!is_partial_match(&split, &vscat));
+    }
+
+    #[test]
+    fn slice_match_reaches_into_repeating_elements() {
+        let pattern = json!({"coding": {"system": "s", "code": "vital-signs"}});
+        let item = json!({"coding": [
+            {"system": "x", "code": "local"},
+            {"system": "s", "code": "vital-signs"}
+        ]});
+        assert!(is_slice_match(&item, &pattern));
+        // Sibling discriminators must hold on the same coding.
+        let split = json!({"coding": [
+            {"system": "s", "code": "local"},
+            {"system": "x", "code": "vital-signs"}
+        ]});
+        assert!(!is_slice_match(&split, &pattern));
+        // A known array can hold an element whose shape was not known.
+        assert!(is_slice_match(
+            &json!({"coding": [{"extension": [{"url": "u"}]}]}),
+            &json!({"coding": [{"extension": {"url": "u"}}]}),
+        ));
+        // The general pattern keyword keeps strict shapes.
+        assert!(!is_partial_match(&item, &pattern));
     }
 }

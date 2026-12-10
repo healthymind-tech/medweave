@@ -247,6 +247,7 @@ pub async fn closure_handler<B: TerminologyBackend>(
     Json(body): Json<Value>,
 ) -> Result<Response, HtsError> {
     let params = extract_parameter_array(&body)?;
+    super::params::ensure_scalar_params_within_limit(&params)?;
     let accept = headers.get(header::ACCEPT).and_then(|v| v.to_str().ok());
     let format = negotiate_format(raw.as_deref(), accept);
     Ok(fhir_respond(process_closure(&state, params).await?, format))

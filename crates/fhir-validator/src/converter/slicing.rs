@@ -184,7 +184,9 @@ fn build_match(node: &super::tree::Node, discriminators: &[EdDiscriminator]) -> 
                     }
                     this_constant = Some(constant);
                 } else {
-                    insert_nested(&mut pattern, &disc.path, constant);
+                    // Overlapping constants (`system` next to `system.value`)
+                    // cannot be matched: no slice match (#3602).
+                    insert_nested(node, &mut pattern, &disc.path, constant)?;
                 }
             }
             "type" => {
@@ -397,19 +399,51 @@ fn json_at(value: &Value, segments: &[&str]) -> Option<Value> {
     }
 }
 
-/// `insert_nested(map, "a.b", v)` → `{a: {b: v}}` (merging siblings).
-fn insert_nested(map: &mut Map<String, Value>, path: &str, value: Value) {
+/// Insert a constant at its path, using objects where no array shape is known.
+/// Repeating segments use arrays, merging sibling paths into the same item.
+///
+/// Returns `None` when the path overlaps a constant another discriminator
+/// already placed: a segment to descend into holds something other than an
+/// object (or, for a repeating segment, an array whose first item is an
+/// object), or the final segment already holds a different value (#3403).
+fn insert_nested(
+    node: &super::tree::Node,
+    map: &mut Map<String, Value>,
+    path: &str,
+    value: Value,
+) -> Option<()> {
     let mut segments = path.split('.').peekable();
+    let mut current_node = Some(node);
     let mut current = map;
     while let Some(segment) = segments.next() {
+        current_node = current_node.and_then(|node| node.children.get(segment));
+        let repeats = current_node.is_some_and(|node| node.schema.array == Some(true));
         if segments.peek().is_none() {
+            let value = if repeats && !value.is_array() {
+                Value::Array(vec![value])
+            } else {
+                value
+            };
+            if let Some(existing) = current.get(segment) {
+                return (*existing == value).then_some(());
+            }
             current.insert(segment.to_string(), value);
-            return;
+            return Some(());
         }
-        current = current
-            .entry(segment.to_string())
-            .or_insert_with(|| Value::Object(Map::new()))
-            .as_object_mut()
-            .expect("nested pattern segment is an object");
+        let nested = current.entry(segment.to_string()).or_insert_with(|| {
+            let object = Value::Object(Map::new());
+            if repeats {
+                Value::Array(vec![object])
+            } else {
+                object
+            }
+        });
+        current = if repeats {
+            nested.as_array_mut().and_then(|items| items.first_mut())
+        } else {
+            Some(nested)
+        }
+        .and_then(Value::as_object_mut)?;
     }
+    Some(())
 }

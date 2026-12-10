@@ -17,7 +17,7 @@ R4B = ["helios-fhir/R4B", "helios-fhirpath?/R4B"]
 R5 = ["helios-fhir/R5", "helios-fhirpath?/R5"]
 R6 = ["helios-fhir/R6", "helios-fhirpath?/R6"]
 # FHIRPath-backed ConstraintEvaluator (pulls in helios-fhirpath).
-fhirpath = ["dep:helios-fhirpath"]
+fhirpath = ["dep:helios-fhirpath", "dep:lru"]
 # Lossless, schema-driven FHIR XML → JSON conversion (`xml` module).
 xml = ["dep:roxmltree"]
 # Enables the generate-schema-packs binary (dev-time; reads the FHIR spec
@@ -52,6 +52,9 @@ sha1 = "0.10"
 ring = "0.17"
 # Per-stage validation timings (debug level, target helios_fhir_validator::timing).
 tracing = "0.1"
+# Invariant AST cache of the FHIRPath evaluator. Same range as helios-sof,
+# which tracks the version aws-sdk-s3 pins, so one lru compiles workspace-wide.
+lru = { version = "0.16", optional = true }
 
 [dev-dependencies]
 # tests/bench_document.rs: BENCH_TRACE=<filter> prints the timing spans.

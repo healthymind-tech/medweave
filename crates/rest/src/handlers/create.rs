@@ -154,6 +154,13 @@ where
         ),
     )
     .await?;
+    super::subscription_activation::apply(
+        &state,
+        fhir_version,
+        &resource_type,
+        &mut resource,
+        None,
+    );
 
     // #1014: an unknown ViewDefinition.resource is rejected on every write.
     super::sof::reject_unknown_view_definition_resource(&resource_type, &resource)?;

@@ -115,11 +115,12 @@
 //! |----------|---------|-------------|
 //! | `HFS_SERVER_PORT` | 8080 | Server port |
 //! | `HFS_SERVER_HOST` | 127.0.0.1 | Host to bind |
+//! | `HFS_ALLOWED_HOSTS` | (empty) | Host names requests may be addressed to (comma-separated, `*` for any); others get 421. Empty: loopback names and the `HFS_BASE_URL` host on a loopback bind, no check on any other bind |
 //! | `HFS_LOG_LEVEL` | info | Log level (error, warn, info, debug, trace) |
 //! | `HFS_MAX_BODY_SIZE` | 134217728 | Max request body size (bytes; measured after decompression for compressed requests) |
-//! | `HFS_REQUEST_TIMEOUT` | 30 | Request timeout (seconds) |
+//! | `HFS_REQUEST_TIMEOUT` | 30 | Request timeout (seconds); `/ui` routes answer within it plus 5 seconds |
 //! | `HFS_ENABLE_CORS` | true | Enable CORS |
-//! | `HFS_CORS_ORIGINS` | * | Allowed CORS origins |
+//! | `HFS_CORS_ORIGINS` | * | Allowed CORS origins. With authentication off, a write sent by a page on another origin is refused with `403` unless that origin is listed here (`*` lists none) |
 //! | `HFS_DEFAULT_TENANT` | default | Default tenant ID |
 //!
 //! ## HTTP Compression
@@ -152,6 +153,7 @@ pub mod build_info;
 pub mod bulk_export_auth;
 pub mod bulk_submit_fetcher;
 pub mod bulk_submit_oauth;
+pub mod bulk_submit_submitters;
 pub mod bulk_submit_validation;
 pub mod chain_access;
 pub mod cluster_sync;
@@ -159,6 +161,7 @@ pub mod config;
 pub mod console_activity;
 mod dashboard;
 pub mod endpoint;
+pub mod env_value;
 pub mod error;
 pub mod explain;
 pub mod export;
@@ -225,6 +228,7 @@ pub(crate) mod test_support {
 }
 
 // Re-export commonly used types
+pub use audit::{record_cross_origin_refusal, record_suppressed_cross_origin_refusals};
 pub use config::{
     JobStoreBackend, MultitenancyConfig, ServerConfig, StorageBackendMode, SubscriptionsFanoutMode,
     TenantRoutingMode,
@@ -659,6 +663,14 @@ where
     if auth_state.is_some() {
         info!("Authentication is ENABLED");
     }
+    match config.effective_large_bundle_concurrency() {
+        0 => info!("Large-Bundle admission gate is off"),
+        permits => info!(
+            permits,
+            threshold_bytes = memory_trim::TRIM_AFTER_BYTES,
+            "Large-Bundle admission gate is on"
+        ),
+    }
 
     // Storage arrives pre-wrapped in an Arc so we can share it with the SofRunner.
     let storage_arc = storage;
@@ -831,6 +843,9 @@ where
             let max_concurrency = Some(config.export_max_concurrency);
             let shard_rows = Some(config.export_shard_rows);
             let max_jobs_per_tenant = config.export_max_jobs_per_tenant;
+            let max_jobs_anonymous = config.export_max_jobs_anonymous;
+            let max_running_per_tenant = config.effective_export_max_running_jobs_per_tenant();
+            let view_timeout = config.export_view_timeout();
             // Reaper that reclaims finished jobs' output after the TTL. The
             // interval is clamped to >= 1s because `tokio::time::interval`
             // panics on a zero period.
@@ -888,7 +903,10 @@ where
                         shard_rows,
                         cleanup,
                     )
-                    .with_max_jobs_per_tenant(max_jobs_per_tenant),
+                    .with_max_jobs_per_tenant(max_jobs_per_tenant)
+                    .with_max_jobs_anonymous(max_jobs_anonymous)
+                    .with_max_running_jobs_per_tenant(max_running_per_tenant)
+                    .with_view_timeout(view_timeout),
                 )
             } else {
                 info!(dir = %config.export_dir, "Export controller: InMemory + FilesystemSink");
@@ -901,7 +919,10 @@ where
                         shard_rows,
                         cleanup,
                     )
-                    .with_max_jobs_per_tenant(max_jobs_per_tenant),
+                    .with_max_jobs_per_tenant(max_jobs_per_tenant)
+                    .with_max_jobs_anonymous(max_jobs_anonymous)
+                    .with_max_running_jobs_per_tenant(max_running_per_tenant)
+                    .with_view_timeout(view_timeout),
                 )
             }
 
@@ -923,10 +944,14 @@ where
                         shard_rows,
                         cleanup,
                     )
-                    .with_max_jobs_per_tenant(max_jobs_per_tenant),
+                    .with_max_jobs_per_tenant(max_jobs_per_tenant)
+                    .with_max_jobs_anonymous(max_jobs_anonymous)
+                    .with_max_running_jobs_per_tenant(max_running_per_tenant)
+                    .with_view_timeout(view_timeout),
                 )
             }
         };
+        crate::export::register_tenant_purge_controller(&controller);
         state = state.with_export_controller(controller);
     }
 
@@ -973,9 +998,27 @@ where
                     .map(|(settings, is_explicit)| (Some(settings), !is_explicit))
                     .unwrap_or((None, false));
             let mut supported = vec!["rest-hook".to_string(), "websocket".to_string()];
-            if smtp.is_some() {
+            if let Some(settings) = &smtp {
                 supported.push("email".to_string());
                 info!("Email subscription channel ENABLED");
+                let domains = &settings.allowed_recipient_domains;
+                if domains.is_empty() {
+                    warn!(
+                        "HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS names no domain, so every email Subscription is refused; list the domains the email channel may send to"
+                    );
+                } else if domains
+                    .iter()
+                    .any(|d| d == helios_subscriptions::config::ANY_RECIPIENT_DOMAIN)
+                {
+                    warn!(
+                        "HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS contains *: whoever may write a Subscription can have this server's SMTP relay mail any address"
+                    );
+                } else {
+                    info!(
+                        domains = ?domains,
+                        "Email subscription recipients are limited to these domains"
+                    );
+                }
             }
             // A credential for messaging receivers alone, so they need not be
             // handed the one the server's own self-calls use.
@@ -1343,6 +1386,12 @@ where
     // Build the router with all FHIR routes
     let router = routing::fhir_routes::create_routes(state);
 
+    // A panic in a handler becomes a 500 OperationOutcome here, inside the
+    // audit and auth layers, so they see it as any other failed request.
+    let router = router.layer(axum::middleware::from_fn(
+        middleware::panics::catch_handler_panic,
+    ));
+
     // Authentication, per-client rate limiting and authorization, per FHIR
     // endpoint (FHIR server manager P2, `endpoint::auth`). Always installed:
     // without the manager (no `ResolvedEndpoint` on the request) or for an
@@ -1462,6 +1511,18 @@ where
     };
     let router = router.merge(admin_console);
 
+    // With authentication off, a state-changing request a browser marks as
+    // coming from another origin is refused unless `HFS_CORS_ORIGINS` lists
+    // that origin. Inside the CORS layer so the refusal carries CORS headers.
+    let router = if auth_state.is_none() {
+        router.layer(axum::middleware::from_fn_with_state(
+            middleware::cross_origin::CrossOriginState::from_config(&config),
+            middleware::cross_origin::refuse_foreign_writes,
+        ))
+    } else {
+        router
+    };
+
     // Audit: outermost of the API's own layers, so that requests refused by
     // authentication (401) or authorization (403) are recorded too, with the
     // same request context as everything else. Not recursive: audit events
@@ -1537,6 +1598,13 @@ where
     // > 2 MiB with 413 "length limit exceeded" before the handler is called.
     // Mirrors the pattern already used in `crates/sof/src/server.rs`.
     let router = router.layer(DefaultBodyLimit::max(config.max_body_size));
+
+    // A panic outside the FHIR handlers (console and admin routes, the auth
+    // and audit middleware) is answered with 500 too. Inside the trace and
+    // timeout layers below, so the trace records the 500.
+    let router = router.layer(axum::middleware::from_fn(
+        helios_observability::panics::catch_panic,
+    ));
 
     // Apply remaining middleware
     router.layer(service_builder)
@@ -1844,6 +1912,14 @@ fn subscription_dispatch_config(
             "HFS_SUBSCRIPTION_HANDSHAKE_CONCURRENCY",
             &mut config.handshake_concurrency,
         ),
+        (
+            "HFS_SUBSCRIPTION_WS_MAX_QUEUED_BYTES",
+            &mut config.ws_max_queued_bytes,
+        ),
+        (
+            "HFS_SUBSCRIPTION_WS_MAX_UNBOUND_CONNECTIONS",
+            &mut config.ws_max_unbound_connections,
+        ),
     ] {
         *field = subscription_dispatch_limit(name, lookup(name).as_deref(), *field);
     }
@@ -1857,6 +1933,32 @@ fn subscription_dispatch_config(
             fallback.max(1),
         ));
     }
+    // Unset keeps the engine's default, half the dispatch concurrency.
+    const TENANT_ATTEMPTS: &str = "HFS_SUBSCRIPTION_DISPATCH_CONCURRENCY_PER_TENANT";
+    if let Some(raw) = lookup(TENANT_ATTEMPTS) {
+        let fallback = config.dispatch_concurrency / 2;
+        config.dispatch_concurrency_per_tenant = Some(subscription_dispatch_limit(
+            TENANT_ATTEMPTS,
+            Some(&raw),
+            fallback.max(1),
+        ));
+    }
+    // Unset keeps the engine's default, half the event queue.
+    const TENANT_INGRESS_SHARE: &str = "HFS_SUBSCRIPTION_EVENT_QUEUE_CAPACITY_PER_TENANT";
+    if let Some(raw) = lookup(TENANT_INGRESS_SHARE) {
+        let fallback = config.event_queue_capacity / 2;
+        config.event_queue_capacity_per_tenant = Some(subscription_dispatch_limit(
+            TENANT_INGRESS_SHARE,
+            Some(&raw),
+            fallback.max(1),
+        ));
+    }
+    const TENANT_SUBSCRIPTIONS: &str = "HFS_SUBSCRIPTION_MAX_SUBSCRIPTIONS_PER_TENANT";
+    config.max_subscriptions_per_tenant = subscription_dispatch_limit(
+        TENANT_SUBSCRIPTIONS,
+        lookup(TENANT_SUBSCRIPTIONS).as_deref(),
+        config.max_subscriptions_per_tenant,
+    );
     // Unlike the limits above, 0 is valid here: it disables the `$events` history.
     if let Some(raw) = lookup("HFS_SUBSCRIPTION_EVENT_HISTORY_SIZE") {
         match raw.trim().parse::<usize>() {
@@ -1874,10 +1976,16 @@ fn subscription_dispatch_config(
 
 #[cfg(feature = "subscriptions")]
 fn subscription_u32_from_env(name: &str, default: u32) -> u32 {
-    std::env::var(name)
+    subscription_number_from_env(name, env_value::EXPECTED_U32).unwrap_or(default)
+}
+
+/// A numeric env var, or `None` when it is unset, blank or not a `T`;
+/// [`env_value::subscription_env_value_errors`] reports the last case.
+#[cfg(feature = "subscriptions")]
+fn subscription_number_from_env<T: std::str::FromStr>(name: &str, expected: &str) -> Option<T> {
+    env_value::parsed(name, std::env::var(name).ok().as_deref(), expected)
         .ok()
-        .and_then(|value| value.trim().parse().ok())
-        .unwrap_or(default)
+        .flatten()
 }
 
 #[cfg(feature = "subscriptions")]
@@ -1885,9 +1993,7 @@ fn subscription_duration_ms_from_env(
     name: &str,
     default: std::time::Duration,
 ) -> std::time::Duration {
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.trim().parse::<u64>().ok())
+    subscription_number_from_env(name, env_value::EXPECTED_U64)
         .map(std::time::Duration::from_millis)
         .unwrap_or(default)
 }
@@ -1905,9 +2011,7 @@ fn build_smtp_settings_from_env() -> Option<helios_subscriptions::config::SmtpSe
         return None;
     }
 
-    let port = std::env::var("HFS_SUBSCRIPTION_SMTP_PORT")
-        .ok()
-        .and_then(|v| v.parse().ok())
+    let port = subscription_number_from_env("HFS_SUBSCRIPTION_SMTP_PORT", env_value::EXPECTED_PORT)
         .unwrap_or(25);
     let encryption = std::env::var("HFS_SUBSCRIPTION_SMTP_ENCRYPTION")
         .ok()
@@ -1928,13 +2032,25 @@ fn build_smtp_settings_from_env() -> Option<helios_subscriptions::config::SmtpSe
     let password = std::env::var("HFS_SUBSCRIPTION_SMTP_PASSWORD")
         .ok()
         .filter(|s| !s.is_empty());
+    let allow_from_override =
+        subscription_bool_from_env("HFS_SUBSCRIPTION_SMTP_ALLOW_FROM_OVERRIDE", false);
     let default_subject = std::env::var("HFS_SUBSCRIPTION_SMTP_DEFAULT_SUBJECT")
         .ok()
         .filter(|s| !s.is_empty());
-    let timeout_secs = std::env::var("HFS_SUBSCRIPTION_SMTP_TIMEOUT_SECS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(30);
+    let timeout_secs = subscription_number_from_env(
+        "HFS_SUBSCRIPTION_SMTP_TIMEOUT_SECS",
+        env_value::EXPECTED_U64,
+    )
+    .unwrap_or(30);
+    let allowed_recipient_domains =
+        std::env::var("HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS")
+            .map(|v| {
+                v.split(',')
+                    .map(|domain| domain.trim().to_ascii_lowercase())
+                    .filter(|domain| !domain.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
 
     Some(SmtpSettings {
         host,
@@ -1943,8 +2059,10 @@ fn build_smtp_settings_from_env() -> Option<helios_subscriptions::config::SmtpSe
         password,
         encryption,
         from_address,
+        allow_from_override,
         default_subject,
         timeout_secs,
+        allowed_recipient_domains,
     })
 }
 
@@ -2213,6 +2331,10 @@ mod subscription_dispatch_config_tests {
         let actual = engine.dispatch_snapshot();
         assert_eq!(actual.event_queue_capacity, defaults.event_queue_capacity);
         assert_eq!(
+            actual.event_queue_capacity_per_tenant,
+            defaults.event_queue_capacity / 2
+        );
+        assert_eq!(
             actual.max_pending_notifications,
             defaults.max_pending_notifications
         );
@@ -2221,7 +2343,53 @@ mod subscription_dispatch_config_tests {
             defaults.per_subscription_queue_capacity
         );
         assert_eq!(actual.dispatch_concurrency, defaults.dispatch_concurrency);
+        assert_eq!(
+            actual.dispatch_concurrency_per_tenant,
+            defaults.dispatch_concurrency / 2
+        );
         assert_eq!(actual.handshake_concurrency, defaults.handshake_concurrency);
+    }
+
+    #[test]
+    fn tenant_attempt_share_env_is_wired_and_kept_within_the_concurrency() {
+        let share = |raw: &str| {
+            let config = subscription_dispatch_config(
+                helios_subscriptions::SubscriptionConfig::default(),
+                |name| match name {
+                    "HFS_SUBSCRIPTION_DISPATCH_CONCURRENCY" => Some("8".to_string()),
+                    "HFS_SUBSCRIPTION_DISPATCH_CONCURRENCY_PER_TENANT" => Some(raw.to_string()),
+                    _ => None,
+                },
+            );
+            helios_subscriptions::SubscriptionEngine::new(config, "https://example.org/fhir".into())
+                .dispatch_snapshot()
+                .dispatch_concurrency_per_tenant
+        };
+        assert_eq!(share(" 3 "), 3);
+        assert_eq!(share("8"), 8, "one tenant may be given every slot");
+        assert_eq!(share("9"), 8);
+        assert_eq!(share("0"), 4);
+        assert_eq!(share("many"), 4);
+    }
+
+    #[test]
+    fn websocket_byte_budget_env_is_read_and_garbage_keeps_the_default() {
+        let budget = |raw: Option<&str>| {
+            subscription_dispatch_config(
+                helios_subscriptions::SubscriptionConfig::default(),
+                |name| {
+                    (name == "HFS_SUBSCRIPTION_WS_MAX_QUEUED_BYTES")
+                        .then(|| raw.map(str::to_string))
+                        .flatten()
+                },
+            )
+            .ws_max_queued_bytes
+        };
+        let default = helios_subscriptions::SubscriptionConfig::default().ws_max_queued_bytes;
+        assert_eq!(budget(None), default);
+        assert_eq!(budget(Some(" 1048576 ")), 1_048_576);
+        assert_eq!(budget(Some("0")), default);
+        assert_eq!(budget(Some("lots")), default);
     }
 
     #[test]
@@ -2246,6 +2414,28 @@ mod subscription_dispatch_config_tests {
     }
 
     #[test]
+    fn max_subscriptions_per_tenant_env_rejects_zero_and_garbage() {
+        let limit = |raw: Option<&str>| {
+            subscription_dispatch_config(
+                helios_subscriptions::SubscriptionConfig::default(),
+                |name| {
+                    (name == "HFS_SUBSCRIPTION_MAX_SUBSCRIPTIONS_PER_TENANT")
+                        .then(|| raw.map(str::to_string))
+                        .flatten()
+                },
+            )
+            .max_subscriptions_per_tenant
+        };
+        let default =
+            helios_subscriptions::SubscriptionConfig::default().max_subscriptions_per_tenant;
+        assert_eq!(limit(None), default);
+        assert_eq!(limit(Some(" 25 ")), 25);
+        assert_eq!(limit(Some("0")), default);
+        assert_eq!(limit(Some("many")), default);
+        assert_eq!(limit(Some("-1")), default);
+    }
+
+    #[test]
     fn dispatch_env_wires_all_five_limits_and_engine_normalization() {
         let config = subscription_dispatch_config(
             helios_subscriptions::SubscriptionConfig::default(),
@@ -2253,24 +2443,32 @@ mod subscription_dispatch_config_tests {
                 Some(
                     match name {
                         "HFS_SUBSCRIPTION_EVENT_QUEUE_CAPACITY" => " 7 ",
+                        "HFS_SUBSCRIPTION_EVENT_QUEUE_CAPACITY_PER_TENANT" => "5",
                         "HFS_SUBSCRIPTION_MAX_PENDING_NOTIFICATIONS" => "3",
                         "HFS_SUBSCRIPTION_PER_SUBSCRIPTION_QUEUE_CAPACITY" => "9",
                         "HFS_SUBSCRIPTION_DISPATCH_CONCURRENCY" => "2",
+                        "HFS_SUBSCRIPTION_DISPATCH_CONCURRENCY_PER_TENANT" => "2",
                         "HFS_SUBSCRIPTION_HANDSHAKE_CONCURRENCY" => "1",
+                        "HFS_SUBSCRIPTION_WS_MAX_UNBOUND_CONNECTIONS" => "4",
                         "HFS_SUBSCRIPTION_MAX_PENDING_NOTIFICATIONS_PER_TENANT" => "2",
                         "HFS_SUBSCRIPTION_EVENT_HISTORY_SIZE" => "0",
+                        "HFS_SUBSCRIPTION_WS_MAX_QUEUED_BYTES" => "4096",
+                        "HFS_SUBSCRIPTION_MAX_SUBSCRIPTIONS_PER_TENANT" => "5",
                         _ => panic!("unknown dispatch setting: {name}"),
                     }
                     .to_string(),
                 )
             },
         );
+        assert_eq!(config.ws_max_queued_bytes, 4096);
+        assert_eq!(config.ws_max_unbound_connections, 4);
         let engine = helios_subscriptions::SubscriptionEngine::new(
             config,
             "https://example.org/fhir".into(),
         );
         let actual = engine.dispatch_snapshot();
         assert_eq!(actual.event_queue_capacity, 7);
+        assert_eq!(actual.event_queue_capacity_per_tenant, 5);
         assert_eq!(actual.max_pending_notifications, 3);
         assert_eq!(actual.per_subscription_queue_capacity, 3);
         assert_eq!(
@@ -2278,7 +2476,69 @@ mod subscription_dispatch_config_tests {
             "the share is kept at least one subscription's queue"
         );
         assert_eq!(actual.dispatch_concurrency, 2);
+        assert_eq!(actual.dispatch_concurrency_per_tenant, 2);
         assert_eq!(actual.handshake_concurrency, 1);
+        assert_eq!(engine.manager().max_subscriptions_per_tenant(), 5);
+    }
+
+    #[test]
+    fn dispatch_env_tenant_share_clamp_is_logged() {
+        use std::io::Write;
+        use std::sync::{Arc, Mutex, OnceLock};
+        #[derive(Clone)]
+        struct Writer(Arc<Mutex<Vec<u8>>>);
+        impl Write for Writer {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        static PINS: OnceLock<[tracing::Dispatch; 2]> = OnceLock::new();
+        PINS.get_or_init(|| {
+            [
+                tracing::Dispatch::new(tracing_subscriber::registry()),
+                tracing::Dispatch::new(tracing_subscriber::registry()),
+            ]
+        });
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&output);
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(move || Writer(Arc::clone(&captured)))
+            .finish();
+        let share = tracing::subscriber::with_default(subscriber, || {
+            let config = subscription_dispatch_config(
+                helios_subscriptions::SubscriptionConfig::default(),
+                |name| {
+                    let value = match name {
+                        "HFS_SUBSCRIPTION_MAX_PENDING_NOTIFICATIONS" => "3",
+                        "HFS_SUBSCRIPTION_PER_SUBSCRIPTION_QUEUE_CAPACITY" => "9",
+                        "HFS_SUBSCRIPTION_MAX_PENDING_NOTIFICATIONS_PER_TENANT" => "2",
+                        _ => return None,
+                    };
+                    Some(value.to_string())
+                },
+            );
+            helios_subscriptions::SubscriptionEngine::new(config, "https://example.org/fhir".into())
+                .dispatch_snapshot()
+                .max_pending_notifications_per_tenant
+        });
+        assert_eq!(share, 3);
+        let output = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        let clamped = output
+            .lines()
+            .find(|line| line.contains("share is outside its range; clamping"))
+            .unwrap_or_else(|| panic!("no clamp warning in: {output}"));
+        assert!(clamped.contains("configured=2"), "{clamped}");
+        assert!(clamped.contains("effective=3"), "{clamped}");
+        assert!(
+            output.contains("tenants are not isolated from each other"),
+            "{output}"
+        );
     }
 
     #[test]

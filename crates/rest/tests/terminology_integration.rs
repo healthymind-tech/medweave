@@ -1310,10 +1310,11 @@ async fn test_chained_in_modifier_fails_closed_on_hts_unavailable() {
         assert_eq!(response.status_code(), StatusCode::OK, "{key}");
         let body: Value = response.json();
         assert_eq!(
-            body["entry"].as_array().map_or(0, Vec::len),
+            entries_with_mode(&body, "match").len(),
             expected,
             "{key}: {body}"
         );
+        assert_dropped_outcome(&body, ":in=http://example.org/vs");
     }
 }
 

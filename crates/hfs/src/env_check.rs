@@ -107,6 +107,8 @@ const AUDIT_BACKENDS: &[&str] = &[
     "cwl",
 ];
 const AUDIT_STORES: &[&str] = &["table", "resource", "resources"];
+/// `HFS_COMPOSITE_SYNC_MODE` (`env_values::parse_composite_sync_mode`).
+const COMPOSITE_SYNC_MODES: &[&str] = &["synchronous", "sync", "asynchronous", "async", "hybrid"];
 const PLAN_CACHE_MODES: &[&str] = &["auto", "force_custom_plan", "force_generic_plan"];
 const SIGNING_ALGS: &[&str] = &["ES384", "RS384"];
 const STACK_THREAD: &[&str] = &["always", "never"];
@@ -196,6 +198,7 @@ pub(crate) const CHECKED: &[(&str, Kind)] = &[
     ("HFS_BULK_SUBMIT_WORKER_CONCURRENCY", U32),
     ("HFS_CLUSTER", Switch),
     ("HFS_COMPARTMENT_INCLUDE_AUDIT_EVENTS", Switch),
+    ("HFS_COMPOSITE_SYNC_MODE", OneOf(COMPOSITE_SYNC_MODES)),
     ("HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN", Switch),
     ("HFS_CONSOLE_BREAK_GLASS", Switch),
     ("HFS_CORE_TERMINOLOGY", Switch),
@@ -218,9 +221,12 @@ pub(crate) const CHECKED: &[(&str, Kind)] = &[
     ("HFS_MANAGER", Switch),
     ("HFS_MANAGER_ALLOW_URL_TENANTS", Switch),
     ("HFS_MONGODB_ADAPTIVE_OFFSET_PAGING", Switch),
+    ("HFS_MONGODB_CONNECT_TIMEOUT_MS", U64),
+    ("HFS_MONGODB_MAX_CONNECTIONS", U32),
     ("HFS_MONGODB_MISSING_METADATA", Switch),
     ("HFS_MONGODB_REINDEX_OVERLAP", Switch),
     ("HFS_MONGODB_REINDEX_PREFETCH", Switch),
+    ("HFS_MONGODB_SERVER_SELECTION_TIMEOUT_MS", U64),
     ("HFS_NL_SEARCH_ENABLED", Switch),
     ("HFS_PERF_PHASES", Switch),
     ("HFS_PG_ALLOW_NEWER_SCHEMA", Switch),
@@ -268,6 +274,7 @@ pub(crate) const CHECKED: &[(&str, Kind)] = &[
     ("HFS_SUBSCRIPTION_REHYDRATE_BATCH_SIZE", U64),
     ("HFS_SUBSCRIPTION_REHYDRATE_HANDSHAKE", Switch),
     ("HFS_SUBSCRIPTION_REHYDRATE_HANDSHAKE_CONCURRENCY", U64),
+    ("HFS_SUBSCRIPTION_SMTP_ALLOW_FROM_OVERRIDE", Switch),
     ("HFS_SUBSCRIPTION_SMTP_PORT", Port),
     ("HFS_SUBSCRIPTION_SMTP_TIMEOUT_SECS", U64),
     ("HFS_SUBSCRIPTION_STATUS_WRITE_TIMEOUT_MS", U64),

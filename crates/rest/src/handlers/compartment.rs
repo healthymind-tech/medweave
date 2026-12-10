@@ -24,7 +24,7 @@ use crate::extractors::{
 };
 use crate::handlers::search::{
     append_ignored_params_outcome, append_omitted_types_outcome, append_truncation_outcomes,
-    finish_includes,
+    finish_includes, narrow_includes,
 };
 use crate::middleware::prefer::PreferHeader;
 use crate::patient_compartment::PatientCompartment;
@@ -175,6 +175,7 @@ where
 
     // A parameter with no value is ignored, as in a type-level search (#1380).
     let pairs = crate::extractors::drop_empty_parameters(pairs);
+    crate::extractors::check_search_request_size(&pairs)?;
     crate::handlers::search::validate_membership_params(&pairs, fhir_version)?;
     let mut search_params = SearchParams::from_pairs(pairs);
 
@@ -229,7 +230,8 @@ where
         .min(state.max_page_size());
     query.count = Some(count as u32);
 
-    let query = resolve_out_of_band(state, tenant, chains, query, fhir_version).await?;
+    let mut query = resolve_out_of_band(state, tenant, chains, query, fhir_version).await?;
+    let omitted_include_types = narrow_includes(state, tenant, chains, &mut query.includes);
 
     // Execute the search
     let mut result = state
@@ -287,7 +289,7 @@ where
         append_ignored_params_outcome(&mut bundle_json, &ignored_params);
     }
     append_truncation_outcomes(&mut bundle_json, &includes.truncation);
-    append_omitted_types_outcome(&mut bundle_json, &includes.omitted_types);
+    append_omitted_types_outcome(&mut bundle_json, &omitted_include_types);
 
     Ok(bundle_json)
 }
@@ -329,6 +331,7 @@ where
     let compartment_ref = format!("{}/{}", compartment_type, compartment_id);
     // A parameter with no value is ignored, as in a type-level search (#1380).
     let pairs = crate::extractors::drop_empty_parameters(pairs);
+    crate::extractors::check_search_request_size(&pairs)?;
     crate::handlers::search::validate_membership_params(&pairs, fhir_version)?;
     // `_type` picks which member types are searched; it is not a filter any
     // backend evaluates. Left in the per-type queries, SQLite refuses it as a

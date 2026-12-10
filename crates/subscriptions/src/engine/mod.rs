@@ -135,6 +135,8 @@ pub struct SubscriptionEngine {
     ws_manager: Arc<WebSocketManager>,
     ws_channel: Arc<WebSocketChannel>,
     ws_token_manager: Arc<WsBindingTokenManager>,
+    /// One permit per WebSocket connection that may be waiting to bind.
+    ws_unbound_slots: Arc<Semaphore>,
     email_channel: Option<Arc<EmailChannel>>,
     messaging_channel: Option<Arc<MessagingChannel>>,
     config: SubscriptionConfig,
@@ -207,17 +209,40 @@ impl SubscriptionEngine {
                 Arc::clone(&topic_registry),
                 config.supported_channel_types.clone(),
             )
-            .with_event_history_size(config.event_history_size),
+            .with_event_history_size(config.event_history_size)
+            .with_max_subscriptions_per_tenant(config.max_subscriptions_per_tenant)
+            .with_email_recipient_domains(
+                config
+                    .smtp
+                    .as_ref()
+                    .map(|smtp| smtp.allowed_recipient_domains.clone())
+                    .unwrap_or_default(),
+            )
+            .with_email_from_override_allowed(
+                config
+                    .smtp
+                    .as_ref()
+                    .is_some_and(|smtp| smtp.allow_from_override),
+            ),
         );
         let evaluator = EventEvaluator::new(Arc::clone(&topic_registry), Arc::clone(&manager));
+        if !config.allow_private_endpoints && crate::channels::egress::proxy_is_set() {
+            warn!(
+                "HTTP_PROXY, HTTPS_PROXY or ALL_PROXY is set: rest-hook and FHIR Messaging deliveries go through that proxy, which resolves the endpoint's name. An endpoint whose name resolves here to any loopback or private address is refused, but a name only the proxy can resolve, or one that changes between the two lookups, is not: have the proxy refuse internal destinations"
+            );
+        }
         let rest_hook_channel = Arc::new(match &config.outbound_policy {
             Some(policy) => RestHookChannel::with_outbound_policy(policy.clone()),
             None => RestHookChannel::new()
                 .with_private_endpoints_allowed(config.allow_private_endpoints),
         });
-        let ws_manager = Arc::new(WebSocketManager::with_limits(config.ws));
+        let ws_manager = Arc::new(
+            WebSocketManager::with_limits(config.ws)
+                .with_max_queued_bytes(config.ws_max_queued_bytes),
+        );
         let ws_channel = Arc::new(WebSocketChannel::new(Arc::clone(&ws_manager)));
         let ws_token_manager = Arc::new(WsBindingTokenManager::new(config.ws_token_lifetime_secs));
+        let ws_unbound_slots = Arc::new(Semaphore::new(config.ws_max_unbound_connections));
         let email_channel = match &config.smtp {
             Some(settings) => match EmailChannel::new(settings.clone()) {
                 Ok(ch) => Some(Arc::new(ch)),
@@ -262,6 +287,7 @@ impl SubscriptionEngine {
             ws_manager,
             ws_channel,
             ws_token_manager,
+            ws_unbound_slots,
             email_channel,
             messaging_channel,
             config,
@@ -493,6 +519,17 @@ impl SubscriptionEngine {
                 self.handle_r4_basic_topic_event(&event).await;
             }
         }
+    }
+
+    /// Reserves a slot for a WebSocket connection that has not bound yet, or
+    /// returns `None` when
+    /// [`SubscriptionConfig::ws_max_unbound_connections`] connections are
+    /// already waiting to bind. The slot is held until the returned permit is
+    /// dropped.
+    pub fn try_reserve_unbound_ws_connection(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        Arc::clone(&self.ws_unbound_slots)
+            .try_acquire_owned()
+            .ok()
     }
 
     /// Called after a resource write has been committed.
@@ -1040,9 +1077,12 @@ impl SubscriptionEngine {
                 }
 
                 for canonical_url in candidate_urls {
-                    let removed = self
-                        .topic_registry
-                        .remove_topic(event.tenant_id.as_ref(), &canonical_url);
+                    let removed = self.release_topic(
+                        event.tenant_id.as_ref(),
+                        event.resource_type,
+                        event.resource_id,
+                        &canonical_url,
+                    );
                     info!(
                         resource_id = %event.resource_id,
                         topic_url = %canonical_url,
@@ -1186,9 +1226,12 @@ impl SubscriptionEngine {
                 candidate_urls.dedup();
 
                 for canonical_url in candidate_urls {
-                    let removed = self
-                        .topic_registry
-                        .remove_topic(event.tenant_id.as_ref(), &canonical_url);
+                    let removed = self.release_topic(
+                        event.tenant_id.as_ref(),
+                        event.resource_type,
+                        event.resource_id,
+                        &canonical_url,
+                    );
                     info!(
                         resource_id = %event.resource_id,
                         topic_url = %canonical_url,
@@ -2886,6 +2929,78 @@ mod tests {
             engine.manager().get_subscription("t1", "sub-1").is_none(),
             "the previous registration must not keep serving"
         );
+    }
+
+    /// A committed Subscription past the tenant's limit is not registered,
+    /// and a later write of it registers once a deleted one freed its slot.
+    #[tokio::test]
+    async fn a_subscription_past_the_tenant_limit_is_not_registered() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let config = SubscriptionConfig {
+            max_subscriptions_per_tenant: 1,
+            allow_private_endpoints: true,
+            ..Default::default()
+        };
+        let engine = SubscriptionEngine::new(config, "http://localhost:8080".to_string());
+        engine.topic_registry().add_topic("t1", encounter_topic());
+        engine.topic_registry().add_topic("t2", encounter_topic());
+        let endpoint = format!("{}/webhook", server.uri());
+        let event =
+            |tenant: &str, id: &str, version: &str, event_type: ResourceEventType| ResourceEvent {
+                tenant_id: TenantId::new(tenant),
+                fhir_version: FhirVersion::default(),
+                resource_type: "Subscription".to_string(),
+                resource_id: id.to_string(),
+                version_id: version.to_string(),
+                event_type,
+                resource: Some(crate::manager::tests::build_subscription_json(
+                    "http://example.org/topic/encounter-start",
+                    "rest-hook",
+                    Some(&endpoint),
+                )),
+                previous_resource: None,
+                timestamp: Utc::now(),
+            };
+
+        engine
+            .on_resource_event(event("t1", "sub-1", "1", ResourceEventType::Create))
+            .await;
+        engine
+            .on_resource_event(event("t1", "sub-2", "1", ResourceEventType::Create))
+            .await;
+        engine
+            .on_resource_event(event("t2", "sub-1", "1", ResourceEventType::Create))
+            .await;
+        assert!(engine.manager().get_subscription("t1", "sub-1").is_some());
+        assert!(
+            engine.manager().get_subscription("t1", "sub-2").is_none(),
+            "the tenant is at its limit"
+        );
+        assert!(
+            engine.manager().get_subscription("t2", "sub-1").is_some(),
+            "another tenant has its own limit"
+        );
+
+        engine
+            .on_resource_event(event("t1", "sub-1", "2", ResourceEventType::Update))
+            .await;
+        assert!(
+            engine.manager().get_subscription("t1", "sub-1").is_some(),
+            "an update of a registered subscription always fits"
+        );
+
+        engine
+            .on_resource_event(event("t1", "sub-1", "3", ResourceEventType::Delete))
+            .await;
+        engine
+            .on_resource_event(event("t1", "sub-2", "2", ResourceEventType::Update))
+            .await;
+        assert!(engine.manager().get_subscription("t1", "sub-2").is_some());
     }
 
     #[tokio::test]

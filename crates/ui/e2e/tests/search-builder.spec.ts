@@ -3541,7 +3541,9 @@ for (const workspace of ["Resources", "Search"] as const) {
     // renders, so the following checks run after that refresh, not before it.
     // expect.poll, not page.waitForFunction: the console's CSP has no
     // 'unsafe-eval', which waitForFunction's in-page polling needs.
-    await expect.poll(() => previousRecent!.evaluate((button) => (button as Element).isConnected)).toBe(false);
+    await expect
+      .poll(() => previousRecent!.evaluate(button => button.isConnected), { timeout: 30_000 })
+      .toBe(false);
     await expect.soft(active.results.previous).toBeVisible();
     await expect(active.results.error).toBeVisible();
     await expect(active.results.error).toHaveText(diagnostic);

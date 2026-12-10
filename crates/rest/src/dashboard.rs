@@ -3125,6 +3125,7 @@ mod tests {
                 part: &str,
             ) -> StorageResult<ExportFileMetadata>;
             async fn count_active_exports(tenant: &TenantContext) -> StorageResult<u64>;
+            async fn count_active_exports_all_tenants() -> StorageResult<u64>;
             async fn count_exports_by_status(
                 tenant: &TenantContext,
                 status: ExportStatus,
@@ -3385,6 +3386,7 @@ mod tests {
             async fn count_active_submissions(
                 tenant: &TenantContext,
             ) -> StorageResult<u64>, count = submit_job_calls;
+            async fn count_active_submissions_all_tenants() -> StorageResult<u64>;
             async fn list_expired_submissions(
                 now: DateTime<Utc>,
                 ttl: StdDuration,

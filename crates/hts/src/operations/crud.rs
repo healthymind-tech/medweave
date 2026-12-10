@@ -245,6 +245,39 @@ mod inner {
 
     // ── Generic CRUD helpers ───────────────────────────────────────────────────
 
+    /// Refuses a body whose JSON keys are not FHIR element names (upstream
+    /// #3395): the XML form of the resource would otherwise differ from the
+    /// stored JSON, and such keys cannot come from a FHIR serializer.
+    fn refuse_invalid_element_names(body: &Value) -> Result<(), HtsError> {
+        if let Some(key) = crate::import::bundle_parser::first_invalid_element_name(body) {
+            return Err(HtsError::InvalidRequest(format!(
+                "'{key}' is not a FHIR element name"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Content an owning package imported changes only through a new package
+    /// version, never through a REST write (upstream #3430, #2898): a `PUT`
+    /// onto a CodeSystem, ValueSet or ConceptMap whose stored row is
+    /// owner-ranked is refused with 409. Unranked rows stay writable.
+    fn refuse_package_content<B: TerminologyBackend>(
+        state: &AppState<B>,
+        resource_type: &str,
+        id: &str,
+    ) -> Result<(), HtsError> {
+        if state.backend().authority_rank_by_id(resource_type, id)
+            == Some(crate::import::bundle_parser::AUTHORITY_OWNER)
+        {
+            return Err(HtsError::Conflict(format!(
+                "{resource_type}/{id} is package content and cannot be replaced through REST; \
+                 publish the change as a new package version, or under another canonical \
+                 URL or version"
+            )));
+        }
+        Ok(())
+    }
+
     /// POST /<ResourceType> — create a new resource.
     ///
     /// 1. Stores raw JSON in `helios-persistence` (auto-generates version / ETag).
@@ -266,6 +299,7 @@ mod inner {
             .active_resource_store()
             .ok_or_else(|| HtsError::Internal("Resource store not initialized".into()))?;
 
+        refuse_invalid_element_names(&body)?;
         let ctx = ctx();
 
         // 1. Persist raw FHIR JSON (version_id = "1", ETag = W/"1").
@@ -368,6 +402,8 @@ mod inner {
             .active_resource_store()
             .ok_or_else(|| HtsError::Internal("Resource store not initialized".into()))?;
 
+        refuse_invalid_element_names(&body)?;
+        refuse_package_content(&state, resource_type, &id)?;
         let ctx = ctx();
 
         // 1. Read current version. A PUT to an id the store does not hold is

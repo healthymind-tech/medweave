@@ -79,6 +79,7 @@ use axum_htmx::AutoVaryLayer;
 use rust_embed::RustEmbed;
 use std::sync::Arc;
 
+pub use helios_ui_chrome::framing::{FrameAncestors, InvalidFrameAncestor};
 // `I18n` is re-exported for `tests/chrome_parity.rs`, which rebuilds the shared
 // account menu from the real Fluent catalogs and asserts the page contains it
 // (#799). `crates/ui` exports it for the same reason.
@@ -374,6 +375,9 @@ pub fn router_with_admin(
         .merge(capability::routes())
         .merge(raw_json_fragment::concept_fragment_routes())
         .merge(raw_json_fragment::workbench_fragment_routes())
+        // Applied before the assets are nested, so it covers the pages and
+        // fragments and leaves the embedded assets cacheable.
+        .layer(axum::middleware::from_fn(no_store_pages))
         .nest_service("/hts/assets", ServeEmbed::<Assets>::new())
         // Anything else under the mount is a page that does not exist: answer
         // with the shell-wrapped not-found page rather than axum's empty 404,
@@ -399,6 +403,32 @@ pub fn router_with_admin(
         .layer(axum::Extension(gate))
         .layer(axum::middleware::from_fn(i18n::negotiate_locale))
         .layer(AutoVaryLayer)
+        .layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                framing::restrict_framing(framing_headers.clone(), request, next)
+            },
+        ))
+}
+
+/// Adds `Cache-Control: no-store` to every page and htmx fragment response
+/// that does not set its own, so the browser neither writes it to its HTTP
+/// cache nor keeps it in its back/forward cache: a Back navigation asks the
+/// server again.
+async fn no_store_pages(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let mut response = next.run(request).await;
+    if !response
+        .headers()
+        .contains_key(axum::http::header::CACHE_CONTROL)
+    {
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+    }
+    response
 }
 
 tokio::task_local! {

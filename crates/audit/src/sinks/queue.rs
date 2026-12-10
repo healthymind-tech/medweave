@@ -110,10 +110,36 @@ impl QueuedSink {
                     };
                     let n = batch.len() as u64;
                     let started = Instant::now();
-                    inner.record_records(batch).await;
-                    m::observe_batch_write(started.elapsed());
-                    m::record_written(n);
-                    stats.written.fetch_add(n, Ordering::Relaxed);
+                    // Each write runs in its own task (upstream #3385): a
+                    // panic in the inner sink drops that batch, counted as
+                    // `writer_panicked`, and the writer takes the next one.
+                    // Without it every panic would cost a writer for the life
+                    // of the process, and the queue would stop draining.
+                    let write = tokio::spawn({
+                        let inner = Arc::clone(&inner);
+                        async move { inner.record_records(batch).await }
+                    });
+                    match write.await {
+                        Ok(()) => {
+                            m::observe_batch_write(started.elapsed());
+                            m::record_written(n);
+                            stats.written.fetch_add(n, Ordering::Relaxed);
+                        }
+                        Err(e) => {
+                            let reason = if e.is_panic() {
+                                crate::metrics::REASON_WRITER_PANICKED
+                            } else {
+                                crate::metrics::REASON_QUEUE_CLOSED
+                            };
+                            crate::metrics::record_dropped(inner.name(), reason, n);
+                            tracing::error!(
+                                sink = %inner.name(),
+                                events = n,
+                                reason,
+                                "Audit batch write did not complete: {e}"
+                            );
+                        }
+                    }
                     let left = pending.fetch_sub(n, Ordering::AcqRel) - n;
                     m::set_queue_depth(left);
                 }
@@ -233,9 +259,11 @@ impl AuditSink for QueuedSink {
     }
 
     async fn record_in(&self, tenant: Option<&str>, event: AuditEvent) {
+        // Upstream #3378: bounded before it is queued, so neither the queue
+        // nor the batched write holds an oversized event.
         let record = AuditRecord {
             tenant: tenant.map(str::to_string),
-            event,
+            event: crate::limits::bound_event(event, self.inner.name()),
         };
         let depth = self.pending.fetch_add(1, Ordering::AcqRel) + 1;
         self.stats.enqueued.fetch_add(1, Ordering::Relaxed);

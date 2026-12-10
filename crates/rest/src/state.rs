@@ -89,6 +89,10 @@ pub struct AppState<S> {
     /// Server configuration.
     config: Arc<ServerConfig>,
 
+    /// Admission gate for large Bundle requests (#2020); `None` when
+    /// `HFS_LARGE_BUNDLE_CONCURRENCY` is 0 (unlimited).
+    large_bundle_gate: Option<Arc<tokio::sync::Semaphore>>,
+
     /// Validated public URL used by response builders.
     public_url: PublicUrl,
 
@@ -194,6 +198,7 @@ impl<S> Clone for AppState<S> {
         Self {
             storage: Arc::clone(&self.storage),
             config: Arc::clone(&self.config),
+            large_bundle_gate: self.large_bundle_gate.clone(),
             public_url: self.public_url.clone(),
             auth_config: Arc::clone(&self.auth_config),
             auth: self.auth.clone(),
@@ -225,6 +230,11 @@ impl<S> Clone for AppState<S> {
     }
 }
 
+fn large_bundle_gate(config: &ServerConfig) -> Option<Arc<tokio::sync::Semaphore>> {
+    let permits = config.effective_large_bundle_concurrency();
+    (permits > 0).then(|| Arc::new(tokio::sync::Semaphore::new(permits)))
+}
+
 impl<S: ResourceStorage> AppState<S> {
     /// Creates a new AppState with the given storage and configuration.
     ///
@@ -247,6 +257,7 @@ impl<S: ResourceStorage> AppState<S> {
             .with_profile_cache(crate::validation_cache::cache_dir(&config)),
         );
         let search_terminology = Self::search_terminology_from(&config);
+        let gate = large_bundle_gate(&config);
         Self {
             storage,
             config: Arc::new(config),
@@ -272,6 +283,7 @@ impl<S: ResourceStorage> AppState<S> {
             bulk_submit_file_auth: None,
             bulk_submit_config,
             validation,
+            large_bundle_gate: gate,
             write_observability: WriteObservability::new(),
             search_terminology,
             audit_events: None,
@@ -313,6 +325,7 @@ impl<S: ResourceStorage> AppState<S> {
             .with_profile_cache(crate::validation_cache::cache_dir(&config)),
         );
         let search_terminology = Self::search_terminology_from(&config);
+        let gate = large_bundle_gate(&config);
         Self {
             storage,
             config: Arc::new(config),
@@ -338,6 +351,7 @@ impl<S: ResourceStorage> AppState<S> {
             bulk_submit_file_auth: None,
             bulk_submit_config,
             validation,
+            large_bundle_gate: gate,
             write_observability: WriteObservability::new(),
             search_terminology,
             audit_events: None,
@@ -539,6 +553,12 @@ impl<S: ResourceStorage> AppState<S> {
     /// Returns a clone of the storage Arc.
     pub fn storage_arc(&self) -> Arc<S> {
         Arc::clone(&self.storage)
+    }
+
+    /// Returns the admission gate for large Bundle requests, or `None` when
+    /// the gate is off (#2020).
+    pub(crate) fn large_bundle_gate(&self) -> Option<&Arc<tokio::sync::Semaphore>> {
+        self.large_bundle_gate.as_ref()
     }
 
     /// Returns a reference to the server configuration.
@@ -786,7 +806,7 @@ impl<S: ResourceStorage> AppState<S> {
     /// Returns the configured terminology server URL, if any.
     ///
     /// When `Some`, the search handler will use this URL to expand ValueSets
-    /// for `:in` and `:not-in` search modifiers.
+    /// for the `:in` search modifier and token `:below` / `:above`.
     pub fn terminology_server_url(&self) -> Option<&str> {
         self.config.terminology_server.as_deref()
     }

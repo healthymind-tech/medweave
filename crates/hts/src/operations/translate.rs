@@ -76,6 +76,7 @@ pub(crate) async fn process_translate<B: TerminologyBackend>(
     state: &AppState<B>,
     params: Vec<Value>,
 ) -> Result<Value, HtsError> {
+    super::params::ensure_scalar_params_within_limit(&params)?;
     // Canonical `X|V` spellings: the ConceptMap `url` promotes its version to
     // `conceptMapVersion`, the source `system` to `version`. The ValueSet /
     // target-system canonicals have no companion version parameter in the

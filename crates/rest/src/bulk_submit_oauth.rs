@@ -12,235 +12,35 @@
 //!
 //! **Destinations:** the metadata URL, the manifest URL and every file URL come
 //! from the submitter, so a token is only ever presented to the origin of the
-//! token endpoint that issued it, or to an origin the operator listed in
-//! `HFS_BULK_SUBMIT_TRUSTED_PROVIDERS` ([`TrustedProviders`]). When that list is
-//! set, discovery and the token request themselves are confined to it too.
+//! token endpoint that issued it, or to an origin the operator named as a
+//! destination of that token endpoint's origin in
+//! `HFS_BULK_SUBMIT_TRUSTED_PROVIDERS` ([`TrustedProviders`]): a token issued
+//! by one listed provider is never sent to another's. When that list is set,
+//! discovery and the token request themselves are confined to it too.
 //!
-//! **Tenants:** HFS presents its client identity at a provider only for a
-//! submission whose tenant the operator mapped to that provider in
-//! `HFS_BULK_SUBMIT_PROVIDER_TENANTS` ([`ProviderTenants`], upstream #3004);
-//! with no mapping, no submission obtains a token.
+//! **Tenants:** HFS uses its client identity only for a submission whose
+//! tenant the operator mapped, in `HFS_BULK_SUBMIT_PROVIDER_TENANTS`
+//! ([`ProviderTenants`]), to the location of the metadata URL, of the token
+//! endpoint and of the URL the token is attached to; with no mapping, no
+//! submission obtains a token.
+//!
+//! **Redirects:** the client follows none by itself. A redirect answered by
+//! the token endpoint is an error, so the signed client assertion is posted
+//! only to the endpoint it was minted for. A redirect of the metadata GET is
+//! followed hop by hop, and only to a URL that passes the same checks as the
+//! `oauthMetadataUrl` itself, the tenant mapping included.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use helios_endpoints::OutboundPolicy;
-use helios_endpoints::http_guard;
-use helios_persistence::core::bulk_submit_input::redact_url;
+use helios_persistence::core::bulk_submit_input::{error_chain, redact_url};
 use helios_persistence::core::{FileTokenError, FileTokenProvider};
 use helios_persistence::tenant::TenantId;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde_json::Value;
 use tokio::sync::Mutex;
-
-fn guarded_client(
-    policy: &OutboundPolicy,
-    timeouts: ClientTimeouts,
-    trusted_providers: &TrustedProviders,
-) -> reqwest::Client {
-    // `Client::new()` panics the same way when the TLS backend cannot start.
-    let builder = reqwest::Client::builder()
-        .connect_timeout(timeouts.connect)
-        .read_timeout(timeouts.read)
-        .timeout(timeouts.total);
-    let trusted = trusted_providers.clone();
-    http_guard::guard_with(builder, policy, move |url| trusted.redirect_refusal(url))
-        .build()
-        .expect("bulk-submit OAuth HTTP client configuration is valid")
-}
-
-/// Origins (`scheme://host[:port]`) the operator trusts as bulk-submit Data
-/// Providers: the only origins `$bulk-submit` fetches from at all (the
-/// `manifestUrl`, the `oauthMetadataUrl`, every manifest output URL and
-/// every redirect), where HFS presents its client assertion, and where a
-/// token obtained there may be sent. Parsed from
-/// `HFS_BULK_SUBMIT_TRUSTED_PROVIDERS`.
-///
-/// Empty (the default) lets the submitter name any origin and confines a
-/// token to the origin of the token endpoint that issued it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TrustedProviders(Vec<String>);
-
-impl TrustedProviders {
-    /// Parses one origin per entry. An entry must be an absolute URL with a
-    /// host and nothing after it: a path, query or fragment is refused rather
-    /// than silently widened to the whole origin.
-    pub fn parse<S: AsRef<str>>(entries: impl IntoIterator<Item = S>) -> Result<Self, String> {
-        let mut origins = Vec::new();
-        for entry in entries {
-            let entry = entry.as_ref().trim();
-            if entry.is_empty() {
-                continue;
-            }
-            let origin = parse_origin(entry)?;
-            if !origins.contains(&origin) {
-                origins.push(origin);
-            }
-        }
-        Ok(Self(origins))
-    }
-
-    /// `true` when no origin is listed.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Whether `origin` is listed.
-    pub fn contains(&self, origin: &str) -> bool {
-        self.0.iter().any(|o| o == origin)
-    }
-
-    /// Whether `$bulk-submit` may send a request to `url`: anywhere when no
-    /// origin is listed, otherwise only to a listed origin. A URL without an
-    /// origin (an opaque scheme) is never permitted by a configured list.
-    pub fn permits_url(&self, url: &str) -> bool {
-        self.is_empty() || origin_of(url).is_some_and(|origin| self.contains(&origin))
-    }
-
-    /// Why a redirect hop of a client that sends `$bulk-submit` requests is
-    /// refused, on top of the outbound policy (`http_guard::guard_with`):
-    /// with a list configured a hop is followed only to a listed origin.
-    /// Both the file fetcher and
-    /// the OAuth client use it, so neither the manifest and file GETs nor the
-    /// metadata GET and the token POST (whose body is the signed client
-    /// assertion) leave the listed origins by way of a redirect.
-    pub(crate) fn redirect_refusal(&self, url: &str) -> Option<String> {
-        (!self.permits_url(url)).then(|| {
-            "redirected to an origin not listed in HFS_BULK_SUBMIT_TRUSTED_PROVIDERS".to_string()
-        })
-    }
-
-    /// With a list configured, refuses an origin outside it.
-    fn require(&self, origin: &str) -> Result<(), FileTokenError> {
-        if self.is_empty() || self.contains(origin) {
-            Ok(())
-        } else {
-            Err(FileTokenError::UntrustedProvider {
-                origin: origin.to_string(),
-            })
-        }
-    }
-}
-
-/// Reduces a configured entry to its origin. The entry must be an absolute
-/// URL with a host and nothing after it: a path, query or fragment is
-/// refused rather than silently widened to the whole origin.
-fn parse_origin(entry: &str) -> Result<String, String> {
-    let url =
-        reqwest::Url::parse(entry).map_err(|_| format!("'{entry}' is not an absolute URL"))?;
-    if !url.origin().is_tuple() {
-        return Err(format!("'{entry}' has no host"));
-    }
-    if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
-        return Err(format!(
-            "'{entry}' names more than an origin; list only scheme://host[:port]"
-        ));
-    }
-    Ok(url.origin().ascii_serialization())
-}
-
-/// The Data Providers each tenant may have HFS fetch from with its outbound
-/// client identity (`HFS_BULK_SUBMIT_CLIENT_ID` and its key). Parsed from
-/// `HFS_BULK_SUBMIT_PROVIDER_TENANTS`, one `origin=tenant1|tenant2` entry per
-/// provider origin, where the origin is the `oauthMetadataUrl`'s or the token
-/// endpoint's `scheme://host[:port]`. A provider whose token endpoint sits on
-/// another origin than its metadata is listed under both (upstream #3004).
-///
-/// The submitter names the provider, so without this mapping any caller
-/// allowed to kick off `$bulk-submit` could have HFS present its identity at
-/// any provider and ingest what that provider releases to HFS into the
-/// caller's tenant. Empty (the default) maps no provider: no submission
-/// obtains a token until the operator maps one.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ProviderTenants {
-    bindings: Vec<(String, Vec<String>)>,
-}
-
-impl ProviderTenants {
-    /// Parses `origin=tenant1|tenant2` entries. The origin follows the rules
-    /// of [`TrustedProviders::parse`]; an entry naming no tenant is refused.
-    /// An origin listed twice is bound to the tenants of both entries.
-    pub fn parse<S: AsRef<str>>(entries: impl IntoIterator<Item = S>) -> Result<Self, String> {
-        let mut bindings: Vec<(String, Vec<String>)> = Vec::new();
-        for entry in entries {
-            let entry = entry.as_ref().trim();
-            if entry.is_empty() {
-                continue;
-            }
-            let (origin, tenants) = entry
-                .split_once('=')
-                .ok_or_else(|| format!("'{entry}' is not origin=tenant1|tenant2"))?;
-            let origin = parse_origin(origin.trim())?;
-            let tenants: Vec<String> = tenants
-                .split('|')
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(String::from)
-                .collect();
-            if tenants.is_empty() {
-                return Err(format!("'{entry}' names no tenant"));
-            }
-            match bindings.iter_mut().find(|(listed, _)| *listed == origin) {
-                Some((_, listed)) => {
-                    for tenant in tenants {
-                        if !listed.contains(&tenant) {
-                            listed.push(tenant);
-                        }
-                    }
-                }
-                None => bindings.push((origin, tenants)),
-            }
-        }
-        Ok(Self { bindings })
-    }
-
-    /// `true` when no provider is mapped.
-    pub fn is_empty(&self) -> bool {
-        self.bindings.is_empty()
-    }
-
-    /// Whether `tenant` may have HFS use its outbound identity at `origin`.
-    pub fn permits(&self, origin: &str, tenant: &str) -> bool {
-        self.bindings
-            .iter()
-            .any(|(listed, tenants)| listed == origin && tenants.iter().any(|t| t == tenant))
-    }
-
-    /// Why a submission of `tenant` may not have HFS present its identity at
-    /// the origin of `url`, or `None` when it may.
-    pub fn refusal(&self, url: &str, tenant: &str) -> Option<String> {
-        match origin_of(url) {
-            Some(origin) if self.permits(&origin, tenant) => None,
-            Some(origin) => Some(format!(
-                "names {origin}, which is not a Data Provider of tenant '{tenant}': the server \
-                 operator maps providers to tenants in HFS_BULK_SUBMIT_PROVIDER_TENANTS \
-                 ({origin}={tenant})"
-            )),
-            None => Some("has no origin".to_string()),
-        }
-    }
-
-    fn require(&self, origin: &str, tenant: &TenantId) -> Result<(), FileTokenError> {
-        if self.permits(origin, tenant.as_str()) {
-            Ok(())
-        } else {
-            Err(FileTokenError::UnboundProvider {
-                origin: origin.to_string(),
-                tenant: tenant.as_str().to_string(),
-            })
-        }
-    }
-}
-
-/// The `scheme://host[:port]` of an absolute URL, or `None` when it has no
-/// host (an opaque origin such as `data:`), the form every comparison here
-/// is made on.
-pub(crate) fn origin_of(url: &str) -> Option<String> {
-    let origin = reqwest::Url::parse(url).ok()?.origin();
-    origin.is_tuple().then(|| origin.ascii_serialization())
-}
 
 /// Bounds on the metadata GET and the token POST, so a provider that accepts
 /// the connection and never answers cannot hold a submit worker slot.
@@ -275,22 +75,520 @@ fn token_ttl(expires_in: u64) -> Duration {
     Duration::from_secs(expires_in.saturating_sub(30).max(1)).min(MAX_TOKEN_TTL)
 }
 
+/// Origins (`scheme://host[:port]`) the operator trusts as bulk-submit Data
+/// Providers: the only origins `$bulk-submit` fetches from at all (the
+/// `manifestUrl`, the `oauthMetadataUrl`, every manifest output URL and
+/// every redirect) and where HFS presents its client assertion. Parsed from
+/// `HFS_BULK_SUBMIT_TRUSTED_PROVIDERS`.
+///
+/// An entry is a bare origin, or `provider=>destination1|destination2`: the
+/// origin of a provider's token endpoint followed by the origins that may
+/// receive the tokens it issues. Every origin named either way is listed. A
+/// token is sent only to the origin of the token endpoint that issued it and
+/// to the destinations named for that origin, so listing a second provider,
+/// or another provider's file host, does not widen where the first one's
+/// tokens go.
+///
+/// Empty (the default) lets the submitter name any origin except a loopback,
+/// private or link-local address (see [`crate::bulk_submit_egress`]; allowed
+/// with `HFS_BULK_SUBMIT_ALLOW_PRIVATE_NETWORKS`), and confines a token to
+/// the origin of the token endpoint that issued it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrustedProviders {
+    origins: Vec<String>,
+    /// Per token endpoint origin, the other origins its tokens may be sent to.
+    destinations: Vec<(String, Vec<String>)>,
+    /// With no origin listed, whether requests may reach loopback, private
+    /// and link-local addresses.
+    private_networks: bool,
+}
+
+/// Why a URL outside a configured list was refused, after the URL itself.
+const NOT_LISTED: &str =
+    "is not at a trusted Data Provider origin; list it in HFS_BULK_SUBMIT_TRUSTED_PROVIDERS";
+
+/// Redirect hops followed, as reqwest's default policy allows.
+const MAX_REDIRECTS: usize = 10;
+
+/// Reduces a configured entry to its origin. The entry must be an absolute
+/// URL with a host and nothing after it: a path, query or fragment is
+/// refused rather than silently widened to the whole origin.
+fn parse_origin(entry: &str) -> Result<String, String> {
+    let url =
+        reqwest::Url::parse(entry).map_err(|_| format!("'{entry}' is not an absolute URL"))?;
+    if !url.origin().is_tuple() {
+        return Err(format!("'{entry}' has no host"));
+    }
+    if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
+        return Err(format!(
+            "'{entry}' names more than an origin; list only scheme://host[:port]"
+        ));
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
+impl TrustedProviders {
+    /// Parses `origin` and `provider=>destination1|destination2` entries.
+    /// Each origin must be an absolute URL with a host and nothing after it:
+    /// a path, query or fragment is refused rather than silently widened to
+    /// the whole origin. An entry with `=>` must name at least one
+    /// destination; a provider named by several entries is bound to the
+    /// destinations of all of them.
+    pub fn parse<S: AsRef<str>>(entries: impl IntoIterator<Item = S>) -> Result<Self, String> {
+        let mut origins: Vec<String> = Vec::new();
+        let mut destinations: Vec<(String, Vec<String>)> = Vec::new();
+        for entry in entries {
+            let entry = entry.as_ref().trim();
+            if entry.is_empty() {
+                continue;
+            }
+            let (provider, named) = match entry.split_once("=>") {
+                Some((provider, named)) => (provider.trim(), Some(named)),
+                None => (entry, None),
+            };
+            let provider = parse_origin(provider)?;
+            if !origins.contains(&provider) {
+                origins.push(provider.clone());
+            }
+            let Some(named) = named else {
+                continue;
+            };
+            let mut bound = Vec::new();
+            for destination in named.split('|').map(str::trim).filter(|d| !d.is_empty()) {
+                bound.push(parse_origin(destination)?);
+            }
+            if bound.is_empty() {
+                return Err(format!("'{entry}' names no destination after '=>'"));
+            }
+            let index = match destinations.iter().position(|(p, _)| *p == provider) {
+                Some(index) => index,
+                None => {
+                    destinations.push((provider, Vec::new()));
+                    destinations.len() - 1
+                }
+            };
+            for destination in bound {
+                if !origins.contains(&destination) {
+                    origins.push(destination.clone());
+                }
+                if !destinations[index].1.contains(&destination) {
+                    destinations[index].1.push(destination);
+                }
+            }
+        }
+        Ok(Self {
+            origins,
+            destinations,
+            private_networks: false,
+        })
+    }
+
+    /// Lets requests reach loopback, private and link-local addresses while
+    /// no origin is listed (`HFS_BULK_SUBMIT_ALLOW_PRIVATE_NETWORKS`): local
+    /// development, CI fixtures, and providers inside the operator's network.
+    pub fn allowing_private_networks(mut self, allowed: bool) -> Self {
+        self.private_networks = allowed;
+        self
+    }
+
+    /// `true` when no origin is listed.
+    pub fn is_empty(&self) -> bool {
+        self.origins.is_empty()
+    }
+
+    /// Whether `origin` is listed, bare or on either side of a `=>` entry.
+    pub fn contains(&self, origin: &str) -> bool {
+        self.origins.iter().any(|o| o == origin)
+    }
+
+    /// Every listed origin, bare or on either side of a `=>` entry.
+    pub fn origins(&self) -> impl Iterator<Item = &str> {
+        self.origins.iter().map(String::as_str)
+    }
+
+    /// Whether a token issued by the token endpoint at `token_origin` may be
+    /// attached to a request for `destination` (both origins): the token
+    /// endpoint's own origin, or a destination named for it in a `=>` entry.
+    /// Being listed is not enough, so one provider's token is never sent to
+    /// another listed provider or to that provider's file host.
+    pub fn sends_token(&self, token_origin: &str, destination: &str) -> bool {
+        token_origin == destination
+            || self.destinations.iter().any(|(provider, bound)| {
+                provider == token_origin && bound.iter().any(|d| d == destination)
+            })
+    }
+
+    /// Whether the address rules of [`crate::bulk_submit_egress`] apply: no
+    /// origin is listed and private networks are not allowed.
+    fn guards_addresses(&self) -> bool {
+        self.is_empty() && !self.private_networks
+    }
+
+    /// Why `$bulk-submit` may not send a request to `url`, or `None` when it
+    /// may. With a list configured only a listed origin is permitted, and a
+    /// URL without an origin (an opaque scheme) never is. Without one any
+    /// origin is, except a literal loopback, private or link-local address
+    /// while private networks are not allowed; a name that resolves to one
+    /// is refused when the client connects.
+    pub fn refusal(&self, url: &str) -> Option<&'static str> {
+        if !self.is_empty() {
+            let listed = origin_of(url).is_some_and(|origin| self.contains(&origin));
+            return (!listed).then_some(NOT_LISTED);
+        }
+        let blocked = self.guards_addresses()
+            && reqwest::Url::parse(url)
+                .is_ok_and(|url| crate::bulk_submit_egress::url_is_blocked(&url));
+        blocked.then_some(crate::bulk_submit_egress::REFUSED_DESTINATION)
+    }
+
+    /// Whether the address rules apply and the process environment names a
+    /// proxy. The client then hands a DNS name to the proxy unresolved, so a
+    /// name is checked by [`Self::resolved_refusal`] instead, and what the
+    /// proxy resolves it to is the proxy's to refuse.
+    pub fn names_are_resolved_by_a_proxy(&self) -> bool {
+        self.guards_addresses() && !crate::bulk_submit_egress::ProxyHosts::from_env().is_empty()
+    }
+
+    /// Why a request to `url` may not be handed to a proxy, or `None` when
+    /// it may: with the address rules in force and a proxy set, the host is a
+    /// DNS name with a loopback, private or link-local address among those
+    /// it resolves to. Without a proxy the client's own resolver refuses such a
+    /// name when it connects, and this is `None`.
+    pub(crate) async fn resolved_refusal(&self, url: &str) -> Option<&'static str> {
+        self.resolved_refusal_when(self.names_are_resolved_by_a_proxy(), url)
+            .await
+    }
+
+    async fn resolved_refusal_when(&self, proxied: bool, url: &str) -> Option<&'static str> {
+        if !proxied || !self.guards_addresses() {
+            return None;
+        }
+        let url = reqwest::Url::parse(url).ok()?;
+        let name = crate::bulk_submit_egress::dns_name(&url)?;
+        crate::bulk_submit_egress::name_resolves_inward(name)
+            .await
+            .then_some(crate::bulk_submit_egress::REFUSED_DESTINATION)
+    }
+
+    /// Whether `$bulk-submit` may send a request to `url` (see [`Self::refusal`]).
+    pub fn permits_url(&self, url: &str) -> bool {
+        self.refusal(url).is_none()
+    }
+
+    /// A client builder for `$bulk-submit` requests, with the redirect policy
+    /// below and, while the address rules apply, a resolver that drops
+    /// loopback, private and link-local addresses for every host but that of
+    /// a proxy named in the environment. Both the file fetcher and the OAuth
+    /// client start from it.
+    pub(crate) fn client_builder(&self) -> reqwest::ClientBuilder {
+        let builder = reqwest::Client::builder().redirect(self.redirect_policy());
+        if self.guards_addresses() {
+            builder.dns_resolver(Arc::new(
+                crate::bulk_submit_egress::PublicOnlyResolver::new(
+                    crate::bulk_submit_egress::ProxyHosts::from_env(),
+                ),
+            ))
+        } else {
+            builder
+        }
+    }
+
+    /// The redirect policy of a client that sends `$bulk-submit` requests: a
+    /// hop is followed only to a URL [`Self::permits_url`] accepts, so the
+    /// manifest and file GETs neither leave the listed origins nor reach a
+    /// literal private address by way of a redirect. (The OAuth client
+    /// follows no redirect by itself; it applies the same rules to each hop
+    /// of the metadata GET.) With a proxy
+    /// set and the address rules in force, a hop to a host not yet visited
+    /// whose name resolves to any private address is not followed either.
+    /// With no list and private networks allowed, reqwest's default policy
+    /// applies.
+    pub(crate) fn redirect_policy(&self) -> reqwest::redirect::Policy {
+        self.redirect_policy_when(self.names_are_resolved_by_a_proxy())
+    }
+
+    fn redirect_policy_when(&self, proxied: bool) -> reqwest::redirect::Policy {
+        if self.is_empty() && !self.guards_addresses() {
+            return reqwest::redirect::Policy::default();
+        }
+        let trusted = self.clone();
+        reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= MAX_REDIRECTS {
+                return attempt.error("too many redirects");
+            }
+            match trusted.refusal(attempt.url().as_str()) {
+                None if proxied && hop_resolves_inward(&attempt) => attempt.error(format!(
+                    "redirected to a URL that {}",
+                    crate::bulk_submit_egress::REFUSED_DESTINATION
+                )),
+                None => attempt.follow(),
+                Some(_) if !trusted.is_empty() => attempt.error(
+                    "redirected to an origin not listed in HFS_BULK_SUBMIT_TRUSTED_PROVIDERS",
+                ),
+                Some(reason) => attempt.error(format!("redirected to a URL that {reason}")),
+            }
+        })
+    }
+
+    /// [`Self::require`], and with a proxy set a name that resolves to any
+    /// private address as well (see [`Self::resolved_refusal`]).
+    async fn require_resolved(&self, origin: &str) -> Result<(), FileTokenError> {
+        self.require(origin)?;
+        match self.resolved_refusal(origin).await {
+            None => Ok(()),
+            Some(reason) => Err(FileTokenError::Unavailable(format!("{origin} {reason}"))),
+        }
+    }
+
+    /// Refuses an origin outside a configured list, or, without one, a
+    /// literal private address.
+    fn require(&self, origin: &str) -> Result<(), FileTokenError> {
+        match self.refusal(origin) {
+            None => Ok(()),
+            Some(_) if !self.is_empty() => Err(FileTokenError::UntrustedProvider {
+                origin: origin.to_string(),
+            }),
+            Some(reason) => Err(FileTokenError::Unavailable(format!("{origin} {reason}"))),
+        }
+    }
+}
+
+/// One configured Data Provider location: an origin, or an origin and a path
+/// prefix under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProviderLocation {
+    origin: String,
+    /// Path prefix without a trailing slash; empty covers the whole origin.
+    path: String,
+}
+
+impl ProviderLocation {
+    /// Parses `scheme://host[:port]` or `scheme://host[:port]/path`. A query
+    /// or fragment is refused, and so is a path with an encoded separator,
+    /// which no URL would be matched against.
+    fn parse(entry: &str) -> Result<Self, String> {
+        let url =
+            reqwest::Url::parse(entry).map_err(|_| format!("'{entry}' is not an absolute URL"))?;
+        if !url.origin().is_tuple() {
+            return Err(format!("'{entry}' has no host"));
+        }
+        if url.query().is_some() || url.fragment().is_some() {
+            return Err(format!(
+                "'{entry}' has a query or fragment; list scheme://host[:port] or \
+                 scheme://host[:port]/path"
+            ));
+        }
+        let path = url.path().trim_end_matches('/');
+        if has_encoded_separator(path) {
+            return Err(format!(
+                "'{entry}' has a percent-encoded slash or backslash in its path"
+            ));
+        }
+        Ok(Self {
+            origin: url.origin().ascii_serialization(),
+            path: path.to_string(),
+        })
+    }
+
+    /// Whether `url` is at this location: the same origin and, when a path
+    /// prefix is configured, a path equal to it or below it by whole
+    /// segments. A path with a percent-encoded slash or backslash is never
+    /// below a prefix, since the server it is sent to may read it as another
+    /// path.
+    fn covers(&self, url: &reqwest::Url) -> bool {
+        if url.origin().ascii_serialization() != self.origin {
+            return false;
+        }
+        if self.path.is_empty() {
+            return true;
+        }
+        let path = url.path();
+        !has_encoded_separator(path)
+            && path
+                .strip_prefix(self.path.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+}
+
+/// Whether a URL path carries a percent-encoded `/` or `\`.
+fn has_encoded_separator(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.contains("%2f") || path.contains("%5c")
+}
+
+/// Whether a redirect leads to a host no earlier hop of the request visited
+/// and whose name resolves to any private address. The policy cannot
+/// await, so the lookup blocks the calling thread, for a bounded time.
+fn hop_resolves_inward(attempt: &reqwest::redirect::Attempt<'_>) -> bool {
+    let Some(name) = crate::bulk_submit_egress::dns_name(attempt.url()) else {
+        return false;
+    };
+    let visited = attempt
+        .previous()
+        .iter()
+        .any(|earlier| earlier.host_str() == Some(name));
+    !visited && crate::bulk_submit_egress::name_resolves_inward_blocking(name)
+}
+
+/// The Data Providers each tenant may have HFS fetch from with its outbound
+/// client identity (`HFS_BULK_SUBMIT_CLIENT_ID` and its key). Parsed from
+/// `HFS_BULK_SUBMIT_PROVIDER_TENANTS`, one `location=tenant1|tenant2` entry
+/// per provider location, where the location is `scheme://host[:port]`, or
+/// that origin followed by a path prefix (`https://ehr.example/org-a`) when
+/// several providers share one origin.
+///
+/// Every URL HFS uses its identity for must be at a location mapped to the
+/// submission's tenant: the `oauthMetadataUrl`, the token endpoint the
+/// metadata names, and each URL the token is attached to (the `manifestUrl`
+/// and the manifest's output URLs). A provider whose authorization server
+/// and data sit at different locations is listed under each. An origin-only
+/// entry for an authorization server that several providers share therefore
+/// grants its tenants nothing at those providers' data locations.
+///
+/// The submitter names the provider, so without this mapping any caller
+/// allowed to kick off `$bulk-submit` could have HFS present its identity at
+/// any provider and ingest what that provider releases to HFS into the
+/// caller's tenant. Empty (the default) maps no provider: no submission
+/// obtains a token until the operator maps one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderTenants {
+    bindings: Vec<(ProviderLocation, Vec<String>)>,
+}
+
+impl ProviderTenants {
+    /// Parses `location=tenant1|tenant2` entries. The location is an origin
+    /// with an optional path prefix; a query or fragment is refused, and so
+    /// is an entry naming no tenant. A location listed twice is bound to the
+    /// tenants of both entries.
+    pub fn parse<S: AsRef<str>>(entries: impl IntoIterator<Item = S>) -> Result<Self, String> {
+        let mut bindings: Vec<(ProviderLocation, Vec<String>)> = Vec::new();
+        for entry in entries {
+            let entry = entry.as_ref().trim();
+            if entry.is_empty() {
+                continue;
+            }
+            let (location, tenants) = entry
+                .split_once('=')
+                .ok_or_else(|| format!("'{entry}' is not origin=tenant1|tenant2"))?;
+            let location = ProviderLocation::parse(location.trim())?;
+            let tenants: Vec<String> = tenants
+                .split('|')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(String::from)
+                .collect();
+            if tenants.is_empty() {
+                return Err(format!("'{entry}' names no tenant"));
+            }
+            match bindings.iter_mut().find(|(listed, _)| *listed == location) {
+                Some((_, listed)) => {
+                    for tenant in tenants {
+                        if !listed.contains(&tenant) {
+                            listed.push(tenant);
+                        }
+                    }
+                }
+                None => bindings.push((location, tenants)),
+            }
+        }
+        Ok(Self { bindings })
+    }
+
+    /// `true` when no provider is mapped.
+    pub fn is_empty(&self) -> bool {
+        self.bindings.is_empty()
+    }
+
+    /// Whether `tenant` may have HFS use its outbound identity for `url`: a
+    /// location mapped to the tenant covers it. A bare origin is a URL at
+    /// that origin's root.
+    pub fn permits(&self, url: &str, tenant: &str) -> bool {
+        let Ok(url) = reqwest::Url::parse(url) else {
+            return false;
+        };
+        self.bindings
+            .iter()
+            .any(|(location, tenants)| location.covers(&url) && tenants.iter().any(|t| t == tenant))
+    }
+
+    /// Why a submission of `tenant` may not have HFS use its identity for
+    /// `url`, or `None` when it may.
+    pub fn refusal(&self, url: &str, tenant: &str) -> Option<String> {
+        if self.permits(url, tenant) {
+            return None;
+        }
+        match origin_of(url) {
+            Some(origin) => Some(format!(
+                "names {origin}, which is not a Data Provider of tenant '{tenant}': the server \
+                 operator maps providers to tenants in HFS_BULK_SUBMIT_PROVIDER_TENANTS \
+                 ({origin}={tenant})"
+            )),
+            None => Some("has no origin".to_string()),
+        }
+    }
+
+    /// Refuses `url` unless a location mapped to `tenant` covers it. The
+    /// error names the origin of `url`.
+    fn require(&self, url: &str, tenant: &TenantId) -> Result<(), FileTokenError> {
+        if self.permits(url, tenant.as_str()) {
+            Ok(())
+        } else {
+            Err(FileTokenError::UnboundProvider {
+                origin: origin_of(url).unwrap_or_else(|| redact_url(url)),
+                tenant: tenant.as_str().to_string(),
+            })
+        }
+    }
+}
+
+/// The `scheme://host[:port]` of an absolute URL, or `None` when it has no
+/// host (an opaque origin such as `data:`), the form every comparison here
+/// is made on.
+pub(crate) fn origin_of(url: &str) -> Option<String> {
+    let origin = reqwest::Url::parse(url).ok()?.origin();
+    origin.is_tuple().then(|| origin.ascii_serialization())
+}
+
+/// Why a request the OAuth client sent failed. A host that resolved only to
+/// private addresses reads like any other transport failure, so the text
+/// does not say which names exist; that refusal is logged at `warn`.
+fn send_failure(what: &str, shown: &str, error: &reqwest::Error) -> String {
+    if crate::bulk_submit_egress::is_blocked_resolution(error) {
+        tracing::warn!(
+            request = what,
+            url = %shown,
+            error = %error_chain(error),
+            "bulk-submit OAuth request refused: the host resolved only to addresses that are not permitted destinations"
+        );
+    }
+    format!("{what} {shown} failed: {error}")
+}
+
+/// Where a response redirects the request to: its `Location`, resolved
+/// against the URL that was requested, when the status is one a client
+/// follows (301, 302, 303, 307 or 308). `None` for any other response and
+/// for a redirect without a usable `Location`.
+fn redirect_target(resp: &reqwest::Response) -> Option<reqwest::Url> {
+    if !matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let location = resp
+        .headers()
+        .get(reqwest::header::LOCATION)?
+        .to_str()
+        .ok()?;
+    resp.url().join(location).ok()
+}
+
 /// Acquires read-scoped bearer tokens via SMART Backend Services `client_credentials`.
 pub struct JwtClientCredentialsTokenProvider {
     client: reqwest::Client,
-    /// The `oauthMetadataUrl` comes from the submitting client, and the token
-    /// endpoint from the document it points to: both are fetched under the
-    /// outbound policy (`HFS_OUTBOUND_ALLOW`).
-    policy: OutboundPolicy,
-    /// Bounds on the metadata and token requests (#2632).
-    timeouts: ClientTimeouts,
     client_id: String,
     signing_alg: Algorithm,
     encoding_key: EncodingKey,
     /// RFC 7638 thumbprint of the public key, used as `kid` in assertion headers.
     kid: Option<String>,
     trusted_providers: TrustedProviders,
-    /// Which tenants may have HFS use its identity at which provider.
     provider_tenants: ProviderTenants,
     /// Cache of `(tenant, token_endpoint, scope) -> (token, expiry)`: a
     /// token obtained for one tenant's submission never serves another's.
@@ -304,8 +602,8 @@ impl JwtClientCredentialsTokenProvider {
     /// Builds a provider from a `client_id`, a PEM private key, and a signing alg
     /// (`ES384` or `RS384`) that trusts no provider origin beyond the token
     /// endpoint's own and maps no provider to a tenant (so it obtains no
-    /// token until [`Self::with_provider_tenants`]), with the default
-    /// [`ClientTimeouts`]. Returns `None` if the key can't be parsed.
+    /// token), with the default [`ClientTimeouts`]. Returns `None` if the key
+    /// can't be parsed.
     pub fn new(client_id: &str, private_key_pem: &str, signing_alg: &str) -> Option<Arc<Self>> {
         Self::new_with(
             client_id,
@@ -376,11 +674,17 @@ impl JwtClientCredentialsTokenProvider {
         };
         let kid = derive_public_jwk(private_key_pem, signing_alg)
             .and_then(|jwk| jwk.get("kid").and_then(|v| v.as_str()).map(String::from));
-        let policy = OutboundPolicy::from_env();
+        // `Client::new()` panics the same way when the TLS backend cannot start.
+        let client = trusted_providers
+            .client_builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(timeouts.connect)
+            .read_timeout(timeouts.read)
+            .timeout(timeouts.total)
+            .build()
+            .expect("bulk-submit OAuth HTTP client configuration is valid");
         Some(Arc::new(Self {
-            client: guarded_client(&policy, timeouts, &trusted_providers),
-            timeouts,
-            policy,
+            client,
             client_id: client_id.to_string(),
             signing_alg: alg,
             encoding_key: key,
@@ -391,44 +695,68 @@ impl JwtClientCredentialsTokenProvider {
         }))
     }
 
-    /// The same provider with the Data Providers mapped to each tenant
-    /// (`HFS_BULK_SUBMIT_PROVIDER_TENANTS`). `None` when the provider is
-    /// already shared.
-    pub fn with_provider_tenants(
-        self: Arc<Self>,
-        provider_tenants: ProviderTenants,
-    ) -> Option<Arc<Self>> {
-        let mut me = Arc::try_unwrap(self).ok()?;
-        me.provider_tenants = provider_tenants;
-        Some(Arc::new(me))
+    /// Refuses a redirect of the metadata GET to a URL `$bulk-submit` may
+    /// not fetch from, or that no location mapped to `tenant` covers. With a
+    /// proxy set and the address rules in force, a hop whose name resolves
+    /// to any private address is refused as well, as
+    /// [`TrustedProviders::redirect_policy`] does for the clients that
+    /// follow redirects themselves.
+    async fn require_metadata_hop(
+        &self,
+        next: &reqwest::Url,
+        tenant: &TenantId,
+        shown: &str,
+    ) -> Result<(), FileTokenError> {
+        if let Some(reason) = self.trusted_providers.refusal(next.as_str()) {
+            return Err(FileTokenError::Unavailable(format!(
+                "metadata GET {shown} was redirected to a URL that {reason}"
+            )));
+        }
+        if let Some(reason) = self.trusted_providers.resolved_refusal(next.as_str()).await {
+            return Err(FileTokenError::Unavailable(format!(
+                "metadata GET {shown} was redirected to a URL that {reason}"
+            )));
+        }
+        if origin_of(next.as_str()).is_none() {
+            return Err(FileTokenError::Unavailable(format!(
+                "metadata GET {shown} was redirected to a URL with no origin"
+            )));
+        }
+        self.provider_tenants.require(next.as_str(), tenant)
     }
 
-    /// The same provider under another outbound policy.
-    pub fn with_outbound_policy(self: Arc<Self>, policy: OutboundPolicy) -> Option<Arc<Self>> {
-        let mut me = Arc::try_unwrap(self).ok()?;
-        me.client = guarded_client(&policy, me.timeouts, &me.trusted_providers);
-        me.policy = policy;
-        Some(Arc::new(me))
-    }
-
-    /// Resolves the token endpoint from a SMART/OAuth metadata URL.
+    /// Resolves the token endpoint from a SMART/OAuth metadata URL, for a
+    /// submission of `tenant`. At most [`MAX_REDIRECTS`] redirects are
+    /// followed, each only to a URL [`Self::require_metadata_hop`] accepts.
     async fn discover_token_endpoint(
         &self,
+        tenant: &TenantId,
         oauth_metadata_url: &str,
     ) -> Result<String, FileTokenError> {
         let shown = redact_url(oauth_metadata_url);
         let unavailable = |reason: String| FileTokenError::Unavailable(reason);
-        http_guard::check(&self.policy, oauth_metadata_url).map_err(|e| {
-            unavailable(format!(
-                "oauthMetadataUrl {shown} refused by the outbound policy: {e}"
-            ))
-        })?;
-        let resp = self
-            .client
-            .get(oauth_metadata_url)
-            .send()
-            .await
-            .map_err(|e| unavailable(format!("metadata GET {shown} failed: {e}")))?;
+        let mut url = reqwest::Url::parse(oauth_metadata_url)
+            .map_err(|_| unavailable(format!("oauthMetadataUrl {shown} is not an absolute URL")))?;
+        let mut hops = 0;
+        let resp = loop {
+            let resp = self
+                .client
+                .get(url.clone())
+                .send()
+                .await
+                .map_err(|e| unavailable(send_failure("metadata GET", &shown, &e)))?;
+            let Some(next) = redirect_target(&resp) else {
+                break resp;
+            };
+            if hops >= MAX_REDIRECTS {
+                return Err(unavailable(format!(
+                    "metadata GET {shown} was redirected more than {MAX_REDIRECTS} times"
+                )));
+            }
+            hops += 1;
+            self.require_metadata_hop(&next, tenant, &shown).await?;
+            url = next;
+        };
         if !resp.status().is_success() {
             return Err(unavailable(format!(
                 "metadata GET {shown} returned HTTP {}",
@@ -469,11 +797,6 @@ impl JwtClientCredentialsTokenProvider {
     ) -> Result<(String, Instant), FileTokenError> {
         let shown = redact_url(token_endpoint);
         let unavailable = |reason: String| FileTokenError::Unavailable(reason);
-        http_guard::check(&self.policy, token_endpoint).map_err(|e| {
-            unavailable(format!(
-                "token endpoint {shown} refused by the outbound policy: {e}"
-            ))
-        })?;
         let assertion = self
             .client_assertion(token_endpoint)
             .ok_or_else(|| unavailable("the client assertion could not be signed".to_string()))?;
@@ -492,7 +815,13 @@ impl JwtClientCredentialsTokenProvider {
             .form(&params)
             .send()
             .await
-            .map_err(|e| unavailable(format!("token POST {shown} failed: {e}")))?;
+            .map_err(|e| unavailable(send_failure("token POST", &shown, &e)))?;
+        if resp.status().is_redirection() {
+            return Err(unavailable(format!(
+                "token POST {shown} answered with a redirect (HTTP {}), which is not followed",
+                resp.status()
+            )));
+        }
         if !resp.status().is_success() {
             return Err(unavailable(format!(
                 "token POST {shown} returned HTTP {}",
@@ -512,12 +841,15 @@ impl JwtClientCredentialsTokenProvider {
             .get("expires_in")
             .and_then(|v| v.as_u64())
             .unwrap_or(300);
+        // Refresh ~30s before expiry.
         // Refresh ~30s before expiry. `expires_in` is the provider's number:
         // bounded, and added with checked arithmetic, so no value it sends
         // can fault the worker.
         let expiry = Instant::now()
             .checked_add(token_ttl(expires_in))
-            .ok_or_else(|| unavailable("the token lifetime overflowed".to_string()))?;
+            .ok_or_else(|| {
+                FileTokenError::Unavailable("token expiry is beyond the clock".to_string())
+            })?;
         Ok((token, expiry))
     }
 }
@@ -540,20 +872,24 @@ impl FileTokenProvider for JwtClientCredentialsTokenProvider {
                 redact_url(metadata_url)
             ))
         })?;
-        self.trusted_providers.require(&metadata_origin)?;
-        self.provider_tenants.require(&metadata_origin, tenant)?;
+        self.trusted_providers
+            .require_resolved(&metadata_origin)
+            .await?;
+        self.provider_tenants.require(metadata_url, tenant)?;
 
-        let token_endpoint = self.discover_token_endpoint(metadata_url).await?;
+        let token_endpoint = self.discover_token_endpoint(tenant, metadata_url).await?;
         let token_origin = origin_of(&token_endpoint).ok_or_else(|| {
             FileTokenError::Unavailable(format!(
                 "token_endpoint {} has no origin",
                 redact_url(&token_endpoint)
             ))
         })?;
-        self.trusted_providers.require(&token_origin)?;
+        self.trusted_providers
+            .require_resolved(&token_origin)
+            .await?;
         // The client assertion is presented at the token endpoint, which the
-        // metadata names: its origin must be mapped to the tenant as well.
-        self.provider_tenants.require(&token_origin, tenant)?;
+        // metadata names: it must be at a location mapped to the tenant too.
+        self.provider_tenants.require(&token_endpoint, tenant)?;
 
         let destination_origin = origin_of(destination).ok_or_else(|| {
             FileTokenError::Unavailable(format!(
@@ -561,14 +897,19 @@ impl FileTokenProvider for JwtClientCredentialsTokenProvider {
                 redact_url(destination)
             ))
         })?;
-        if destination_origin != token_origin
-            && !self.trusted_providers.contains(&destination_origin)
+        if !self
+            .trusted_providers
+            .sends_token(&token_origin, &destination_origin)
         {
             return Err(FileTokenError::UntrustedDestination {
                 destination: destination_origin,
                 token_origin,
             });
         }
+        // The token was issued to HFS, not to the tenant: it is attached only
+        // to a request at a location mapped to the tenant, whichever provider
+        // the authorization server also issues tokens for.
+        self.provider_tenants.require(destination, tenant)?;
 
         let cache_key = (tenant.clone(), token_endpoint.clone(), scope.to_string());
 
@@ -667,11 +1008,20 @@ gMMPIjEueYREkCGj6cILnLaP5hAey+Q7JjRgVO6Xqf0u2uCO6yn8UTU=\n\
         .expect("origins parse");
         assert_eq!(
             trusted,
-            TrustedProviders(vec![
-                "https://auth.example.org".to_string(),
-                "https://files.example.org:8443".to_string(),
-            ])
+            TrustedProviders {
+                origins: vec![
+                    "https://auth.example.org".to_string(),
+                    "https://files.example.org:8443".to_string(),
+                ],
+                destinations: Vec::new(),
+                private_networks: false,
+            }
         );
+        assert!(
+            !trusted.sends_token("https://auth.example.org", "https://files.example.org:8443"),
+            "a bare origin receives no other origin's token"
+        );
+        assert!(trusted.sends_token("https://auth.example.org", "https://auth.example.org"));
         assert!(trusted.contains("https://auth.example.org"));
         assert!(!trusted.contains("http://auth.example.org"));
         assert!(!trusted.contains("https://auth.example.org:8443"));
@@ -682,6 +1032,78 @@ gMMPIjEueYREkCGj6cILnLaP5hAey+Q7JjRgVO6Xqf0u2uCO6yn8UTU=\n\
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn trusted_providers_bind_destinations_to_the_provider_that_issued_the_token() {
+        let trusted = TrustedProviders::parse([
+            "https://auth.a.example => https://fhir.a.example | https://files.a.example/",
+            "https://auth.b.example=>https://files.b.example",
+            "https://auth.a.example=>https://archive.a.example",
+            "https://auth.c.example",
+        ])
+        .expect("entries parse");
+
+        for origin in [
+            "https://auth.a.example",
+            "https://fhir.a.example",
+            "https://files.a.example",
+            "https://archive.a.example",
+            "https://auth.b.example",
+            "https://files.b.example",
+            "https://auth.c.example",
+        ] {
+            assert!(trusted.contains(origin), "{origin} is listed");
+            assert_eq!(trusted.refusal(&format!("{origin}/m.json")), None);
+        }
+        assert_eq!(trusted.origins().count(), 7);
+
+        for destination in [
+            "https://auth.a.example",
+            "https://fhir.a.example",
+            "https://files.a.example",
+            "https://archive.a.example",
+        ] {
+            assert!(
+                trusted.sends_token("https://auth.a.example", destination),
+                "{destination}"
+            );
+        }
+        for (token_origin, destination) in [
+            ("https://auth.a.example", "https://files.b.example"),
+            ("https://auth.a.example", "https://auth.b.example"),
+            ("https://auth.a.example", "https://auth.c.example"),
+            ("https://auth.b.example", "https://files.a.example"),
+            ("https://auth.c.example", "https://files.a.example"),
+            ("https://fhir.a.example", "https://auth.a.example"),
+            ("https://files.a.example", "https://fhir.a.example"),
+        ] {
+            assert!(
+                !trusted.sends_token(token_origin, destination),
+                "{token_origin} -> {destination}"
+            );
+        }
+        assert!(trusted.sends_token("https://auth.b.example", "https://files.b.example"));
+
+        // Without a list a token still goes only to its own token endpoint.
+        let none = TrustedProviders::default();
+        assert!(none.sends_token("https://auth.a.example", "https://auth.a.example"));
+        assert!(!none.sends_token("https://auth.a.example", "https://files.a.example"));
+    }
+
+    #[test]
+    fn trusted_providers_refuse_malformed_destination_entries() {
+        for entry in [
+            "https://auth.example.org=>",
+            "https://auth.example.org=> | ",
+            "=>https://files.example.org",
+            "https://auth.example.org=>https://files.example.org/bulk",
+            "https://auth.example.org/realms/x=>https://files.example.org",
+            "https://auth.example.org=>files.example.org",
+            "https://auth.example.org=>https://a.example=>https://b.example",
+        ] {
+            assert!(TrustedProviders::parse([entry]).is_err(), "{entry}");
+        }
     }
 
     #[test]
@@ -712,6 +1134,195 @@ gMMPIjEueYREkCGj6cILnLaP5hAey+Q7JjRgVO6Xqf0u2uCO6yn8UTU=\n\
                 origin: "https://other.example.org".to_string()
             })
         );
+    }
+
+    #[test]
+    fn without_a_list_private_addresses_are_refused_unless_allowed() {
+        let guarded = TrustedProviders::default();
+        for url in [
+            "http://127.0.0.1:9/internal-probe",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/x",
+            "https://10.0.0.5/.well-known/smart-configuration",
+        ] {
+            assert_eq!(
+                guarded.refusal(url),
+                Some(crate::bulk_submit_egress::REFUSED_DESTINATION),
+                "{url}"
+            );
+        }
+        assert_eq!(guarded.refusal("https://provider.example.org/m.json"), None);
+        assert!(matches!(
+            guarded.require("http://169.254.169.254"),
+            Err(FileTokenError::Unavailable(reason)) if reason.contains("is not a permitted destination")
+        ));
+
+        let allowed = TrustedProviders::default().allowing_private_networks(true);
+        assert_eq!(allowed.refusal("http://127.0.0.1:9/internal-probe"), None);
+        assert_eq!(allowed.require("http://169.254.169.254"), Ok(()));
+
+        // A listed private origin is the operator's choice; an unlisted one is
+        // refused as unlisted, with or without the switch.
+        for listed in [
+            TrustedProviders::parse(["http://10.0.0.5:8080"]).unwrap(),
+            TrustedProviders::parse(["http://10.0.0.5:8080"])
+                .unwrap()
+                .allowing_private_networks(true),
+        ] {
+            assert_eq!(listed.refusal("http://10.0.0.5:8080/m.json"), None);
+            assert_eq!(
+                listed.refusal("http://10.0.0.6:8080/m.json"),
+                Some(NOT_LISTED)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn through_a_proxy_a_name_that_resolves_inward_is_refused_before_the_request() {
+        let guarded = TrustedProviders::default();
+        let inward = "http://localhost:9/manifest.json";
+        assert_eq!(
+            guarded.resolved_refusal_when(true, inward).await,
+            Some(crate::bulk_submit_egress::REFUSED_DESTINATION)
+        );
+        // Without a proxy the client's resolver is what refuses the name.
+        assert_eq!(guarded.resolved_refusal_when(false, inward).await, None);
+        // A name this host cannot resolve is left to the proxy, and a literal
+        // address is judged by `refusal`.
+        for url in [
+            "http://provider.invalid/manifest.json",
+            "http://127.0.0.1:9/manifest.json",
+            "not a url",
+        ] {
+            assert_eq!(
+                guarded.resolved_refusal_when(true, url).await,
+                None,
+                "{url}"
+            );
+        }
+
+        // The address rules are off: nothing is resolved.
+        for unguarded in [
+            TrustedProviders::default().allowing_private_networks(true),
+            TrustedProviders::parse(["http://localhost:9"]).unwrap(),
+        ] {
+            assert_eq!(unguarded.resolved_refusal_when(true, inward).await, None);
+        }
+    }
+
+    /// The redirecting server is on loopback only because the test server
+    /// is: the policy judges the hop, not the first request.
+    #[tokio::test]
+    async fn through_a_proxy_a_redirect_to_a_name_that_resolves_inward_is_not_followed() {
+        let target = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(200))
+            .mount(&target)
+            .await;
+        let origin = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(302).insert_header(
+                "Location",
+                format!("http://localhost:{}/secret.ndjson", target.address().port()),
+            ))
+            .mount(&origin)
+            .await;
+        let client = |proxied: bool| {
+            reqwest::Client::builder()
+                .redirect(TrustedProviders::default().redirect_policy_when(proxied))
+                .no_proxy()
+                .build()
+                .unwrap()
+        };
+
+        let error = client(true)
+            .get(format!("{}/file.ndjson", origin.uri()))
+            .send()
+            .await
+            .expect_err("the hop is refused");
+        assert!(error.is_redirect(), "{error:?}");
+        assert!(
+            format!("{error:?}").contains("is not a permitted destination"),
+            "{error:?}"
+        );
+        assert!(target.received_requests().await.unwrap().is_empty());
+
+        // Without a proxy the policy leaves the name to the client's
+        // resolver, which this plain client does not have.
+        let response = client(false)
+            .get(format!("{}/file.ndjson", origin.uri()))
+            .send()
+            .await
+            .expect("the hop is followed");
+        assert!(response.status().is_success());
+        assert_eq!(target.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn without_a_list_the_oauth_client_does_not_reach_a_private_address() {
+        let server = wiremock::MockServer::start().await;
+        // Both origins are mapped to the tenant, so what refuses them is the
+        // address rule and not the missing mapping.
+        let provider = JwtClientCredentialsTokenProvider::new_with(
+            "cid",
+            TEST_ES384_PEM,
+            "ES384",
+            TrustedProviders::default(),
+            ProviderTenants::parse([
+                format!("{}=t", server.uri()),
+                format!("http://localhost:{}=t", server.address().port()),
+                format!("http://no-such-host.invalid:{}=t", server.address().port()),
+            ])
+            .unwrap(),
+            ClientTimeouts::default(),
+        )
+        .unwrap();
+        async fn reason_for(
+            provider: &JwtClientCredentialsTokenProvider,
+            metadata: String,
+        ) -> String {
+            let err = provider
+                .token(
+                    &TenantId::new("t"),
+                    std::slice::from_ref(&metadata),
+                    "system/*.rs",
+                    "https://files.example.org/a.ndjson",
+                )
+                .await
+                .expect_err("no private address is reached");
+            match err {
+                FileTokenError::Unavailable(reason) => reason,
+                other => panic!("{metadata}: {other}"),
+            }
+        }
+
+        // The submitter wrote the address, so the refusal says why.
+        let literal = reason_for(
+            &provider,
+            format!("{}/.well-known/smart-configuration", server.uri()),
+        )
+        .await;
+        assert!(literal.contains("not a permitted destination"), "{literal}");
+
+        // A name that resolves inward reads like a name that does not resolve.
+        let port = server.address().port();
+        let inward = reason_for(
+            &provider,
+            format!("http://localhost:{port}/.well-known/smart-configuration"),
+        )
+        .await;
+        let unresolvable = reason_for(
+            &provider,
+            format!("http://no-such-host.invalid:{port}/.well-known/smart-configuration"),
+        )
+        .await;
+        assert!(!inward.contains("permitted destination"), "{inward}");
+        assert!(inward.starts_with("metadata GET "), "{inward}");
+        assert_eq!(
+            inward.replace("localhost", "HOST"),
+            unresolvable.replace("no-such-host.invalid", "HOST")
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[test]
@@ -1041,5 +1652,127 @@ CbOPbIKiVSNWN6XfYk/ZDEU=
         assert_eq!(header.alg, Algorithm::RS384);
         assert_eq!(header.typ.as_deref(), Some("JWT"));
         assert_eq!(header.kid, None);
+    }
+
+    // ---- provider locations (HFS_BULK_SUBMIT_PROVIDER_TENANTS) -------------
+
+    #[test]
+    fn provider_tenants_bind_an_origin_to_the_listed_tenants_only() {
+        let bound =
+            ProviderTenants::parse(["https://auth.example=tx|ty", "https://data.example=ty"])
+                .unwrap();
+        assert!(bound.permits("https://auth.example/token", "tx"));
+        assert!(bound.permits("https://auth.example", "ty"));
+        assert!(bound.permits("https://data.example/bulk/manifest.json?sig=1", "ty"));
+        assert!(
+            !bound.permits("https://data.example/bulk/manifest.json", "tx"),
+            "sharing the authorization server does not share the data origin"
+        );
+        assert!(!bound.permits("https://auth.example:8443/token", "tx"));
+        assert!(!bound.permits("http://auth.example/token", "tx"));
+        assert!(!bound.permits("not a url", "tx"));
+        assert!(!bound.permits("data:text/plain,hi", "tx"));
+    }
+
+    #[test]
+    fn provider_tenants_bind_a_path_prefix_by_whole_segments() {
+        let bound = ProviderTenants::parse([
+            "https://ehr.example/org-a/=tx",
+            "https://ehr.example/org-b=ty",
+            "https://ehr.example/oauth=tx|ty",
+        ])
+        .unwrap();
+        assert!(bound.permits("https://ehr.example/org-a", "tx"));
+        assert!(bound.permits("https://ehr.example/org-a/", "tx"));
+        assert!(bound.permits("https://ehr.example/org-a/bulk/Patient.ndjson?x=1", "tx"));
+        assert!(bound.permits("https://ehr.example/oauth/token", "tx"));
+        assert!(bound.permits("https://ehr.example/oauth/token", "ty"));
+
+        for url in [
+            "https://ehr.example/org-b/bulk/Patient.ndjson",
+            "https://ehr.example/org-a-2/manifest.json",
+            "https://ehr.example/org-a/../org-b/manifest.json",
+            "https://ehr.example/org-a/%2e%2e/org-b/manifest.json",
+            "https://ehr.example/org-a/..%2Forg-b/manifest.json",
+            "https://ehr.example/org-a/..%5corg-b/manifest.json",
+            "https://ehr.example/ORG-A/manifest.json",
+            "https://ehr.example/",
+            "https://ehr.example",
+            "https://other.example/org-a/manifest.json",
+        ] {
+            assert!(!bound.permits(url, "tx"), "{url}");
+        }
+        assert!(bound.permits("https://ehr.example/org-b/bulk/Patient.ndjson", "ty"));
+    }
+
+    #[test]
+    fn provider_tenants_merge_entries_for_one_location() {
+        let bound = ProviderTenants::parse([
+            "https://ehr.example/org-a=tx",
+            "https://ehr.example/org-a/=ty",
+            "https://EHR.example:443/org-a=tx",
+        ])
+        .unwrap();
+        assert_eq!(bound.bindings.len(), 1);
+        assert!(bound.permits("https://ehr.example/org-a/m.json", "tx"));
+        assert!(bound.permits("https://ehr.example/org-a/m.json", "ty"));
+    }
+
+    #[test]
+    fn provider_tenants_refuse_malformed_locations() {
+        for (entry, reason) in [
+            ("https://p.example", "is not origin=tenant1|tenant2"),
+            ("https://p.example=", "names no tenant"),
+            ("https://p.example=|", "names no tenant"),
+            ("https://p.example/fhir?a=t1", "has a query or fragment"),
+            ("https://p.example/fhir#frag=t1", "has a query or fragment"),
+            ("https://p.example/a%2Fb=t1", "percent-encoded slash"),
+            ("p.example=t1", "is not an absolute URL"),
+            ("data:text/plain,hi=t1", "has no host"),
+        ] {
+            let err = ProviderTenants::parse([entry]).expect_err(entry);
+            assert!(err.contains(reason), "{entry}: {err}");
+        }
+        assert!(ProviderTenants::parse(["", "  "]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn provider_tenants_refusal_names_the_origin_and_never_the_query() {
+        let bound = ProviderTenants::parse(["https://ehr.example/org-a=tx"]).unwrap();
+        assert_eq!(
+            bound.refusal("https://ehr.example/org-a/m.json?sig=secret123", "tx"),
+            None
+        );
+        let reason = bound
+            .refusal("https://ehr.example/org-b/m.json?sig=secret123", "tx")
+            .expect("another provider's path is refused");
+        assert!(reason.contains("https://ehr.example"), "{reason}");
+        assert!(reason.contains("'tx'"), "{reason}");
+        assert!(
+            reason.contains("HFS_BULK_SUBMIT_PROVIDER_TENANTS"),
+            "{reason}"
+        );
+        assert!(!reason.contains("secret123"), "{reason}");
+        assert_eq!(
+            bound.refusal("data:text/plain,hi", "tx").as_deref(),
+            Some("has no origin")
+        );
+    }
+
+    #[test]
+    fn provider_tenants_require_reports_the_origin_of_the_refused_url() {
+        let bound = ProviderTenants::parse(["https://ehr.example/org-a=tx"]).unwrap();
+        let tenant = TenantId::new("tx");
+        assert_eq!(
+            bound.require("https://ehr.example/org-a/m.json", &tenant),
+            Ok(())
+        );
+        assert_eq!(
+            bound.require("https://ehr.example/org-b/m.json?sig=1", &tenant),
+            Err(FileTokenError::UnboundProvider {
+                origin: "https://ehr.example".to_string(),
+                tenant: "tx".to_string(),
+            })
+        );
     }
 }

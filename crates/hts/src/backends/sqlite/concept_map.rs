@@ -79,7 +79,7 @@ impl ConceptMapOperations for SqliteTerminologyBackend {
     ) -> Result<TranslateResponse, HtsError> {
         let pool = self.pool().clone();
 
-        tokio::task::spawn_blocking(move || {
+        super::request_blocking(move || {
             let conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -96,7 +96,7 @@ impl ConceptMapOperations for SqliteTerminologyBackend {
     ) -> Result<ClosureResponse, HtsError> {
         let pool = self.pool().clone();
 
-        tokio::task::spawn_blocking(move || {
+        super::request_blocking(move || {
             let conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -138,7 +138,7 @@ impl ConceptMapOperations for SqliteTerminologyBackend {
         // `_summary=true`: metadata only, as for CodeSystem / ValueSet.
         let summary = query.summary.as_deref() == Some("true");
 
-        tokio::task::spawn_blocking(move || {
+        super::request_blocking(move || {
             let mut conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -465,6 +465,7 @@ fn closure_sync(conn: &Connection, req: &ClosureRequest) -> Result<ClosureRespon
     }
 
     let mut groups: Vec<serde_json::Value> = Vec::new();
+    let mut budget = crate::backends::closure::TargetBudget::default();
 
     for (system_url, codes) in &by_system {
         // Look up the internal code_system.id, picking the latest version when
@@ -488,7 +489,10 @@ fn closure_sync(conn: &Connection, req: &ClosureRequest) -> Result<ClosureRespon
         let wanted: HashSet<&str> = codes.iter().copied().collect();
         let mut ancestors = Vec::with_capacity(codes.len());
         for code in &codes {
-            ancestors.push(input_ancestors(conn, &system_id, code, &wanted)?);
+            super::request_scope::check()?;
+            let above = input_ancestors(conn, &system_id, code, &wanted)?;
+            budget.charge(code, &above)?;
+            ancestors.push(above);
         }
         let elements = crate::backends::closure::closure_elements(&codes, &ancestors);
 

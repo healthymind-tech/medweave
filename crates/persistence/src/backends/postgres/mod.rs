@@ -121,7 +121,7 @@ pub use schema::{
 /// SQL of fork migration `hm-0020-idp-core` (checked against helios-idp).
 pub use schema::{FORK_IDP_ACCOUNTS, FORK_IDP_ACCOUNTS_SQL, FORK_IDP_CORE, FORK_IDP_CORE_SQL};
 pub use sof_views::StoredViewsReport;
-pub use tls::{PostgresSslMode, PostgresTlsSettings};
+pub use tls::{PostgresChannelBinding, PostgresSslMode, PostgresTlsSettings};
 
 pub use tenant_copy::{
     COPY_STOPPED, TenantCopyEvent, TenantCopyOptions, TenantCopyPlan, TenantCopyReport,

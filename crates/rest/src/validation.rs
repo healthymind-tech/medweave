@@ -1316,8 +1316,15 @@ impl ValidationService {
         }
     }
 
+    /// Sets where tenants' stored StructureDefinitions are loaded from. The
+    /// first source set stays; later calls change nothing.
+    pub fn attach_profile_source(&self, source: Arc<dyn StoredProfileSource>) {
+        let _ = self.profile_source.set(source);
+    }
+
     /// Fold a stored StructureDefinition into the tenant's profile registry
-    /// (called after successful StructureDefinition writes). Conversion
+    /// (called after successful StructureDefinition writes), in place of what
+    /// the previous version of the same resource registered. Conversion
     /// failures are logged, never fatal — the write itself already
     /// succeeded.
     ///
@@ -4037,5 +4044,195 @@ mod remote_terminology_redaction_tests {
             .expect_err("the server answers 503");
         assert_redacted(err.message(), &addr.to_string());
         assert!(err.message().contains("503"), "{}", err.message());
+    }
+}
+
+#[cfg(test)]
+mod stored_profile_tests {
+    use super::*;
+
+    const TENANT: &str = "t1";
+    const PROFILE: &str = "http://example.org/StructureDefinition/birthdate-required";
+
+    fn invalid_patient() -> Value {
+        json!({"resourceType": "Patient", "birthDate": "not-a-date", "gender": 5})
+    }
+
+    fn permissive_patient(url: &str, name: &str) -> Value {
+        json!({
+            "resourceType": "StructureDefinition",
+            "id": "shadow",
+            "url": url,
+            "name": name,
+            "status": "active",
+            "kind": "resource",
+            "abstract": false,
+            "type": "Patient",
+            "derivation": "specialization",
+            "differential": {"element": [
+                {"id": "Patient", "path": "Patient"},
+                {"id": "Patient.birthDate", "path": "Patient.birthDate",
+                 "type": [{"code": "string"}]},
+                {"id": "Patient.gender", "path": "Patient.gender",
+                 "type": [{"code": "integer"}]}
+            ]}
+        })
+    }
+
+    async fn issues_for(service: &ValidationService, resource: &Value) -> Vec<ValidationError> {
+        service
+            .validate_resource(FhirVersion::R4, resource, Vec::new(), Some(TENANT))
+            .await
+    }
+
+    /// A stored StructureDefinition whose `name` is a core resource name does
+    /// not replace the core schema of that name.
+    #[tokio::test]
+    async fn a_profile_named_like_a_core_type_does_not_replace_it() {
+        let service = ValidationService::new();
+        assert!(has_errors(&issues_for(&service, &invalid_patient()).await));
+
+        service.upsert_stored_profile(
+            TENANT,
+            FhirVersion::R4,
+            &permissive_patient(
+                "https://example.invalid/StructureDefinition/anything",
+                "Patient",
+            ),
+        );
+
+        let issues = issues_for(&service, &invalid_patient()).await;
+        assert!(has_errors(&issues), "{issues:?}");
+        assert!(
+            issues.iter().any(|issue| issue.path == "Patient.birthDate"),
+            "{issues:?}"
+        );
+    }
+
+    /// A stored StructureDefinition whose `url` is a core canonical, or a bare
+    /// core name, is not registered.
+    #[tokio::test]
+    async fn a_profile_with_a_core_url_is_not_registered() {
+        for url in ["http://hl7.org/fhir/StructureDefinition/Patient", "Patient"] {
+            let service = ValidationService::new();
+            service.upsert_stored_profile(
+                TENANT,
+                FhirVersion::R4,
+                &permissive_patient(url, "Shadow"),
+            );
+
+            let overlay_hit = service
+                .tenant_overlay(Some(TENANT), FhirVersion::R4)
+                .and_then(|overlay| overlay.resolve(url));
+            assert!(overlay_hit.is_none(), "{url} was registered");
+
+            let issues = issues_for(&service, &invalid_patient()).await;
+            assert!(has_errors(&issues), "{url}: {issues:?}");
+        }
+    }
+
+    /// A stored profile is still applied when a resource claims its canonical
+    /// url, and is reachable under that url only.
+    #[tokio::test]
+    async fn a_profile_is_resolved_by_its_canonical_url() {
+        let service = ValidationService::new();
+        service.upsert_stored_profile(
+            TENANT,
+            FhirVersion::R4,
+            &json!({
+                "resourceType": "StructureDefinition",
+                "id": "birthdate-required",
+                "url": PROFILE,
+                "name": "BirthDateRequired",
+                "status": "active",
+                "kind": "resource",
+                "abstract": false,
+                "type": "Patient",
+                "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Patient",
+                "derivation": "constraint",
+                "differential": {"element": [
+                    {"id": "Patient", "path": "Patient"},
+                    {"id": "Patient.birthDate", "path": "Patient.birthDate", "min": 1}
+                ]}
+            }),
+        );
+
+        let overlay = service
+            .tenant_overlay(Some(TENANT), FhirVersion::R4)
+            .expect("tenant overlay");
+        assert!(overlay.resolve(PROFILE).is_some());
+        assert!(overlay.resolve("BirthDateRequired").is_none());
+
+        let plain = json!({"resourceType": "Patient"});
+        assert!(!has_errors(&issues_for(&service, &plain).await));
+
+        let claiming = json!({"resourceType": "Patient", "meta": {"profile": [PROFILE]}});
+        let issues = issues_for(&service, &claiming).await;
+        assert!(has_errors(&issues), "{issues:?}");
+    }
+
+    /// Serves whatever `definitions` holds, on one page.
+    #[derive(Default)]
+    struct MutableSource {
+        definitions: std::sync::Mutex<Vec<Value>>,
+    }
+
+    #[async_trait]
+    impl StoredProfileSource for MutableSource {
+        async fn page(
+            &self,
+            _tenant: &str,
+            _version: FhirVersion,
+            _cursor: Option<String>,
+        ) -> Result<StoredProfilePage, String> {
+            Ok(StoredProfilePage {
+                definitions: self.definitions.lock().unwrap().clone(),
+                next: None,
+            })
+        }
+    }
+
+    fn birthdate_required() -> Value {
+        json!({
+            "resourceType": "StructureDefinition",
+            "id": "birthdate-required",
+            "url": PROFILE,
+            "name": "BirthdateRequired",
+            "status": "active",
+            "kind": "resource",
+            "abstract": false,
+            "type": "Patient",
+            "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Patient",
+            "derivation": "constraint",
+            "differential": {"element": [
+                {"id": "Patient", "path": "Patient"},
+                {"id": "Patient.birthDate", "path": "Patient.birthDate", "min": 1}
+            ]}
+        })
+    }
+
+    /// A load that ran within the settle time of a change is repeated once
+    /// that time has passed, so a storage read that trailed the change (here
+    /// a purge that names no id) does not stand.
+    #[tokio::test]
+    async fn a_load_soon_after_a_change_is_repeated_when_storage_has_settled() {
+        let source = Arc::new(MutableSource::default());
+        *source.definitions.lock().unwrap() = vec![birthdate_required()];
+        let service = ValidationService {
+            profile_settle: Duration::from_millis(200),
+            ..Default::default()
+        };
+        service.attach_profile_source(source.clone());
+        let claiming = json!({"resourceType": "Patient", "meta": {"profile": [PROFILE]}});
+        assert!(has_errors(&issues_for(&service, &claiming).await));
+
+        // Purged, but the source still returns the definition for a while.
+        service.reset_stored_profiles(TENANT);
+        assert!(has_errors(&issues_for(&service, &claiming).await));
+
+        source.definitions.lock().unwrap().clear();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        assert!(!has_errors(&issues_for(&service, &claiming).await));
     }
 }

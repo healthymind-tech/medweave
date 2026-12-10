@@ -61,6 +61,7 @@ helios-endpoints = { path = "../endpoints", version = "0.2.12" }
 async-trait = "0.1"
 axum = { version = "0.8", features = ["json", "query"] }
 futures = "0.3"
+indexmap = "2"
 bytes = "1"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
@@ -93,7 +94,7 @@ octofhir-ucum = "0.9.3"
 unicode-normalization = "0.1"
 
 # SQLite (default)
-rusqlite = { version = "0.41", features = ["bundled"], optional = true }
+rusqlite = { version = "0.41", features = ["bundled", "hooks"], optional = true }
 r2d2 = { version = "0.8", optional = true }
 r2d2_sqlite = { version = "0.36", default-features = false, optional = true }
 
