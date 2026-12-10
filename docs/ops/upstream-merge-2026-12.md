@@ -432,3 +432,48 @@ tests (`concept_map_owner_claims_its_id_contract`, the id-only hijack check)
 are restored for SQLite and PostgreSQL; one difference kept: the same
 (url, version) re-imported by its owner under a new id moves to that id
 (the fork's declared-id model), where upstream keeps the stored id.
+
+---
+
+## Stage 3 — v0.2.12
+
+Base: `hm/upstream-v0.2.11`. Upstream: 5 commits — SQL-on-FHIR
+materialized views of stored ViewDefinitions on PostgreSQL (#3272, #3389).
+9 conflicts: version strings (workspace and every path dependency now
+0.2.12; `Cargo.lock`), README (fork text) and the PostgreSQL module
+exports (both). Merge `e355c8a77`; stage 2's later commits merged in.
+
+### Decision: materialized views off by default
+Upstream defaults `HFS_SOF_MATERIALIZED_VIEWS` to `true`: every stored
+ViewDefinition gets a stored copy kept current by triggers on `resources`
+inside the writing transaction (bulk loads defer to a rebuild). MedWeave
+defaults it to **`false`** (`ServerConfig::default` and the CLI/env
+default; `for_testing()` keeps it on so upstream's suites still exercise
+the feature). With it off, startup removes any triggers, catalog and tables
+an earlier run left, and every view is compiled per query as before.
+Related settings (only read when on): `HFS_SOF_MATERIALIZED_VIEWS_INTERVAL_SECS`
+(5), `HFS_SOF_MATERIALIZED_VIEWS_WAIT_SECS` (15). Turning it on is a
+separate, benchmarked change.
+
+### Verification
+- Production-features check clean; GitHub CI and UI workflows (below).
+- Rehearsal on the production dump: HTS listening after 11 s (background
+  package import running, `/health` reports it), HFS 2 s later, schema 57,
+  18 hm migrations, 0 invalid indexes, smoke 44/44 OK, 0 ERROR lines. The
+  only triggers on `resources` are the fork's 8 (change feed, search-index
+  follow, SearchParameter epoch) — no materialized-view trigger.
+- Bench stage 3 vs stage 2 (alternating; SQLite 3, PostgreSQL 6 rounds,
+  `HFS_TERMINOLOGY=off` on PG):
+
+| rps | SQLite s2 | SQLite s3 | Δ | PG s2 | PG s3 | Δ (medians) | Δ (paired) |
+|---|---|---|---|---|---|---|---|
+| create, 1 VU | 435.3 | 479.6 | +10.2% | 122.6 | 121.4 | −1.0% | −1.0% |
+| create, 8 VUs | 429.5 | 434.0 | +1.0% | 987.9 | 988.1 | 0.0% | +0.1% |
+| read, 8 VUs | 9405 | 10214 | +8.6% | 4225 | 4245 | +0.5% | +0.3% |
+
+The write path with materialized views off equals stage 2 (the SQLite gains
+are run-to-run noise on the shared box, not a code change).
+
+### Behaviour changes, environment, migrations
+None for clients with the default. No schema change (the catalog and
+tables are created only when the feature is on). No compose change.
