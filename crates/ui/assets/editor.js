@@ -96,6 +96,9 @@
 
   var resourceType = messages.type;
   var resourceId = messages.id;
+  /* Both come from the page's query string and go into fetch paths. */
+  var identityValid = window.HfsSaveTarget.isValidType(resourceType) &&
+    (!resourceId || window.HfsSaveTarget.isValidId(resourceId));
   var confirmed = null;
   var saving = false;
   var deleting = false;
@@ -138,7 +141,7 @@
   }
   function confirmIdentity(resource) {
     if (!resource || resource.resourceType !== resourceType ||
-        !/^[A-Za-z0-9.-]{1,64}$/.test(resource.id || "")) return;
+        !window.HfsSaveTarget.isValidId(resource.id)) return;
     confirmed = { type: resourceType, id: resource.id, url: resource.url, code: resource.code };
     resourceId = resource.id;
     subject.classList.remove("ds-subject--target");
@@ -269,6 +272,10 @@
   /* ---- loading --------------------------------------------------------- */
 
   function load() {
+    if (!identityValid) {
+      say(messages.msgLoadError, "error");
+      return Promise.resolve();
+    }
     var resource = resourceId
       ? fetch(fhirUrl("/" + resourceType + "/" + resourceId), { headers: fhirHeaders() })
           .then(function (response) {

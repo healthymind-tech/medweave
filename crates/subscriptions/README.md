@@ -239,6 +239,10 @@ A Subscription's endpoint is written by whoever can write the resource, so rest-
 
 `HFS_SUBSCRIPTION_ALLOW_PRIVATE_ENDPOINTS=true` lifts the first two rules for local development and CI. Deliveries made through an HTTP proxy are resolved by the proxy and are outside these checks.
 
+Some Subscription headers are never sent on a rest-hook or FHIR Messaging delivery, because they would change which backend answers or how the request is framed: `Host`, `Content-Length`, `Transfer-Encoding`, the hop-by-hop headers `Connection`, `Keep-Alive`, `TE`, `Trailer` and `Upgrade`, and any `Proxy-*` header. Each one is skipped with a `warn` log and the delivery goes ahead without it. Credentials such as `Authorization` and API-key headers are sent as written.
+
+A channel may carry at most 64 headers; a Subscription with more is not registered. A delivery that panics counts as a failed delivery and the notifications queued behind it are dropped, and a handshake that panics sets the Subscription to `error`. Both are counted in the dispatch snapshot (`panicked_deliveries`, `panicked_activations`).
+
 ## Enabling in HFS
 
 The subscription engine is an optional feature in `helios-rest` and `helios-hfs`:
@@ -423,6 +427,10 @@ After a successful bind message, the server sends a handshake notification bundl
 The WebSocket protocol is **unidirectional** (server → client) after binding. Additional bind messages on the same connection are rejected; close frames trigger graceful cleanup.
 
 **Deadlines and queueing:** a connection that sends no bind message within 10 seconds is closed (`1008 bind-timeout`). Each bound client has a queue of 256 notifications; a client that stops reading its socket is given 30 seconds to accept a frame and is dropped once its queue is full, so a stalled client retains no further notifications in the server. It reconnects with a new binding token and replays missed events through `$events`.
+
+**Incoming message size:** the server reads only the bind message, so a client message or frame larger than 4 KiB is refused and the connection is closed with `1009 message-too-big`. Notifications the server sends are not limited by this.
+
+**Limits per subscription:** at most 16 clients are bound at a time; a further bind is closed with `1008 too-many-clients` until one disconnects. At most 16 binding tokens are outstanding (issued, unused, unexpired); a further `$get-ws-binding-token` answers `429` with `Retry-After` set to the token lifetime. Each notification is serialized once and every bound client's queue shares those bytes, so the memory a notification holds does not grow with the number of clients.
 
 **Multiple clients:** Multiple clients can bind to the same subscription simultaneously. All connected clients receive every notification.
 

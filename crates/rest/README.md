@@ -304,7 +304,8 @@ compartment, so a token that pairs `user/Patient.rs` with `patient/` grants
 gets another patient's `$everything` without the types those grants cover.
 
 Supported on every backend that supports search (SQLite, PostgreSQL,
-MongoDB, Elasticsearch, and composites); S3 standalone returns 501.
+MongoDB, Elasticsearch, and composites); S3 standalone returns 501, and its
+`/metadata` does not list Patient `everything` (#3015).
 
 ## Configuration
 
@@ -444,7 +445,7 @@ Bulk export is available on the `sqlite`, `postgres`, `sqlite-elasticsearch`, an
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `HFS_BULK_EXPORT_ENABLED` | `true` | Master switch — when `false`, all `$export` endpoints return `501`. |
+| `HFS_BULK_EXPORT_ENABLED` | `true` | Master switch — when `false`, all `$export` endpoints return `501` and `/metadata` lists none of them. |
 | `HFS_BULK_EXPORT_OUTPUT_BACKEND` | `local-fs` | Output store: `local-fs` or `s3`. |
 | `HFS_BULK_EXPORT_OUTPUT_DIR` | `${HFS_DATA_DIR}/exports` | Local-FS output root. |
 | `HFS_BULK_EXPORT_S3_BUCKET` | *(none)* | S3 bucket — required when `OUTPUT_BACKEND=s3`. |
@@ -635,6 +636,40 @@ For protected provider files (`requiresAccessToken`), HFS acquires a read-scoped
 token via SMART Backend Services (`client_credentials` + `private_key_jwt`) when
 `HFS_BULK_SUBMIT_CLIENT_ID` and `HFS_BULK_SUBMIT_PRIVATE_KEY` are set.
 
+That token is obtained with HFS's own client identity, at a provider the
+submitter names, and what it fetches is ingested into the submitter's tenant.
+So HFS presents its identity at a provider only for the tenants the operator
+mapped to it in `HFS_BULK_SUBMIT_PROVIDER_TENANTS`:
+
+```bash
+HFS_BULK_SUBMIT_PROVIDER_TENANTS="https://ehr.example.org=clinic-a|clinic-b,https://auth.lab.example=lab"
+```
+
+A kick-off whose `oauthMetadataUrl` is at a provider not mapped to the
+request's tenant is refused with `403`; the OperationOutcome names the origin
+and the entry to add. The worker checks again when it asks for a token, for the
+metadata's origin and for the token endpoint that the metadata names, so a
+submission queued before the mapping changed is refused too, with a
+manifest-level error. A token is cached per tenant, never shared between
+tenants. With authentication disabled any caller can kick off a submission for
+a mapped tenant, and the server logs a warning at startup.
+
+**Breaking change (outbound OAuth without a mapping).** Before this mapping
+existed, a server with `HFS_BULK_SUBMIT_CLIENT_ID` and
+`HFS_BULK_SUBMIT_PRIVATE_KEY` set used its identity at any provider for any
+tenant. It now maps no provider until `HFS_BULK_SUBMIT_PROVIDER_TENANTS` is set:
+every kick-off that names an `oauthMetadataUrl` is refused with `403`, and
+the server logs a startup warning saying so. To upgrade, list each Data Provider
+origin with the tenants that pull from it.
+
+A server that does not use multi-tenancy has one tenant, the default one
+(`HFS_DEFAULT_TENANT`, `default` unless set), so its providers are mapped to
+that id:
+
+```bash
+HFS_BULK_SUBMIT_PROVIDER_TENANTS="https://ehr.example.org=default"
+```
+
 The `oauthMetadataUrl`, the `manifestUrl` and the file URLs all come from the
 submitter, so the token never leaves for a host the submitter chose: it is
 attached only to a request whose origin is the token endpoint's own, or one
@@ -653,7 +688,13 @@ the server log only: the HTTP status, the transport error, a manifest that
 does not parse, a file that is not the JWE its `fileEncryptionKey` promises,
 an unsupported `Content-Encoding`, or a body above its byte ceiling. The
 submitter's error artifact says that the fetch failed, not what the address
-answered, so `$bulk-submit` cannot be used to map the network around HFS.
+answered, so `$bulk-submit` cannot be used to map the network around HFS. Nor
+can it reach that network: every `$bulk-submit` request (the manifest, the
+metadata document, the token endpoint it names, a file, and every redirect
+hop) goes through the outbound policy, which refuses loopback, private,
+link-local and cloud-metadata addresses, by literal or by resolution, unless
+`HFS_OUTBOUND_ALLOW` lists them (upstream's `HFS_BULK_SUBMIT_ALLOW_PRIVATE_NETWORKS`
+is not used: the outbound policy covers it).
 
 HFS publishes the public half of that key at
 `GET /.well-known/bulk-submit-jwks.json`, which needs no authentication. A
@@ -757,11 +798,11 @@ which subject failed without parsing the message.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `HFS_SOF_ENABLED` | `true` | Master switch for SQL-on-FHIR operations (`$sql-run`, `$sql-export`). |
+| `HFS_SOF_ENABLED` | `true` | Master switch for SQL-on-FHIR operations (`$sql-run`, `$sql-export`). When `false`, `/metadata` lists neither. |
 | `HFS_SOF_SQLQUERY_MAX_ROWS` | `100000` | Maximum rows in a SQL Query's own result (`$sql-run`, `$sql-export`). Rows beyond it are silently dropped, not an error. |
-| `HFS_SOF_SQLQUERY_MAX_SOURCE_ROWS_PER_VD` | `1000000` | Maximum rows materialized per SQL Query dependency (a `depends-on` ViewDefinition or SQL View) by `$sql-run` and `$sql-export`. A dependency that produces more fails the request with a `422` naming it. Each dependency is materialized before the query's `WHERE` runs; a plain `column = literal` / `<>` / `IS [NOT] NULL` filter of a single-table query on a typed top-level column is pushed into the view first, so only the rows it keeps count. Otherwise narrow the view with its own `where`, or raise this limit. |
+| `HFS_SOF_SQLQUERY_MAX_SOURCE_ROWS_PER_VD` | `1000000` | MongoDB and S3 only: maximum rows materialized per SQL Query dependency (a `depends-on` ViewDefinition or SQL View). There each dependency is materialized before the query's `WHERE` runs; one that produces more fails the request with a `422` naming it (narrow the view with its own `where`, or raise this limit). Not used on SQLite and PostgreSQL, which run the query inside the primary database and materialize nothing |
 | `HFS_SOF_SQLQUERY_MAX_VDS` | `16` | Maximum nodes in a SQL Query's resolved dependency graph: every ViewDefinition and SQL View Library reached, not just the direct `depends-on` entries. Resolution stops with a `422` at the first node past this limit, before any further dependency is fetched. A Library may also declare at most 4 × this many `depends-on` entries (64 by default). |
-| `HFS_SOF_SQLQUERY_TIMEOUT_SECS` | `30` | Hard timeout, seconds, for each SQL statement a SQL Query runs: the subject's SQL, each SQL View's SQL, and the materialization of each ViewDefinition it depends on. On PostgreSQL the view's statement runs under this budget (`SET LOCAL statement_timeout` on its own transaction), so `HFS_PG_STATEMENT_TIMEOUT_MS` does not cut it short. A query that runs out of it answers `504` with an OperationOutcome code of `timeout`. A `$sql-export` job bounds each statement the same way but not the read of a dependency as a whole, and a job that runs out of the limit fails with `504` / `timeout`. |
+| `HFS_SOF_SQLQUERY_TIMEOUT_SECS` | `30` | Timeout, seconds, for a SQL Query. On SQLite and PostgreSQL the query is one statement in the primary database and this bounds it (on PostgreSQL as `SET LOCAL statement_timeout`, so `HFS_PG_STATEMENT_TIMEOUT_MS` does not cut it short). On MongoDB and S3 it bounds each step: the query's own SQL, each SQL View's, and the materialization of each ViewDefinition it depends on; a `$sql-export` job there bounds each statement but not the read of a dependency as a whole. Exceeding it answers `504` with code `timeout` |
 | `HFS_SOF_RUNNER_HEADER` | `false` | Add an `X-HFS-Runner` response header naming the runner that served a `$sql-run` ViewDefinition request (`sqlite-indb`, `postgres-indb`, `in-process`). Off by default: it discloses the storage backend; turn it on for debugging. |
 | `HFS_EXPORT_SINK` | `fs` | Output sink for finished shards: `fs` (local filesystem) or `s3`. Any other value fails startup, and `s3` fails startup on a build without the `s3` feature. Not checked when `HFS_SOF_ENABLED=false`. |
 | `HFS_EXPORT_DIR` | `./exports` | Root directory for the `fs` sink. Job directories and output files are created owner-only (`0700` / `0600`) on Unix. |
@@ -1116,6 +1157,31 @@ Likewise `search-type` and the `searchParam`, `searchInclude` and
 (`SearchProvider::supports_search`, #514): a standalone S3 deployment answers
 every search `501`, and its `/metadata` lists none of them. A composite answers
 for the provider its search reaches, so `s3-elasticsearch` advertises search.
+
+Where the storage searches, `searchParam` lists only the parameters it serves
+(`SearchProvider::serves_search_param`, #2593), the common `_text` and
+`_content` included, and `searchInclude` / `searchRevInclude` drop each
+`Type:code` whose reference parameter it does not serve. `_list` and `_in`,
+which this layer resolves into an `_id` filter, are listed where the storage
+serves `_id`. A composite is listed only when each of its components is in the
+registry and served. No backend evaluates `Location.near` (or, from R5,
+`Location.contains` and `Composition.section-text`), so none lists them, and
+MongoDB, which answers `_text` and `_content` with `501`, lists neither.
+
+The operations that a deployment may not serve are listed only where it serves
+them, from the same thing each handler checks before answering `501` (#3015):
+- `export`, `patient-export`, `group-export`, the Patient and Group `export`
+  entries, and `instantiates` (the bulk-data CapabilityStatement): where
+  `HFS_BULK_EXPORT_ENABLED` is on and a bulk-export job store is wired. Standalone
+  S3 has none, and neither does a build without the `sqlite` feature on the
+  backends whose job store is a SQLite sidecar;
+- `bulk-submit` and `bulk-submit-status`: where `HFS_BULK_SUBMIT_ENABLED` is on
+  and a bulk-submit job store is wired (not on S3 in `bucket-per-tenant` mode
+  without `HFS_S3_SYSTEM_BUCKET`);
+- Patient `everything`: where the storage searches, as for `search-type`;
+- `sql-run`: where a SOF runner is wired, that is where `HFS_SOF_ENABLED` is on,
+  and `sql-export` where its export controller is; `reindex` where there is an
+  index to rebuild.
 
 ### Current Limitations
 

@@ -61,7 +61,7 @@ impl PatientCompartmentMatcher {
             resource_type: resource_type.to_string(),
             params,
             plain_paths,
-            extractor: SearchParameterExtractor::new(registry),
+            extractor: SearchParameterExtractor::new(registry, version),
         }
     }
 

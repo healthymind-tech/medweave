@@ -13,12 +13,12 @@
   <!-- The global search (topbar combobox, assets/search.js). -->
   <link rel="stylesheet" href="{{ status.assets() }}/search.css">
   <meta name="hm-build" content="{{ status.build_id() }}">
-  <!-- htmx settings for in-place navigation: history snapshots of #main
-       only (the sidebar is never part of a snapshot), no inline styles; a
-       page missing from the snapshot cache (a full-load page keeps itself
-       out of it, shell.js) is reloaded, never fetched into the live page,
-       which would run its scripts a second time. -->
-  <meta name="htmx-config" content='{"historyCacheSize":20,"includeIndicatorStyles":false,"allowEval":false,"scrollIntoViewOnBoost":false,"refreshOnHistoryMiss":true}'>
+  <!-- htmx settings for in-place navigation: no inline styles; no page
+       snapshots in localStorage (upstream #2930: they would outlive the
+       session and the sign-out, and hold patient data), so a back navigation
+       misses the cache and reloads the page, never fetching it into the live
+       page, which would run its scripts a second time. -->
+  <meta name="htmx-config" content='{"historyCacheSize":0,"includeIndicatorStyles":false,"allowEval":false,"scrollIntoViewOnBoost":false,"refreshOnHistoryMiss":false}'>
   <!-- The effective tenant for browser-issued FHIR calls (#344). -->
   <meta name="hfs-tenant" content="{{ status.tenant_id() }}">
   <!-- Where the FHIR API lives, as seen from the browser: the path of

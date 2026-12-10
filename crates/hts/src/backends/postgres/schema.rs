@@ -244,7 +244,9 @@ CREATE TABLE IF NOT EXISTS concept_maps (
     target_uri    TEXT,
     status        TEXT NOT NULL DEFAULT 'active',
     resource_json JSONB,
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    -- See code_systems.authority_rank.
+    authority_rank INTEGER
 );
 -- Multi-version like code_systems: one row per (url, version). Databases
 -- created with `url TEXT NOT NULL UNIQUE` drop that constraint here (before,
@@ -308,6 +310,11 @@ CREATE TABLE IF NOT EXISTS concept_closure (
 -- Reverse lookup: all ancestors of a given descendant code.
 CREATE INDEX IF NOT EXISTS idx_closure_descendant
     ON concept_closure(system_id, descendant_code);
+-- Systems whose closure was kept across a deferred (chunked) write and no
+-- longer covers every concept; rebuilt at the next finalize or startup.
+CREATE TABLE IF NOT EXISTS concept_closure_stale (
+    system_id TEXT PRIMARY KEY REFERENCES code_systems(id) ON DELETE CASCADE
+);
 
 -- ── Reference set membership ──────────────────────────────────────────────────
 -- Active members of SNOMED CT Simple reference sets (RF2
@@ -423,6 +430,15 @@ BEGIN
           AND attname = 'authority_rank' AND NOT attisdropped
     ) THEN
         ALTER TABLE value_sets ADD COLUMN authority_rank INTEGER;
+        added := true;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = to_regclass(format('%I.%I', current_schema(), 'concept_maps'))
+          AND attname = 'authority_rank' AND NOT attisdropped
+    ) THEN
+        ALTER TABLE concept_maps ADD COLUMN authority_rank INTEGER;
         added := true;
     END IF;
 
@@ -595,6 +611,43 @@ DROP TRIGGER IF EXISTS trg_terminology_epoch ON concept_maps;
 CREATE TRIGGER trg_terminology_epoch
     AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON concept_maps
     FOR EACH STATEMENT EXECUTE FUNCTION hts_bump_terminology_epoch();
+
+-- ── Native importer rank backfill (issue #2899) ────────────────────────────────
+-- Rank the CodeSystem rows the native importers wrote as owned (0). They were
+-- left NULL when they predate authority_rank, and ranked 1 (unknown) by every
+-- importer but SNOMED CT and LOINC, so an unattributed bundle could replace
+-- them; their ledger entries are kept, so they are never re-imported to be
+-- ranked. Only the importer's own row is promoted, matched by URL and by the
+-- id the importer assigns (alone or followed by '|<version>'): another
+-- source's row at the same URL keeps its rank (#3160), and so does a
+-- 'not-present' row, which is a package placeholder.
+-- The (URL, id) list is `crate::import::NATIVE_OWNED_SYSTEMS`; a test keeps
+-- the two in step. Mirrors sqlite/schema.rs::migrate_native_authority_rank.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM bootstrap_imports WHERE path = '#migration:native-authority-rank-2899'
+    ) THEN
+        UPDATE code_systems SET authority_rank = 0
+         WHERE (authority_rank IS NULL OR authority_rank = 1)
+           AND content <> 'not-present'
+           AND (
+               (url = 'http://snomed.info/sct' AND (id = 'snomed-ct' OR id LIKE 'snomed-ct|%'))
+            OR (url = 'http://loinc.org' AND (id = 'loinc' OR id LIKE 'loinc|%'))
+            OR (url = 'http://www.nlm.nih.gov/research/umls/rxnorm' AND (id = 'rxnorm' OR id LIKE 'rxnorm|%'))
+            OR (url = 'http://unitsofmeasure.org' AND (id = 'ucum' OR id LIKE 'ucum|%'))
+            OR (url = 'http://hl7.org/fhir/sid/icd-10-cm' AND (id = 'icd10cm' OR id LIKE 'icd10cm|%'))
+            OR (url = 'http://hl7.org/fhir/sid/icd-9-cm' AND (id = 'icd9cm' OR id LIKE 'icd9cm|%'))
+            OR (url = 'http://hl7.org/fhir/sid/ndc' AND (id = 'ndc' OR id LIKE 'ndc|%'))
+            OR (url = 'http://www.nlm.nih.gov/mesh' AND (id = 'mesh' OR id LIKE 'mesh|%'))
+            OR (url = 'http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl' AND (id = 'nci-thesaurus' OR id LIKE 'nci-thesaurus|%'))
+            OR (url = 'http://nucc.org/provider-taxonomy' AND (id = 'nucc' OR id LIKE 'nucc|%'))
+            OR (url = 'http://dicom.nema.org/resources/ontology/DCM' AND (id = 'dicom' OR id LIKE 'dicom|%'))
+           );
+        INSERT INTO bootstrap_imports (path, content_hash, size_bytes)
+        VALUES ('#migration:native-authority-rank-2899', '', 0);
+    END IF;
+END $$;
 ";
 
 /// Advisory lock key guarding bootstrap terminology import
@@ -639,6 +692,27 @@ where
 
     result
 }
+
+#[cfg(test)]
+mod tests {
+    /// The PostgreSQL backfill lists the native systems as SQL literals; it
+    /// must name exactly [`crate::import::NATIVE_OWNED_SYSTEMS`].
+    #[test]
+    fn native_backfill_names_every_native_owned_system() {
+        let start = super::SCHEMA
+            .find("#migration:native-authority-rank-2899")
+            .expect("the native backfill block");
+        let block = &super::SCHEMA[start..];
+        let block = &block[..block.find("END $$;").unwrap()];
+        let listed = block.matches("'http").count();
+        assert_eq!(listed, crate::import::NATIVE_OWNED_SYSTEMS.len(), "{block}");
+        for (url, id) in crate::import::NATIVE_OWNED_SYSTEMS {
+            let condition = format!("(url = '{url}' AND (id = '{id}' OR id LIKE '{id}|%'))");
+            assert!(block.contains(&condition), "{condition} is missing");
+        }
+    }
+}
+
 
 /// Apply the HTS PostgreSQL schema to the given client connection.
 ///
@@ -1089,6 +1163,11 @@ pub async fn build_concept_closure_pg(
             &[&system_id],
         )
         .await?;
+        tx.execute(
+            "DELETE FROM concept_closure_stale WHERE system_id = $1",
+            &[&system_id],
+        )
+        .await?;
         tx.commit().await?;
         return Ok(());
     }
@@ -1125,6 +1204,11 @@ pub async fn build_concept_closure_pg(
     // than batched INSERTs for SNOMED CT's ~10 M pairs.
     tx.execute(
         "DELETE FROM concept_closure WHERE system_id = $1",
+        &[&system_id],
+    )
+    .await?;
+    tx.execute(
+        "DELETE FROM concept_closure_stale WHERE system_id = $1",
         &[&system_id],
     )
     .await?;
@@ -1199,7 +1283,7 @@ pub async fn migrate_concept_closure_pg(
     let systems_needing_closure: Vec<String> = client
         .query(
             "SELECT cs.id FROM code_systems cs
-             WHERE EXISTS (
+             WHERE (EXISTS (
                        SELECT 1 FROM concept_hierarchy h
                        WHERE  h.system_id = cs.id
                        LIMIT  1
@@ -1208,6 +1292,10 @@ pub async fn migrate_concept_closure_pg(
                        SELECT 1 FROM concept_closure c
                        WHERE  c.system_id = cs.id
                        LIMIT  1
+                   ))
+                OR EXISTS (
+                       SELECT 1 FROM concept_closure_stale s
+                       WHERE  s.system_id = cs.id
                    )",
             &[],
         )
@@ -1218,6 +1306,18 @@ pub async fn migrate_concept_closure_pg(
 
     for sid in &systems_needing_closure {
         build_concept_closure_pg(client, sid).await?;
+        // Expansions answered from the stale closure were stored; drop them
+        // so the rebuilt closure is what the next `$expand` reads.
+        client
+            .execute(
+                "DELETE FROM value_set_expansions WHERE value_set_id IN (
+                     SELECT e.value_set_id FROM value_set_expansions e
+                     JOIN code_systems cs ON cs.url = e.system_url
+                     WHERE cs.id = $1
+                 )",
+                &[sid],
+            )
+            .await?;
     }
     Ok(systems_needing_closure.len())
 }

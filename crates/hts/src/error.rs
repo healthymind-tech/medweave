@@ -16,6 +16,7 @@
 //! | [`VsInvalid`] | 400 | `invalid` | `vs-invalid` |
 //! | [`Internal`] | 500 | `exception` | `exception` |
 //! | [`StorageError`] | 500 | `exception` | `exception` |
+//! | [`Conflict`] | 409 | `conflict` | `conflict` |
 //! | [`PreconditionFailed`] | 412 | `conflict` | `conflict` |
 //! | [`TooCostly`] | 422 | `too-costly` | `too-costly` |
 //!
@@ -25,6 +26,7 @@
 //! [`VsInvalid`]: HtsError::VsInvalid
 //! [`Internal`]: HtsError::Internal
 //! [`StorageError`]: HtsError::StorageError
+//! [`Conflict`]: HtsError::Conflict
 //! [`PreconditionFailed`]: HtsError::PreconditionFailed
 //! [`TooCostly`]: HtsError::TooCostly
 //! [`Coded`]: HtsError::Coded
@@ -79,6 +81,11 @@ pub enum HtsError {
     #[error("Storage error: {0}")]
     StorageError(String),
 
+    /// A weaker-ranked source tried to replace content an authoritative
+    /// source owns (upstream #2781/#2905). Maps to HTTP 409.
+    #[error("Resource conflict: {0}")]
+    Conflict(String),
+
     /// An optimistic-concurrency conflict: the `If-Match` version does not
     /// match the stored version.  Maps to HTTP 412.
     #[error("Precondition failed: {0}")]
@@ -112,6 +119,21 @@ pub struct CodedIssue {
 }
 
 impl HtsError {
+    /// The `too-costly` error for an expansion of `total` codes over `limit`.
+    ///
+    /// `subject` names what was expanded (`"ValueSet expansion"`,
+    /// `"Implicit ValueSet expansion"`). The limit in force is
+    /// `HTS_MAX_EXPANSION_SIZE` unless the request moved it with the
+    /// `X-TOO-COSTLY-THRESHOLD` header, which can raise it no further than
+    /// `HTS_MAX_EXPANSION_SIZE_CEILING`, so the message names both settings.
+    pub fn expansion_too_costly(subject: &str, total: impl std::fmt::Display, limit: u32) -> Self {
+        HtsError::TooCostly(format!(
+            "{subject} contains {total} codes which exceeds the server limit of {limit} \
+             (HTS_MAX_EXPANSION_SIZE; the X-TOO-COSTLY-THRESHOLD header can move it \
+             for one request, up to HTS_MAX_EXPANSION_SIZE_CEILING)"
+        ))
+    }
+
     /// An [`HtsError::Coded`] error.
     pub fn coded(
         code: &'static str,
@@ -136,6 +158,7 @@ impl HtsError {
                 StatusCode::BAD_REQUEST
             }
             HtsError::Internal(_) | HtsError::StorageError(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            HtsError::Conflict(_) => StatusCode::CONFLICT,
             HtsError::PreconditionFailed(_) => StatusCode::PRECONDITION_FAILED,
             HtsError::TooCostly(_) => StatusCode::UNPROCESSABLE_ENTITY,
         }
@@ -182,7 +205,9 @@ impl HtsError {
             HtsError::Internal(msg) | HtsError::StorageError(msg) => {
                 ("exception", "exception", msg.as_str(), None)
             }
-            HtsError::PreconditionFailed(msg) => ("conflict", "conflict", msg.as_str(), None),
+            HtsError::Conflict(msg) | HtsError::PreconditionFailed(msg) => {
+                ("conflict", "conflict", msg.as_str(), None)
+            }
             HtsError::Coded(issue) => (
                 issue.code,
                 issue.tx_code,

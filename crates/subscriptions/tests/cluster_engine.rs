@@ -483,7 +483,8 @@ async fn ws_token_minted_on_a_redeems_once_on_b() {
     let (token, expires_at) = a
         .generate_ws_token(TENANT_ID, SUB_ID)
         .await
-        .expect("mint succeeds");
+        .expect("mint succeeds")
+        .expect("under the pending-token cap");
     assert!(expires_at > Utc::now());
 
     assert_eq!(

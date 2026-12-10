@@ -63,6 +63,10 @@ pub struct AuthMiddlewareState {
     /// an administrator principal holding every scope, so the password keeps
     /// working for the console and scripts alongside SMART tokens.
     pub admin: Option<helios_admin_auth::AdminGate>,
+    /// The server's public base URL (`HFS_BASE_URL`). Behind a reverse proxy
+    /// that rewrites `Host`, a browser's `Origin` names this, not `Host`, so
+    /// the session cookie's same-origin check accepts either.
+    pub public_base_url: String,
 }
 
 /// Issuer stamped on the principal an administrator credential produces.
@@ -364,11 +368,11 @@ async fn session_bearer(
     let sessions = auth_state.sessions.as_ref()?;
     // A write must come from this origin to ride the cookie (upstream #2941):
     // `SameSite=Lax` still sends it on a sibling subdomain's POST, and a
-    // plain-HTTP browser sends no `Sec-Fetch-Site`. The public origin is the
-    // one the login's own `redirect_uri` (`/ui/callback`) names, which a
-    // `Host`-rewriting proxy leaves in the browser's `Origin`.
+    // plain-HTTP browser sends no `Sec-Fetch-Site`. The public origin
+    // (`HFS_BASE_URL`) is accepted too, since a `Host`-rewriting proxy leaves
+    // it in the browser's `Origin`.
     if helios_auth::is_cross_site(headers)
-        || helios_auth::is_foreign_write(method, headers, &sessions.config().redirect_uri)
+        || helios_auth::is_foreign_write(method, headers, &auth_state.public_base_url)
     {
         return None;
     }

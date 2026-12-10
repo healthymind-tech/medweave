@@ -236,6 +236,7 @@ async fn run_server(config: HtsConfig) -> anyhow::Result<()> {
         .with_resource_store(resource_store)
         .with_hts_pool(hts_pool)
         .with_max_expansion_size(config.max_expansion_size)
+        .with_max_expansion_size_ceiling(config.max_expansion_size_ceiling)
         .with_auto_supplements(config.auto_supplements);
     let audit = helios_hts::audit::init(&config, state.resource_store.clone()).await?;
     audit_startup(&audit, "sqlite").await;
@@ -289,6 +290,9 @@ async fn run_server_postgres(config: HtsConfig) -> anyhow::Result<()> {
 
     let backend = PostgresTerminologyBackend::new(&config.database_url).await?;
 
+    // The server is not listening yet, so no request waits on the bootstrap
+    // import or its closure rebuild: run them without the statement timeout.
+    let maintenance = backend.begin_maintenance();
     helios_hts::bootstrap::bootstrap_sync_postgres(&backend, &config).await?;
 
     // Rebuild any concept closures invalidated by bootstrap re-import, matching
@@ -306,6 +310,7 @@ async fn run_server_postgres(config: HtsConfig) -> anyhow::Result<()> {
             "Rebuilt concept closures after bootstrap"
         );
     }
+    drop(maintenance);
 
     let resource_store =
         PostgresBackend::from_named_connection_string(&config.database_url, "HTS_DATABASE_URL")
@@ -337,6 +342,7 @@ async fn run_server_postgres(config: HtsConfig) -> anyhow::Result<()> {
         .with_resource_store_pg(resource_store)
         .with_terminology_importer(Arc::new(backend.clone()))
         .with_max_expansion_size(config.max_expansion_size)
+        .with_max_expansion_size_ceiling(config.max_expansion_size_ceiling)
         .with_auto_supplements(config.auto_supplements);
     let audit = helios_hts::audit::init(&config, state.resource_store_pg.clone()).await?;
     audit_startup(&audit, "postgres").await;
@@ -493,6 +499,8 @@ async fn run_import(args: ImportArgs) -> anyhow::Result<i32> {
         #[cfg(feature = "postgres")]
         {
             let backend = PostgresTerminologyBackend::new(&args.database_url).await?;
+            // No request waits on a CLI import: no statement timeout.
+            let _maintenance = backend.begin_maintenance();
             let result = run_import_for_path(&backend, &ctx, &args, rxnorm_dir).await?;
 
             // Pre-build concept closures now so server startup only needs to

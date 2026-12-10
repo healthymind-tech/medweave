@@ -22,8 +22,8 @@ use crate::import::bundle_builder::{BuilderConcept, CodeSystemMeta, build_native
 
 // ── ICD-10-CM constants ───────────────────────────────────────────────────────
 
-const ICD10CM_URL: &str = "http://hl7.org/fhir/sid/icd-10-cm";
-const ICD10CM_ID: &str = "icd10cm";
+pub(crate) const ICD10CM_URL: &str = "http://hl7.org/fhir/sid/icd-10-cm";
+pub(crate) const ICD10CM_ID: &str = "icd10cm";
 const ICD10CM_NAME: &str = "ICD-10-CM";
 const ICD10CM_TITLE: &str =
     "ICD-10-CM (International Classification of Diseases, 10th Revision, Clinical Modification)";
@@ -91,7 +91,7 @@ pub async fn import_icd10_cm(
     let seed_bytes = build_native_batch(&meta, &[]);
     let seed_stats = backend.import_parsed(ctx, seed_bytes).await?;
     stats.code_systems = seed_stats.code_systems;
-    stats.errors.extend(seed_stats.errors);
+    stats.take_errors(seed_stats);
 
     let total = concepts.len();
     let total_batches = total.div_ceil(batch_size).max(1);
@@ -115,7 +115,7 @@ pub async fn import_icd10_cm(
         // job's `closure` step, or the next server start.
         let parsed = build_native_batch(&meta, &builder);
         let chunk = backend.import_parsed(ctx, parsed).await?;
-        stats.errors.extend(chunk.errors);
+        stats.take_errors(chunk);
 
         crate::import::progress::report_batch(batch_idx + 1, total_batches);
         eprintln!(

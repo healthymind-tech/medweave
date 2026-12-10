@@ -53,6 +53,9 @@ pub struct UpstreamClient {
     admin_authorization: Option<reqwest::header::HeaderValue>,
     /// In-process terminology (unified server); `None` = HTTP.
     local: Option<crate::in_process::InProcessUpstream>,
+    /// Largest `X-TOO-COSTLY-THRESHOLD` the expand workbench attaches. See
+    /// [`Self::with_expansion_size_ceiling`].
+    expansion_size_ceiling: u64,
 }
 
 /// Sends a built request over HTTP, or in-process when the client is
@@ -139,6 +142,7 @@ impl UpstreamClient {
             base_url,
             admin_authorization: None,
             local: None,
+            expansion_size_ceiling: HTS_UI_MAX_EXPANSION_SIZE_HINT,
         })
     }
 
@@ -166,6 +170,22 @@ impl UpstreamClient {
     /// The base URL the client is pointed at, without a trailing slash.
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    /// Set the largest `X-TOO-COSTLY-THRESHOLD` value the expand workbench
+    /// attaches (default [`HTS_UI_MAX_EXPANSION_SIZE_HINT`]). The `hts`
+    /// binary passes the ceiling its own server enforces
+    /// (`HTS_MAX_EXPANSION_SIZE_CEILING`), so the workbench never offers a
+    /// limit the server would clamp.
+    pub fn with_expansion_size_ceiling(mut self, ceiling: u64) -> Self {
+        self.expansion_size_ceiling = ceiling;
+        self
+    }
+
+    /// The largest `X-TOO-COSTLY-THRESHOLD` value the expand workbench
+    /// attaches.
+    pub fn expansion_size_ceiling(&self) -> u64 {
+        self.expansion_size_ceiling
     }
 
     /// `GET /health` — the liveness probe. Returns the parsed JSON body.
@@ -1404,6 +1424,40 @@ impl UpstreamClient {
     /// Emits [`UpstreamError::NotFound`] when no page contains a match, so
     /// the detail handlers render an OperationOutcome page shell (design doc
     /// §7.3.1 / §7.4.1 / §7.5 invariant #5) rather than a raw HTTP 404.
+    /// `{base}/{resource_type}/{id}/{operation}`, with `id` as one path
+    /// segment. The id comes from the page's own path parameter: written in
+    /// as it is, `../ValueSet/x` or `x?url=…` would address another
+    /// resource ([`helios_ui_chrome::path_segment`]). An id with no segment
+    /// form names nothing, which is [`UpstreamError::NotFound`].
+    fn instance_operation_url(
+        &self,
+        op: &'static str,
+        resource_type: &'static str,
+        id: &str,
+        operation: &'static str,
+    ) -> Result<String, OpFailure> {
+        match helios_ui_chrome::path_segment(id) {
+            Some(id) => Ok(format!(
+                "{}/{resource_type}/{id}/{operation}",
+                self.base_url
+            )),
+            None => {
+                let url = format!("{}/{resource_type}", self.base_url);
+                Err(OpFailure::new(
+                    UpstreamError::NotFound {
+                        op,
+                        url: url.clone(),
+                    },
+                    RawExchange {
+                        request_url: url,
+                        request_body: String::new(),
+                        response_body: String::new(),
+                    },
+                ))
+            }
+        }
+    }
+
     async fn resolve_canonical_url(
         &self,
         resource_type: &'static str,
@@ -1765,7 +1819,7 @@ impl UpstreamClient {
             "resourceType": "Parameters",
             "parameter": parameters,
         });
-        let url = format!("{}/CodeSystem/{}/$lookup", self.base_url, id);
+        let url = self.instance_operation_url("cs-lookup", "CodeSystem", id, "$lookup")?;
         let (raw, parsed) = self.post_parameters("cs-lookup", &url, &body).await?;
         let mut result = LookupResult {
             raw_body: raw,
@@ -2144,12 +2198,13 @@ fn parse_lookup_property(param: &Value) -> Option<LookupProperty> {
 // body for `$expand` is kept on the result so the workbench's "Raw response"
 // panel can echo it verbatim (§7.4 wireframe).
 
-/// Build-time ceiling for the `X-TOO-COSTLY-THRESHOLD` request header the
+/// Default ceiling for the `X-TOO-COSTLY-THRESHOLD` request header the
 /// VS expand workbench attaches (design doc §7.6 threshold clause,
-/// §7.4.1 F1/F4). HTS does not currently publish `HTS_MAX_EXPANSION_SIZE`
-/// on `/metadata`, `/health`, or `/metrics`, so the UI mirrors the operator
-/// configuration as a compile-time constant. Values above this ceiling are
-/// dropped from the outgoing request and rendered as a warning (§7.4).
+/// §7.4.1 F1/F4), matching the default of HTS's
+/// `HTS_MAX_EXPANSION_SIZE_CEILING`. The `hts` binary replaces it with its
+/// configured ceiling through [`UpstreamClient::with_expansion_size_ceiling`].
+/// Values above the ceiling are dropped from the outgoing request and
+/// rendered as a warning (§7.4).
 pub const HTS_UI_MAX_EXPANSION_SIZE_HINT: u64 = 100_000;
 
 /// Filters accepted by the VS browser page and its rows fragment.
@@ -2472,8 +2527,8 @@ pub struct ExpandParams {
     /// `hierarchical` (§7.4.1 F7).
     pub exclude_nested: Option<bool>,
     /// Numeric ceiling attached as `X-TOO-COSTLY-THRESHOLD` when
-    /// `Some(n) && n <= HTS_UI_MAX_EXPANSION_SIZE_HINT`. Values above the
-    /// build-time ceiling are surfaced as a warning by the caller and
+    /// `Some(n) && n <= UpstreamClient::expansion_size_ceiling()`. Values
+    /// above the ceiling are surfaced as a warning by the caller and
     /// dropped before sending (§7.4 / §7.4.1 F1 / F4).
     pub threshold: Option<u64>,
 }
@@ -2537,7 +2592,7 @@ pub struct ExpansionResult {
     /// per §7.4.1 F1/F4).
     pub requested_threshold: Option<u64>,
     /// Set to `Some(requested)` when the requested threshold was above
-    /// [`HTS_UI_MAX_EXPANSION_SIZE_HINT`] and therefore not attached as a
+    /// [`UpstreamClient::expansion_size_ceiling`] and therefore not attached as a
     /// header on the outgoing request. The template renders a warning
     /// with the ceiling exposed.
     pub ceiling_warning: Option<u64>,
@@ -2722,7 +2777,7 @@ impl UpstreamClient {
     ///
     /// Header contract: attaches `X-TOO-COSTLY-THRESHOLD: {n}` iff
     /// `params.threshold` is `Some(n)` and `n <=
-    /// HTS_UI_MAX_EXPANSION_SIZE_HINT` (§7.4 threshold clause). Above
+    /// self.expansion_size_ceiling()` (§7.4 threshold clause). Above
     /// the ceiling the header is dropped and `ceiling_warning` on the
     /// returned [`ExpansionResult`] carries the requested value so the
     /// template can render its warning + ceiling tooltip.
@@ -2814,7 +2869,7 @@ impl UpstreamClient {
 
         // Ceiling test for the threshold header (§7.4 / §7.4.1 F1/F4).
         let (attach_threshold, ceiling_warning) = match params.threshold {
-            Some(n) if n <= HTS_UI_MAX_EXPANSION_SIZE_HINT => (Some(n), None),
+            Some(n) if n <= self.expansion_size_ceiling => (Some(n), None),
             Some(n) => (None, Some(n)),
             None => (None, None),
         };
@@ -2823,7 +2878,7 @@ impl UpstreamClient {
             "resourceType": "Parameters",
             "parameter": parameters,
         });
-        let url = format!("{}/ValueSet/{}/$expand", self.base_url, id);
+        let url = self.instance_operation_url("vs-expand", "ValueSet", id, "$expand")?;
         let (raw, parsed) = self
             .post_parameters_with_headers(
                 "vs-expand",
@@ -2952,7 +3007,7 @@ impl UpstreamClient {
         }
 
         let (attach_threshold, ceiling_warning) = match params.threshold {
-            Some(n) if n <= HTS_UI_MAX_EXPANSION_SIZE_HINT => (Some(n), None),
+            Some(n) if n <= self.expansion_size_ceiling => (Some(n), None),
             Some(n) => (None, Some(n)),
             None => (None, None),
         };
@@ -3825,7 +3880,7 @@ impl UpstreamClient {
             "resourceType": "Parameters",
             "parameter": parameters,
         });
-        let url = format!("{}/ConceptMap/{}/$translate", self.base_url, id);
+        let url = self.instance_operation_url("cm-translate", "ConceptMap", id, "$translate")?;
         let (raw, parsed) = self.post_parameters("cm-translate", &url, &body).await?;
 
         let mut out = TranslateResult {
@@ -4312,7 +4367,7 @@ impl UpstreamClient {
         // inline shapes go on the type-level route with a parameter.
         let (url, source_id) = match source {
             VsValidateSource::Instance(id) => (
-                format!("{}/ValueSet/{}/$validate-code", self.base_url, id),
+                self.instance_operation_url("vs-validate-code", "ValueSet", id, "$validate-code")?,
                 None,
             ),
             VsValidateSource::Canonical(canonical) => {
@@ -5421,6 +5476,33 @@ mod tests {
             versions_total: None,
         };
         assert_eq!(page.showing_count(), 34);
+    }
+
+    /// The id is a page path parameter: it stays one segment of the upstream
+    /// URL, and a dot segment names nothing.
+    #[test]
+    fn instance_operation_url_keeps_the_id_inside_its_segment() {
+        let client = UpstreamClient::new("http://hts.invalid").unwrap();
+        let url = |id| client.instance_operation_url("vs-expand", "ValueSet", id, "$expand");
+        assert_eq!(
+            url("my-vs.1").unwrap(),
+            "http://hts.invalid/ValueSet/my-vs.1/$expand"
+        );
+        assert_eq!(
+            url("../CodeSystem/x").unwrap(),
+            "http://hts.invalid/ValueSet/..%2FCodeSystem%2Fx/$expand"
+        );
+        assert_eq!(
+            url("x?url=y#z").unwrap(),
+            "http://hts.invalid/ValueSet/x%3Furl%3Dy%23z/$expand"
+        );
+        for bad in ["", ".", ".."] {
+            let failure = url(bad).expect_err("no segment form");
+            assert!(
+                matches!(failure.error, UpstreamError::NotFound { .. }),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

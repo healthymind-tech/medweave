@@ -607,6 +607,7 @@ impl AuthHook {
                         // The web UI login (#1449) holds tokens of the
                         // environment's IdP; it is not a credential here.
                         sessions: None,
+                        public_base_url: self.base.public_base_url.clone(),
                         admin: if auth.accept_admin_credential {
                             self.admin_gate()
                         } else {

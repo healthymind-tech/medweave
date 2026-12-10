@@ -93,6 +93,7 @@ fn server(sessions: Option<Arc<SessionStore>>) -> TestServer {
         tenant_url_routing: false,
         sessions,
         admin: None,
+        public_base_url: "https://hfs.example.com".to_string(),
     });
     let app = Router::new()
         .route(
@@ -158,8 +159,7 @@ async fn a_cross_site_request_never_rides_the_session_cookie() {
 }
 
 /// `SameSite=Lax` sends the cookie on a sibling subdomain's POST; a write
-/// must come from this origin to ride it (upstream #2941). Reads are
-/// unaffected.
+/// must come from this origin to ride it. Reads are unaffected.
 #[tokio::test]
 async fn a_write_from_a_sibling_site_never_rides_the_session_cookie() {
     let (store, id) = store_with_session();
@@ -177,11 +177,11 @@ async fn a_write_from_a_sibling_site_never_rides_the_session_cookie() {
         .add_header(COOKIE, cookie.clone())
         .add_header(
             axum::http::header::ORIGIN,
-            HeaderValue::from_static("http://sibling.localhost:8080"),
+            HeaderValue::from_static("https://sibling.example.com"),
         )
         .add_header(
             axum::http::header::HOST,
-            HeaderValue::from_static("localhost:8080"),
+            HeaderValue::from_static("hfs.example.com"),
         )
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
@@ -202,9 +202,8 @@ async fn a_write_from_a_sibling_site_never_rides_the_session_cookie() {
 }
 
 /// A browser on a plain-HTTP origin sends no `Sec-Fetch-Site`, and a reverse
-/// proxy may rewrite `Host`. The page's own write names the public origin
-/// (the one the login's `redirect_uri` names) in `Origin` and still rides the
-/// cookie; another origin's does not.
+/// proxy may rewrite `Host`. The page's own write then names the public base
+/// URL in `Origin`, and still rides the cookie; another origin's does not.
 #[tokio::test]
 async fn a_write_from_the_public_origin_rides_the_cookie_behind_a_host_rewriting_proxy() {
     let (store, id) = store_with_session();
@@ -221,13 +220,13 @@ async fn a_write_from_the_public_origin_rides_the_cookie_behind_a_host_rewriting
             )
     };
 
-    let own = post("http://localhost:8080").await;
+    let own = post("https://hfs.example.com").await;
     own.assert_status(StatusCode::OK);
     assert_eq!(own.text(), "demo-sub");
-    post("http://evil.example")
+    post("https://sibling.example.com")
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
-    post("https://localhost:8080")
+    post("http://hfs.example.com")
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
 }

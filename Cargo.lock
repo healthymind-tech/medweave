@@ -3376,7 +3376,7 @@ dependencies = [
 
 [[package]]
 name = "helios-audit"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -3401,7 +3401,7 @@ dependencies = [
 
 [[package]]
 name = "helios-auth"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3426,7 +3426,7 @@ dependencies = [
 
 [[package]]
 name = "helios-cds-hooks"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3465,7 +3465,7 @@ version = "0.2.10"
 
 [[package]]
 name = "helios-fhir"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "chrono",
  "clap",
@@ -3484,7 +3484,7 @@ dependencies = [
 
 [[package]]
 name = "helios-fhir-gen"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "chrono",
  "clap",
@@ -3497,7 +3497,7 @@ dependencies = [
 
 [[package]]
 name = "helios-fhir-macro"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -3507,7 +3507,7 @@ dependencies = [
 
 [[package]]
 name = "helios-fhir-validator"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3529,7 +3529,7 @@ dependencies = [
 
 [[package]]
 name = "helios-fhirpath"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "axum",
  "axum-test",
@@ -3568,14 +3568,14 @@ dependencies = [
 
 [[package]]
 name = "helios-fhirpath-support"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "rust_decimal",
 ]
 
 [[package]]
 name = "helios-hfs"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3626,7 +3626,7 @@ dependencies = [
 
 [[package]]
 name = "helios-hts"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3683,7 +3683,7 @@ dependencies = [
 
 [[package]]
 name = "helios-hts-ui"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "askama",
  "async-trait",
@@ -3831,7 +3831,7 @@ dependencies = [
 
 [[package]]
 name = "helios-observability"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "async-trait",
  "axum",
@@ -3851,7 +3851,7 @@ dependencies = [
 
 [[package]]
 name = "helios-persistence"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -3918,7 +3918,7 @@ dependencies = [
 
 [[package]]
 name = "helios-rest"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -4000,7 +4000,7 @@ dependencies = [
 
 [[package]]
 name = "helios-serde"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "helios-fhir",
  "helios-fhir-macro",
@@ -4016,7 +4016,7 @@ dependencies = [
 
 [[package]]
 name = "helios-serde-support"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "erased-serde",
  "serde",
@@ -4025,7 +4025,7 @@ dependencies = [
 
 [[package]]
 name = "helios-sof"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "arrow",
  "async-trait",
@@ -4070,7 +4070,7 @@ dependencies = [
 
 [[package]]
 name = "helios-subscriptions"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "async-trait",
  "bytes",
@@ -4144,7 +4144,7 @@ dependencies = [
 
 [[package]]
 name = "helios-ui"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "askama",
  "async-stream",
@@ -4185,6 +4185,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "similar",
+ "tempfile",
  "tokio",
  "tower",
  "tracing",
@@ -4196,7 +4197,7 @@ dependencies = [
 
 [[package]]
 name = "helios-ui-chrome"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "askama",
  "fluent-bundle",
@@ -6657,7 +6658,7 @@ dependencies = [
 
 [[package]]
 name = "pysof"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "chrono",
  "csv",

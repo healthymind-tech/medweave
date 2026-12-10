@@ -112,6 +112,7 @@ pub fn serve(routes: Router) -> TestServer {
         tenant_url_routing: false,
         sessions: None,
         admin: None,
+        public_base_url: "http://localhost:8080".to_string(),
     });
     let app = routes
         .layer(axum::middleware::from_fn_with_state(

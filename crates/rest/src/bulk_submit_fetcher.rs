@@ -325,15 +325,13 @@ impl HttpSubmitInputFetcher {
         !self.trusted_providers.is_empty()
     }
 
-    /// Refuses a URL outside the trusted providers before any request is sent.
+    /// Refuses a URL outside the trusted providers, or a literal private
+    /// address, before any request is sent.
     fn check_source(&self, url: &str) -> StorageResult<()> {
-        if self.trusted_providers.permits_url(url) {
-            return Ok(());
+        match self.trusted_providers.refusal(url) {
+            None => Ok(()),
+            Some(reason) => Err(Self::err(format!("{} {reason}", redact_url(url)))),
         }
-        Err(Self::err(format!(
-            "{} is not at a trusted Data Provider origin; list it in HFS_BULK_SUBMIT_TRUSTED_PROVIDERS",
-            redact_url(url)
-        )))
     }
 
     /// The error for a request that failed, worded for the submitter.
@@ -345,8 +343,8 @@ impl HttpSubmitInputFetcher {
     /// resuming body stream can outlive the `open_file_stream` call.
     fn file_request(
         &self,
-        tenant: Option<&TenantId>,
         client: &reqwest::Client,
+        tenant: &TenantId,
         url: &str,
         request_headers: &[(String, String)],
         with_token: bool,
@@ -356,8 +354,8 @@ impl HttpSubmitInputFetcher {
             policy: self.policy.clone(),
             client: client.clone(),
             token_provider: self.token_provider.clone(),
-            tenant: tenant.cloned(),
             outbound_scope: self.outbound_scope.clone(),
+            tenant: tenant.clone(),
             url: url.to_string(),
             shown_url: redact_url(url),
             request_headers: request_headers.to_vec(),
@@ -378,15 +376,15 @@ impl HttpSubmitInputFetcher {
     /// Builds a request with provider headers and (optionally) a bearer token.
     async fn build_get(
         &self,
-        tenant: Option<&TenantId>,
+        tenant: &TenantId,
         url: &str,
         request_headers: &[(String, String)],
         with_token: bool,
         oauth_metadata_urls: &[String],
     ) -> StorageResult<reqwest::RequestBuilder> {
         self.file_request(
-            tenant,
             &self.client,
+            tenant,
             url,
             request_headers,
             with_token,
@@ -667,10 +665,9 @@ struct FileRequest {
     policy: OutboundPolicy,
     client: reqwest::Client,
     token_provider: Option<Arc<dyn FileTokenProvider>>,
-    /// The submission's tenant, the one a token is obtained for; `None`
-    /// obtains none (upstream #3004).
-    tenant: Option<TenantId>,
     outbound_scope: String,
+    /// The tenant the submission belongs to, the one a token is obtained for.
+    tenant: TenantId,
     url: String,
     /// `url` with its query string, fragment and credentials redacted: the
     /// only form that may appear in an error message or a log line.
@@ -706,14 +703,9 @@ impl FileRequest {
                     "{shown} requires an access token but no outbound auth is configured"
                 )));
             };
-            let Some(tenant) = &self.tenant else {
-                return Err(HttpSubmitInputFetcher::err(format!(
-                    "{shown} requires an access token, which is obtained only for a submission's tenant"
-                )));
-            };
             let token = provider
                 .token(
-                    tenant,
+                    &self.tenant,
                     &self.oauth_metadata_urls,
                     &self.outbound_scope,
                     &self.url,
@@ -761,11 +753,14 @@ impl FileRequest {
             .await
             .map_err(|e| Retry::Fatal(e.to_string()))?;
         rb.send().await.map_err(|e| {
-            Retry::Transient(format!(
-                "file GET {} failed: {}",
-                self.shown_url,
-                error_chain(&e)
-            ))
+            let message = format!("file GET {} failed: {}", self.shown_url, error_chain(&e));
+            // A refusal by the outbound policy (a name resolving to an
+            // internal address) does not change on retry.
+            if http_guard::is_refusal(&e) {
+                Retry::Fatal(message)
+            } else {
+                Retry::Transient(message)
+            }
         })
     }
 }
@@ -1166,12 +1161,12 @@ impl ResumableBody {
     }
 }
 
-/// The trait methods, for a submission of `tenant` when it is known: an
-/// access token is obtained only for a known tenant (upstream #3004).
+/// The trait methods, for a submission of `tenant`, the tenant any access
+/// token is obtained for (#3004).
 impl HttpSubmitInputFetcher {
     async fn fetch_manifest_inner(
         &self,
-        tenant: Option<&TenantId>,
+        tenant: &TenantId,
         url: &str,
         request_headers: &[(String, String)],
         oauth_metadata_urls: &[String],
@@ -1253,7 +1248,7 @@ impl HttpSubmitInputFetcher {
     /// buffered whole (the authentication tag trails the ciphertext).
     async fn open_file_stream_inner(
         &self,
-        tenant: Option<&TenantId>,
+        tenant: &TenantId,
         url: &str,
         request_headers: &[(String, String)],
         requires_access_token: bool,
@@ -1272,6 +1267,7 @@ impl HttpSubmitInputFetcher {
             let request = self.file_request(
                 tenant,
                 &self.client,
+                tenant,
                 url,
                 request_headers,
                 requires_access_token,
@@ -1305,6 +1301,7 @@ impl HttpSubmitInputFetcher {
         let request = self.file_request(
             tenant,
             &self.stream_client,
+            tenant,
             url,
             request_headers,
             requires_access_token,
@@ -1347,7 +1344,7 @@ impl HttpSubmitInputFetcher {
 
     async fn file_size_inner(
         &self,
-        tenant: Option<&TenantId>,
+        tenant: &TenantId,
         url: &str,
         request_headers: &[(String, String)],
         requires_access_token: bool,
@@ -1367,9 +1364,6 @@ impl HttpSubmitInputFetcher {
         let mut rb = self.stream_client.head(url);
         if requires_access_token {
             let Some(provider) = &self.token_provider else {
-                return Ok(None);
-            };
-            let Some(tenant) = tenant else {
                 return Ok(None);
             };
             let token = match provider
@@ -1410,13 +1404,14 @@ impl HttpSubmitInputFetcher {
 impl SubmitInputFetcher for HttpSubmitInputFetcher {
     async fn fetch_manifest(
         &self,
+        tenant: &TenantId,
         url: &str,
         request_headers: &[(String, String)],
         oauth_metadata_urls: &[String],
         encryption_key: Option<&Value>,
     ) -> StorageResult<RemoteManifest> {
         self.fetch_manifest_inner(
-            None,
+            tenant,
             url,
             request_headers,
             oauth_metadata_urls,
@@ -1427,6 +1422,7 @@ impl SubmitInputFetcher for HttpSubmitInputFetcher {
 
     async fn open_file_stream(
         &self,
+        tenant: &TenantId,
         url: &str,
         request_headers: &[(String, String)],
         requires_access_token: bool,
@@ -1434,7 +1430,7 @@ impl SubmitInputFetcher for HttpSubmitInputFetcher {
         encryption_key: Option<&Value>,
     ) -> StorageResult<(Box<dyn AsyncBufRead + Send + Unpin>, Option<u64>)> {
         self.open_file_stream_inner(
-            None,
+            tenant,
             url,
             request_headers,
             requires_access_token,
@@ -1446,61 +1442,6 @@ impl SubmitInputFetcher for HttpSubmitInputFetcher {
 
     async fn file_size(
         &self,
-        url: &str,
-        request_headers: &[(String, String)],
-        requires_access_token: bool,
-        oauth_metadata_urls: &[String],
-    ) -> StorageResult<Option<u64>> {
-        self.file_size_inner(
-            None,
-            url,
-            request_headers,
-            requires_access_token,
-            oauth_metadata_urls,
-        )
-        .await
-    }
-
-    async fn fetch_manifest_for(
-        &self,
-        tenant: &TenantId,
-        url: &str,
-        request_headers: &[(String, String)],
-        oauth_metadata_urls: &[String],
-        encryption_key: Option<&Value>,
-    ) -> StorageResult<RemoteManifest> {
-        self.fetch_manifest_inner(
-            Some(tenant),
-            url,
-            request_headers,
-            oauth_metadata_urls,
-            encryption_key,
-        )
-        .await
-    }
-
-    async fn open_file_stream_for(
-        &self,
-        tenant: &TenantId,
-        url: &str,
-        request_headers: &[(String, String)],
-        requires_access_token: bool,
-        oauth_metadata_urls: &[String],
-        encryption_key: Option<&Value>,
-    ) -> StorageResult<(Box<dyn AsyncBufRead + Send + Unpin>, Option<u64>)> {
-        self.open_file_stream_inner(
-            Some(tenant),
-            url,
-            request_headers,
-            requires_access_token,
-            oauth_metadata_urls,
-            encryption_key,
-        )
-        .await
-    }
-
-    async fn file_size_for(
-        &self,
         tenant: &TenantId,
         url: &str,
         request_headers: &[(String, String)],
@@ -1508,7 +1449,7 @@ impl SubmitInputFetcher for HttpSubmitInputFetcher {
         oauth_metadata_urls: &[String],
     ) -> StorageResult<Option<u64>> {
         self.file_size_inner(
-            Some(tenant),
+            tenant,
             url,
             request_headers,
             requires_access_token,
@@ -1521,11 +1462,16 @@ impl SubmitInputFetcher for HttpSubmitInputFetcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use aes_gcm::aead::consts::U12;
     use aes_gcm::aead::{Aead, KeyInit, Payload};
     use aes_gcm::{Aes256Gcm, Nonce};
     use base64::Engine;
     use serde_json::json;
+
+    fn tenant() -> TenantId {
+        TenantId::new("t")
+    }
 
     const B64URL: base64::engine::general_purpose::GeneralPurpose =
         base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -1587,7 +1533,7 @@ mod tests {
             "http://[::1]:1/manifest.json",
         ] {
             let err = strict
-                .fetch_manifest(url, &[], &[], None)
+                .fetch_manifest(&tenant(), url, &[], &[], None)
                 .await
                 .unwrap_err();
             let text = err.to_string();
@@ -1615,7 +1561,13 @@ mod tests {
         let only_localhost = HttpSubmitInputFetcher::new(None, "system/*.rs".to_string())
             .with_outbound_policy(OutboundPolicy::parse("localhost"));
         let err = only_localhost
-            .fetch_manifest(&format!("http://localhost:{port}/m.json"), &[], &[], None)
+            .fetch_manifest(
+                &tenant(),
+                &format!("http://localhost:{port}/m.json"),
+                &[],
+                &[],
+                None,
+            )
             .await
             .unwrap_err();
         assert!(
@@ -1664,7 +1616,7 @@ mod tests {
     #[tokio::test]
     async fn test_build_get_no_token_succeeds() {
         let rb = fetcher()
-            .build_get(None, "http://example.com/m.json", &[], false, &[])
+            .build_get(&tenant(), "http://example.com/m.json", &[], false, &[])
             .await;
         assert!(rb.is_ok());
     }
@@ -1673,7 +1625,7 @@ mod tests {
     async fn test_build_get_requires_token_without_provider_errors() {
         let result = fetcher()
             .build_get(
-                None,
+                &tenant(),
                 "http://example.com/file.ndjson",
                 &[],
                 true,
@@ -1727,7 +1679,7 @@ mod tests {
         let (fetcher, provider) = fetcher_with(Ok("tok".to_string()));
         let rb = fetcher
             .build_get(
-                Some(&TenantId::new("t")),
+                &tenant(),
                 "http://files.example.org/file.ndjson?sig=SECRET",
                 &[],
                 true,
@@ -1747,26 +1699,6 @@ mod tests {
         );
     }
 
-    /// A token is obtained only for a submission's tenant (upstream #3004):
-    /// without one the provider is never asked and the request fails.
-    #[tokio::test]
-    async fn test_build_get_asks_for_no_token_without_a_tenant() {
-        let (fetcher, provider) = fetcher_with(Ok("tok".to_string()));
-        let err = fetcher
-            .build_get(
-                None,
-                "http://files.example.org/file.ndjson",
-                &[],
-                true,
-                &["http://idp.example.org/.well-known/smart-configuration".to_string()],
-            )
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("only for a submission's tenant"), "{err}");
-        assert!(provider.destinations.lock().unwrap().is_empty());
-    }
-
     #[tokio::test]
     async fn test_build_get_fails_with_the_providers_reason_and_a_redacted_url() {
         let (fetcher, _) = fetcher_with(Err(FileTokenError::UntrustedDestination {
@@ -1775,7 +1707,7 @@ mod tests {
         }));
         let err = fetcher
             .build_get(
-                Some(&TenantId::new("t")),
+                &tenant(),
                 "http://files.example.org/file.ndjson?sig=SECRET",
                 &[],
                 true,
@@ -1798,8 +1730,8 @@ mod tests {
             fetcher_with(Err(FileTokenError::Unavailable("down".to_string())));
         let fetcher = fetcher.with_outbound_policy(OutboundPolicy::parse("127.0.0.1"));
         let size = fetcher
-            .file_size_for(
-                &TenantId::new("t"),
+            .file_size(
+                &tenant(),
                 "http://127.0.0.1:1/file.ndjson",
                 &[],
                 true,
@@ -1819,7 +1751,7 @@ mod tests {
         // Provider headers are applied even on the anonymous path.
         let headers = vec![("X-Custom".to_string(), "value".to_string())];
         let rb = fetcher()
-            .build_get(None, "http://example.com/m.json", &headers, false, &[])
+            .build_get(&tenant(), "http://example.com/m.json", &headers, false, &[])
             .await;
         assert!(rb.is_ok());
     }
@@ -1877,7 +1809,7 @@ mod tests {
 
         let (reader, _len) = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            fetcher.open_file_stream(&url, &[], false, &[], None),
+            fetcher.open_file_stream(&tenant(), &url, &[], false, &[], None),
         )
         .await
         .expect("open_file_stream must not wait for the whole body")
@@ -2036,7 +1968,7 @@ mod tests {
 
         let (mut reader, len) = tokio::time::timeout(
             Duration::from_secs(10),
-            fetcher.open_file_stream(url, &[], false, &[], key),
+            fetcher.open_file_stream(&tenant(), url, &[], false, &[], key),
         )
         .await
         .expect("open_file_stream answers")
@@ -2387,7 +2319,7 @@ mod tests {
 
         let url = format!("http://127.0.0.1:{port}/manifest.json?sig=secret123");
         let err = fetcher()
-            .fetch_manifest(&url, &[], &[], None)
+            .fetch_manifest(&tenant(), &url, &[], &[], None)
             .await
             .expect_err("nothing listens")
             .to_string();
@@ -2424,6 +2356,7 @@ mod tests {
         let started = std::time::Instant::now();
         let err = match fetcher
             .open_file_stream(
+                &tenant(),
                 &format!("http://{addr}/f.ndjson.jwe"),
                 &[],
                 false,
@@ -2468,6 +2401,7 @@ mod tests {
 
         let err = fetcher
             .fetch_manifest(
+                &tenant(),
                 &format!("{base}/manifest.json?sig=secret123"),
                 &[],
                 &[],
@@ -2481,13 +2415,20 @@ mod tests {
 
         let err = stream_err(
             fetcher
-                .open_file_stream(&format!("{base}/file.ndjson"), &[], false, &[], None)
+                .open_file_stream(
+                    &tenant(),
+                    &format!("{base}/file.ndjson"),
+                    &[],
+                    false,
+                    &[],
+                    None,
+                )
                 .await,
         );
         assert!(err.contains("HFS_BULK_SUBMIT_TRUSTED_PROVIDERS"), "{err}");
         assert_eq!(
             fetcher
-                .file_size(&format!("{base}/file.ndjson"), &[], false, &[])
+                .file_size(&tenant(), &format!("{base}/file.ndjson"), &[], false, &[])
                 .await
                 .unwrap(),
             None
@@ -2507,7 +2448,7 @@ mod tests {
         let (base, _) = scripted_server(vec![redirect]).await;
 
         let err = trusting(&base)
-            .fetch_manifest(&format!("{base}/manifest.json"), &[], &[], None)
+            .fetch_manifest(&tenant(), &format!("{base}/manifest.json"), &[], &[], None)
             .await
             .expect_err("the redirect is not followed")
             .to_string();
@@ -2530,7 +2471,7 @@ mod tests {
         let url = format!("{base}/manifest.json?sig=secret123");
 
         let withheld = fetcher()
-            .fetch_manifest(&url, &[], &[], None)
+            .fetch_manifest(&tenant(), &url, &[], &[], None)
             .await
             .expect_err("503")
             .to_string();
@@ -2543,7 +2484,7 @@ mod tests {
         assert!(!withheld.contains("secret123"), "{withheld}");
 
         let shown = trusting(&base)
-            .fetch_manifest(&url, &[], &[], None)
+            .fetch_manifest(&tenant(), &url, &[], &[], None)
             .await
             .expect_err("503")
             .to_string();
@@ -2560,7 +2501,7 @@ mod tests {
             let (base, _) = scripted_server(vec![Scripted::ok(body)]).await;
             let url = format!("{base}/manifest.json?sig=secret123");
             let withheld = fetcher()
-                .fetch_manifest(&url, &[], &[], None)
+                .fetch_manifest(&tenant(), &url, &[], &[], None)
                 .await
                 .expect_err("not a manifest")
                 .to_string();
@@ -2571,7 +2512,7 @@ mod tests {
                 "{withheld}"
             );
             let shown = trusting(&base)
-                .fetch_manifest(&url, &[], &[], None)
+                .fetch_manifest(&tenant(), &url, &[], &[], None)
                 .await
                 .expect_err("not a manifest")
                 .to_string();
@@ -2583,13 +2524,13 @@ mod tests {
         let url = format!("{base}/file.ndjson");
         let withheld = stream_err(
             fetcher()
-                .open_file_stream(&url, &[], false, &[], None)
+                .open_file_stream(&tenant(), &url, &[], false, &[], None)
                 .await,
         );
         assert!(!withheld.contains("HTTP 503"), "{withheld}");
         let shown = stream_err(
             trusting(&base)
-                .open_file_stream(&url, &[], false, &[], None)
+                .open_file_stream(&tenant(), &url, &[], false, &[], None)
                 .await,
         );
         assert!(shown.contains("HTTP 503"), "{shown}");
@@ -2611,7 +2552,7 @@ mod tests {
             let f = if trusted { trusting(&base) } else { fetcher() };
             let err = f
                 .with_body_limits(1024, DEFAULT_MAX_ENCRYPTED_FILE_BYTES)
-                .fetch_manifest(&format!("{base}/manifest.json"), &[], &[], None)
+                .fetch_manifest(&tenant(), &format!("{base}/manifest.json"), &[], &[], None)
                 .await
                 .expect_err("above the ceiling")
                 .to_string();
@@ -2625,7 +2566,13 @@ mod tests {
             let (base, _) = scripted_server(vec![Scripted::ok(sealed.as_bytes())]).await;
             let f = if trusted { trusting(&base) } else { fetcher() };
             let err = f
-                .fetch_manifest(&format!("{base}/manifest.json"), &[], &[], Some(&other_key))
+                .fetch_manifest(
+                    &tenant(),
+                    &format!("{base}/manifest.json"),
+                    &[],
+                    &[],
+                    Some(&other_key),
+                )
                 .await
                 .expect_err("the wrong key")
                 .to_string();
@@ -2658,8 +2605,15 @@ mod tests {
                 let (base, _) = scripted_server(vec![response.clone()]).await;
                 let f = if trusted { trusting(&base) } else { fetcher() };
                 let err = stream_err(
-                    f.open_file_stream(&format!("{base}/f.ndjson"), &[], false, &[], file_key)
-                        .await,
+                    f.open_file_stream(
+                        &tenant(),
+                        &format!("{base}/f.ndjson"),
+                        &[],
+                        false,
+                        &[],
+                        file_key,
+                    )
+                    .await,
                 );
                 assert_eq!(err.contains(detail), trusted, "{detail}: {err}");
                 assert_eq!(err.contains(WITHHELD), !trusted, "{detail}: {err}");
@@ -2686,6 +2640,7 @@ mod tests {
         let err = trusting(&base)
             .with_body_limits(1024, DEFAULT_MAX_ENCRYPTED_FILE_BYTES)
             .fetch_manifest(
+                &tenant(),
                 &format!("{base}/manifest.json?sig=secret123"),
                 &[],
                 &[],
@@ -2714,7 +2669,7 @@ mod tests {
             scripted_server(vec![Scripted::ok(&gz).header("Content-Encoding: gzip")]).await;
         let err = trusting(&base)
             .with_body_limits(50_000, DEFAULT_MAX_ENCRYPTED_FILE_BYTES)
-            .fetch_manifest(&format!("{base}/manifest.json"), &[], &[], None)
+            .fetch_manifest(&tenant(), &format!("{base}/manifest.json"), &[], &[], None)
             .await
             .expect_err("200 000 decoded bytes above a 50 000-byte ceiling")
             .to_string();
@@ -2733,6 +2688,7 @@ mod tests {
         let fetcher = quick_fetcher_at(&base).with_body_limits(DEFAULT_MAX_MANIFEST_BYTES, 1024);
         let err = match fetcher
             .open_file_stream(
+                &tenant(),
                 &format!("{base}/f.ndjson.jwe"),
                 &[],
                 false,
@@ -2752,6 +2708,54 @@ mod tests {
             requests.lock().unwrap().len(),
             1,
             "a file that is too large is not fetched again"
+        );
+    }
+
+    /// A JWE body that keeps dripping bytes inside the idle read timeout
+    /// fails at the wall-clock budget, naming the setting (#2726).
+    #[tokio::test]
+    async fn test_a_dripping_encrypted_file_fails_at_its_deadline() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 4096];
+            let _ = socket.read(&mut request).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n")
+                .await;
+            while socket.write_all(b"a").await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+
+        let key = [7u8; 32];
+        let enc_key = json!({"coding": {"code": "jwe"}, "value": B64URL.encode(key)});
+        let fetcher = quick_fetcher().with_encrypted_file_fetch_timeout(Duration::from_secs(1));
+        let started = std::time::Instant::now();
+        let err = match fetcher
+            .open_file_stream(
+                &tenant(),
+                &format!("http://{addr}/f.ndjson.jwe"),
+                &[],
+                false,
+                &[],
+                Some(&enc_key),
+            )
+            .await
+        {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("a dripping file opens no stream"),
+        };
+        assert!(
+            err.contains("HFS_BULK_SUBMIT_ENCRYPTED_FILE_FETCH_TIMEOUT"),
+            "{err}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the budget, not the idle timeout, ended the read"
         );
     }
 

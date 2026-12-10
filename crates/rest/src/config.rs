@@ -50,6 +50,7 @@
 //! | `HFS_VALIDATION_META_PROFILES` | true | Validate against `meta.profile` claims |
 //! | `HFS_VALIDATION_UNKNOWN_PROFILE` | warn | Unresolvable profiles: warn, error, or ignore |
 //! | `HFS_VALIDATION_CONSTRAINTS` | true | Evaluate FHIRPath invariants |
+//! | `HFS_VALIDATION_CONSTRAINT_BUDGET_MS` | 10000 | Time one resource's FHIRPath invariants may take; the ones not reached are reported as one error (0 = no limit) |
 //! | `HFS_VALIDATION_SUPPRESS_CONSTRAINTS` | dom-6 | Comma-separated constraint ids to skip |
 //! | `HFS_VALIDATION_TERMINOLOGY` | embedded | Required-binding checks: embedded (offline FHIR core value sets), remote (`$validate-code` against `HFS_TERMINOLOGY_SERVER`), or off |
 //! | `HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS` | 3000 | Per-check terminology timeout |
@@ -92,6 +93,112 @@ use helios_fhir::FhirVersion;
 use helios_observability::redact::redact_url;
 use helios_persistence::BackendKind;
 use helios_persistence::core::database_url::redact_database_url;
+
+/// Reads the `HFS_*` settings that are not command-line arguments (the
+/// tenancy, bulk-export, bulk-submit and validation settings), from the
+/// process environment or, in tests, from given pairs.
+///
+/// A variable that is set but is not a value of its type keeps its default
+/// and is recorded. [`ServerConfig::try_from_env`] then fails with its name and
+/// raw value, as it does for a command-line argument, rather than running on
+/// a default the operator meant to replace. An empty value is set, as it is
+/// for the command-line arguments.
+#[derive(Debug, Default)]
+struct EnvSettings {
+    vars: Option<std::collections::HashMap<String, String>>,
+    errors: Vec<String>,
+}
+
+impl EnvSettings {
+    /// Settings read from `pairs` instead of the process environment.
+    #[cfg(test)]
+    fn from_pairs<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        Self {
+            vars: Some(
+                pairs
+                    .into_iter()
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect(),
+            ),
+            errors: Vec::new(),
+        }
+    }
+
+    /// The value of `key`; `None` when it is unset. A value that is not
+    /// Unicode is recorded without its bytes, since the variable may hold a
+    /// key.
+    fn string(&mut self, key: &str) -> Option<String> {
+        if let Some(vars) = &self.vars {
+            return vars.get(key).cloned();
+        }
+        match std::env::var_os(key)?.into_string() {
+            Ok(value) => Some(value),
+            Err(_) => {
+                self.errors.push(format!("{key} is not valid Unicode"));
+                None
+            }
+        }
+    }
+
+    /// `key` read by `parse`, or `default` when it is unset or `parse` refuses
+    /// it, recorded as not being `expected`.
+    fn parsed<T>(
+        &mut self,
+        key: &str,
+        default: T,
+        expected: &str,
+        parse: impl FnOnce(&str) -> Option<T>,
+    ) -> T {
+        let Some(raw) = self.string(key) else {
+            return default;
+        };
+        parse(&raw).unwrap_or_else(|| {
+            self.errors.push(format!("{key}={raw:?} is not {expected}"));
+            default
+        })
+    }
+
+    /// An on/off switch with the [`helios_env_switch`] spellings (`true`,
+    /// `false`, `1`, `0`, `yes`, `no`, `on`, `off`, any case); unset or blank
+    /// keeps `default`. Anything else is recorded and reads as `default`.
+    fn flag(&mut self, key: &str, default: bool) -> bool {
+        self.switch(key, default, default)
+    }
+
+    /// [`flag`](Self::flag), but an unrecognised value reads as `on_invalid`
+    /// (the protective setting), for a constructor whose caller may skip
+    /// [`ServerConfig::try_from_env`]'s report.
+    fn switch(&mut self, key: &str, default: bool, on_invalid: bool) -> bool {
+        let Some(raw) = self.string(key) else {
+            return default;
+        };
+        if raw.trim().is_empty() {
+            return default;
+        }
+        helios_env_switch::parse_switch(&raw).unwrap_or_else(|| {
+            self.errors
+                .push(helios_env_switch::invalid_value(key, &raw));
+            on_invalid
+        })
+    }
+
+    fn u64(&mut self, key: &str, default: u64) -> u64 {
+        self.parsed(key, default, "a non-negative integer", |raw| {
+            raw.parse().ok()
+        })
+    }
+
+    fn u32(&mut self, key: &str, default: u32) -> u32 {
+        self.parsed(key, default, "an integer from 0 to 4294967295", |raw| {
+            raw.parse().ok()
+        })
+    }
+
+    /// One message per variable that was set but could not be read.
+    fn into_errors(self) -> Vec<String> {
+        self.errors
+    }
+}
 
 /// Storage backend mode.
 ///
@@ -320,25 +427,34 @@ pub(crate) fn dead_tenant_claim_variable(value: Option<std::ffi::OsString>) -> O
 }
 
 impl MultitenancyConfig {
-    /// Creates a new MultitenancyConfig from environment variables.
+    /// Creates a new MultitenancyConfig from environment variables. A value
+    /// that cannot be read keeps its default; [`ServerConfig::try_from_env`]
+    /// reports it.
     pub fn from_env() -> Self {
-        let routing_mode = std::env::var("HFS_TENANT_ROUTING_MODE")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or_default();
+        Self::read_env(&mut EnvSettings::default())
+    }
 
-        // An unrecognised value (refused at startup) reads as the strict
-        // setting, never as the lenient default.
-        let strict_validation =
-            helios_env_switch::env_switch_or("HFS_TENANT_STRICT_VALIDATION", false, true);
-
-        let require_provisioned_tenant =
-            helios_env_switch::env_switch_or("HFS_TENANT_REQUIRE_PROVISIONED", false, true);
-
+    fn read_env(env: &mut EnvSettings) -> Self {
+        let d = Self::default();
         Self {
-            routing_mode,
-            strict_validation,
-            require_provisioned_tenant,
+            routing_mode: env.parsed(
+                "HFS_TENANT_ROUTING_MODE",
+                d.routing_mode,
+                "a tenant routing mode (header_only, url_path or both)",
+                |raw| raw.parse().ok(),
+            ),
+            // An unrecognised value (refused at startup) reads as the strict
+            // setting, never as the lenient default.
+            strict_validation: env.switch(
+                "HFS_TENANT_STRICT_VALIDATION",
+                d.strict_validation,
+                true,
+            ),
+            require_provisioned_tenant: env.switch(
+                "HFS_TENANT_REQUIRE_PROVISIONED",
+                d.require_provisioned_tenant,
+                true,
+            ),
         }
     }
 }
@@ -412,61 +528,48 @@ impl Default for BulkExportConfig {
     }
 }
 
-/// An on/off variable ([`helios_env_switch`] spellings): `default` when unset,
-/// blank or not a recognised value. `hfs` refuses to start on the latter
-/// (`env_check`), so the fallback only matters to library users; the
-/// variables read this way have no unsafe side.
-fn env_bool(key: &str, default: bool) -> bool {
-    helios_env_switch::env_switch_or(key, default, default)
-}
-
 impl BulkExportConfig {
-    /// Loads bulk-export configuration from `HFS_BULK_EXPORT_*` env vars.
+    /// Loads bulk-export configuration from `HFS_BULK_EXPORT_*` env vars. A
+    /// value that cannot be read keeps its default;
+    /// [`ServerConfig::try_from_env`] reports it.
     pub fn from_env() -> Self {
-        fn env_u64(key: &str, default: u64) -> u64 {
-            std::env::var(key)
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(default)
-        }
-        fn env_u32(key: &str, default: u32) -> u32 {
-            std::env::var(key)
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(default)
-        }
+        Self::read_env(&mut EnvSettings::default())
+    }
+
+    fn read_env(env: &mut EnvSettings) -> Self {
         let d = Self::default();
         Self {
-            enabled: env_bool("HFS_BULK_EXPORT_ENABLED", d.enabled),
-            output_backend: std::env::var("HFS_BULK_EXPORT_OUTPUT_BACKEND")
+            enabled: env.flag("HFS_BULK_EXPORT_ENABLED", d.enabled),
+            output_backend: env
+                .string("HFS_BULK_EXPORT_OUTPUT_BACKEND")
                 .unwrap_or(d.output_backend),
-            output_dir: std::env::var("HFS_BULK_EXPORT_OUTPUT_DIR").ok(),
-            s3_bucket: std::env::var("HFS_BULK_EXPORT_S3_BUCKET").ok(),
-            requires_access_token: std::env::var("HFS_BULK_EXPORT_REQUIRES_ACCESS_TOKEN")
+            output_dir: env.string("HFS_BULK_EXPORT_OUTPUT_DIR"),
+            s3_bucket: env.string("HFS_BULK_EXPORT_S3_BUCKET"),
+            requires_access_token: env
+                .string("HFS_BULK_EXPORT_REQUIRES_ACCESS_TOKEN")
                 .unwrap_or(d.requires_access_token),
-            file_url_ttl_secs: env_u64("HFS_BULK_EXPORT_FILE_URL_TTL", d.file_url_ttl_secs),
-            output_ttl_secs: env_u64("HFS_BULK_EXPORT_OUTPUT_TTL", d.output_ttl_secs),
-            worker_concurrency: env_u32("HFS_BULK_EXPORT_WORKER_CONCURRENCY", d.worker_concurrency),
-            disable_local_worker: env_bool(
+            file_url_ttl_secs: env.u64("HFS_BULK_EXPORT_FILE_URL_TTL", d.file_url_ttl_secs),
+            output_ttl_secs: env.u64("HFS_BULK_EXPORT_OUTPUT_TTL", d.output_ttl_secs),
+            worker_concurrency: env.u32("HFS_BULK_EXPORT_WORKER_CONCURRENCY", d.worker_concurrency),
+            disable_local_worker: env.flag(
                 "HFS_BULK_EXPORT_DISABLE_LOCAL_WORKER",
                 d.disable_local_worker,
             ),
-            max_concurrent_per_tenant: env_u32(
+            max_concurrent_per_tenant: env.u32(
                 "HFS_BULK_EXPORT_MAX_CONCURRENT_PER_TENANT",
                 d.max_concurrent_per_tenant,
             ),
-            max_attempts: env_u32("HFS_BULK_EXPORT_MAX_ATTEMPTS", d.max_attempts),
-            batch_size: env_u32("HFS_BULK_EXPORT_BATCH_SIZE", d.batch_size),
-            lease_duration_secs: env_u64("HFS_BULK_EXPORT_LEASE_DURATION", d.lease_duration_secs),
-            heartbeat_interval_secs: env_u64(
+            max_attempts: env.u32("HFS_BULK_EXPORT_MAX_ATTEMPTS", d.max_attempts),
+            batch_size: env.u32("HFS_BULK_EXPORT_BATCH_SIZE", d.batch_size),
+            lease_duration_secs: env.u64("HFS_BULK_EXPORT_LEASE_DURATION", d.lease_duration_secs),
+            heartbeat_interval_secs: env.u64(
                 "HFS_BULK_EXPORT_HEARTBEAT_INTERVAL",
                 d.heartbeat_interval_secs,
             ),
-            cleanup_interval_secs: env_u64(
-                "HFS_BULK_EXPORT_CLEANUP_INTERVAL",
-                d.cleanup_interval_secs,
-            ),
-            since_newly_added: std::env::var("HFS_BULK_EXPORT_SINCE_NEWLY_ADDED")
+            cleanup_interval_secs: env
+                .u64("HFS_BULK_EXPORT_CLEANUP_INTERVAL", d.cleanup_interval_secs),
+            since_newly_added: env
+                .string("HFS_BULK_EXPORT_SINCE_NEWLY_ADDED")
                 .unwrap_or(d.since_newly_added),
         }
     }
@@ -776,6 +879,11 @@ pub struct ValidationConfig {
     pub unknown_profile: String,
     /// Evaluate FHIRPath invariant constraints.
     pub constraints: bool,
+    /// How long one resource's FHIRPath invariants may take, in
+    /// milliseconds; `0` is no limit. Invariants not reached in that time
+    /// are reported as a single error issue, so under `enforce` a resource
+    /// that runs out the budget is rejected, not stored unchecked.
+    pub constraint_budget_ms: u64,
     /// Constraint ids never evaluated (comma-separated in the env var).
     pub suppress_constraints: Vec<String>,
     /// Terminology binding checking: `embedded` (default — offline checks
@@ -883,6 +991,7 @@ impl Default for ValidationConfig {
             meta_profiles: true,
             unknown_profile: "warn".to_string(),
             constraints: true,
+            constraint_budget_ms: 10_000,
             suppress_constraints: vec!["dom-6".to_string()],
             terminology: "embedded".to_string(),
             terminology_timeout_ms: 3000,
@@ -909,22 +1018,28 @@ impl Default for ValidationConfig {
 }
 
 impl ValidationConfig {
-    /// Loads validation configuration from `HFS_VALIDATION_*` env vars.
+    /// Loads validation configuration from `HFS_VALIDATION_*` env vars. A
+    /// value that cannot be read keeps its default;
+    /// [`ServerConfig::try_from_env`] reports it.
     pub fn from_env() -> Self {
-        fn env_u64(key: &str, default: u64) -> u64 {
-            std::env::var(key)
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(default)
-        }
+        Self::read_env(&mut EnvSettings::default())
+    }
+
+    fn read_env(env: &mut EnvSettings) -> Self {
         let d = Self::default();
         Self {
-            mode: std::env::var("HFS_VALIDATION_MODE").unwrap_or(d.mode),
-            meta_profiles: env_bool("HFS_VALIDATION_META_PROFILES", d.meta_profiles),
-            unknown_profile: std::env::var("HFS_VALIDATION_UNKNOWN_PROFILE")
+            mode: env.string("HFS_VALIDATION_MODE").unwrap_or(d.mode),
+            meta_profiles: env.flag("HFS_VALIDATION_META_PROFILES", d.meta_profiles),
+            unknown_profile: env
+                .string("HFS_VALIDATION_UNKNOWN_PROFILE")
                 .unwrap_or(d.unknown_profile),
-            constraints: env_bool("HFS_VALIDATION_CONSTRAINTS", d.constraints),
-            suppress_constraints: std::env::var("HFS_VALIDATION_SUPPRESS_CONSTRAINTS")
+            constraints: env.flag("HFS_VALIDATION_CONSTRAINTS", d.constraints),
+            constraint_budget_ms: env.u64(
+                "HFS_VALIDATION_CONSTRAINT_BUDGET_MS",
+                d.constraint_budget_ms,
+            ),
+            suppress_constraints: env
+                .string("HFS_VALIDATION_SUPPRESS_CONSTRAINTS")
                 .map(|s| {
                     s.split(',')
                         .map(str::trim)
@@ -933,40 +1048,49 @@ impl ValidationConfig {
                         .collect()
                 })
                 .unwrap_or(d.suppress_constraints),
-            terminology: std::env::var("HFS_VALIDATION_TERMINOLOGY").unwrap_or(d.terminology),
-            terminology_timeout_ms: env_u64(
+            terminology: env
+                .string("HFS_VALIDATION_TERMINOLOGY")
+                .unwrap_or(d.terminology),
+            terminology_timeout_ms: env.u64(
                 "HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS",
                 d.terminology_timeout_ms,
             ),
-            terminology_fail: std::env::var("HFS_VALIDATION_TERMINOLOGY_FAIL")
+            terminology_fail: env
+                .string("HFS_VALIDATION_TERMINOLOGY_FAIL")
                 .unwrap_or(d.terminology_fail),
-            display_issues: std::env::var("HFS_VALIDATION_DISPLAY_ISSUES")
+            display_issues: env
+                .string("HFS_VALIDATION_DISPLAY_ISSUES")
                 .map(|s| s.to_lowercase())
                 .unwrap_or(d.display_issues),
-            extensible_bindings: std::env::var("HFS_VALIDATION_EXTENSIBLE_BINDINGS")
+            extensible_bindings: env
+                .string("HFS_VALIDATION_EXTENSIBLE_BINDINGS")
                 .map(|s| s.to_lowercase())
                 .unwrap_or(d.extensible_bindings),
-            best_practice: std::env::var("HFS_VALIDATION_BEST_PRACTICE")
+            best_practice: env
+                .string("HFS_VALIDATION_BEST_PRACTICE")
                 .map(|s| s.to_lowercase())
                 .unwrap_or(d.best_practice),
-            unknown_extensions: std::env::var("HFS_VALIDATION_UNKNOWN_EXTENSIONS")
+            unknown_extensions: env
+                .string("HFS_VALIDATION_UNKNOWN_EXTENSIONS")
                 .map(|s| s.to_lowercase())
                 .unwrap_or(d.unknown_extensions),
-            stored_profiles: env_bool("HFS_VALIDATION_STORED_PROFILES", d.stored_profiles),
-            shadow_core: env_bool("HFS_VALIDATION_SHADOW_CORE", d.shadow_core),
-            ig_global: env_bool("HFS_VALIDATION_IG_GLOBAL", d.ig_global),
-            rehydrate: env_bool("HFS_VALIDATION_REHYDRATE", d.rehydrate),
-            rehydrate_batch_size: env_u64(
+            stored_profiles: env.flag("HFS_VALIDATION_STORED_PROFILES", d.stored_profiles),
+            shadow_core: env.flag("HFS_VALIDATION_SHADOW_CORE", d.shadow_core),
+            ig_global: env.flag("HFS_VALIDATION_IG_GLOBAL", d.ig_global),
+            rehydrate: env.flag("HFS_VALIDATION_REHYDRATE", d.rehydrate),
+            rehydrate_batch_size: env.u64(
                 "HFS_VALIDATION_REHYDRATE_BATCH_SIZE",
                 u64::from(d.rehydrate_batch_size),
             )
             .clamp(1, u64::from(u32::MAX)) as u32,
-            rehydrate_wait_ms: env_u64("HFS_VALIDATION_REHYDRATE_WAIT_MS", d.rehydrate_wait_ms),
-            profile_cache: std::env::var("HFS_VALIDATION_PROFILE_CACHE").ok(),
-            signatures: std::env::var("HFS_VALIDATION_SIGNATURES")
+            rehydrate_wait_ms: env.u64("HFS_VALIDATION_REHYDRATE_WAIT_MS", d.rehydrate_wait_ms),
+            profile_cache: env.string("HFS_VALIDATION_PROFILE_CACHE"),
+            signatures: env
+                .string("HFS_VALIDATION_SIGNATURES")
                 .map(|s| s.to_lowercase())
                 .unwrap_or(d.signatures),
-            signature_certs: std::env::var("HFS_VALIDATION_SIGNATURE_CERTS")
+            signature_certs: env
+                .string("HFS_VALIDATION_SIGNATURE_CERTS")
                 .map(|s| {
                     s.split(',')
                         .map(str::trim)
@@ -975,16 +1099,20 @@ impl ValidationConfig {
                         .collect()
                 })
                 .unwrap_or(d.signature_certs),
-            signature_trust: std::env::var("HFS_VALIDATION_SIGNATURE_TRUST")
+            signature_trust: env
+                .string("HFS_VALIDATION_SIGNATURE_TRUST")
                 .map(|s| s.to_lowercase())
                 .unwrap_or(d.signature_trust),
-            signature_untrusted: std::env::var("HFS_VALIDATION_SIGNATURE_UNTRUSTED")
+            signature_untrusted: env
+                .string("HFS_VALIDATION_SIGNATURE_UNTRUSTED")
                 .map(|s| s.to_lowercase())
                 .unwrap_or(d.signature_untrusted),
-            hl7_urls: std::env::var("HFS_VALIDATION_HL7_URLS")
+            hl7_urls: env
+                .string("HFS_VALIDATION_HL7_URLS")
                 .map(|s| s.to_lowercase())
                 .unwrap_or(d.hl7_urls),
-            empty_invariant: std::env::var("HFS_VALIDATION_EMPTY_INVARIANT")
+            empty_invariant: env
+                .string("HFS_VALIDATION_EMPTY_INVARIANT")
                 .map(|s| s.to_lowercase())
                 .unwrap_or(d.empty_invariant),
         }
@@ -1146,30 +1274,31 @@ impl SearchTerminologyConfig {
     /// Loads the configuration from `HFS_SEARCH_TERMINOLOGY_FAIL`,
     /// `HFS_SEARCH_EXPANSION_PAGE_SIZE`, `HFS_SEARCH_EXPANSION_MAX_CODES` and
     /// `HFS_SEARCH_EXPANSION_CACHE_TTL_SECS`, defaulting each unset variable.
+    /// A value that cannot be read keeps its default;
+    /// [`ServerConfig::try_from_env`] reports it.
     pub fn from_env() -> Self {
-        fn env_u64(key: &str, default: u64) -> u64 {
-            std::env::var(key)
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(default)
-        }
+        Self::read_env(&mut EnvSettings::default())
+    }
+
+    fn read_env(env: &mut EnvSettings) -> Self {
         let d = Self::default();
         Self {
-            fail: std::env::var("HFS_SEARCH_TERMINOLOGY_FAIL").unwrap_or(d.fail),
-            expansion_page_size: env_u64(
-                "HFS_SEARCH_EXPANSION_PAGE_SIZE",
-                u64::from(d.expansion_page_size),
-            )
-            .min(u64::from(u32::MAX)) as u32,
-            expansion_max_codes: env_u64(
+            fail: env.string("HFS_SEARCH_TERMINOLOGY_FAIL").unwrap_or(d.fail),
+            expansion_page_size: env
+                .u64(
+                    "HFS_SEARCH_EXPANSION_PAGE_SIZE",
+                    u64::from(d.expansion_page_size),
+                )
+                .min(u64::from(u32::MAX)) as u32,
+            expansion_max_codes: env.u64(
                 "HFS_SEARCH_EXPANSION_MAX_CODES",
                 d.expansion_max_codes as u64,
             ) as usize,
-            expansion_cache_ttl_secs: env_u64(
+            expansion_cache_ttl_secs: env.u64(
                 "HFS_SEARCH_EXPANSION_CACHE_TTL_SECS",
                 d.expansion_cache_ttl_secs,
             ),
-            timeout_secs: env_u64("HFS_TERMINOLOGY_TIMEOUT_SECS", d.timeout_secs),
+            timeout_secs: env.u64("HFS_TERMINOLOGY_TIMEOUT_SECS", d.timeout_secs),
         }
     }
 
@@ -1529,6 +1658,8 @@ impl fmt::Debug for BulkSubmitConfig {
             max_attempts,
             encrypted_file_fetch_timeout_secs,
             manifest_fetch_timeout_secs,
+            max_attempts,
+            encrypted_file_fetch_timeout_secs,
             max_manifest_bytes,
             max_encrypted_file_bytes,
             skip_unchanged,
@@ -1582,6 +1713,11 @@ impl fmt::Debug for BulkSubmitConfig {
                 encrypted_file_fetch_timeout_secs,
             )
             .field("manifest_fetch_timeout_secs", manifest_fetch_timeout_secs)
+            .field("max_attempts", max_attempts)
+            .field(
+                "encrypted_file_fetch_timeout_secs",
+                encrypted_file_fetch_timeout_secs,
+            )
             .field("max_manifest_bytes", max_manifest_bytes)
             .field("max_encrypted_file_bytes", max_encrypted_file_bytes)
             .field("skip_unchanged", skip_unchanged)
@@ -1641,6 +1777,9 @@ impl Default for BulkSubmitConfig {
                 helios_persistence::core::bulk_submit_worker::DEFAULT_MAX_MANIFEST_ATTEMPTS,
             encrypted_file_fetch_timeout_secs: 600,
             manifest_fetch_timeout_secs: 600,
+            max_attempts:
+                helios_persistence::core::bulk_submit_worker::DEFAULT_MAX_MANIFEST_ATTEMPTS,
+            encrypted_file_fetch_timeout_secs: 600,
             max_manifest_bytes: crate::bulk_submit_fetcher::DEFAULT_MAX_MANIFEST_BYTES,
             max_encrypted_file_bytes: crate::bulk_submit_fetcher::DEFAULT_MAX_ENCRYPTED_FILE_BYTES,
             skip_unchanged: false,
@@ -1758,107 +1897,103 @@ impl BulkSubmitConfig {
     }
 
     /// Loads bulk-submit configuration from `HFS_BULK_SUBMIT_*` env vars,
-    /// taking every unset variable from `d` (see [`Self::defaults_for`]).
+    /// taking every unset variable from `d` (see [`Self::defaults_for`]). A
+    /// value that cannot be read keeps its default;
+    /// [`ServerConfig::try_from_env`] reports it.
     pub fn from_env_with_defaults(d: Self) -> Self {
-        fn env_u64(key: &str, default: u64) -> u64 {
-            std::env::var(key)
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(default)
-        }
-        fn env_u32(key: &str, default: u32) -> u32 {
-            std::env::var(key)
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(default)
-        }
+        Self::read_env(&mut EnvSettings::default(), d)
+    }
+
+    fn read_env(env: &mut EnvSettings, d: Self) -> Self {
         Self {
-            enabled: env_bool("HFS_BULK_SUBMIT_ENABLED", d.enabled),
-            output_backend: std::env::var("HFS_BULK_SUBMIT_OUTPUT_BACKEND")
+            enabled: env.flag("HFS_BULK_SUBMIT_ENABLED", d.enabled),
+            output_backend: env
+                .string("HFS_BULK_SUBMIT_OUTPUT_BACKEND")
                 .unwrap_or(d.output_backend),
-            output_dir: std::env::var("HFS_BULK_SUBMIT_OUTPUT_DIR").ok(),
-            s3_bucket: std::env::var("HFS_BULK_SUBMIT_S3_BUCKET").ok(),
-            requires_access_token: std::env::var("HFS_BULK_SUBMIT_REQUIRES_ACCESS_TOKEN")
+            output_dir: env.string("HFS_BULK_SUBMIT_OUTPUT_DIR"),
+            s3_bucket: env.string("HFS_BULK_SUBMIT_S3_BUCKET"),
+            requires_access_token: env
+                .string("HFS_BULK_SUBMIT_REQUIRES_ACCESS_TOKEN")
                 .unwrap_or(d.requires_access_token),
-            file_url_ttl_secs: env_u64("HFS_BULK_SUBMIT_FILE_URL_TTL", d.file_url_ttl_secs),
-            output_ttl_secs: env_u64("HFS_BULK_SUBMIT_OUTPUT_TTL", d.output_ttl_secs),
-            worker_concurrency: env_u32("HFS_BULK_SUBMIT_WORKER_CONCURRENCY", d.worker_concurrency),
-            file_concurrency: env_u32("HFS_BULK_SUBMIT_FILE_CONCURRENCY", d.file_concurrency),
-            defer_indexing: env_bool("HFS_BULK_SUBMIT_DEFER_INDEXING", d.defer_indexing),
-            bulk_index_rebuild: env_bool(
-                "HFS_BULK_SUBMIT_BULK_INDEX_REBUILD",
-                d.bulk_index_rebuild,
-            ),
-            reindex_since_margin_secs: env_u64(
+            file_url_ttl_secs: env.u64("HFS_BULK_SUBMIT_FILE_URL_TTL", d.file_url_ttl_secs),
+            output_ttl_secs: env.u64("HFS_BULK_SUBMIT_OUTPUT_TTL", d.output_ttl_secs),
+            worker_concurrency: env.u32("HFS_BULK_SUBMIT_WORKER_CONCURRENCY", d.worker_concurrency),
+            file_concurrency: env.u32("HFS_BULK_SUBMIT_FILE_CONCURRENCY", d.file_concurrency),
+            defer_indexing: env.flag("HFS_BULK_SUBMIT_DEFER_INDEXING", d.defer_indexing),
+            bulk_index_rebuild: env
+                .flag("HFS_BULK_SUBMIT_BULK_INDEX_REBUILD", d.bulk_index_rebuild),
+            reindex_since_margin_secs: env.u64(
                 "HFS_BULK_SUBMIT_REINDEX_SINCE_MARGIN",
                 d.reindex_since_margin_secs,
             ),
-            reindex_ids_max: env_u64("HFS_BULK_SUBMIT_REINDEX_IDS_MAX", d.reindex_ids_max),
-            disable_local_worker: env_bool(
+            reindex_ids_max: env.u64("HFS_BULK_SUBMIT_REINDEX_IDS_MAX", d.reindex_ids_max),
+            disable_local_worker: env.flag(
                 "HFS_BULK_SUBMIT_DISABLE_LOCAL_WORKER",
                 d.disable_local_worker,
             ),
-            max_concurrent_per_tenant: env_u32(
+            max_concurrent_per_tenant: env.u32(
                 "HFS_BULK_SUBMIT_MAX_CONCURRENT_PER_TENANT",
                 d.max_concurrent_per_tenant,
             ),
-            batch_size: env_u32("HFS_BULK_SUBMIT_BATCH_SIZE", d.batch_size),
-            batch_writers: env_u32("HFS_BULK_SUBMIT_BATCH_WRITERS", d.batch_writers),
-            max_line_bytes: env_u64("HFS_BULK_SUBMIT_MAX_LINE_BYTES", d.max_line_bytes),
-            fetch_read_timeout_secs: env_u64(
+            batch_size: env.u32("HFS_BULK_SUBMIT_BATCH_SIZE", d.batch_size),
+            batch_writers: env.u32("HFS_BULK_SUBMIT_BATCH_WRITERS", d.batch_writers),
+            max_line_bytes: env.u64("HFS_BULK_SUBMIT_MAX_LINE_BYTES", d.max_line_bytes),
+            fetch_read_timeout_secs: env.u64(
                 "HFS_BULK_SUBMIT_FETCH_READ_TIMEOUT",
                 d.fetch_read_timeout_secs,
             ),
-            manifest_fetch_timeout_secs: env_u64(
+            manifest_fetch_timeout_secs: env.u64(
                 "HFS_BULK_SUBMIT_MANIFEST_FETCH_TIMEOUT",
                 d.manifest_fetch_timeout_secs,
             ),
-            max_attempts: env_u32("HFS_BULK_SUBMIT_MAX_ATTEMPTS", d.max_attempts),
-            max_manifest_bytes: env_u64("HFS_BULK_SUBMIT_MAX_MANIFEST_BYTES", d.max_manifest_bytes),
-            encrypted_file_fetch_timeout_secs: env_u64(
+            max_attempts: env.u32("HFS_BULK_SUBMIT_MAX_ATTEMPTS", d.max_attempts),
+            max_manifest_bytes: env.u64("HFS_BULK_SUBMIT_MAX_MANIFEST_BYTES", d.max_manifest_bytes),
+            encrypted_file_fetch_timeout_secs: env.u64(
                 "HFS_BULK_SUBMIT_ENCRYPTED_FILE_FETCH_TIMEOUT",
                 d.encrypted_file_fetch_timeout_secs,
             ),
-            max_encrypted_file_bytes: env_u64(
+            max_encrypted_file_bytes: env.u64(
                 "HFS_BULK_SUBMIT_MAX_ENCRYPTED_FILE_BYTES",
                 d.max_encrypted_file_bytes,
             ),
-            skip_unchanged: env_bool("HFS_BULK_SUBMIT_SKIP_UNCHANGED", d.skip_unchanged),
-            allow_subscriptions: env_bool(
+            skip_unchanged: env.flag("HFS_BULK_SUBMIT_SKIP_UNCHANGED", d.skip_unchanged),
+            allow_subscriptions: env.flag(
                 "HFS_BULK_SUBMIT_ALLOW_SUBSCRIPTIONS",
                 d.allow_subscriptions,
             ),
-            status_waits_for_index: env_bool(
+            status_waits_for_index: env.flag(
                 "HFS_BULK_SUBMIT_STATUS_WAITS_FOR_INDEX",
                 d.status_waits_for_index,
             ),
-            index_queue: env_u32("HFS_BULK_SUBMIT_INDEX_QUEUE", d.index_queue),
-            index_concurrency: env_u32("HFS_BULK_SUBMIT_INDEX_CONCURRENCY", d.index_concurrency),
-            index_coalesce: env_u32("HFS_BULK_SUBMIT_INDEX_COALESCE", d.index_coalesce),
-            index_max_wait_secs: env_u64("HFS_BULK_SUBMIT_INDEX_MAX_WAIT", d.index_max_wait_secs),
-            index_page_bytes: env_u64("HFS_BULK_SUBMIT_INDEX_PAGE_BYTES", d.index_page_bytes),
-            lease_duration_secs: env_u64("HFS_BULK_SUBMIT_LEASE_DURATION", d.lease_duration_secs),
-            heartbeat_interval_secs: env_u64(
+            index_queue: env.u32("HFS_BULK_SUBMIT_INDEX_QUEUE", d.index_queue),
+            index_concurrency: env.u32("HFS_BULK_SUBMIT_INDEX_CONCURRENCY", d.index_concurrency),
+            index_coalesce: env.u32("HFS_BULK_SUBMIT_INDEX_COALESCE", d.index_coalesce),
+            index_max_wait_secs: env.u64("HFS_BULK_SUBMIT_INDEX_MAX_WAIT", d.index_max_wait_secs),
+            index_page_bytes: env.u64("HFS_BULK_SUBMIT_INDEX_PAGE_BYTES", d.index_page_bytes),
+            lease_duration_secs: env.u64("HFS_BULK_SUBMIT_LEASE_DURATION", d.lease_duration_secs),
+            heartbeat_interval_secs: env.u64(
                 "HFS_BULK_SUBMIT_HEARTBEAT_INTERVAL",
                 d.heartbeat_interval_secs,
             ),
-            cleanup_interval_secs: env_u64(
-                "HFS_BULK_SUBMIT_CLEANUP_INTERVAL",
-                d.cleanup_interval_secs,
-            ),
-            block_concurrent_submission: env_bool(
+            cleanup_interval_secs: env
+                .u64("HFS_BULK_SUBMIT_CLEANUP_INTERVAL", d.cleanup_interval_secs),
+            block_concurrent_submission: env.flag(
                 "HFS_BULK_SUBMIT_BLOCK_CONCURRENT_SUBMISSION",
                 d.block_concurrent_submission,
             ),
-            client_id: std::env::var("HFS_BULK_SUBMIT_CLIENT_ID").ok(),
-            private_key: std::env::var("HFS_BULK_SUBMIT_PRIVATE_KEY").ok(),
-            signing_alg: std::env::var("HFS_BULK_SUBMIT_SIGNING_ALG").unwrap_or(d.signing_alg),
-            decryption_key: std::env::var("HFS_BULK_SUBMIT_DECRYPTION_KEY")
-                .ok()
+            client_id: env.string("HFS_BULK_SUBMIT_CLIENT_ID"),
+            private_key: env.string("HFS_BULK_SUBMIT_PRIVATE_KEY"),
+            signing_alg: env
+                .string("HFS_BULK_SUBMIT_SIGNING_ALG")
+                .unwrap_or(d.signing_alg),
+            decryption_key: env
+                .string("HFS_BULK_SUBMIT_DECRYPTION_KEY")
                 .filter(|s| !s.trim().is_empty()),
-            outbound_scope: std::env::var("HFS_BULK_SUBMIT_OUTBOUND_SCOPE")
+            outbound_scope: env
+                .string("HFS_BULK_SUBMIT_OUTBOUND_SCOPE")
                 .unwrap_or(d.outbound_scope),
-            trusted_providers: std::env::var("HFS_BULK_SUBMIT_TRUSTED_PROVIDERS")
+            trusted_providers: env
+                .string("HFS_BULK_SUBMIT_TRUSTED_PROVIDERS")
                 .map(|s| {
                     s.split(',')
                         .map(str::trim)
@@ -1867,7 +2002,8 @@ impl BulkSubmitConfig {
                         .collect()
                 })
                 .unwrap_or(d.trusted_providers),
-            provider_tenants: std::env::var("HFS_BULK_SUBMIT_PROVIDER_TENANTS")
+            provider_tenants: env
+                .string("HFS_BULK_SUBMIT_PROVIDER_TENANTS")
                 .map(|s| {
                     s.split(',')
                         .map(str::trim)
@@ -1876,17 +2012,15 @@ impl BulkSubmitConfig {
                         .collect()
                 })
                 .unwrap_or(d.provider_tenants),
-            retry_after_secs: env_u64("HFS_BULK_SUBMIT_RETRY_AFTER", d.retry_after_secs),
-            pre_ingest_retry_after_secs: env_u64(
+            retry_after_secs: env.u64("HFS_BULK_SUBMIT_RETRY_AFTER", d.retry_after_secs),
+            pre_ingest_retry_after_secs: env.u64(
                 "HFS_BULK_SUBMIT_PRE_INGEST_RETRY_AFTER",
                 d.pre_ingest_retry_after_secs,
             ),
-            manifest_page_size: env_u32("HFS_BULK_SUBMIT_MANIFEST_PAGE_SIZE", d.manifest_page_size),
-            poll_rate_limit: env_u32("HFS_BULK_SUBMIT_POLL_RATE_LIMIT", d.poll_rate_limit),
-            poll_rate_window_secs: env_u64(
-                "HFS_BULK_SUBMIT_POLL_RATE_WINDOW",
-                d.poll_rate_window_secs,
-            ),
+            manifest_page_size: env.u32("HFS_BULK_SUBMIT_MANIFEST_PAGE_SIZE", d.manifest_page_size),
+            poll_rate_limit: env.u32("HFS_BULK_SUBMIT_POLL_RATE_LIMIT", d.poll_rate_limit),
+            poll_rate_window_secs: env
+                .u64("HFS_BULK_SUBMIT_POLL_RATE_WINDOW", d.poll_rate_window_secs),
         }
     }
 
@@ -1959,6 +2093,12 @@ impl BulkSubmitConfig {
         }
         if self.manifest_fetch_timeout_secs == 0 {
             errors.push("HFS_BULK_SUBMIT_MANIFEST_FETCH_TIMEOUT must be > 0".to_string());
+        }
+        if self.max_attempts == 0 {
+            errors.push("HFS_BULK_SUBMIT_MAX_ATTEMPTS must be >= 1".to_string());
+        }
+        if self.encrypted_file_fetch_timeout_secs == 0 {
+            errors.push("HFS_BULK_SUBMIT_ENCRYPTED_FILE_FETCH_TIMEOUT must be > 0".to_string());
         }
         if self.max_manifest_bytes == 0 {
             errors.push("HFS_BULK_SUBMIT_MAX_MANIFEST_BYTES must be > 0".to_string());
@@ -2698,12 +2838,15 @@ pub struct ServerConfig {
     pub sof_sqlquery_max_rows: usize,
 
     /// Maximum rows materialized per depends-on dependency (a ViewDefinition
-    /// or a nested SQL View) by `$sql-run` and `$sql-export`.
+    /// or a nested SQL View) by `$sql-run` and `$sql-export`, on the backends
+    /// that have no SQL engine (MongoDB, S3).
     ///
-    /// Each dependency is materialized in full before the query's own `WHERE`
-    /// runs, so a dependency that produces more rows than this fails the
-    /// request with a `422` naming the dependency. Narrow it with a
-    /// ViewDefinition `where`, or raise this limit.
+    /// There each dependency is materialized in full before the query's own
+    /// `WHERE` runs, so a dependency that produces more rows than this fails
+    /// the request with a `422` naming the dependency. Narrow it with a
+    /// ViewDefinition `where`, or raise this limit. SQLite and PostgreSQL run
+    /// the query inside the primary database and materialize nothing, so the
+    /// limit is not used there.
     #[arg(
         long,
         env = "HFS_SOF_SQLQUERY_MAX_SOURCE_ROWS_PER_VD",
@@ -2721,8 +2864,9 @@ pub struct ServerConfig {
     #[arg(long, env = "HFS_SOF_SQLQUERY_MAX_VDS", default_value = "16")]
     pub sof_sqlquery_max_vds: usize,
 
-    /// Hard timeout (seconds) for each SQL statement a SQL Query runs — its
-    /// own SQL and each SQL View's — in `$sql-run` and `$sql-export` alike.
+    /// Hard timeout (seconds) for a SQL Query in `$sql-run` and `$sql-export`
+    /// alike: the one statement it is on SQLite and PostgreSQL, or each
+    /// statement it runs (its own SQL and each SQL View's) on MongoDB and S3.
     #[arg(long, env = "HFS_SOF_SQLQUERY_TIMEOUT_SECS", default_value = "30")]
     pub sof_sqlquery_timeout_secs: u64,
 
@@ -3136,24 +3280,39 @@ impl ServerConfig {
         Ok((Self::finish_parsed(parsed)?, version_is_implicit))
     }
 
-    fn finish_parsed(mut config: Self) -> Result<Self, clap::Error> {
-        config.multitenancy = MultitenancyConfig::from_env();
-        config.bulk_export = BulkExportConfig::from_env();
-        config.bulk_submit = BulkSubmitConfig::from_env();
-        config.validation = ValidationConfig::from_env();
+    fn finish_parsed(config: Self) -> Result<Self, clap::Error> {
+        Self::finish_parsed_with(config, EnvSettings::default())
+    }
+
+    /// Reads the settings that are not command-line arguments from `env` and
+    /// validates the whole configuration. A setting `env` could not read is
+    /// an error, reported with the validation errors.
+    fn finish_parsed_with(mut config: Self, mut env: EnvSettings) -> Result<Self, clap::Error> {
+        config.multitenancy = MultitenancyConfig::read_env(&mut env);
+        config.bulk_export = BulkExportConfig::read_env(&mut env);
+        config.bulk_submit = BulkSubmitConfig::read_env(&mut env, BulkSubmitConfig::default());
+        config.validation = ValidationConfig::read_env(&mut env);
         config.packages = PackageConfig::from_env();
-        config.search_terminology = SearchTerminologyConfig::from_env();
+        config.search_terminology = SearchTerminologyConfig::read_env(&mut env);
         // An explicit `HFS_TERMINOLOGY=embedded` satisfies the terminology
         // requirements below; the `hfs` binary resolves the full mode
         // (defaults, legacy `HTS_*`) afterwards.
-        config.terminology_embedded = std::env::var("HFS_TERMINOLOGY")
-            .is_ok_and(|v| v.trim().eq_ignore_ascii_case("embedded"));
+        config.terminology_embedded = env
+            .string("HFS_TERMINOLOGY")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("embedded"));
         config.normalize_public_base_url().map_err(|message| {
             clap::Error::raw(clap::error::ErrorKind::ValueValidation, message)
         })?;
-        config.validate().map_err(|errors| {
-            clap::Error::raw(clap::error::ErrorKind::ValueValidation, errors.join("\n"))
-        })?;
+        let mut errors = env.into_errors();
+        if let Err(mut invalid) = config.validate() {
+            errors.append(&mut invalid);
+        }
+        if !errors.is_empty() {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ValueValidation,
+                errors.join("\n"),
+            ));
+        }
         Ok(config)
     }
 
@@ -4387,6 +4546,62 @@ mod tests {
         assert!(error.contains("HFS_AUTH_TENANT_CLAIM"), "{error}");
     }
 
+    #[test]
+    fn an_unparsable_setting_fails_startup_naming_it_and_its_value() {
+        let env = EnvSettings::from_pairs([
+            ("HFS_BULK_SUBMIT_MAX_MANIFEST_BYTES", "64MiB"),
+            ("HFS_BULK_EXPORT_WORKER_CONCURRENCY", "1_000"),
+            ("HFS_BULK_SUBMIT_BATCH_SIZE", "4294967296"),
+            ("HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS", ""),
+            // `yes` is a valid switch spelling here (helios-env-switch).
+            ("HFS_VALIDATION_CONSTRAINTS", "enabled"),
+            ("HFS_TENANT_ROUTING_MODE", "path_only"),
+        ]);
+        let error = ServerConfig::finish_parsed_with(ServerConfig::default(), env)
+            .expect_err("refused")
+            .to_string();
+        for expected in [
+            r#"HFS_BULK_SUBMIT_MAX_MANIFEST_BYTES="64MiB" is not a non-negative integer"#,
+            r#"HFS_BULK_EXPORT_WORKER_CONCURRENCY="1_000" is not an integer from 0 to 4294967295"#,
+            r#"HFS_BULK_SUBMIT_BATCH_SIZE="4294967296" is not an integer from 0 to 4294967295"#,
+            r#"HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS="" is not a non-negative integer"#,
+            r#"HFS_VALIDATION_CONSTRAINTS="enabled" is not a recognised value"#,
+            r#"HFS_TENANT_ROUTING_MODE="path_only" is not a tenant routing mode"#,
+        ] {
+            assert!(error.contains(expected), "{expected}\nin\n{error}");
+        }
+    }
+
+    #[test]
+    fn set_settings_are_read_and_unset_ones_keep_their_default() {
+        let env = EnvSettings::from_pairs([
+            ("HFS_BULK_SUBMIT_MAX_MANIFEST_BYTES", "1048576"),
+            ("HFS_BULK_EXPORT_WORKER_CONCURRENCY", "3"),
+            ("HFS_BULK_EXPORT_ENABLED", "0"),
+            ("HFS_VALIDATION_CONSTRAINTS", "FALSE"),
+            ("HFS_VALIDATION_CONSTRAINT_BUDGET_MS", "0"),
+            ("HFS_TENANT_STRICT_VALIDATION", "True"),
+            ("HFS_TENANT_ROUTING_MODE", "url_path"),
+        ]);
+        let config = ServerConfig::finish_parsed_with(ServerConfig::default(), env)
+            .expect("a valid configuration");
+        assert_eq!(config.bulk_submit.max_manifest_bytes, 1_048_576);
+        assert_eq!(config.bulk_export.worker_concurrency, 3);
+        assert!(!config.bulk_export.enabled);
+        assert!(!config.validation.constraints);
+        assert_eq!(config.validation.constraint_budget_ms, 0);
+        assert!(config.multitenancy.strict_validation);
+        assert_eq!(config.multitenancy.routing_mode, TenantRoutingMode::UrlPath);
+        assert_eq!(
+            config.bulk_submit.batch_size,
+            BulkSubmitConfig::default().batch_size
+        );
+        assert_eq!(
+            config.validation.terminology_timeout_ms,
+            ValidationConfig::default().terminology_timeout_ms
+        );
+    }
+
     // ── validate() – max_body_size == 0 ───────────────────────────
 
     #[test]
@@ -5207,6 +5422,34 @@ mod tests {
             trusted_providers: vec![
                 "https://auth.example.org".to_string(),
                 "https://files.example.org:8443".to_string(),
+            ],
+            ..BulkSubmitConfig::default()
+        };
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn test_bulk_submit_config_provider_tenants_must_name_an_origin_and_a_tenant() {
+        for (entry, reason) in [
+            ("https://p.example", "is not origin=tenant1|tenant2"),
+            ("https://p.example=", "names no tenant"),
+            ("https://p.example/fhir=t1", "names more than an origin"),
+        ] {
+            let cfg = BulkSubmitConfig {
+                provider_tenants: vec![entry.to_string()],
+                ..BulkSubmitConfig::default()
+            };
+            let errs = cfg.validate().unwrap_err();
+            assert!(
+                errs.iter()
+                    .any(|e| e.contains("HFS_BULK_SUBMIT_PROVIDER_TENANTS") && e.contains(reason)),
+                "{entry}: {errs:?}"
+            );
+        }
+        let cfg = BulkSubmitConfig {
+            provider_tenants: vec![
+                "https://p.example=t1|t2".to_string(),
+                "https://auth.p.example:8443=t1".to_string(),
             ],
             ..BulkSubmitConfig::default()
         };

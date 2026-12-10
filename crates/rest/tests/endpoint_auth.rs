@@ -715,6 +715,7 @@ fn env_write_protect() -> (AuthConfig, Arc<AuthMiddlewareState>) {
         audit_exclusion_filter: ExclusionFilter::new(vec![]),
         tenant_url_routing: false,
         sessions: None,
+        public_base_url: "http://localhost:8080".to_string(),
         admin: None,
     });
     (config, state)

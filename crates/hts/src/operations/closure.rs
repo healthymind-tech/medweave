@@ -159,6 +159,12 @@ pub(crate) async fn process_closure<B: TerminologyBackend>(
             ))
         })
         .collect();
+    if concepts.len() > MAX_CLOSURE_CONCEPTS {
+        return Err(HtsError::TooCostly(format!(
+            "$closure accepts at most {MAX_CLOSURE_CONCEPTS} concepts per request, got {}",
+            concepts.len()
+        )));
+    }
     let since: Option<u64> = match find_str_param(&params, "version") {
         Some(v) => Some(v.parse().map_err(|_| {
             HtsError::InvalidRequest(format!("closure table version '{v}' is not a number"))
@@ -227,6 +233,11 @@ pub(crate) async fn process_closure<B: TerminologyBackend>(
         .collect();
     Ok(closure_concept_map(&name, table.version, &entries))
 }
+
+/// Most `concept` parameters one `$closure` request may carry. Each distinct
+/// code costs one ancestor walk, and the answer pairs every code with every
+/// other.
+pub const MAX_CLOSURE_CONCEPTS: usize = 1000;
 
 /// POST /ConceptMap/$closure
 pub async fn closure_handler<B: TerminologyBackend>(
@@ -385,4 +396,17 @@ mod tests {
         let (st, _) = call(&app, json!([concept("A")])).await;
         assert_eq!(st, 400);
     }
+
+    /// Past the cap the request is refused before any ancestor walk
+    /// (upstream #2859).
+    #[tokio::test]
+    async fn closure_past_the_concept_cap_is_too_costly() {
+        let app = make_app(true).await;
+        let mut params = vec![json!({"name": "name", "valueString": "bounded"})];
+        params.extend((0..=MAX_CLOSURE_CONCEPTS).map(|i| concept(&format!("X{i}"))));
+        let (st, json) = call(&app, Value::Array(params)).await;
+        assert_eq!(st, 422);
+        assert_eq!(json["issue"][0]["code"], "too-costly", "{json}");
+    }
+
 }

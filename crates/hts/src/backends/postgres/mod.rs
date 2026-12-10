@@ -20,6 +20,7 @@ use deadpool_postgres::{Config, GenericClient, Pool, Runtime};
 /// prepared-statement cache.
 pub(crate) type PgClient = deadpool_postgres::ClientWrapper;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use tracing::info;
 
@@ -575,6 +576,9 @@ pub struct PostgresTerminologyBackend {
     pub(super) pool: Pool,
     /// Connection string, for the one-off connections of [`Self::sync_query`].
     pub(super) database_url: String,
+    /// How many [`MaintenanceGuard`]s are alive. While any is, imports and
+    /// closure rebuilds run without the statement timeout.
+    maintenance: Arc<AtomicUsize>,
     /// Process-local inline-compose expansion cache. Hot path for repeated
     /// POST $expand requests with identical compose bodies — k6 EX02/04/05/06
     /// pool entries hit the same compose hundreds of times during a 30s run.
@@ -647,12 +651,15 @@ impl PostgresTerminologyBackend {
         tls_pool: &TlsPool,
     ) -> Result<Self, HtsError> {
         {
-            let mut client = pool.get().await.map_err(|e| {
+            // Startup work is not a request: it may wait for another instance's
+            // migration, or build an index over a large table.
+            let mut client = MaintenanceConnection::unbounded(pool.get().await.map_err(|e| {
                 HtsError::StorageError(format!(
                     "Failed to acquire PG connection: {}",
                     error_chain(&e)
                 ))
-            })?;
+            })?)
+            .await?;
 
             // Say once whether the link is encrypted, read from the server (#2746).
             tls::log_connection_security(&client, "hts", &tls_pool.target, &tls_pool.settings)
@@ -704,6 +711,7 @@ impl PostgresTerminologyBackend {
                         error_chain(&e)
                     ))
                 })?;
+            client.release().await;
         }
 
         info!(
@@ -714,6 +722,7 @@ impl PostgresTerminologyBackend {
         Ok(Self {
             pool,
             database_url: database_url.to_owned(),
+            maintenance: Arc::new(AtomicUsize::new(0)),
             inline_compose_cache: Arc::new(RwLock::new(HashMap::new())),
             lookup_response_cache: Arc::new(RwLock::new(HashMap::new())),
             cs_resolved_meta_cache: Arc::new(RwLock::new(HashMap::new())),
@@ -738,16 +747,133 @@ impl PostgresTerminologyBackend {
     /// request doesn't pay the build cost. For SNOMED CT (~20M closure pairs)
     /// this takes ~30–60 s.
     pub async fn rebuild_missing_closures(&self) -> Result<usize, HtsError> {
-        let mut client = self
+        let mut client = self.import_connection().await?;
+        let rebuilt = schema::migrate_concept_closure_pg(&mut client)
+            .await
+            .map_err(|e| {
+                HtsError::StorageError(format!("concept_closure migration: {}", error_chain(&e)))
+            })?;
+        client.release().await;
+        Ok(rebuilt)
+    }
+
+    /// Lifts the statement timeout from imports and closure rebuilds for as
+    /// long as the returned guard lives.
+    ///
+    /// For work that no HTTP request is waiting on: the bootstrap import
+    /// before the server starts listening, and the `hts import` CLI. Such an
+    /// import may wait on another import's lock or replace a large code
+    /// system, and nothing is gained by stopping it after 30 s. Imports sent
+    /// over HTTP are not maintenance and keep the timeout.
+    pub fn begin_maintenance(&self) -> MaintenanceGuard {
+        self.maintenance.fetch_add(1, Ordering::SeqCst);
+        MaintenanceGuard(Arc::clone(&self.maintenance))
+    }
+
+    /// A connection for an import or closure rebuild: without the statement
+    /// timeout during maintenance, an ordinary pooled connection otherwise.
+    async fn import_connection(&self) -> Result<MaintenanceConnection, HtsError> {
+        let client = self
             .pool
             .get()
             .await
             .map_err(|e| HtsError::StorageError(format!("Pool error: {}", error_chain(&e))))?;
-        schema::migrate_concept_closure_pg(&mut client)
+        if self.maintenance.load(Ordering::SeqCst) > 0 {
+            MaintenanceConnection::unbounded(client).await
+        } else {
+            Ok(MaintenanceConnection::bounded(client))
+        }
+    }
+}
+
+/// Keeps imports and closure rebuilds free of the statement timeout; see
+/// [`PostgresTerminologyBackend::begin_maintenance`].
+#[must_use = "maintenance ends when the guard is dropped"]
+pub struct MaintenanceGuard(Arc<AtomicUsize>);
+
+impl Drop for MaintenanceGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A pooled connection that may have had its statement timeout lifted.
+///
+/// The timeout is a session setting, so a lifted connection must not go back
+/// to the pool as it is: a later request would run on it unbounded.
+/// [`release`](Self::release) restores the timeout first. A connection dropped
+/// without it (an early return, a cancelled future) is closed instead.
+struct MaintenanceConnection {
+    client: Option<deadpool_postgres::Object>,
+    lifted: bool,
+}
+
+impl MaintenanceConnection {
+    /// The connection as the pool gave it, statement timeout in place.
+    fn bounded(client: deadpool_postgres::Object) -> Self {
+        Self {
+            client: Some(client),
+            lifted: false,
+        }
+    }
+
+    /// The connection with its statement timeout lifted.
+    async fn unbounded(client: deadpool_postgres::Object) -> Result<Self, HtsError> {
+        // Marked lifted before the SET, so a SET that is cancelled part-way
+        // also ends with the connection closed.
+        let this = Self {
+            client: Some(client),
+            lifted: true,
+        };
+        this.batch_execute("SET statement_timeout = 0")
             .await
             .map_err(|e| {
-                HtsError::StorageError(format!("concept_closure migration: {}", error_chain(&e)))
-            })
+                HtsError::StorageError(format!(
+                    "Failed to lift the statement timeout: {}",
+                    error_chain(&e)
+                ))
+            })?;
+        Ok(this)
+    }
+
+    /// Returns the connection to the pool, with the session's statement
+    /// timeout back at what the pool's connection options set.
+    async fn release(mut self) {
+        let Some(client) = self.client.take() else {
+            return;
+        };
+        if self.lifted
+            && client
+                .batch_execute("RESET statement_timeout")
+                .await
+                .is_err()
+        {
+            drop(deadpool_postgres::Object::take(client));
+        }
+    }
+}
+
+impl std::ops::Deref for MaintenanceConnection {
+    type Target = deadpool_postgres::Object;
+
+    fn deref(&self) -> &Self::Target {
+        self.client.as_ref().expect("connection already released")
+    }
+}
+
+impl std::ops::DerefMut for MaintenanceConnection {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.client.as_mut().expect("connection already released")
+    }
+}
+
+impl Drop for MaintenanceConnection {
+    fn drop(&mut self) {
+        if let Some(client) = self.client.take()
+            && self.lifted
+        {
+            drop(deadpool_postgres::Object::take(client));
+        }
     }
 }
 
@@ -774,6 +900,8 @@ impl TerminologyCaches for PostgresTerminologyBackend {
             // Not caches: the connection pool and its connection string.
             pool: _,
             database_url: _,
+            // Not a cache: the count of live maintenance guards.
+            maintenance: _,
             inline_compose_cache,
             lookup_response_cache,
             cs_resolved_meta_cache,
@@ -1382,11 +1510,7 @@ impl BundleImportBackend for PostgresTerminologyBackend {
         _ctx: &TenantContext,
         mut parsed: bundle_parser::ParsedBundle,
     ) -> Result<ImportStats, HtsError> {
-        let mut client = self
-            .pool
-            .get()
-            .await
-            .map_err(|e| HtsError::StorageError(format!("Pool error: {}", error_chain(&e))))?;
+        let mut client = self.import_connection().await?;
 
         // Same url|version replacement policy as SQLite
         // (`bundle_parser::truncated_copy_warning`): a smaller subset copy of
@@ -1553,6 +1677,8 @@ impl BundleImportBackend for PostgresTerminologyBackend {
                 }
             }
         }
+
+        client.release().await;
 
         // Invalidate per-instance response caches — they may now shadow
         // newly-imported codes.
@@ -2027,15 +2153,26 @@ async fn write_code_system(
     // disappear via ON CONFLICT DO NOTHING. Mirrors
     // sqlite/import/fhir_bundle.rs:189-215.
     let preferred_id = crate::import::fhir_bundle::storage_id_for(&cs.id, cs.version.as_deref());
-    let existing_for_url_version: Option<String> = client
+    let existing_for_url_version: Option<(String, Option<i32>)> = client
         .cquery_opt(
-            "SELECT id FROM code_systems \
+            "SELECT id, authority_rank FROM code_systems \
              WHERE url = $1 AND COALESCE(version, '') = COALESCE($2, '')",
             &[&cs.url, &cs.version],
         )
         .await
         .map_err(|e| HtsError::StorageError(error_chain(&e)))?
-        .and_then(|r| r.get::<_, Option<String>>(0));
+        .and_then(|r| r.get::<_, Option<String>>(0).map(|id| (id, r.get::<_, Option<i32>>(1))));
+    // A weaker source cannot replace content an owning package wrote (#2781).
+    if let Some((_, Some(existing_rank))) = &existing_for_url_version {
+        bundle_parser::check_authority(
+            "CodeSystem",
+            &cs.url,
+            cs.version.as_deref(),
+            *existing_rank,
+            cs.authority_rank,
+        )?;
+    }
+    let existing_for_url_version = existing_for_url_version.map(|(id, _)| id);
     let storage_id = if let Some(id) = existing_for_url_version {
         id
     } else {
@@ -2387,15 +2524,26 @@ async fn write_value_set(
     // the second import gets silently dropped by ON CONFLICT DO NOTHING.
     // Mirrors sqlite/import/fhir_bundle.rs:443-478.
     let preferred_id = crate::import::fhir_bundle::storage_id_for(&vs.id, vs.version.as_deref());
-    let existing_for_url_version: Option<String> = client
+    let existing_for_url_version: Option<(String, Option<i32>)> = client
         .cquery_opt(
-            "SELECT id FROM value_sets \
+            "SELECT id, authority_rank FROM value_sets \
              WHERE url = $1 AND COALESCE(version, '') = COALESCE($2, '')",
             &[&vs.url, &vs.version],
         )
         .await
         .map_err(|e| HtsError::StorageError(error_chain(&e)))?
-        .and_then(|r| r.get::<_, Option<String>>(0));
+        .and_then(|r| r.get::<_, Option<String>>(0).map(|id| (id, r.get::<_, Option<i32>>(1))));
+    // A weaker source cannot replace content an owning package wrote (#2781).
+    if let Some((_, Some(existing_rank))) = &existing_for_url_version {
+        bundle_parser::check_authority(
+            "ValueSet",
+            &vs.url,
+            vs.version.as_deref(),
+            *existing_rank,
+            vs.authority_rank,
+        )?;
+    }
+    let existing_for_url_version = existing_for_url_version.map(|(id, _)| id);
     let storage_id = if let Some(id) = existing_for_url_version {
         id
     } else {
@@ -2480,7 +2628,6 @@ async fn write_concept_map(
     cm: &ParsedConceptMap,
     stats: &mut ImportStats,
 ) -> Result<(), HtsError> {
-    let resource_json = Some(cm.resource_json.clone());
     let now = utc_now();
     let db = |e: tokio_postgres::Error| HtsError::StorageError(error_chain(&e));
 
@@ -2489,15 +2636,27 @@ async fn write_concept_map(
     // re-import of the same version replaces its row and elements. Storage
     // id: the FHIR id when free, else `<id>|<version>`, else a UUID.
     let version_sort = crate::version_order::version_sort_key(cm.version.as_deref());
-    let existing: Option<(String, Option<String>)> = client
+    let resource_json = Some(cm.resource_json.clone());
+    let existing: Option<(String, Option<String>, Option<i32>)> = client
         .query_opt(
-            "SELECT id, resource_json->>'id' FROM concept_maps \
+            "SELECT id, resource_json->>'id', authority_rank FROM concept_maps \
              WHERE url = $1 AND COALESCE(version, '') = COALESCE($2, '')",
             &[&cm.url, &cm.version],
         )
         .await
         .map_err(db)?
-        .map(|r| (r.get(0), r.get(1)));
+        .map(|r| (r.get(0), r.get(1), r.get(2)));
+    // A weaker source cannot replace a map an owning package wrote (#2905).
+    if let Some((_, _, Some(existing_rank))) = &existing {
+        bundle_parser::check_authority(
+            "ConceptMap",
+            &cm.url,
+            cm.version.as_deref(),
+            *existing_rank,
+            cm.authority_rank,
+        )?;
+    }
+    let existing = existing.map(|(sid, declared, _)| (sid, declared));
     // The same (url, version) re-imported under another id moves to that id:
     // the old row (and its elements) goes, so the old id stops resolving.
     let existing = match existing {
@@ -2519,7 +2678,8 @@ async fn write_concept_map(
             client
                 .execute(
                     "UPDATE concept_maps SET name = $2, title = $3, source_uri = $4, \
-                     target_uri = $5, status = $6, resource_json = $7, version_sort = $8 \
+                     target_uri = $5, status = $6, resource_json = $7, version_sort = $8, \
+                     authority_rank = LEAST(COALESCE(authority_rank, $10), $9) \
                      WHERE id = $1",
                     &[
                         &id,
@@ -2530,6 +2690,8 @@ async fn write_concept_map(
                         &cm.status,
                         &resource_json,
                         &version_sort,
+                        &cm.authority_rank,
+                        &bundle_parser::AUTHORITY_UNCLAIMED,
                     ],
                 )
                 .await
@@ -2560,8 +2722,8 @@ async fn write_concept_map(
                 .execute(
                     "INSERT INTO concept_maps
                      (id, url, version, name, title, source_uri, target_uri, status,
-                      resource_json, created_at, version_sort)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                      resource_json, created_at, version_sort, authority_rank)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
                     &[
                         &id,
                         &cm.url,
@@ -2574,6 +2736,7 @@ async fn write_concept_map(
                         &resource_json,
                         &now,
                         &version_sort,
+                        &cm.authority_rank,
                     ],
                 )
                 .await

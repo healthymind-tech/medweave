@@ -1980,7 +1980,7 @@ pub(crate) async fn process_expand<B: TerminologyBackend>(
     // the keys hash the translated body and the `url|version` split / negative
     // cache never see the VCL expression.
     let mut params = crate::vcl::rewrite_vcl_params(params)?;
-    adopt_limit_param(&mut params);
+    adopt_limit_param(&mut params, state.expansion_size_ceiling());
     let limit = params
         .iter()
         .find(|p| p.get("name").and_then(Value::as_str) == Some("__max_expansion_size__"))
@@ -2004,8 +2004,9 @@ pub(crate) async fn process_expand<B: TerminologyBackend>(
 
 /// tx.fhir.org's `limit` parameter: the most codes the client will take in
 /// an expansion (`too-costly` beyond it), the same as the
-/// `X-TOO-COSTLY-THRESHOLD` header.
-fn adopt_limit_param(params: &mut Vec<Value>) {
+/// `X-TOO-COSTLY-THRESHOLD` header, and clamped to the same `ceiling`
+/// ([`crate::state::AppState::expansion_size_ceiling`], upstream #2778).
+fn adopt_limit_param(params: &mut Vec<Value>, ceiling: u32) {
     let has_threshold = params
         .iter()
         .any(|p| p.get("name").and_then(Value::as_str) == Some("__max_expansion_size__"));
@@ -2014,7 +2015,7 @@ fn adopt_limit_param(params: &mut Vec<Value>) {
         .find(|p| p.get("name").and_then(Value::as_str) == Some("limit"))
         .and_then(|p| p.get("valueInteger").and_then(Value::as_u64));
     if let (false, Some(n)) = (has_threshold, limit) {
-        params.push(json!({"name": "__max_expansion_size__", "valueInteger": n}));
+        params.push(json!({"name": "__max_expansion_size__", "valueInteger": n.min(u64::from(ceiling))}));
     }
     params.retain(|p| p.get("name").and_then(Value::as_str) != Some("limit"));
 }
@@ -5121,7 +5122,7 @@ pub async fn expand_handler<B: TerminologyBackend>(
     let format = negotiate_format(raw.as_deref(), accept);
     let mut params = extract_parameter_array(&body)?;
     inject_accept_language(&headers, &mut params);
-    inject_too_costly_threshold(&headers, &mut params);
+    inject_too_costly_threshold(&headers, &mut params, state.expansion_size_ceiling());
     match dispatch_tx!(state, params, process_expand) {
         Ok(bytes) => Ok(expand_bytes_respond(bytes, format)),
         Err(e) => {
@@ -5154,7 +5155,7 @@ pub async fn get_expand_handler<B: TerminologyBackend>(
     let pairs = parse_query_string(raw.as_deref().unwrap_or(""));
     let mut params = query_params_to_fhir_params(pairs);
     inject_accept_language(&headers, &mut params);
-    inject_too_costly_threshold(&headers, &mut params);
+    inject_too_costly_threshold(&headers, &mut params, state.expansion_size_ceiling());
     match dispatch_tx!(state, params, process_expand) {
         Ok(bytes) => Ok(expand_bytes_respond(bytes, format)),
         Err(e) => {
@@ -5316,16 +5317,19 @@ fn cyclic_reference_response(err: &HtsError) -> Option<Response> {
 /// The header carries a per-request maximum expansion size — when set, the
 /// server must return an `OperationOutcome` with `code=too-costly` if the
 /// expansion would exceed it, regardless of the configured global limit.
-/// We surface the value as a synthetic `__max_expansion_size__` parameter so
+/// We surface the value, clamped to [`AppState::expansion_size_ceiling`]
+/// (`HTS_MAX_EXPANSION_SIZE_CEILING`), as a synthetic `__max_expansion_size__` parameter so
 /// `process_expand` can override `state.max_expansion_size` for this request.
-fn inject_too_costly_threshold(headers: &HeaderMap, params: &mut Vec<Value>) {
+fn inject_too_costly_threshold(headers: &HeaderMap, params: &mut Vec<Value>, ceiling: u32) {
+    // The synthetic parameter is only ever set here: one arriving in the
+    // request body is dropped (upstream #2778).
+    params.retain(|p| p.get("name").and_then(|x| x.as_str()) != Some("__max_expansion_size__"));
     if let Some(v) = headers
         .get("x-too-costly-threshold")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<u32>().ok())
     {
-        params.retain(|p| p.get("name").and_then(|x| x.as_str()) != Some("__max_expansion_size__"));
-        params.push(json!({"name": "__max_expansion_size__", "valueInteger": v}));
+        params.push(json!({"name": "__max_expansion_size__", "valueInteger": v.min(ceiling)}));
     }
 }
 
@@ -5387,7 +5391,7 @@ pub async fn expand_by_id_post<B: TerminologyBackend>(
         .unwrap_or_default();
     let mut params = inject_url(raw_params, url);
     inject_accept_language(&headers, &mut params);
-    inject_too_costly_threshold(&headers, &mut params);
+    inject_too_costly_threshold(&headers, &mut params, state.expansion_size_ceiling());
     Ok(expand_bytes_respond(
         dispatch_tx!(state, params, process_expand)?,
         format,
@@ -5418,7 +5422,7 @@ pub async fn get_expand_by_id<B: TerminologyBackend>(
     let params = query_params_to_fhir_params(pairs);
     let mut params = inject_url(params, url);
     inject_accept_language(&headers, &mut params);
-    inject_too_costly_threshold(&headers, &mut params);
+    inject_too_costly_threshold(&headers, &mut params, state.expansion_size_ceiling());
     Ok(expand_bytes_respond(
         dispatch_tx!(state, params, process_expand)?,
         format,
@@ -6462,5 +6466,43 @@ mod tests {
             "valueCode preserved for status property"
         );
     }
+
+    fn threshold_param(params: &[Value]) -> Option<u64> {
+        params
+            .iter()
+            .find(|p| p["name"] == "__max_expansion_size__")
+            .and_then(|p| p["valueInteger"].as_u64())
+    }
+
+    #[test]
+    fn the_threshold_header_is_clamped_to_the_ceiling() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-too-costly-threshold", "5000".parse().unwrap());
+        let mut params = vec![json!({"name": "url", "valueUri": "http://example.org/vs"})];
+        inject_too_costly_threshold(&headers, &mut params, 2000);
+        assert_eq!(threshold_param(&params), Some(2000));
+
+        let mut params = vec![json!({"name": "url", "valueUri": "http://example.org/vs"})];
+        headers.insert("x-too-costly-threshold", "7".parse().unwrap());
+        inject_too_costly_threshold(&headers, &mut params, 2000);
+        assert_eq!(threshold_param(&params), Some(7));
+    }
+
+    #[test]
+    fn a_body_parameter_cannot_set_the_threshold() {
+        let mut params = vec![
+            json!({"name": "url", "valueUri": "http://example.org/vs"}),
+            json!({"name": "__max_expansion_size__", "valueInteger": 4_000_000_000u64}),
+        ];
+        inject_too_costly_threshold(&HeaderMap::new(), &mut params, 2000);
+        assert_eq!(threshold_param(&params), None);
+        assert_eq!(params.len(), 1);
+    }
+
+    #[test]
+    fn the_limit_parameter_is_clamped_to_the_ceiling() {
+        let mut params = vec![json!({"name": "limit", "valueInteger": 4_000_000u64})];
+        adopt_limit_param(&mut params, 2000);
+        assert_eq!(threshold_param(&params), Some(2000));
+    }
 }
-// rebuild marker

@@ -79,6 +79,10 @@ impl ChannelDispatcher for WebSocketChannel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn json(payload: bytes::Bytes) -> serde_json::Value {
+        serde_json::from_slice(&payload).expect("a notification is JSON")
+    }
     use crate::manager::{ChannelConfig, ChannelType, PayloadContent, SubscriptionStatusCode};
     use helios_fhir::FhirVersion;
     use serde_json::json;
@@ -133,8 +137,7 @@ mod tests {
         let result = channel.dispatch(&ws_subscription(), &bundle).await.unwrap();
         assert!(matches!(result, DispatchResult::Success));
 
-        let received: serde_json::Value =
-            serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+        let received = json(rx.recv().await.unwrap());
         assert_eq!(received, bundle);
     }
 

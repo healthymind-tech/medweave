@@ -24,9 +24,9 @@ R6 = ["helios-fhir/R6", "R4B"]
 cloudwatch = ["dep:aws-sdk-cloudwatchlogs", "dep:aws-config"]
 
 [dependencies]
-helios-env-switch = { path = "../env-switch", version = "0.2.10" }
+helios-env-switch = { path = "../env-switch", version = "0.2.11" }
 # FHIR models
-helios-fhir = { path = "../fhir", version = "0.2.10", default-features = false }
+helios-fhir = { path = "../fhir", version = "0.2.11", default-features = false }
 
 # Serialization
 serde.workspace = true
@@ -40,7 +40,7 @@ async-trait = "0.1"
 chrono.workspace = true
 
 # Prometheus metrics of the write path (audit_metrics)
-helios-observability = { path = "../observability", version = "0.2.10" }
+helios-observability = { path = "../observability", version = "0.2.11" }
 
 # Logging
 tracing = "0.1"

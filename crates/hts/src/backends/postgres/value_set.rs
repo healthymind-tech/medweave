@@ -940,10 +940,20 @@ impl ValueSetOperations for PostgresTerminologyBackend {
         // the cached and the uncached paths.
         if req.hierarchical == Some(true) && !compose_is_enumerated {
             // Tree mode: the filtered, ranked flat list nested under its
-            // in-result parents; unpaged and never capped (SQLite returns
-            // before its cap check).
+            // in-result parents; unpaged. A tree ignores count and offset and
+            // returns every code, so it is held to the limit whether or not
+            // count was sent (upstream #2779).
             let filtered = filter_and_rank(all_codes, req.filter.as_deref(), implicit_result);
             let total = filtered.len() as u32;
+            if let Some(limit) = req.max_expansion_size
+                && total > limit
+            {
+                return Err(HtsError::expansion_too_costly(
+                    "ValueSet expansion",
+                    total,
+                    limit,
+                ));
+            }
             let tree = build_hierarchical_expansion(&client, filtered).await?;
             return Ok(ExpandResponse {
                 total: Some(total),
@@ -3518,6 +3528,35 @@ async fn pg_filter_child_of(
 }
 
 /// Regex match against the named property using PG's POSIX `~` operator.
+/// Longest `regex` filter value accepted. PostgreSQL warns that a regular
+/// expression from an untrusted source can take arbitrary time and memory;
+/// the statement timeout bounds the time, and this bounds the pattern.
+pub(crate) const MAX_REGEX_FILTER_LEN: usize = 1024;
+
+/// Refuses a `regex` filter value longer than [`MAX_REGEX_FILTER_LEN`].
+fn check_regex_filter_len(value: &str) -> Result<(), HtsError> {
+    if value.len() > MAX_REGEX_FILTER_LEN {
+        return Err(HtsError::InvalidRequest(format!(
+            "regex filter value exceeds the maximum length of {MAX_REGEX_FILTER_LEN} bytes"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod regex_filter_tests {
+    use super::*;
+
+    #[test]
+    fn a_regex_filter_longer_than_the_maximum_is_refused() {
+        assert!(check_regex_filter_len(&"a".repeat(MAX_REGEX_FILTER_LEN)).is_ok());
+        assert!(matches!(
+            check_regex_filter_len(&"a".repeat(MAX_REGEX_FILTER_LEN + 1)),
+            Err(HtsError::InvalidRequest(_))
+        ));
+    }
+}
+
 /// `property` may be `code`, `display`, or any concept property name. For
 /// non-code/display properties the SQL pre-narrows by `concept_properties`
 /// rows for that property name (resolving FHIR-canonical aliases via
@@ -3528,6 +3567,7 @@ async fn pg_filter_regex(
     property: &str,
     value: &str,
 ) -> Result<Vec<(String, Option<String>)>, HtsError> {
+    check_regex_filter_len(value)?;
     // Same semantics as SQLite's `query_regex_match`: a full match with the
     // Rust `regex` crate (not PostgreSQL's POSIX dialect) against the code
     // (`property` = `code` or empty) or against the values of the named

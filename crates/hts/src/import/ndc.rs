@@ -36,8 +36,8 @@ use crate::import::bundle_builder::{
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const NDC_URL: &str = "http://hl7.org/fhir/sid/ndc";
-const NDC_ID: &str = "ndc";
+pub(crate) const NDC_URL: &str = "http://hl7.org/fhir/sid/ndc";
+pub(crate) const NDC_ID: &str = "ndc";
 const NDC_NAME: &str = "NDC";
 const NDC_TITLE: &str = "NDC (National Drug Code Directory)";
 const NDC_VERSION: &str = "current";
@@ -193,7 +193,7 @@ pub async fn import_ndc(
     let seed = build_native_batch(&meta, &seed_concepts);
     let seed_stats = backend.import_parsed(ctx, seed).await?;
     stats.code_systems = seed_stats.code_systems;
-    stats.errors.extend(seed_stats.errors);
+    stats.take_errors(seed_stats);
 
     let total = products.len();
     let total_batches = total.div_ceil(batch_size).max(1);
@@ -223,7 +223,7 @@ pub async fn import_ndc(
 
         let bytes = build_native_batch(&meta, &builder);
         let chunk = backend.import_parsed(ctx, bytes).await?;
-        stats.errors.extend(chunk.errors);
+        stats.take_errors(chunk);
 
         eprintln!(
             "[ndc] batch {}/{total_batches} — +{} products (total: {})",
@@ -292,7 +292,7 @@ pub async fn import_ndc(
             .collect();
         let parsed = build_native_batch(&meta, &builder);
         let chunk = backend.import_parsed(ctx, parsed).await?;
-        stats.errors.extend(chunk.errors);
+        stats.take_errors(chunk);
     }
     eprintln!(
         "[ndc] {} package codes (+ 11-digit forms): {total_rows} concepts",

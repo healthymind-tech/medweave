@@ -1298,6 +1298,18 @@ impl ValueSetOperations for SqliteTerminologyBackend {
             let total_reported = filtered_total.unwrap_or(Some(filtered.len() as u32));
             if want_tree {
                 let total = filtered.len() as u32;
+                // A tree ignores count and offset and returns every code, so
+                // it is held to the limit whether or not count was sent
+                // (upstream #2779).
+                if let Some(limit) = req.max_expansion_size
+                    && total > limit
+                {
+                    return Err(HtsError::expansion_too_costly(
+                        "ValueSet expansion",
+                        total,
+                        limit,
+                    ));
+                }
                 let tree = build_hierarchical_expansion(&conn, filtered)?;
                 return Ok(ExpandResponse {
                     total: Some(total),

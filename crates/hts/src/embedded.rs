@@ -354,6 +354,7 @@ async fn start_postgres(options: EmbeddedOptions) -> anyhow::Result<EmbeddedHts>
         .with_resource_store_pg(resource_store)
         .with_terminology_importer(Arc::new(backend.clone()))
         .with_max_expansion_size(config.max_expansion_size)
+        .with_max_expansion_size_ceiling(config.max_expansion_size_ceiling)
         .with_auto_supplements(config.auto_supplements)
         .with_audit(options.audit.clone())
         .with_public_base(options.public_base.clone())
@@ -429,6 +430,7 @@ async fn start_sqlite(options: EmbeddedOptions) -> anyhow::Result<EmbeddedHts> {
         .with_resource_store(resource_store)
         .with_hts_pool(hts_pool)
         .with_max_expansion_size(config.max_expansion_size)
+        .with_max_expansion_size_ceiling(config.max_expansion_size_ceiling)
         .with_auto_supplements(config.auto_supplements)
         .with_audit(options.audit.clone())
         .with_public_base(options.public_base.clone())
@@ -745,7 +747,8 @@ mod tests {
         let state = AppState::new(backend)
             .with_resource_store(store)
             .with_hts_pool(pool)
-            .with_max_expansion_size(config.max_expansion_size);
+            .with_max_expansion_size(config.max_expansion_size)
+        .with_max_expansion_size_ceiling(config.max_expansion_size_ceiling);
         let standalone = crate::server::create_app(&config, state);
         let embedded = nest_at(axum::Router::new(), "/tx", hts.api.clone());
 

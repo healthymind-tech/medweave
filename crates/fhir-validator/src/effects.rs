@@ -16,7 +16,9 @@
 //!   list are skipped, and evaluation problems surface as warning issues
 //!   (never silent). An **empty** FHIRPath result counts as a pass, per
 //!   FHIR invariant semantics (the reference validator treats empty as a
-//!   failure — a known bug there).
+//!   failure — a known bug there). Constraints an evaluator did not reach
+//!   within its time budget are one error issue for the resource, as is a
+//!   resource that does not load into the typed model.
 //! - bindings: `strength: required` is enforced; `extensible` draws a
 //!   warning when [`EffectHandlers::check_extensible`] is on. The coded
 //!   shape is the element's declared type when known, else inferred from
@@ -357,8 +359,16 @@ pub enum ConstraintOutcome {
     Passed,
     Failed,
     /// The expression could not be evaluated (parse error, non-boolean
-    /// result, typed-model mismatch); surfaced as a warning issue.
+    /// result, evaluation error); surfaced as a warning issue.
     NotEvaluable(String),
+    /// The resource itself could not be loaded for evaluation, so no
+    /// constraint ran. Surfaced once, as an error: a resource whose
+    /// invariants were never checked must not pass as valid.
+    ResourceNotLoaded(String),
+    /// The evaluator stopped before reaching this constraint: its time
+    /// budget for the resource ran out. All such constraints are reported
+    /// together as one error, for the same reason as `ResourceNotLoaded`.
+    BudgetExhausted(String),
 }
 
 /// Evaluates FHIRPath invariants against a resource. Implementations parse
@@ -1118,54 +1128,51 @@ async fn execute_constraints(
     };
     debug_assert_eq!(evaluated.len(), refs.len(), "evaluator must align outcomes");
     // A resource that does not parse into the typed model leaves every
-    // FHIRPath invariant not evaluable for the same reason; the natively
-    // decided ones follow, so the report collapses to one issue as before.
+    // FHIRPath invariant unloaded; the natively decided ones follow, so the
+    // report collapses to one error for the resource.
     let parse_failure = match evaluated.first() {
-        Some(ConstraintOutcome::NotEvaluable(first))
-            if evaluated
-                .iter()
-                .all(|o| matches!(o, ConstraintOutcome::NotEvaluable(d) if d == first)) =>
-        {
-            Some(first.clone())
-        }
+        Some(ConstraintOutcome::ResourceNotLoaded(first)) => Some(first.clone()),
         _ => None,
     };
     let mut evaluated = evaluated.into_iter();
     let outcomes: Vec<ConstraintOutcome> = native
         .into_iter()
         .map(|n| match (n, &parse_failure) {
-            (Some(_), Some(detail)) => ConstraintOutcome::NotEvaluable(detail.clone()),
+            (Some(_), Some(detail)) => ConstraintOutcome::ResourceNotLoaded(detail.clone()),
             (Some(outcome), None) => outcome,
             (None, _) => evaluated.next().unwrap_or(ConstraintOutcome::Passed),
         })
         .collect();
 
-    // When nothing could be evaluated for the same reason (the resource does
-    // not parse into the typed model — its structural errors are already on
-    // the report), say so once instead of once per invariant.
-    if outcomes.len() > 1
-        && let Some(ConstraintOutcome::NotEvaluable(first)) = outcomes.first()
-        && outcomes
-            .iter()
-            .all(|o| matches!(o, ConstraintOutcome::NotEvaluable(d) if d == first))
-    {
-        let root = resource
-            .get("resourceType")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        errors.push(
-            ValidationError::new(
-                ErrorKind::FhirpathConstraint,
-                root.to_string(),
-                messages::constraints_not_evaluable(first),
-            )
-            .with_severity(Severity::Warning),
-        );
+    // The resource could not be loaded: one error for the resource in place
+    // of a warning per constraint. Failing closed here does not depend on the
+    // structural walk having reported whatever the evaluator tripped over.
+    if let Some(detail) = outcomes.iter().find_map(|o| match o {
+        ConstraintOutcome::ResourceNotLoaded(detail) => Some(detail),
+        _ => None,
+    }) {
+        let root = selected[0].0.split('.').next().unwrap_or_default();
+        errors.push(ValidationError::new(
+            ErrorKind::FhirpathConstraint,
+            root.to_string(),
+            messages::constraints_not_run(detail),
+        ));
         return;
     }
 
+    // Constraints the evaluator did not reach: one error for the resource
+    // after the issues of those it did, in place of an issue per constraint
+    // (a resource large enough to run out the budget has a lot of them).
+    let total = outcomes.len();
+    let mut not_reached: Option<(usize, String)> = None;
+
     for ((path, id, _, human, severity, _), outcome) in selected.iter().zip(outcomes) {
         match outcome {
+            ConstraintOutcome::ResourceNotLoaded(_) => {}
+            ConstraintOutcome::BudgetExhausted(detail) => match &mut not_reached {
+                Some((count, _)) => *count += 1,
+                None => not_reached = Some((1, detail)),
+            },
             ConstraintOutcome::Passed => {}
             ConstraintOutcome::Failed
                 if *id == "dom-3" && contained_all_referenced(resource, path) => {}
@@ -1192,6 +1199,15 @@ async fn execute_constraints(
                 );
             }
         }
+    }
+
+    if let Some((count, detail)) = not_reached {
+        let root = selected[0].0.split('.').next().unwrap_or_default();
+        errors.push(ValidationError::new(
+            ErrorKind::FhirpathConstraint,
+            root.to_string(),
+            messages::constraints_not_reached(count, total, &detail),
+        ));
     }
 }
 

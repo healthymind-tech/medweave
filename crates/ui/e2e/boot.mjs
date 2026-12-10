@@ -168,6 +168,9 @@ const child = spawn(bin, [], {
     // unless allow-listed, so without this every test submission stays
     // "Queued - starting shortly" while the fetch is refused (C9).
     HFS_OUTBOUND_ALLOW: "127.0.0.1/32,localhost",
+    // The Import page specs serve their manifests and NDJSON from 127.0.0.1
+    // (pages/ndjson-provider.ts, pages/bulk-submit-source.ts), which
+    // $bulk-submit refuses unless private networks are allowed.
     // Home dashboard cadences (#1078), tuned so dashboard.spec.ts watches the
     // figures move and settle in seconds instead of sitting through production
     // timings. pages/dashboard.ts (DASH_KNOBS) mirrors these values and sizes

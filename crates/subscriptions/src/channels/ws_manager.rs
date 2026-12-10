@@ -307,6 +307,7 @@ impl Default for WebSocketManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use serde_json::json;
 
     fn json_of(payload: Bytes) -> serde_json::Value {

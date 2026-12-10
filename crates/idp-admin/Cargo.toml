@@ -18,8 +18,8 @@ keywords = ["helios-software", "fhir", "smart-on-fhir", "oauth2", "openid-connec
 # and reports per step with a fix. The console pages (crates/ui `idp`)
 # render the same report.
 [dependencies]
-helios-idp = { path = "../idp", version = "0.2.10" }
-helios-endpoints = { path = "../endpoints", version = "0.2.10" }
+helios-idp = { path = "../idp", version = "0.2.11" }
+helios-endpoints = { path = "../endpoints", version = "0.2.11" }
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
@@ -45,7 +45,7 @@ tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 
 [dev-dependencies]
 # Real protocol endpoints (IdP A) for the end-to-end diagnostic test.
-helios-idp-server = { path = "../idp-server", version = "0.2.10" }
+helios-idp-server = { path = "../idp-server", version = "0.2.11" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

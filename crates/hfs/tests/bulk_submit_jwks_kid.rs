@@ -131,6 +131,7 @@ async fn kid_from_the_ui_assertion() -> Option<String> {
     // operator-typed token URL under the outbound policy.
     unsafe { std::env::set_var("HFS_OUTBOUND_ALLOW", "127.0.0.1,localhost") };
     let (token_url, seen) = mock_token_endpoint().await;
+    helios_ui::set_bulk_submit_trusted_providers([&token_url]);
     let response = ui
         .oneshot(
             Request::post("/ui/bulk-import/test-auth")
