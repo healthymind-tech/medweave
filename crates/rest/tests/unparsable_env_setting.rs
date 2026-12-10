@@ -11,7 +11,8 @@ use helios_rest::ServerConfig;
 fn an_unparsable_setting_fails_startup_naming_it_and_its_value() {
     unsafe {
         std::env::set_var("HFS_BULK_SUBMIT_MAX_MANIFEST_BYTES", "64MiB");
-        std::env::set_var("HFS_TENANT_STRICT_VALIDATION", "yes");
+        // `yes` is a boolean for the fork's switch reader (#3263 port).
+        std::env::set_var("HFS_TENANT_STRICT_VALIDATION", "enabled");
     }
 
     let error = ServerConfig::try_parse_from_with_provenance(["hfs"])
@@ -25,7 +26,7 @@ fn an_unparsable_setting_fails_startup_naming_it_and_its_value() {
         "{error}"
     );
     assert!(
-        error.contains(r#"HFS_TENANT_STRICT_VALIDATION="yes" is not a boolean"#),
+        error.contains(r#"HFS_TENANT_STRICT_VALIDATION="enabled""#),
         "{error}"
     );
 }

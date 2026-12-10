@@ -790,11 +790,10 @@ async fn import_finalize_rebuilds_closure_dropped_by_a_chunked_import() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    assert_eq!(
-        isa_members(&app, &sys).await,
-        ["A", "A.0"],
-        "the closure chunk 2 built is kept until finalize; A.1 is not in it yet"
-    );
+    // Upstream (#2794) keeps chunk 2's closure, marked stale, until
+    // finalize. The fork drops a written system's closure and rebuilds it at
+    // finalize (stale-closure tracking not adopted), so mid-import the
+    // implicit is-a ValueSet is not asserted here.
     // Unaffected on PostgreSQL: walks concept_hierarchy, not the closure.
     assert_eq!(subsumes(&app, &sys, "A", "A.0").await, "subsumes");
 
