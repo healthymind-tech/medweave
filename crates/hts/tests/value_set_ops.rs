@@ -1563,18 +1563,8 @@ async fn a_cached_expand_miss_reads_like_a_fresh_one() {
 
 // ── hierarchical $expand ──────────────────────────────────────────────────────
 
-/// $expand with `hierarchical=true` returns a tree-structured expansion.
-///
-/// The limbs ValueSet contains `limb`, `arm`, `leg`.
-/// Hierarchy: limb → arm, leg.  `body` (parent of `limb`) is not in the
-/// expansion, so `limb` becomes the single root with arm + leg nested under it.
-/// $expand with `hierarchical=false` (or absent) returns the flat list unchanged.
-/// $expand with `Accept: application/fhir+xml` should return valid FHIR XML.
 // ── Implicit ValueSet from CodeSystem.valueSet ────────────────────────────────
 
-/// $expand with a URL that matches `CodeSystem.valueSet` (no explicit ValueSet
-/// resource) returns all codes in that CodeSystem.
-/// The `total` in the expansion equals the number of codes in the CodeSystem.
 // ── $expand: implicit ValueSets over the expansion limit ─────────────────────
 
 #[cfg(feature = "sqlite")]

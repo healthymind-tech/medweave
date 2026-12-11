@@ -1897,7 +1897,7 @@ mod tests {
                 .contains("47162 codes exceeds the server limit")
         );
 
-        let bad_request = server_error_from_body(400, &"not json".to_string());
+        let bad_request = server_error_from_body(400, "not json");
         assert_eq!(bad_request.kind(), TerminologyFailureKind::NotFound);
         assert_eq!(
             bad_request.client_message("x"),
@@ -1910,7 +1910,7 @@ mod tests {
 
         for transient in [
             TerminologyError::Network("connection refused".into()),
-            server_error_from_body(500, &String::new()),
+            server_error_from_body(500, ""),
             TerminologyError::Parse("eof".into()),
         ] {
             assert_eq!(transient.kind(), TerminologyFailureKind::Unavailable);
