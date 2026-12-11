@@ -395,7 +395,8 @@ impl PostgresBackend {
         let existing: HashSet<String> = tx
             .query(
                 "SELECT tgname::text FROM pg_trigger
-                  WHERE tgrelid = to_regclass('resources') AND NOT tgisinternal",
+                  WHERE tgrelid = to_regclass(format('%I.%I', current_schema(), 'resources'))
+                    AND NOT tgisinternal",
                 &[],
             )
             .await
@@ -440,8 +441,8 @@ impl PostgresBackend {
         let installed: bool = client
             .query_one(
                 &format!(
-                    "SELECT to_regclass('{CATALOG_TABLE}') IS NOT NULL
-                         OR to_regproc('{MAINTAIN_FUNCTION}') IS NOT NULL"
+                    "SELECT to_regclass(format('%I.%I', current_schema(), '{CATALOG_TABLE}')) IS NOT NULL
+                         OR to_regproc(format('%I.%I', current_schema(), '{MAINTAIN_FUNCTION}')) IS NOT NULL"
                 ),
                 &[],
             )
@@ -725,6 +726,7 @@ impl PostgresBackend {
                 &format!(
                     "SELECT t.tablename::text FROM pg_tables t
                       WHERE t.schemaname = '{SCHEMA}'
+                        AND to_regclass(format('%I.%I', current_schema(), '{CATALOG_TABLE}')) IS NOT NULL
                         AND NOT EXISTS (SELECT 1 FROM {CATALOG_TABLE} s
                                          WHERE s.table_name = t.tablename)"
                 ),
