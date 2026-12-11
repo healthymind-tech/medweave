@@ -527,9 +527,7 @@ impl SubscriptionEngine {
     /// already waiting to bind. The slot is held until the returned permit is
     /// dropped.
     pub fn try_reserve_unbound_ws_connection(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
-        Arc::clone(&self.ws_unbound_slots)
-            .try_acquire_owned()
-            .ok()
+        Arc::clone(&self.ws_unbound_slots).try_acquire_owned().ok()
     }
 
     /// Called after a resource write has been committed.

@@ -79,18 +79,14 @@ fn enc_key() -> Value {
     json!({"value": B64URL.encode(KEY)})
 }
 
-/// A fetcher with the given ceilings whose outbound policy admits the
-/// loopback test server, listed as a trusted provider so the submitter-facing
-/// error carries the ceiling detail (without a list it is withheld, #2826).
+/// A fetcher with the given ceilings that trusts the test server, so that a
+/// refusal reads with its detail rather than the fixed sentence.
 fn fetcher(addr: &SocketAddr, manifest: u64, file: u64) -> HttpSubmitInputFetcher {
     HttpSubmitInputFetcher::new(None, "system/*.rs".to_string())
-        .with_outbound_policy(helios_endpoints::OutboundPolicy::parse(
-            "127.0.0.1,localhost",
-        ))
-        .with_trusted_providers(
-            TrustedProviders::parse([format!("http://{addr}")]).expect("origin parses"),
-        )
         .with_body_limits(manifest, file)
+        .with_trusted_providers(
+            TrustedProviders::parse([format!("http://{addr}")]).expect("test origin parses"),
+        )
 }
 
 async fn open(f: &HttpSubmitInputFetcher, addr: SocketAddr) -> Result<usize, String> {

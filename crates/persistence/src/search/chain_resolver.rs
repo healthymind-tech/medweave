@@ -3755,7 +3755,9 @@ mod tests {
             });
             match run_with(&b, &t, query, &expander).await {
                 Err(StorageError::Search(SearchError::TerminologyFailure {
-                    param, message, ..
+                    param,
+                    message,
+                    ..
                 })) => {
                     assert_eq!(param, key);
                     assert!(message.contains("HTTP 404"), "{message}");

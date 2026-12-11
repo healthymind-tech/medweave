@@ -80,6 +80,7 @@ fn auth_state() -> Arc<AuthMiddlewareState> {
         tenant_url_routing: false,
         sessions: None,
         public_base_url: "http://localhost:8080".to_string(),
+        admin: None,
     })
 }
 
@@ -101,6 +102,7 @@ fn server() -> (TestServer, tempfile::TempDir) {
             "http://localhost:8080",
         )) as Arc<dyn ExportOutputStore>,
         file_auth: Arc::new(BearerScopeAuth),
+        validator: None,
     };
     let app = helios_rest::create_app_with_auth_bulk_settings_and_ops(
         backend.clone(),
@@ -115,6 +117,7 @@ fn server() -> (TestServer, tempfile::TempDir) {
             purge: Some(backend as Arc<dyn PurgableStorage>),
             reindex: Some(reindex),
             observability: None,
+            endpoints: None,
         },
     );
     (TestServer::new(app).expect("test server"), output_dir)

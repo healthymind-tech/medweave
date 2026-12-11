@@ -32,7 +32,6 @@ const MAX_RESPONSE_BYTES_ENV: &str = "FHIRPATH_TERMINOLOGY_MAX_RESPONSE_BYTES";
 /// How much of a non-2xx response body is read, in bytes. The rest is not read.
 const ERROR_BODY_BYTES: usize = 64 * 1024;
 
-
 /// Three retries after the initial request, with 1s, 2s and 4s backoff.
 const GATEWAY_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),

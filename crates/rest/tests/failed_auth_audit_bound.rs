@@ -90,6 +90,7 @@ fn server(peer: &str) -> (TestServer, CollectorSink) {
         tenant_url_routing: false,
         sessions: None,
         public_base_url: "http://localhost:8080".to_string(),
+        admin: None,
     });
     let peer: SocketAddr = peer.parse().expect("peer address");
     let app = helios_rest::create_app_with_auth(

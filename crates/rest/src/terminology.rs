@@ -1872,24 +1872,24 @@ mod tests {
 
     #[test]
     fn test_error_kinds_and_messages() {
-        let not_found = TerminologyError::ServerError {
-            status: 404,
-            body: json!({"resourceType": "OperationOutcome", "issue": [{"severity": "error",
+        let not_found = server_error_from_body(
+            404,
+            &json!({"resourceType": "OperationOutcome", "issue": [{"severity": "error",
                 "code": "not-found", "diagnostics": "ValueSet not found"}]})
             .to_string(),
-        };
+        );
         assert_eq!(not_found.kind(), TerminologyFailureKind::NotFound);
         assert_eq!(
             not_found.client_message("http://example.org/vs"),
             "'http://example.org/vs' is not known to the terminology server"
         );
 
-        let too_costly = TerminologyError::ServerError {
-            status: 422,
-            body: json!({"resourceType": "OperationOutcome", "issue": [{"severity": "error",
+        let too_costly = server_error_from_body(
+            422,
+            &json!({"resourceType": "OperationOutcome", "issue": [{"severity": "error",
                 "code": "too-costly", "diagnostics": "47162 codes exceeds the server limit"}]})
             .to_string(),
-        };
+        );
         assert_eq!(too_costly.kind(), TerminologyFailureKind::TooCostly);
         assert!(
             too_costly
@@ -1897,10 +1897,7 @@ mod tests {
                 .contains("47162 codes exceeds the server limit")
         );
 
-        let bad_request = TerminologyError::ServerError {
-            status: 400,
-            body: "not json".to_string(),
-        };
+        let bad_request = server_error_from_body(400, &"not json".to_string());
         assert_eq!(bad_request.kind(), TerminologyFailureKind::NotFound);
         assert_eq!(
             bad_request.client_message("x"),
@@ -1913,10 +1910,7 @@ mod tests {
 
         for transient in [
             TerminologyError::Network("connection refused".into()),
-            TerminologyError::ServerError {
-                status: 500,
-                body: String::new(),
-            },
+            server_error_from_body(500, &String::new()),
             TerminologyError::Parse("eof".into()),
         ] {
             assert_eq!(transient.kind(), TerminologyFailureKind::Unavailable);
@@ -2302,6 +2296,7 @@ mod tests {
         (uri, handle)
     }
 
+    #[cfg(any())] // upstream #3367 transport tests: pending port into the fork transport
     const STREAMED_BODY_BYTES: usize = 32 * 1024 * 1024;
 
     #[cfg(any())] // upstream #3367 transport tests: pending port into the fork transport

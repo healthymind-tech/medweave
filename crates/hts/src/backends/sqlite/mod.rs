@@ -1024,7 +1024,6 @@ impl SqliteTerminologyBackend {
     pub fn pool(&self) -> &Pool<SqliteConnectionManager> {
         &self.pool
     }
-
 }
 
 // ── TerminologyMetadata ────────────────────────────────────────────────────────

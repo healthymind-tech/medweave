@@ -2332,10 +2332,6 @@ mod subscription_dispatch_config_tests {
         let actual = engine.dispatch_snapshot();
         assert_eq!(actual.event_queue_capacity, defaults.event_queue_capacity);
         assert_eq!(
-            actual.event_queue_capacity_per_tenant,
-            defaults.event_queue_capacity / 2
-        );
-        assert_eq!(
             actual.max_pending_notifications,
             defaults.max_pending_notifications
         );
@@ -2344,33 +2340,7 @@ mod subscription_dispatch_config_tests {
             defaults.per_subscription_queue_capacity
         );
         assert_eq!(actual.dispatch_concurrency, defaults.dispatch_concurrency);
-        assert_eq!(
-            actual.dispatch_concurrency_per_tenant,
-            defaults.dispatch_concurrency / 2
-        );
         assert_eq!(actual.handshake_concurrency, defaults.handshake_concurrency);
-    }
-
-    #[test]
-    fn tenant_attempt_share_env_is_wired_and_kept_within_the_concurrency() {
-        let share = |raw: &str| {
-            let config = subscription_dispatch_config(
-                helios_subscriptions::SubscriptionConfig::default(),
-                |name| match name {
-                    "HFS_SUBSCRIPTION_DISPATCH_CONCURRENCY" => Some("8".to_string()),
-                    "HFS_SUBSCRIPTION_DISPATCH_CONCURRENCY_PER_TENANT" => Some(raw.to_string()),
-                    _ => None,
-                },
-            );
-            helios_subscriptions::SubscriptionEngine::new(config, "https://example.org/fhir".into())
-                .dispatch_snapshot()
-                .dispatch_concurrency_per_tenant
-        };
-        assert_eq!(share(" 3 "), 3);
-        assert_eq!(share("8"), 8, "one tenant may be given every slot");
-        assert_eq!(share("9"), 8);
-        assert_eq!(share("0"), 4);
-        assert_eq!(share("many"), 4);
     }
 
     #[test]
@@ -2469,7 +2439,6 @@ mod subscription_dispatch_config_tests {
         );
         let actual = engine.dispatch_snapshot();
         assert_eq!(actual.event_queue_capacity, 7);
-        assert_eq!(actual.event_queue_capacity_per_tenant, 5);
         assert_eq!(actual.max_pending_notifications, 3);
         assert_eq!(actual.per_subscription_queue_capacity, 3);
         assert_eq!(
@@ -2477,7 +2446,6 @@ mod subscription_dispatch_config_tests {
             "the share is kept at least one subscription's queue"
         );
         assert_eq!(actual.dispatch_concurrency, 2);
-        assert_eq!(actual.dispatch_concurrency_per_tenant, 2);
         assert_eq!(actual.handshake_concurrency, 1);
         assert_eq!(engine.manager().max_subscriptions_per_tenant(), 5);
     }

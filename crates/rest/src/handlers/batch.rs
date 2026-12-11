@@ -7227,7 +7227,7 @@ mod tests {
                 "request": { "method": method, "url": url },
                 "resource": { "resourceType": "Parameters" }
             });
-            match parse_bundle_entry(entry) {
+            match parse_bundle_entry(&entry) {
                 Err(EntryParseError::OperationUrl(OperationUrlRefusal::Operation { .. })) => {}
                 other => panic!("{method} {url}: expected an operation refusal, got {other:?}"),
             }
@@ -7237,7 +7237,7 @@ mod tests {
         let head =
             serde_json::json!({ "request": { "method": "HEAD", "url": "Patient/p1/$everything" } });
         assert!(matches!(
-            parse_bundle_entry(head),
+            parse_bundle_entry(&head),
             Err(EntryParseError::Method(EntryMethodRefusal::Head))
         ));
     }
@@ -7630,7 +7630,7 @@ mod tests {
             "request": { "method": "post", "url": "Patient" },
             "resource": { "resourceType": "Patient" }
         });
-        let err = parse_bundle_entry(entry).expect_err("must be refused");
+        let err = parse_bundle_entry(&entry).expect_err("must be refused");
         assert!(matches!(
             err,
             EntryParseError::Method(EntryMethodRefusal::NotCanonical(_))
@@ -7641,7 +7641,10 @@ mod tests {
             "request": { "method": "POST", "url": "Patient" },
             "resource": { "resourceType": "Patient" }
         });
-        assert_eq!(parse_bundle_entry(ok).unwrap().0.method, BundleMethod::Post);
+        assert_eq!(
+            parse_bundle_entry(&ok).unwrap().0.method,
+            BundleMethod::Post
+        );
     }
 
     /// Refused methods are answered per-entry and never dispatch.

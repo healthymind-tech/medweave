@@ -6909,7 +6909,10 @@ fn build_hierarchical_expansion(
 
     // For each system, query all parent-child edges; keep only those where
     // both endpoints are in the expansion.
-    let mut parent_to_children: HashMap<crate::backends::hierarchy::ConceptKey, Vec<crate::backends::hierarchy::ConceptKey>> = HashMap::new();
+    let mut parent_to_children: HashMap<
+        crate::backends::hierarchy::ConceptKey,
+        Vec<crate::backends::hierarchy::ConceptKey>,
+    > = HashMap::new();
 
     for ((sys_url, version), sys_id) in &system_id_map {
         let mut stmt = conn

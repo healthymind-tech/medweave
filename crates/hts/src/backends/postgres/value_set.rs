@@ -3949,7 +3949,10 @@ async fn build_hierarchical_expansion(
         }
     }
 
-    let mut parent_to_children: HashMap<crate::backends::hierarchy::ConceptKey, Vec<crate::backends::hierarchy::ConceptKey>> = HashMap::new();
+    let mut parent_to_children: HashMap<
+        crate::backends::hierarchy::ConceptKey,
+        Vec<crate::backends::hierarchy::ConceptKey>,
+    > = HashMap::new();
 
     for ((sys_url, version), sys_id) in &system_id_map {
         let edge_rows = client

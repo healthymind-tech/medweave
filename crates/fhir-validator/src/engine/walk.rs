@@ -822,9 +822,7 @@ fn add_schemas_at_depth(
         && !set.contains_key(&type_ref)
     {
         match ctx.resolver.resolve(&type_ref) {
-            Some(type_schema) => {
-                add_schemas_at_depth(ctx, set, type_schema, &type_ref, depth + 1)
-            }
+            Some(type_schema) => add_schemas_at_depth(ctx, set, type_schema, &type_ref, depth + 1),
             // An unknown nested resource type is reported once, where the
             // node's resourceType is read (see `validate_node`).
             None if ctx

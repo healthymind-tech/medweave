@@ -489,7 +489,6 @@ async fn audit_shutdown(audit: &Option<helios_hts::audit::HtsAudit>) {
         .await;
         a.middleware.sink.flush().await;
     }
-
 }
 
 // ── Bootstrap: see `helios_hts::bootstrap` (shared with the embedded service).

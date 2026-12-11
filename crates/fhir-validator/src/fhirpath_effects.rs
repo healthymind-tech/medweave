@@ -1108,7 +1108,8 @@ mod session_tests {
     #[test]
     fn evaluation_errors_are_sorted_by_whether_the_data_can_cause_them() {
         let evaluator = FhirPathConstraintEvaluator::new();
-        let patient = json!({"resourceType": "Patient", "name": [{"family": "a"}, {"family": "b"}]});
+        let patient =
+            json!({"resourceType": "Patient", "name": [{"family": "a"}, {"family": "b"}]});
         let out = evaluator.evaluate_all(
             &patient,
             FhirVersion::R4,
@@ -1118,9 +1119,21 @@ mod session_tests {
                 constraint("Patient", super::DEFECTIVE_AS_PUBLISHED[0]),
             ],
         );
-        assert!(matches!(out[0], ConstraintOutcome::EvaluationFailed(_)), "{:?}", out[0]);
-        assert!(matches!(out[1], ConstraintOutcome::NotEvaluable(_)), "{:?}", out[1]);
-        assert!(!matches!(out[2], ConstraintOutcome::EvaluationFailed(_)), "{:?}", out[2]);
+        assert!(
+            matches!(out[0], ConstraintOutcome::EvaluationFailed(_)),
+            "{:?}",
+            out[0]
+        );
+        assert!(
+            matches!(out[1], ConstraintOutcome::NotEvaluable(_)),
+            "{:?}",
+            out[1]
+        );
+        assert!(
+            !matches!(out[2], ConstraintOutcome::EvaluationFailed(_)),
+            "{:?}",
+            out[2]
+        );
     }
 }
 

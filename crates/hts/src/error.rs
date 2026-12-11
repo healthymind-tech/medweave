@@ -359,7 +359,9 @@ mod outcome_tests {
         let busy = HtsError::Busy("too many expansions".into()).into_response();
         assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
-            busy.headers().get(RETRY_AFTER).and_then(|v| v.to_str().ok()),
+            busy.headers()
+                .get(RETRY_AFTER)
+                .and_then(|v| v.to_str().ok()),
             Some(BUSY_RETRY_AFTER_SECS.to_string().as_str())
         );
     }

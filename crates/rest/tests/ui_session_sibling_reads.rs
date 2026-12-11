@@ -95,6 +95,7 @@ fn server(sessions: Arc<SessionStore>) -> TestServer {
         tenant_url_routing: false,
         sessions: Some(sessions),
         public_base_url: "https://hfs.example.com".to_string(),
+        admin: None,
     });
     let app = Router::new()
         .route(

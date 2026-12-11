@@ -702,4 +702,3 @@ fn build_cors(config: &HtsConfig) -> CorsLayer {
             ])
     }
 }
-

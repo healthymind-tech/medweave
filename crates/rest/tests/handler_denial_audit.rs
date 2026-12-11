@@ -149,11 +149,15 @@ async fn server() -> (TestServer, CollectorSink, CollectorSink) {
         tenant_url_routing: false,
         sessions: None,
         public_base_url: "http://localhost:8080".to_string(),
+        admin: None,
     });
     let audit = Arc::new(AuditMiddlewareState {
         sink: Arc::new(handler_sink.clone()),
         config: AuditConfig::default(),
         exclusion_filter: ExclusionFilter::new(Vec::new()),
+        server_address: String::new(),
+        url_tenant_routing: false,
+        reader: None,
     });
     let app = helios_rest::create_app_with_auth(
         backend,

@@ -79,10 +79,10 @@
 //!   scraping `/metrics`; the app itself only pushes OTLP *traces*.
 
 pub mod audit_metrics;
-pub mod build_info;
 pub mod auth_metrics;
 pub mod background;
 pub mod bootstrap_metrics;
+pub mod build_info;
 pub mod composite_metrics;
 pub mod console_activity;
 pub mod dashboard;
