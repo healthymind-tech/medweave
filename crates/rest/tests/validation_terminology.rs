@@ -454,6 +454,29 @@ async fn unknown_value_set_policy_is_explicit() {
     );
 }
 
+/// A `404` with an OperationOutcome: the warning names what the server said
+/// (here the mock's `diagnostics`), not only the status; the severity is the
+/// fail policy's, unchanged.
+#[tokio::test]
+async fn a_refusal_names_the_servers_reason() {
+    let (ts_url, _) = start_mock_hts(&[]).await; // knows nothing
+    for (fail, severity) in [("open", "warning"), ("closed-required", "error")] {
+        let server = hfs(&ts_url, "remote", fail);
+        upload_profile(&server).await;
+        let outcome = validate(&server, &patient("male", "M"), true).await;
+        let issues = binding_issues(&outcome);
+        assert_eq!(issues.len(), 1, "{fail}: {outcome:#}");
+        assert_eq!(issues[0].0, severity, "{fail}");
+        let text = &issues[0].2;
+        assert!(text.contains("could not be performed"), "{fail}: {text}");
+        assert!(text.contains("returned 404 Not Found"), "{fail}: {text}");
+        assert!(
+            text.contains(&format!("ValueSet {IG_VS} not found")),
+            "{fail}: the server's issue text is missing: {text}"
+        );
+    }
+}
+
 const GENES: &str = "http://www.genenames.org";
 
 fn gene_patient(code: &str) -> Value {

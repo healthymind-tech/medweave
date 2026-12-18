@@ -2902,7 +2902,14 @@ impl RemoteTerminologyProvider {
     /// issue says `not-found`, means the server does not know the value set;
     /// anything else is treated as the service being unavailable.
     fn classify_failure(url: &str, status: reqwest::StatusCode, body: &str) -> TerminologyError {
-        let message = format!("{} returned {status}", redact_url(url));
+        let mut message = format!("{} returned {status}", redact_url(url));
+        // What the server said, when it answered with an OperationOutcome
+        // ("could not determine the code system", "value set not found"):
+        // the reason belongs in the warning, not only the status.
+        let said = Self::outcome_text(body);
+        if !said.is_empty() {
+            message = format!("{message}: {said}");
+        }
         if status == reqwest::StatusCode::NOT_FOUND {
             return TerminologyError::unknown_value_set(message);
         }
@@ -2920,6 +2927,44 @@ impl RemoteTerminologyProvider {
             return TerminologyError::unknown_value_set(message);
         }
         TerminologyError::new(message)
+    }
+
+    /// The issue texts of an OperationOutcome body (`details.text`, else
+    /// `diagnostics`), joined with `; `: at most three, each at most 300
+    /// characters. Empty when the body is not an OperationOutcome or says
+    /// nothing.
+    fn outcome_text(body: &str) -> String {
+        const MAX_ISSUES: usize = 3;
+        const MAX_CHARS: usize = 300;
+        let Ok(outcome) = serde_json::from_str::<Value>(body) else {
+            return String::new();
+        };
+        if outcome.get("resourceType").and_then(Value::as_str) != Some("OperationOutcome") {
+            return String::new();
+        }
+        outcome
+            .get("issue")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|i| {
+                i.pointer("/details/text")
+                    .and_then(Value::as_str)
+                    .or_else(|| i.get("diagnostics").and_then(Value::as_str))
+            })
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .take(MAX_ISSUES)
+            .map(|t| {
+                if t.chars().count() > MAX_CHARS {
+                    let cut: String = t.chars().take(MAX_CHARS).collect();
+                    format!("{cut}...")
+                } else {
+                    t.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 
@@ -3914,6 +3959,55 @@ mod remote_provider_tests {
             )
             .kind(),
             TerminologyErrorKind::Unavailable
+        );
+    }
+
+    #[test]
+    fn failure_messages_carry_the_servers_issue_text() {
+        use helios_fhir_validator::TerminologyErrorKind;
+        let url = "http://hts/ValueSet/$validate-code";
+        let outcome = json!({
+            "resourceType": "OperationOutcome",
+            "issue": [{ "severity": "error", "code": "not-found",
+                        "details": { "text": "could not determine the code system" } }]
+        })
+        .to_string();
+        let error = RemoteTerminologyProvider::classify_failure(
+            url,
+            reqwest::StatusCode::NOT_FOUND,
+            &outcome,
+        );
+        assert_eq!(error.kind(), TerminologyErrorKind::UnknownValueSet);
+        let text = error.to_string();
+        assert!(text.contains("returned 404 Not Found"), "{text}");
+        assert!(
+            text.contains("could not determine the code system"),
+            "{text}"
+        );
+        // `diagnostics` when there is no `details.text`; a body that is not an
+        // OperationOutcome adds nothing.
+        let diagnostics = json!({
+            "resourceType": "OperationOutcome",
+            "issue": [{ "severity": "error", "code": "not-found", "diagnostics": "no such value set" }]
+        })
+        .to_string();
+        assert!(
+            RemoteTerminologyProvider::classify_failure(
+                url,
+                reqwest::StatusCode::NOT_FOUND,
+                &diagnostics
+            )
+            .to_string()
+            .ends_with(": no such value set")
+        );
+        assert!(
+            RemoteTerminologyProvider::classify_failure(
+                url,
+                reqwest::StatusCode::NOT_FOUND,
+                "<html>"
+            )
+            .to_string()
+            .ends_with("returned 404 Not Found")
         );
     }
 }
