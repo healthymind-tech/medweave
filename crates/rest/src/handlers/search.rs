@@ -503,8 +503,13 @@ where
     // Pre-process :in / :not-in / :above / :below modifiers via the
     // terminology server.
     let request_terminology = state.search_terminology_for_request();
+    let expansion_policy = expansion_policy_for(state.expansion_failure_policy(), handling);
+    let mut terminology_dropped: Vec<DroppedTerminologyParam> = Vec::new();
     let expanded = if let Some(terminology) = request_terminology.as_deref() {
-        expand_terminology_params(pairs, terminology, state.expansion_failure_policy()).await?
+        let (expanded, dropped) =
+            expand_terminology_params(pairs, terminology, expansion_policy).await?;
+        terminology_dropped = dropped;
+        expanded
     } else {
         // No terminology server configured: token `:in` / `:above` / `:below`
         // cannot be satisfied. Reject them with `501` rather than silently
@@ -802,7 +807,8 @@ where
             .as_deref()
             .map(|terminology| ChainTerminologyExpander {
                 terminology,
-                policy: state.expansion_failure_policy(),
+                policy: expansion_policy,
+                dropped: std::sync::Mutex::new(Vec::new()),
             });
         let hop_guard = chains.guard(fhir_version);
         let options = helios_persistence::search::ChainResolveOptions {
@@ -811,7 +817,7 @@ where
                 .as_ref()
                 .map(|g| g as &dyn helios_persistence::search::ChainHopGuard),
         };
-        helios_persistence::search::resolve_chains_with(
+        let resolved = helios_persistence::search::resolve_chains_with(
             state.storage(),
             tenant.context(),
             &query,
@@ -821,7 +827,11 @@ where
         .map_err(|e| {
             warn!(error = %e, "Chained search resolution failed");
             RestError::from(e)
-        })?
+        })?;
+        if let Some(expander) = &expander {
+            terminology_dropped.extend(expander.take_dropped());
+        }
+        resolved
     } else {
         query
     };
@@ -970,9 +980,69 @@ where
         // the marker in `included`, so `_elements`/`_summary` cannot strip it.
         append_truncation_outcomes(&mut bundle_json, &includes.truncation);
         append_omitted_types_outcome(&mut bundle_json, &omitted_include_types);
+        // A parameter dropped because its expansion failed under
+        // `HFS_SEARCH_TERMINOLOGY_FAIL=open`: the matches are wider than asked
+        // for, and the searchset says so (upstream #3466).
+        append_terminology_dropped_outcome(&mut bundle_json, &terminology_dropped);
     }
 
     Ok(bundle_json)
+}
+
+/// The expansion failure policy for one search: `Prefer: handling=strict`
+/// does not let a failed expansion be dropped (`open`), it fails the search
+/// as `closed` does (upstream #3466). `closed` and `empty` never widen the
+/// result and are kept.
+fn expansion_policy_for(
+    configured: ExpansionFailurePolicy,
+    handling: Handling,
+) -> ExpansionFailurePolicy {
+    match (configured, handling) {
+        (ExpansionFailurePolicy::Open, Handling::Strict) => ExpansionFailurePolicy::Closed,
+        (configured, _) => configured,
+    }
+}
+
+/// A search parameter dropped from the search because its terminology
+/// expansion failed under `HFS_SEARCH_TERMINOLOGY_FAIL=open` (upstream #3466),
+/// reported to the client in a `search.mode = outcome` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DroppedTerminologyParam {
+    /// The parameter as the client wrote it, modifier included
+    /// (`code:in`, `subject.gender:in`).
+    param: String,
+    /// Why the expansion failed, safe to show the client.
+    reason: String,
+}
+
+/// Appends one `search.mode = outcome` warning entry naming the search
+/// parameters dropped because their terminology expansion failed under
+/// `HFS_SEARCH_TERMINOLOGY_FAIL=open` (upstream #3466). Nothing is appended
+/// when none were dropped.
+///
+/// The issue type is `incomplete`: the filter the client asked for was not
+/// applied, so the matches are not the answer to the query as written.
+fn append_terminology_dropped_outcome(
+    bundle_json: &mut serde_json::Value,
+    dropped: &[DroppedTerminologyParam],
+) {
+    if dropped.is_empty() {
+        return;
+    }
+    let list = dropped
+        .iter()
+        .map(|d| format!("{} ({})", d.param, d.reason))
+        .collect::<Vec<_>>()
+        .join("; ");
+    append_warning_outcome_with_code(
+        bundle_json,
+        crate::responses::operation_outcome::IssueType::Incomplete,
+        &format!(
+            "search parameter(s) dropped because their terminology expansion failed; \
+             the results are not filtered by them (send Prefer: handling=strict to \
+             fail the search instead): {list}"
+        ),
+    );
 }
 
 /// What [`finish_includes`] took out of `included` and why: the #1061
@@ -1615,13 +1685,23 @@ fn is_chained_key(key: &str) -> bool {
 struct ChainTerminologyExpander<'a> {
     terminology: &'a SearchTerminology,
     policy: ExpansionFailurePolicy,
+    /// The chain terminals dropped because their expansion failed under the
+    /// `open` policy, for the searchset's outcome entry.
+    dropped: std::sync::Mutex<Vec<DroppedTerminologyParam>>,
+}
+
+impl ChainTerminologyExpander<'_> {
+    /// The chain terminals dropped under the `open` policy.
+    fn take_dropped(&self) -> Vec<DroppedTerminologyParam> {
+        std::mem::take(&mut *self.dropped.lock().unwrap_or_else(|p| p.into_inner()))
+    }
 }
 
 #[async_trait::async_trait]
 impl TerminologyExpander for ChainTerminologyExpander<'_> {
     async fn expand(
         &self,
-        _param: &str,
+        param: &str,
         modifier: &SearchModifier,
         value: &str,
     ) -> TerminologyExpansion {
@@ -1630,6 +1710,15 @@ impl TerminologyExpander for ChainTerminologyExpander<'_> {
             Rewrite::NegatedTokens(tokens) => TerminologyExpansion::NegatedTokens(tokens),
             Rewrite::Unchanged => TerminologyExpansion::Unchanged,
             Rewrite::Dropped => TerminologyExpansion::Dropped,
+            Rewrite::Abandoned { reason } => {
+                self.dropped.lock().unwrap_or_else(|p| p.into_inner()).push(
+                    DroppedTerminologyParam {
+                        param: format!("{param}:{modifier}"),
+                        reason,
+                    },
+                );
+                TerminologyExpansion::Dropped
+            }
             Rewrite::Failed { kind, message } => TerminologyExpansion::Failed { kind, message },
         }
     }
@@ -1682,12 +1771,16 @@ impl TerminologyExpander for ChainTerminologyExpander<'_> {
 /// `Empty` makes the parameter match nothing, and `Open` drops the parameter
 /// and lets the search continue without the filter, which returns a superset
 /// of what was asked for.
+///
+/// The parameters `Open` dropped are returned next to the rewritten pairs,
+/// for the searchset's outcome entry (upstream #3466).
 async fn expand_terminology_params(
     pairs: Vec<(String, String)>,
     terminology: &SearchTerminology,
     policy: ExpansionFailurePolicy,
-) -> Result<Vec<ExpandedPair>, RestError> {
+) -> Result<(Vec<ExpandedPair>, Vec<DroppedTerminologyParam>), RestError> {
     let mut result: Vec<ExpandedPair> = Vec::with_capacity(pairs.len());
+    let mut dropped: Vec<DroppedTerminologyParam> = Vec::new();
 
     for (key, value) in pairs {
         let original = (key.clone(), value.clone());
@@ -1718,6 +1811,10 @@ async fn expand_terminology_params(
                 Rewrite::NegatedTokens(tokens) => Some((format!("{param_name}:not"), tokens)),
                 Rewrite::Unchanged => Some((key, value)),
                 Rewrite::Dropped => None,
+                Rewrite::Abandoned { reason } => {
+                    dropped.push(DroppedTerminologyParam { param: key, reason });
+                    None
+                }
                 Rewrite::Failed { kind, message } => {
                     return Err(SearchError::TerminologyFailure {
                         modifier: modifier.to_string(),
@@ -1731,7 +1828,7 @@ async fn expand_terminology_params(
         result.push(ExpandedPair { original, applied });
     }
 
-    Ok(result)
+    Ok((result, dropped))
 }
 
 /// One search parameter as the client sent it and as the search applies it.
@@ -1771,8 +1868,14 @@ enum Rewrite {
     NegatedTokens(String),
     /// Not the terminology server's (a structural `:below` / `:above`).
     Unchanged,
-    /// The parameter is to be dropped.
+    /// The parameter is to be dropped (it does not constrain the search).
     Dropped,
+    /// The expansion failed and the `open` policy drops the parameter: the
+    /// search goes on without the filter, and says so.
+    Abandoned {
+        /// Why the expansion failed, safe to show the client.
+        reason: String,
+    },
     /// The expansion failed and the search is to fail with it.
     Failed {
         kind: TerminologyFailureKind,
@@ -1839,7 +1942,9 @@ async fn rewrite_terminology_modifier(
                     ExpansionFailurePolicy::Empty => {
                         Rewrite::Tokens(HTS_EMPTY_EXPANSION.to_string())
                     }
-                    ExpansionFailurePolicy::Open => Rewrite::Dropped,
+                    ExpansionFailurePolicy::Open => Rewrite::Abandoned {
+                        reason: e.client_message(alternative),
+                    },
                 };
             }
         }
@@ -2243,7 +2348,7 @@ mod tests {
     ) -> Result<Vec<(String, String)>, RestError> {
         expand_terminology_params(params, &terminology(url), policy)
             .await
-            .map(|pairs| pairs.into_iter().filter_map(|e| e.applied).collect())
+            .map(|(pairs, _)| pairs.into_iter().filter_map(|e| e.applied).collect())
     }
 
     /// A mock terminology server answering every `$expand` with `expansion`;
@@ -2506,7 +2611,8 @@ mod tests {
             ExpansionFailurePolicy::Closed,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(
             expanded,
             vec![
