@@ -692,6 +692,65 @@ adopted). On `hm/upstream-stage4-finish`: the #3367 transport tests run
 again, `terminology_integration` asserts the #3466 outcome instead of the
 fork's silent drop, the web-login unit tests use the `__Host-` names.
 
+### The 16 HTS failures
+HTS suites of the merge that had never run against the fork (the same 16
+failed on `092c8ee2a`). Fixed in code where the merge had lost or broken
+the behaviour, adapted where the test read upstream internals the fork
+replaced; no check removed.
+- `embedded::embedded_tx_is_byte_identical_to_standalone`,
+  `admin_api::browser_sign_in_session_and_sign_out` (#3342, test): the
+  standalone router binds loopback, so the Host allow-list answered `421`
+  to the proxied `fhir.example.org` / `tx.example`; the tests now list that
+  name in `allowed_hosts`, as a deployment behind such a proxy must
+  (`HTS_ALLOWED_HOSTS`).
+- `ecl_compose_budget` ×5 (#3300, code): the budget refusal was raised, but
+  the fork's `$expand` reworded every `too-costly` as "expansion has too
+  many codes to produce (>10000)". Only refusals for size are reworded now
+  (`HtsError::is_expansion_size_refusal`); the budget, the hierarchy depth
+  bound and an abandoned request keep their own reason. The budget also
+  applies on PostgreSQL (upstream wired SQLite only).
+- `element_name_writes` ×3 (#3395, test): the refusal works (`400`, key
+  named); the fork puts an error's message in `details.text`, never in
+  `diagnostics`, so the tests read it there.
+- `bounded_cache_insert_stores_nothing_for_an_abandoned_request`,
+  `an_abandoned_request_fills_no_shared_cache` (#3310, code): the fork's
+  shared `bounded_cache_insert` (moved to `backends/mod.rs`) had lost the
+  dropped-request check, so a request abandoned at the timeout could still
+  fill the shared caches with answers read through interrupted statements.
+  Restored there, on the system-id cache and the fork's in-memory concept
+  indexes, and the fork's implicit-expansion fills (where upstream uses
+  `with_immediate_txn`) are not started for a dropped request.
+- `value_set_ops::a_version_or_date_miss_does_not_hide_the_stored_value_set`,
+  `a_cached_expand_miss_reads_like_a_fresh_one` (#2787, code; lost in the
+  stage-2 merge): the `$expand` negative cache was keyed on the url (and
+  `valueSetVersion`) only, so a miss for a `date` the ValueSet does not
+  reach — or under a `default-valueset-version` pin — made the stored
+  ValueSet answer `404` to every caller until the next write; and a cached
+  miss came back as the bare url. The key now carries every version pin and
+  the date, is checked after the `tx-resource` shortcut, and the entry
+  holds the miss's message. The `$lookup` negative cache stores its message
+  too (a cached unknown CodeSystem is no longer reported as an unknown
+  code; `code_system_ops::a_cached_lookup_miss_reads_like_a_fresh_one`
+  restored). Not ported from #2787: the `CacheEpoch` guard against a
+  request that read the store before a write inserting after it.
+- `batch_validate::server_faults_do_not_put_their_message_in_a_validation_slot`
+  (#3353, test): a slot is the error's own OperationOutcome in the fork
+  (no `err_to_outcome`), so a NotSupported slot reads `post-coordination`,
+  not upstream's `Display` text; the server-fault half is unchanged. The
+  slot and batch-entry paths now log a withheld server fault, as upstream's.
+- `snomed_rf2::import_snomed_rf2_ranks_association_concept_maps_as_owner`
+  (#3330, test): the fork stores one ConceptMap row per (url, version), so
+  the version-less "replacement" was stored beside the importer's map, not
+  over it; the replacement now names the importer's version and is refused
+  (`409`), and the owned row is checked whole (id, rank, content).
+
+Found while running the HTS suites on PostgreSQL
+(`HTS_TEST_BACKEND=postgres`): an ECL chain of a few hundred `OR`/`AND`
+terms (under the 1024-term limit of one expression) **overflowed the stack
+and aborted the process** on PostgreSQL — the async evaluator recursed once
+per term. Chains are now walked in a loop (`ecl::pg_evaluator`). Present
+since the PostgreSQL evaluator was written (production included).
+
 ### Behaviour changes clients may notice
 - Audit: failed authentications beyond 10 per peer per minute are summarised,
   not recorded one by one.
@@ -712,6 +771,11 @@ fork's silent drop, the web-login unit tests use the `__Host-` names.
 - HTS console: refuses framing by default (`X-Frame-Options: DENY`,
   `frame-ancestors 'none'`); a deployment that embeds it sets
   `HTS_UI_FRAME_ANCESTORS`.
+- HTS `$expand`: a compose whose filters carry more than 1024 hierarchy
+  terms in total is `422 too-costly` on both backends, with its own reason;
+  a `too-costly` that is not about size (that budget, the hierarchy depth
+  bound) is no longer worded as "too many codes to produce". A miss for a
+  version or date no longer makes the stored ValueSet answer `404`.
 - From the upstream merge itself: panicked handler → `500` OperationOutcome
   (#3366); requests to a host not in `HFS_ALLOWED_HOSTS` → `421` when that is
   set (unset: no check on a non-loopback bind); reads of a deleted resource
@@ -725,7 +789,10 @@ fork's silent drop, the web-login unit tests use the `__Host-` names.
 ### Environment
 Opt-in (unset keeps today's behaviour): `HFS_ALLOWED_HOSTS` (unset: loopback
 names and the `HFS_BASE_URL` host on a loopback bind, no check on any other
-bind — the containers bind `0.0.0.0`), `HFS_AUTH_REQUIRE_TENANT_CLAIM`
+bind — the containers bind `0.0.0.0`), `HTS_ALLOWED_HOSTS` for a standalone
+`hts` (the same rule: unset, checked only on a loopback bind, which then
+answers `421` to a proxied public `Host` until that name is listed; the
+image and the deploy workflow bind `0.0.0.0`), `HFS_AUTH_REQUIRE_TENANT_CLAIM`
 (false), `HFS_TRUSTED_PROXIES`, `HFS_PG_CHANNEL_BINDING`.
 
 New limits with a default (each can be raised):
@@ -759,7 +826,8 @@ selections of `.github/scripts/hm-test-args.py`):
 - `cargo fmt`; clippy with the production feature set and with every
   persistence backend (`-D warnings`, the CI allow-list): clean.
 - rest + hfs (docker-free selection, 188 targets): 3,498 passed, 0 failed,
-  6 ignored (the 3 #3428 tests above and 3 ignored upstream).
+  6 ignored (the 3 #3428 tests above and 3 ignored upstream); the same
+  after the HTS fixes below.
 - persistence, SQLite (37 targets): 2,935 passed, 0 failed, 6 ignored;
   the #3762 tests included.
 - persistence, PostgreSQL 16 (`postgres_tests` and the other PG suites
@@ -770,21 +838,34 @@ selections of `.github/scripts/hm-test-args.py`):
   times out: its fixture inserts 262,145 index rows under the pool's 30 s
   `statement_timeout`, and one such insert alone took 16 s on that host.
   Nothing on this branch touches the schema, indexes or triggers of
-  `search_index`. **To confirm in CI** (the hm-ci PostgreSQL job).
+  `search_index`. **To confirm in CI** (the hm-ci PostgreSQL job). Run
+  again alone (2026-12-19, load ~25) it no longer timed out but failed its
+  plan assertion: the planner chose a parallel plan (Gather, 2 workers), so
+  the candidate scan reports 3 loops where the test expects 1. The
+  persistence suites were not run again after the HTS fixes
+  (`helios-persistence` does not depend on `helios-hts`).
 - services + web UI (CI job `services+ui`: auth, admin-auth, audit,
-  subscriptions, ui, ui-chrome, hts-ui, terminology): 2,748 passed, 0 failed (97 targets).
+  subscriptions, ui, ui-chrome, hts-ui, terminology): 2,748 passed, 0 failed (97 targets);
+  after the HTS fixes, with the optional endpoints and sync crates the CI
+  job adds: 2,874 passed, 0 failed (103 targets).
   Before the fixes above, 21 tests of this job failed (#3355 framing,
   zh-Hant parity, and suites written against upstream markup).
-- hts: 1,502 passed, **16 failed, all already failing on the stage-4
-  merge** (`092c8ee2a`, run on a clean checkout: the same 16 tests, the same
-  messages). They are HTS suites of the merge never run against the fork:
-  Host allow-list `421` in `embedded_tx_is_byte_identical_to_standalone`
-  and `admin_api::browser_sign_in_session_and_sign_out` (#3342), the ECL
-  compose budget (`ecl_compose_budget` ×5), element-name write checks
-  (`element_name_writes` ×3), abandoned-request caches (×2), cached
-  `$expand` misses (×2), the batch-validate fault text and SNOMED
-  association ranking. **Open: stage 4 is not ready to merge until these
-  are fixed or adapted.**
+- hts: the 16 failures of the stage-4 merge are resolved (see "The 16 HTS
+  failures" below). hts-sqlite (`--lib --bins --tests`, 56 targets): 1,520 passed, 0 failed,
+  1 ignored.
+  hts-postgres (`--features postgres`, against a throwaway PostgreSQL 16):
+  2,439 passed, 0 failed, 2 ignored, with `postgres_integration_tests`
+  run at the CI runner's 4 test threads. At this host's 48 threads 20 of
+  its 90 tests fail with `deadlock detected` while the backend starts, on
+  every run (before these fixes too): the suite opens every backend on one
+  shared database, and the fork's startup id repair
+  (`fhir_ids::repair`, rows without `fhir_id` or sharing one) updates rows
+  that other tests' imports are writing, in another lock order. Two `hts`
+  instances starting while a third imports into the same database could
+  hit the same deadlock at startup. **Open, not from stage 4.** The HTTP
+  suites changed here also pass with the PostgreSQL backend
+  (`HTS_TEST_BACKEND=postgres`: `ecl_compose_budget`, `value_set_ops`,
+  `code_system_ops`, `element_name_writes`, `admin_api`, 168 tests).
 - Not run here: the clippy `--all-features` job, the Playwright UI suites
   (the console CSP change keeps the theme-stamp hash; `no-cdn.spec.ts`
   reads it from the joined header), MongoDB/Elasticsearch suites (no
