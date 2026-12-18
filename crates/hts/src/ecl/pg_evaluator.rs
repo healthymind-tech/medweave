@@ -17,7 +17,11 @@
 //! closure build is still pending), the hierarchy operators fall back to a
 //! recursive CTE over `concept_hierarchy`, as the SQLite evaluator does.
 //!
-//! `AND` / `OR` / `MINUS` are evaluated as set operations in Rust.
+//! `AND` / `OR` / `MINUS` are evaluated as set operations in Rust. A chain of
+//! one operator (`a OR b OR …`, which the parser builds left-deep, up to
+//! [`super::parser::MAX_FOCUS_CONCEPTS`] terms) is walked in a loop, not by
+//! recursion: each level of a boxed async recursion is a nested `poll` frame,
+//! and a few hundred of them overflowed the stack and aborted the process.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -32,6 +36,35 @@ use super::parser::{ConceptOperator, EclExpr, FocusConcept};
 
 type Map = HashMap<String, ResolvedConcept>;
 type BoxFut<'a, T> = Pin<Box<dyn Future<Output = Result<T, HtsError>> + Send + 'a>>;
+
+/// The operands of a left-deep chain of `OR`s (`a OR b OR c` parses as
+/// `Or(Or(a, b), c)`), in written order. An operand that is itself an `OR`
+/// in parentheses stays one operand; its depth is bounded by the parser's
+/// nesting limit.
+fn or_operands(expr: &EclExpr) -> Vec<&EclExpr> {
+    let mut operands = Vec::new();
+    let mut current = expr;
+    while let EclExpr::Or(left, right) = current {
+        operands.push(right.as_ref());
+        current = left;
+    }
+    operands.push(current);
+    operands.reverse();
+    operands
+}
+
+/// The operands of a left-deep chain of `AND`s, as [`or_operands`].
+fn and_operands(expr: &EclExpr) -> Vec<&EclExpr> {
+    let mut operands = Vec::new();
+    let mut current = expr;
+    while let EclExpr::And(left, right) = current {
+        operands.push(right.as_ref());
+        current = left;
+    }
+    operands.push(current);
+    operands.reverse();
+    operands
+}
 
 fn db_err(e: tokio_postgres::Error) -> HtsError {
     HtsError::StorageError(crate::backends::postgres::error_chain(&e))
@@ -63,21 +96,28 @@ pub fn filter_codes<'a>(
             return Ok(HashSet::new());
         }
         match expr {
-            EclExpr::And(l, r) => {
-                let left: Vec<String> = filter_codes(client, system_id, l, candidates)
-                    .await?
-                    .into_iter()
-                    .collect();
-                filter_codes(client, system_id, r, &left).await
+            EclExpr::And(..) => {
+                // Each operand narrows what the previous ones kept.
+                let mut kept: Vec<String> = candidates.to_vec();
+                for operand in and_operands(expr) {
+                    kept = filter_codes(client, system_id, operand, &kept)
+                        .await?
+                        .into_iter()
+                        .collect();
+                }
+                Ok(kept.into_iter().collect())
             }
-            EclExpr::Or(l, r) => {
-                let mut out = filter_codes(client, system_id, l, candidates).await?;
-                let rest: Vec<String> = candidates
-                    .iter()
-                    .filter(|c| !out.contains(*c))
-                    .cloned()
-                    .collect();
-                out.extend(filter_codes(client, system_id, r, &rest).await?);
+            EclExpr::Or(..) => {
+                // Each operand is asked only about what none before selected.
+                let mut out: HashSet<String> = HashSet::new();
+                for operand in or_operands(expr) {
+                    let rest: Vec<String> = candidates
+                        .iter()
+                        .filter(|c| !out.contains(*c))
+                        .cloned()
+                        .collect();
+                    out.extend(filter_codes(client, system_id, operand, &rest).await?);
+                }
                 Ok(out)
             }
             EclExpr::Minus(l, r) => {
@@ -154,17 +194,24 @@ fn eval_to_map<'a>(client: &'a Client, system_id: &'a str, expr: &'a EclExpr) ->
             EclExpr::Focus { op, concept } => {
                 eval_focus(client, system_id, op.as_ref(), concept).await
             }
-            EclExpr::And(left, right) => {
-                let l = eval_to_map(client, system_id, left).await?;
-                let r = eval_to_map(client, system_id, right).await?;
-                Ok(l.into_iter()
-                    .filter(|(code, _)| r.contains_key(code.as_str()))
-                    .collect())
+            EclExpr::And(..) => {
+                // The first operand's concepts that every later one selects.
+                let mut operands = and_operands(expr).into_iter();
+                let first = operands.next().expect("a chain has an operand");
+                let mut l = eval_to_map(client, system_id, first).await?;
+                for operand in operands {
+                    let r = eval_to_map(client, system_id, operand).await?;
+                    l.retain(|code, _| r.contains_key(code.as_str()));
+                }
+                Ok(l)
             }
-            EclExpr::Or(left, right) => {
-                let mut l = eval_to_map(client, system_id, left).await?;
-                for (code, concept) in eval_to_map(client, system_id, right).await? {
-                    l.entry(code).or_insert(concept);
+            EclExpr::Or(..) => {
+                // An earlier operand's entry for a code is kept.
+                let mut l = Map::new();
+                for operand in or_operands(expr) {
+                    for (code, concept) in eval_to_map(client, system_id, operand).await? {
+                        l.entry(code).or_insert(concept);
+                    }
                 }
                 Ok(l)
             }
@@ -409,4 +456,42 @@ async fn fetch_ancestors(
         }
     }
     Ok(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecl::parser;
+
+    fn codes(operands: &[&EclExpr]) -> Vec<String> {
+        operands
+            .iter()
+            .map(|e| match e {
+                EclExpr::Focus {
+                    concept: FocusConcept::Id(id),
+                    ..
+                } => id.clone(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_chain_is_split_into_its_operands_in_order() {
+        let or = parser::parse("<< 1 OR << 2 OR 3").unwrap();
+        assert_eq!(codes(&or_operands(&or)), ["1", "2", "3"]);
+        let and = parser::parse("<< 1 AND << 2 AND 3").unwrap();
+        assert_eq!(codes(&and_operands(&and)), ["1", "2", "3"]);
+        // Another operator is one operand.
+        let single = parser::parse("<< 1").unwrap();
+        assert_eq!(codes(&or_operands(&single)), ["1"]);
+        assert_eq!(codes(&and_operands(&single)), ["1"]);
+    }
+
+    /// The longest chain the parser accepts is split without recursion.
+    #[test]
+    fn the_longest_chain_is_split_iteratively() {
+        let expr = parser::parse(&vec!["<< 1"; parser::MAX_FOCUS_CONCEPTS].join(" OR ")).unwrap();
+        assert_eq!(or_operands(&expr).len(), parser::MAX_FOCUS_CONCEPTS);
+    }
 }
