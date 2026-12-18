@@ -133,7 +133,8 @@ services:
       HFS_VALIDATION_MODE: "enforce"       # invalid writes get 422; per-endpoint override in the endpoint settings.
                                            # Importing existing data? Use "log" first and run a validation scan (docs/ops/validation-scan.md).
       HFS_VALIDATION_STORED_PROFILES: "true"
-      HFS_VALIDATION_TERMINOLOGY: embedded
+      HFS_VALIDATION_TERMINOLOGY: remote   # core value sets locally, then HTS. LOINC, SNOMED CT and UCUM codes are
+                                           # only checked in remote mode; "embedded" checks the FHIR core value sets only.
       HFS_ADMIN_UI: "true"
       HFS_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       HFS_ADMIN_TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
