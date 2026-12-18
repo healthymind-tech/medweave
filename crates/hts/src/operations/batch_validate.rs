@@ -211,7 +211,12 @@ pub(crate) async fn process_vs_batch_validate<B: TerminologyBackend>(
 
         let result_resource = match process_vs_validate_code(state, delegated_params).await {
             Ok(value) => value,
-            Err(err) => err.to_operation_outcome(),
+            Err(err) => {
+                // A server fault's own message goes to the log, not the slot
+                // (upstream #3353).
+                err.log_server_fault();
+                err.to_operation_outcome()
+            }
         };
 
         output_validations.push(json!({
@@ -270,11 +275,13 @@ mod tests {
             assert!(!text.contains("serialization"));
         }
 
+        // Any other error keeps its own message. A slot is the error's
+        // OperationOutcome in the fork, as a response body is, so the message
+        // stands in `details.text` without the variant's `Display` prefix
+        // (upstream's `err_to_outcome` wrote "Operation not supported: …").
         let outcome = HtsError::NotSupported("post-coordination".into()).to_operation_outcome();
-        assert_eq!(
-            outcome["issue"][0]["details"]["text"],
-            "Operation not supported: post-coordination"
-        );
+        assert_eq!(outcome["issue"][0]["code"], "not-supported");
+        assert_eq!(outcome["issue"][0]["details"]["text"], "post-coordination");
     }
 
     fn make_app() -> Router {

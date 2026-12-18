@@ -782,10 +782,14 @@ mod tests {
         let report = hts.service.import_bundle(&fixture()).await.unwrap();
         assert_eq!(report.code_systems, 1);
 
-        // Standalone, over the same database file.
+        // Standalone, over the same database file. Bound to loopback behind
+        // the proxy, it answers to the public name only once that name is
+        // listed (`HTS_ALLOWED_HOSTS`, upstream #3342); otherwise the
+        // forwarded `Host` is refused with 421.
         let config = HtsConfig {
             database_url: dir.path().join("terminology.db").display().to_string(),
             ui_enabled: false,
+            allowed_hosts: "fhir.example.org".into(),
             ..HtsConfig::default()
         };
         let backend = crate::backends::SqliteTerminologyBackend::new(&config.database_url).unwrap();

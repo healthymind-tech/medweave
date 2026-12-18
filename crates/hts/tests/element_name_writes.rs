@@ -72,9 +72,15 @@ fn code_system(url: &str) -> Value {
     })
 }
 
+/// The message of the first issue. The fork's HTS puts an error's message in
+/// `details.text` only, never in `diagnostics` (the HL7 IG validator drops
+/// issues that carry `diagnostics` without `details`).
 fn diagnostics(outcome: &Value) -> &str {
     assert_eq!(outcome["resourceType"], "OperationOutcome", "{outcome}");
-    outcome["issue"][0]["diagnostics"].as_str().unwrap_or("")
+    assert_eq!(outcome["issue"][0]["code"], "invalid", "{outcome}");
+    outcome["issue"][0]["details"]["text"]
+        .as_str()
+        .unwrap_or("")
 }
 
 fn has_no_entries(bundle: &Value) -> bool {

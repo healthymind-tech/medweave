@@ -2712,6 +2712,22 @@ A1\t20240101\t1\t900000000000207008\t900000000000526001\t999999001\t123456001\r\
             )
         );
 
+        // The fork stores one ConceptMap row per (url, version), so an import
+        // replaces the importer's map only when it names the same version; a
+        // version-less copy would be stored next to it as another version
+        // (upstream keys maps on the url alone). The replacement therefore
+        // carries the version the importer wrote.
+        let owned_version: Option<String> = backend
+            .pool()
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT version FROM concept_maps WHERE url = ?1",
+                [&map_url],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(owned_version.is_some(), "the importer versions its maps");
         let replacement = serde_json::json!({
             "resourceType": "Bundle",
             "type": "collection",
@@ -2719,6 +2735,7 @@ A1\t20240101\t1\t900000000000207008\t900000000000526001\t999999001\t123456001\r\
                 "resourceType": "ConceptMap",
                 "id": "replacement",
                 "url": map_url,
+                "version": owned_version,
                 "status": "active",
                 "group": [{
                     "source": SNOMED_URL,
@@ -2741,7 +2758,14 @@ A1\t20240101\t1\t900000000000207008\t900000000000526001\t999999001\t123456001\r\
             "{:?}",
             refused.errors
         );
-        assert_eq!(stored(&backend).2, "123456001");
+        assert_eq!(
+            stored(&backend),
+            (
+                format!("{SNOMED_ASSOC_MAP_ID_PREFIX}900000000000526001"),
+                Some(crate::import::bundle_parser::AUTHORITY_OWNER),
+                "123456001".to_string()
+            )
+        );
     }
 
     #[tokio::test]

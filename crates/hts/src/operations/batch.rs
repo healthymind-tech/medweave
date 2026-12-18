@@ -285,10 +285,15 @@ pub async fn batch_handler<B: TerminologyBackend + Clone>(
                 }
                 e
             }
-            Err(e) => json!({
-                "resource": e.to_operation_outcome(),
-                "response": { "status": e.status().as_u16().to_string() }
-            }),
+            Err(e) => {
+                // A server fault's own message goes to the log, not the
+                // entry (upstream #3353).
+                e.log_server_fault();
+                json!({
+                    "resource": e.to_operation_outcome(),
+                    "response": { "status": e.status().as_u16().to_string() }
+                })
+            }
         };
         response_entries.push(response_entry);
     }
