@@ -19,12 +19,18 @@ pub fn description_type_name(code: &str) -> Option<&'static str> {
 }
 
 pub mod ecl;
+pub mod editions;
+pub mod extras;
+pub mod implicit;
+pub mod lookup;
 pub mod model;
 pub mod mrcm;
 pub mod nf;
 pub mod ops;
+pub mod rf2_components;
 pub mod scg;
 pub mod store;
+pub mod translate;
 
 pub use model::{ModelRows, SnomedModel};
 
@@ -51,6 +57,9 @@ pub struct ModelImport {
     pub relationships: Vec<(String, i32, String, String, bool)>,
     /// MRCM rows, see [`ModelRows::mrcm`].
     pub mrcm: Vec<(String, String, String, String, String, String)>,
+    /// Descriptions, reference set members and alternate identifiers, see
+    /// [`extras::Component`].
+    pub components: Vec<extras::Component>,
 }
 
 /// A stored concept as `$lookup` and `$validate-code` need it, with its
@@ -154,6 +163,7 @@ mod tests {
             concepts,
             relationships,
             refset_members: vec![],
+            concept_meta: vec![],
             mrcm: vec![
                 mrcm("domain", "363698007", "404684003", "1"),
                 mrcm("domain", "116676008", "404684003", "1"),
@@ -278,11 +288,9 @@ mod tests {
             range.contains("the value must satisfy \"<< 123037004 |Body structure|\""),
             "{range}"
         );
-        assert!(
-            check("64572001:363698007=10200004")
-                .unwrap_err()
-                .contains("relationship group")
-        );
+        // Ungrouped, an attribute the concept model groups is the Close To
+        // User Form of the self-grouped attribute: valid.
+        assert!(check("64572001:363698007=10200004").is_ok());
         assert!(
             check("64572001:{10200004=39607008}")
                 .unwrap_err()

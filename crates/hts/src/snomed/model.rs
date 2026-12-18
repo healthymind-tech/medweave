@@ -66,6 +66,30 @@ pub struct ModelRows {
     /// `(domain, grouped, cardinality, in-group cardinality)`, `range` rows
     /// `(range constraint, attribute rule, "", "")`.
     pub mrcm: Vec<(String, String, String, String, String, String)>,
+    /// `(code, effective time, module)`, when stored.
+    pub concept_meta: Vec<(String, Option<String>, Option<String>)>,
+}
+
+/// A set of concept indices. They are dense small integers, so a
+/// multiplication spreads them well enough; the default hasher's protection
+/// against crafted keys cost more than the rest of the evaluation.
+pub type ConceptSet = HashSet<u32, std::hash::BuildHasherDefault<IndexHasher>>;
+
+#[derive(Debug, Default, Clone)]
+pub struct IndexHasher(u64);
+
+impl std::hash::Hasher for IndexHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u32(u32::from(b));
+        }
+    }
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0 ^ u64::from(i)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
 }
 
 /// The concept model of one edition.
@@ -83,10 +107,21 @@ pub struct SnomedModel {
     pub parents: Vec<Vec<u32>>,
     pub children: Vec<Vec<u32>>,
     pub rels: Vec<Vec<Rel>>,
+    /// Concept → `(source, type)` of the relationships that have it as value.
+    incoming: std::sync::OnceLock<Vec<Vec<(u32, u32)>>>,
     /// Reference set → members (concepts only).
     pub refsets: HashMap<u32, HashSet<u32>>,
     pub domains: HashMap<u32, Vec<DomainRule>>,
     pub ranges: HashMap<u32, Vec<RangeRule>>,
+    /// Effective time (`YYYYMMDD` as a number, 0 when unknown) and module of
+    /// each concept.
+    pub effective: Vec<u32>,
+    pub module: Vec<u64>,
+    /// Descriptions, reference set member rows and alternate identifiers,
+    /// loaded when a constraint first needs them (see [`super::extras`]).
+    pub extras: std::sync::OnceLock<Arc<super::extras::Extras>>,
+    /// Every description, loaded when a description filter first needs them.
+    pub descriptions: std::sync::OnceLock<Arc<super::extras::Descriptions>>,
 }
 
 fn parse_card(s: &str) -> (u32, Option<u32>) {
@@ -130,6 +165,14 @@ impl SnomedModel {
             m.first_term.push(first.map(String::into_boxed_str));
         }
         let n = m.codes.len();
+        m.effective = vec![0; n];
+        m.module = vec![0; n];
+        for (code, eff, module) in rows.concept_meta {
+            if let Some(i) = m.idx(&code) {
+                m.effective[i as usize] = eff.and_then(|e| e.parse().ok()).unwrap_or(0);
+                m.module[i as usize] = module.and_then(|x| x.parse().ok()).unwrap_or(0);
+            }
+        }
         m.parents = vec![Vec::new(); n];
         m.children = vec![Vec::new(); n];
         m.rels = vec![Vec::new(); n];
@@ -200,6 +243,11 @@ impl SnomedModel {
         self.codes.is_empty()
     }
 
+    /// The index of the concept with id `id`.
+    pub fn idx_id(&self, id: u64) -> Option<u32> {
+        self.index.get(&id).copied()
+    }
+
     /// The index of concept `code`.
     pub fn idx(&self, code: &str) -> Option<u32> {
         code.parse::<u64>()
@@ -234,8 +282,8 @@ impl SnomedModel {
         }
     }
 
-    pub fn ancestors(&self, i: u32) -> HashSet<u32> {
-        let mut out = HashSet::new();
+    pub fn ancestors(&self, i: u32) -> ConceptSet {
+        let mut out = ConceptSet::default();
         let mut stack = vec![i];
         while let Some(x) = stack.pop() {
             for &p in &self.parents[x as usize] {
@@ -247,17 +295,35 @@ impl SnomedModel {
         out
     }
 
-    pub fn descendants(&self, i: u32) -> HashSet<u32> {
-        let mut out = HashSet::new();
+    pub fn descendants(&self, i: u32) -> ConceptSet {
+        let mut seen = vec![false; self.len()];
+        let mut found = Vec::new();
         let mut stack = vec![i];
         while let Some(x) = stack.pop() {
             for &c in &self.children[x as usize] {
-                if out.insert(c) {
+                if !std::mem::replace(&mut seen[c as usize], true) {
+                    found.push(c);
                     stack.push(c);
                 }
             }
         }
-        out
+        // Sized once: the set of a top-level hierarchy has 100,000+ members.
+        found.into_iter().collect()
+    }
+
+    /// `(source, type)` of every relationship whose value is `i`.
+    pub fn incoming(&self, i: u32) -> &[(u32, u32)] {
+        &self.incoming.get_or_init(|| {
+            let mut all = vec![Vec::new(); self.len()];
+            for (source, rels) in self.rels.iter().enumerate() {
+                for r in rels {
+                    if let RelValue::Concept(v) = r.value {
+                        all[v as usize].push((source as u32, r.type_id));
+                    }
+                }
+            }
+            all
+        })[i as usize]
     }
 
     /// Whether `a` is `b` or one of its ancestors.
@@ -265,7 +331,7 @@ impl SnomedModel {
         if a == b {
             return true;
         }
-        let mut seen = HashSet::new();
+        let mut seen = ConceptSet::default();
         let mut stack = vec![b];
         while let Some(x) = stack.pop() {
             for &p in &self.parents[x as usize] {

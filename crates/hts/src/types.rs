@@ -271,7 +271,7 @@ pub struct SubsumesResponse {
 // ─── $expand ──────────────────────────────────────────────────────────────────
 
 /// A single concept in a ValueSet expansion.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ExpansionContains {
     /// Code system URL.
     pub system: String,

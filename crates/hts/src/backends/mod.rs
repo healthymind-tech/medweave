@@ -17,8 +17,14 @@ use std::sync::LazyLock;
 mod closure;
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) mod expansion_cache;
 pub(crate) mod grouped;
 mod hierarchy;
+pub(crate) mod resource_memo;
+
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) mod filters;
+pub(crate) mod known_props;
 
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
@@ -119,7 +125,8 @@ impl ExactFilter {
 /// Tiers, in order:
 ///
 /// 1. **`content`** — a usable definition beats a `fragment`/`example`, which
-///    beats a `not-present` stub. Load-bearing: VSAC and the FHIR core packages
+///    beats a `not-present` stub, which beats a supplement published under the
+///    URL of the code system it supplements. Load-bearing: VSAC and the FHIR core packages
 ///    ship empty `not-present` stubs for SNOMED/LOINC whose `version` string
 ///    (`"current"`) text-sorts *above* a real edition (`"20260501"`), so this
 ///    tier is the only thing keeping `version=current` resolving to the real
@@ -172,10 +179,10 @@ fn build_cs_precedence_order_by(alias: &str) -> String {
     format!(
         "(CASE COALESCE({alias}.content, 'complete') \
               WHEN 'complete'    THEN 0 \
-              WHEN 'supplement'  THEN 0 \
               WHEN 'fragment'    THEN 1 \
               WHEN 'example'     THEN 1 \
               WHEN 'not-present' THEN 2 \
+              WHEN 'supplement'  THEN 3 \
               ELSE 1 END), \
          (CASE WHEN EXISTS \
              (SELECT 1 FROM concepts hc WHERE hc.system_id = {alias}.id) \
@@ -700,10 +707,10 @@ mod precedence_tests {
     // are asserted byte-for-byte.
     const CS_EXPECTED_CODE_SYSTEMS: &str = "(CASE COALESCE(code_systems.content, 'complete') \
               WHEN 'complete'    THEN 0 \
-              WHEN 'supplement'  THEN 0 \
               WHEN 'fragment'    THEN 1 \
               WHEN 'example'     THEN 1 \
               WHEN 'not-present' THEN 2 \
+              WHEN 'supplement'  THEN 3 \
               ELSE 1 END), \
          (CASE WHEN EXISTS \
              (SELECT 1 FROM concepts hc WHERE hc.system_id = code_systems.id) \

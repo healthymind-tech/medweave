@@ -33,13 +33,34 @@ pub fn extract_parameter_array(body: &Value) -> Result<Vec<Value>, HtsError> {
         }
     }
 
-    let arr = body
+    // The parameters themselves; the resources in them are checked when the
+    // request uses them (`request_guard::check_supplied`).
+    crate::request_guard::check_resource(body)?;
+
+    let mut arr = body
         .get("parameter")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
+    for p in &mut arr {
+        if let Some(resource) = p.get_mut("resource") {
+            adopt_stored_expansion(resource);
+        }
+    }
 
     Ok(arr)
+}
+
+/// Give a supplied ValueSet that has only an `expansion` the compose that
+/// expansion stands for, as an import of it does; the operations read nothing
+/// but `compose` and would otherwise answer that it is empty.
+fn adopt_stored_expansion(resource: &mut Value) {
+    if resource.get("resourceType").and_then(|v| v.as_str()) == Some("ValueSet")
+        && resource.get("compose").is_none()
+        && let Some(compose) = crate::import::bundle_parser::compose_from_expansion(resource)
+    {
+        resource["compose"] = compose;
+    }
 }
 
 /// Return the string value of the first parameter named `name`, or `None`.
@@ -108,6 +129,46 @@ pub fn collect_canonical_params(params: &[Value], name: &str) -> Vec<(String, St
             })
         })
         .collect()
+}
+
+/// A request that pins one code system to two different versions with
+/// `system-version` (or `force-system-version`) is a client error: which one
+/// to use cannot be decided. Repeating the same pin is harmless.
+pub fn check_version_pins(params: &[Value]) -> Result<(), crate::error::HtsError> {
+    // tx.fhir.org wording.
+    for (name, what) in [
+        (
+            "system-version",
+            "Multiple default versions found for system",
+        ),
+        (
+            "force-system-version",
+            "Multiple version overrides found for system",
+        ),
+    ] {
+        // Distinct versions per system, in the order given.
+        let mut seen: Vec<(String, Vec<String>)> = Vec::new();
+        for (url, version) in collect_canonical_params(params, name) {
+            match seen.iter_mut().find(|(u, _)| *u == url) {
+                Some((_, versions)) => {
+                    if !versions.contains(&version) {
+                        versions.push(version);
+                    }
+                }
+                None => seen.push((url, vec![version])),
+            }
+        }
+        if let Some((url, versions)) = seen.into_iter().find(|(_, v)| v.len() > 1) {
+            let list: Vec<String> = versions.iter().map(|v| format!("'{v}'")).collect();
+            return Err(crate::error::HtsError::coded(
+                "exception",
+                "version-error",
+                format!("{what} {url}: {}", list.join(", ")),
+                None,
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Collect every `useSupplement` value, as given (`url` or `url|version`).

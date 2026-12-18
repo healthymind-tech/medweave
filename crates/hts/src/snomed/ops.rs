@@ -74,7 +74,7 @@ pub fn implicit(m: &SnomedModel, url: &str) -> Option<Result<Implicit, HtsError>
     let query = rest.split_once("?fhir_vs").map(|(_, q)| q)?;
     let missing = || {
         Err(HtsError::NotFound(format!(
-            "The value set '{url}' could not be found: it names no SNOMED CT concept or reference set"
+            "A definition for the value Set '{url}' could not be found"
         )))
     };
     Some(match query.strip_prefix('=') {

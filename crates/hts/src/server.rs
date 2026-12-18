@@ -24,7 +24,7 @@
 //! handler from capturing requests that end with an operation suffix.
 
 use crate::operations::batch::batch_handler;
-use crate::operations::batch_validate::vs_batch_validate_handler;
+use crate::operations::batch_validate::{cs_batch_validate_handler, vs_batch_validate_handler};
 use axum::extract::DefaultBodyLimit;
 use axum::{
     Router,
@@ -41,6 +41,9 @@ use tower_http::{
 use crate::config::HtsConfig;
 use crate::import::BundleImportBackend;
 use crate::operations::closure::closure_handler;
+use crate::operations::compare::{
+    compare_by_id_post, compare_handler, get_compare_by_id, get_compare_handler,
+};
 use crate::operations::crud::{
     create_code_system, create_concept_map, create_value_set, delete_code_system,
     delete_concept_map, delete_value_set, read_code_system, read_concept_map, read_value_set,
@@ -394,8 +397,16 @@ where
             get(get_vs_validate_code_handler::<B>).post(vs_validate_code_handler::<B>),
         )
         .route(
+            "/ValueSet/$compare",
+            get(get_compare_handler::<B>).post(compare_handler::<B>),
+        )
+        .route(
             "/ValueSet/$batch-validate-code",
             post(vs_batch_validate_handler::<B>),
+        )
+        .route(
+            "/CodeSystem/$batch-validate-code",
+            post(cs_batch_validate_handler::<B>),
         )
         // ── ConceptMap operations ─────────────────────────────────────────────
         .route(
@@ -436,6 +447,10 @@ where
         .route(
             "/ValueSet/{id}/$validate-code",
             get(get_vs_validate_by_id::<B>).post(vs_validate_by_id_post::<B>),
+        )
+        .route(
+            "/ValueSet/{id}/$compare",
+            get(get_compare_by_id::<B>).post(compare_by_id_post::<B>),
         )
         .route(
             "/ValueSet/{id}",

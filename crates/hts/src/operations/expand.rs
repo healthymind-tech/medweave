@@ -46,11 +46,15 @@ use helios_persistence::tenant::TenantContext;
 use serde_json::{Value, json};
 
 use crate::error::HtsError;
+
+// Language tags (`urn:ietf:bcp:47`), expanded without stored content.
+#[path = "bcp47_expand.rs"]
+mod bcp47_expand;
 use crate::state::{
     AppState, EXPAND_CACHE_MAX, EXPAND_HANDLER_CACHE_MAX, ExpandCacheKey, ExpandHandlerCache,
     NOT_FOUND_CACHE_MAX,
 };
-use crate::traits::{SupplementInfo, TerminologyBackend, ValueSetOperations};
+use crate::traits::{CodeSystemOperations, SupplementInfo, TerminologyBackend, ValueSetOperations};
 use crate::types::{ExpandRequest, ExpansionContains};
 
 use super::format::{ResponseFormat, json_to_fhir_xml, negotiate_format};
@@ -400,6 +404,24 @@ fn populate_designations<'a, B: TerminologyBackend>(
                     .concept_designations(ctx, &system_owned, &codes)
                     .await
                     .ok();
+                // A designation with no language is in the code system's
+                // language (CodeSystem.language), as tx.fhir.org reports it.
+                let res = match res {
+                    Some(mut ds) if ds.values().flatten().any(|d| d.language.is_none()) => {
+                        if let Ok(Some(lang)) =
+                            CodeSystemOperations::code_system_language(backend, ctx, &system_owned)
+                                .await
+                        {
+                            for d in ds.values_mut().flatten() {
+                                if d.language.is_none() {
+                                    d.language = Some(lang.clone());
+                                }
+                            }
+                        }
+                        Some(ds)
+                    }
+                    other => other,
+                };
                 (system_owned, res)
             }
         });
@@ -522,7 +544,7 @@ async fn cs_declared_property_codes<B: TerminologyBackend>(
     ctx: &TenantContext,
     system: &str,
 ) -> Vec<String> {
-    let hits = crate::traits::CodeSystemOperations::search(
+    let hits = crate::traits::CodeSystemOperations::find_stored(
         backend,
         ctx,
         crate::types::ResourceSearchQuery {
@@ -580,13 +602,23 @@ fn populate_properties<'a, B: TerminologyBackend>(
         // `join_all` so multi-system VS expansions don't pay N×serialised
         // round-trips. Same correctness: the order of insertion into the
         // shared HashMaps is irrelevant — keys uniquely identify each entry.
+        // A concept flagged with the `deprecated` property (concept-properties)
+        // has the status `deprecated`: read the flag along with the status.
+        let auto_deprecated = properties.iter().any(|p| p == "status")
+            && !properties.iter().any(|p| p == "deprecated");
+        let mut query_properties: Vec<String> = properties.to_vec();
+        if auto_deprecated {
+            query_properties.push("deprecated".into());
+        }
+        let query_properties = &query_properties;
         let queries = by_system.iter().map(|(system, codes)| {
             let system_owned: String = (*system).to_string();
             let codes = codes.clone();
+            // LOINC: a concept's status is its STATUS (DISCOURAGED, …).
+            let props = crate::loinc_shape::with_status_property(&system_owned, query_properties);
             async move {
-                let pv_fut =
-                    backend.concept_property_values(ctx, &system_owned, &codes, properties);
-                let cs_fut = crate::traits::CodeSystemOperations::search(
+                let pv_fut = backend.concept_property_values(ctx, &system_owned, &codes, &props);
+                let cs_fut = crate::traits::CodeSystemOperations::find_stored(
                     backend,
                     ctx,
                     crate::types::ResourceSearchQuery {
@@ -636,7 +668,18 @@ fn populate_properties<'a, B: TerminologyBackend>(
             }
         }
         for c in contains.iter_mut() {
-            if let Some(list) = map.remove(&(c.system.clone(), c.code.clone())) {
+            let mut loinc_status = None;
+            if let Some(mut list) = map.remove(&(c.system.clone(), c.code.clone())) {
+                loinc_status = crate::loinc_shape::take_status(&c.system, properties, &mut list);
+                if auto_deprecated {
+                    let flagged = list
+                        .iter()
+                        .any(|(code, v)| code == "deprecated" && v == "true");
+                    list.retain(|(code, _)| code != "deprecated");
+                    if flagged && !list.iter().any(|(code, _)| code == "status") {
+                        list.push(("status".into(), "deprecated".into()));
+                    }
+                }
                 let cs_types = prop_types_by_system.get(&c.system);
                 // Dedupe identical (property, value) pairs. `concept_property_values`
                 // joins by CodeSystem URL only, so when the same URL is stored
@@ -711,14 +754,16 @@ fn populate_properties<'a, B: TerminologyBackend>(
             }
             // A concept made inactive by its `inactive` property (rather than
             // a status) has the status `inactive` (IG `inactive/inactive-expand`).
-            if c.inactive == Some(true)
+            // A LOINC concept has its STATUS when it is not ACTIVE (TRIAL, …).
+            let loinc_flagged = loinc_status.as_deref().is_some_and(|s| s != "ACTIVE");
+            if (c.inactive == Some(true) || loinc_flagged)
                 && properties.iter().any(|p| p == "status")
                 && !c.properties.iter().any(|p| p.code == "status")
             {
                 c.properties.push(ExpansionContainsProperty {
                     code: "status".into(),
                     value_type: "Code".into(),
-                    value: "inactive".into(),
+                    value: loinc_status.unwrap_or_else(|| "inactive".into()),
                 });
             }
             if !c.contains.is_empty() {
@@ -990,16 +1035,14 @@ fn apply_supplement_designations<'a, B: TerminologyBackend>(
         if supplement_urls.is_empty() {
             return;
         }
-        let mut codes: Vec<String> = Vec::new();
-        for c in contains.iter() {
-            if !codes.contains(&c.code) {
-                codes.push(c.code.clone());
-            }
-        }
-        let map = backend
-            .supplement_designations(ctx, supplement_urls, &codes)
-            .await
-            .unwrap_or_default();
+        let map = crate::supplements::designations_for_contains(
+            backend,
+            ctx,
+            supplement_urls,
+            &contains[..],
+        )
+        .await
+        .unwrap_or_default();
         // Build a flat code → designations map keyed only by code (supplements
         // are typically scoped to a single base CS, so collisions on code
         // across systems are unusual and acceptable here).
@@ -1050,16 +1093,15 @@ fn apply_supplement_properties<'a, B: TerminologyBackend>(
         if supplement_urls.is_empty() || properties.is_empty() {
             return;
         }
-        let mut codes: Vec<String> = Vec::new();
-        for c in contains.iter() {
-            if !codes.contains(&c.code) {
-                codes.push(c.code.clone());
-            }
-        }
-        let map = backend
-            .supplement_property_values(ctx, supplement_urls, &codes, properties)
-            .await
-            .unwrap_or_default();
+        let map = crate::supplements::property_values_for_contains(
+            backend,
+            ctx,
+            supplement_urls,
+            &contains[..],
+            properties,
+        )
+        .await
+        .unwrap_or_default();
         let mut by_code: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for (code, list) in map {
             by_code.insert(code, list.into_iter().map(|p| (p.code, p.value)).collect());
@@ -1072,17 +1114,8 @@ fn apply_supplement_properties<'a, B: TerminologyBackend>(
         let mut supp_prop_types: HashMap<String, String> = HashMap::new();
         for raw in supplement_urls {
             let bare = raw.split('|').next().unwrap_or(raw).to_string();
-            if let Ok(hits) = crate::traits::CodeSystemOperations::search(
-                backend,
-                ctx,
-                crate::types::ResourceSearchQuery {
-                    url: Some(bare),
-                    count: Some(20),
-                    ..Default::default()
-                },
-            )
-            .await
             {
+                let hits = crate::supplements::code_systems_by_url(backend, ctx, &bare, 20).await;
                 for cs in &hits {
                     if let Some(props) = cs.get("property").and_then(|p| p.as_array()) {
                         for entry in props {
@@ -1423,6 +1456,7 @@ fn apply_display_language<'a, B: TerminologyBackend>(
     spec: &'a DisplayLangSpec,
     cs_lang_by_url: &'a std::collections::HashMap<String, Option<String>>,
     supplement_urls: &'a [String],
+    rotate: bool,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
     Box::pin(async move {
         use crate::types::ExpansionContainsDesignation;
@@ -1449,12 +1483,13 @@ fn apply_display_language<'a, B: TerminologyBackend>(
         let mut supplement_lists: HashMap<String, Vec<crate::traits::ConceptDesignation>> =
             HashMap::new();
         if !supplement_urls.is_empty() {
-            let mut all_codes: Vec<String> = by_system.values().flatten().cloned().collect();
-            all_codes.sort();
-            all_codes.dedup();
-            if let Ok(ds) = backend
-                .supplement_designations(ctx, supplement_urls, &all_codes)
-                .await
+            if let Ok(ds) = crate::supplements::designations_for_contains(
+                backend,
+                ctx,
+                supplement_urls,
+                &contains[..],
+            )
+            .await
             {
                 supplement_lists = ds;
             }
@@ -1492,7 +1527,18 @@ fn apply_display_language<'a, B: TerminologyBackend>(
             // designation entry that the IG `language/expand-echo-de-multi-de-*`
             // fixtures expect to survive (e.g. a `de-CH` designation alongside
             // a CS with `language=de`).
-            let cs_lang_already_matches = cs_lang.as_deref() == Some(language);
+            let own_rank = cs_lang
+                .as_deref()
+                .and_then(|own| crate::language::lang_match_rank(language, own));
+            let cs_lang_already_matches = own_rank.is_some_and(|own| {
+                own == 0
+                    || match_map
+                        .get(&(c.system.clone(), c.code.clone()))
+                        .and_then(|(l, _)| {
+                            crate::language::lang_match_rank(language, l.as_deref()?)
+                        })
+                        .is_none_or(|designation| own <= designation)
+            });
             if cs_lang_already_matches {
                 // Skip the swap entirely; designations are preserved as-is.
                 if !c.contains.is_empty() {
@@ -1503,6 +1549,7 @@ fn apply_display_language<'a, B: TerminologyBackend>(
                         spec,
                         cs_lang_by_url,
                         supplement_urls,
+                        rotate,
                     )
                     .await;
                 }
@@ -1525,7 +1572,7 @@ fn apply_display_language<'a, B: TerminologyBackend>(
                 // the original display would just duplicate the matched value
                 // (degenerate case where CS-lang == requested lang).
                 if let Some(orig) = original_display
-                    .filter(|s| !s.is_empty() && cs_lang.as_deref() != Some(language))
+                    .filter(|s| rotate && !s.is_empty() && cs_lang.as_deref() != Some(language))
                 {
                     let already = c
                         .designations
@@ -1557,7 +1604,7 @@ fn apply_display_language<'a, B: TerminologyBackend>(
                 // drop the top-level display entirely. The IG fixtures still
                 // surface the original (CS-default) display as a designation
                 // with `use=preferredForLanguage` so consumers can recover it.
-                if let Some(orig) = original_display {
+                if let Some(orig) = original_display.filter(|_| rotate) {
                     if !orig.is_empty() {
                         let already = c
                             .designations
@@ -1592,6 +1639,7 @@ fn apply_display_language<'a, B: TerminologyBackend>(
                     spec,
                     cs_lang_by_url,
                     supplement_urls,
+                    rotate,
                 )
                 .await;
             }
@@ -1885,6 +1933,83 @@ fn media_type_expand<B: TerminologyBackend>(
     )))
 }
 
+/// `$expand` of an NDC-only value set, answered from the NDC tables (see
+/// [`crate::ndc::ops::expand`]); `None` when they do not answer it.
+async fn ndc_expand<B: TerminologyBackend>(
+    state: &AppState<B>,
+    params: &[Value],
+    vs: Option<&Value>,
+) -> Result<Option<Bytes>, HtsError> {
+    let Some(result) = crate::ndc::ops::expand(state, params, vs).await else {
+        return Ok(None);
+    };
+    let mut response = result?;
+    if !crate::wire::current().r5_class() {
+        downconvert_property_to_r4_extension(&mut response);
+    }
+    Ok(Some(Bytes::from(
+        serde_json::to_vec(&response).map_err(|e| HtsError::Internal(e.to_string()))?,
+    )))
+}
+
+/// UCUM units in an expansion: the display the value set lists, else the
+/// unit code; the `canonical` property when asked for.
+fn ucum_contains(contains: &mut [ExpansionContains], vs: Option<&Value>, params: &[Value]) {
+    use crate::types::ExpansionContainsProperty;
+    use crate::ucum_validate::UCUM_URL;
+    if !contains.iter().any(|c| c.system == UCUM_URL) {
+        return;
+    }
+    let listed: std::collections::HashMap<String, Option<String>> = vs
+        .and_then(|vs| vs["compose"]["include"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|inc| inc["system"].as_str() == Some(UCUM_URL))
+        .flat_map(|inc| inc["concept"].as_array().into_iter().flatten())
+        .filter_map(|c| {
+            Some((
+                c["code"].as_str()?.to_string(),
+                c["display"].as_str().map(str::to_string),
+            ))
+        })
+        .collect();
+    let want_canonical = params.iter().any(|p| {
+        p["name"] == "property"
+            && p.get("valueString")
+                .or_else(|| p.get("valueCode"))
+                .and_then(Value::as_str)
+                == Some("canonical")
+    });
+    fn walk(
+        list: &mut [ExpansionContains],
+        listed: &std::collections::HashMap<String, Option<String>>,
+        want_canonical: bool,
+    ) {
+        for c in list.iter_mut() {
+            if c.system == UCUM_URL {
+                c.display = Some(
+                    listed
+                        .get(&c.code)
+                        .cloned()
+                        .flatten()
+                        .unwrap_or_else(|| c.code.clone()),
+                );
+                if want_canonical && !c.properties.iter().any(|p| p.code == "canonical") {
+                    if let Some(can) = crate::ucum::canonical(&c.code) {
+                        c.properties.push(ExpansionContainsProperty {
+                            code: "canonical".into(),
+                            value_type: "String".into(),
+                            value: crate::ucum::canonical_unit(&can),
+                        });
+                    }
+                }
+            }
+            walk(&mut c.contains, listed, want_canonical);
+        }
+    }
+    walk(contains, &listed, want_canonical);
+}
+
 /// `$expand` of a value set over the UCUM grammar (see [`crate::ucum`]):
 /// based on the common UCUM units, filtered by the value set, and marked
 /// unclosed; `None` for any other value set.
@@ -1900,6 +2025,11 @@ async fn ucum_expand<B: TerminologyBackend>(
     }
     let version = crate::ucum::stored_version(state.backend()).await;
     let (common, common_vs) = crate::ucum::common_units(state.backend()).await;
+    // The common units value set's display for a unit, else the unit itself.
+    let displays: std::collections::HashMap<String, String> = common
+        .iter()
+        .filter_map(|(c, d)| Some((c.clone(), d.clone()?)))
+        .collect();
     let mut codes: Vec<String> = common
         .into_iter()
         .map(|(c, _)| c)
@@ -1907,6 +2037,15 @@ async fn ucum_expand<B: TerminologyBackend>(
         .collect();
     codes.sort();
     codes.dedup();
+    // The whole grammar is the common units value set, with its displays;
+    // a unit a filter matches is its own display.
+    let whole = crate::ucum::takes_whole_grammar(vs);
+    let display_of = |c: &String| {
+        whole
+            .then(|| displays.get(c).cloned())
+            .flatten()
+            .unwrap_or_else(|| c.clone())
+    };
     let mut parameter =
         vec![json!({"name": "used-codesystem", "valueUri": format!("{UCUM_URL}|{version}")})];
     // The whole grammar is the common units value set, with its status.
@@ -1937,7 +2076,7 @@ async fn ucum_expand<B: TerminologyBackend>(
              "valueString": crate::ucum::UNCLOSED_REASON}
         ],
         "parameter": parameter,
-        "contains": codes.iter().map(|c| json!({"system": UCUM_URL, "code": c, "display": c})).collect::<Vec<_>>(),
+        "contains": codes.iter().map(|c| json!({"system": UCUM_URL, "code": c, "display": display_of(c)})).collect::<Vec<_>>(),
     });
     if !crate::ucum::takes_whole_grammar(vs) {
         expansion["total"] = json!(codes.len());
@@ -1992,14 +2131,93 @@ pub(crate) async fn process_expand<B: TerminologyBackend>(
                 .and_then(|vs| vs.get("url").and_then(Value::as_str).map(str::to_string))
         })
         .unwrap_or_else(|| "??".to_string());
-    process_expand_cached(state, params)
-        .await
-        .map_err(|e| match e {
-            HtsError::TooCostly(_) => HtsError::TooCostly(format!(
-                "The value set '{label}' expansion has too many codes to produce (>{limit})"
-            )),
-            other => other,
-        })
+    let original = params.clone();
+    let result = process_expand_cached(state, params).await;
+    match result {
+        Err(HtsError::TooCostly(inner)) => {
+            // The value set named `url|version` (tx.fhir.org).
+            // (Not for a value set on a grammar - language tags - which
+            // tx.fhir.org names by its url alone.)
+            let label = match super::validate_code::requested_value_set(state, &original)
+                .await
+                .filter(|vs| {
+                    !vs["compose"]["include"].as_array().is_some_and(|incs| {
+                        incs.iter()
+                            .any(|i| i["system"].as_str() == Some(crate::bcp47::SYSTEM))
+                    })
+                })
+                .and_then(|vs| vs.get("version").and_then(Value::as_str).map(str::to_owned))
+            {
+                // (An inline value set is named by its url alone, unless the
+                // limit was reached through a value set it imports.)
+                Some(v)
+                    if !label.contains('|')
+                        && (find_str_param(&original, "url").is_some()
+                            || find_resource_param(&original, "valueSet").is_some_and(|vs| {
+                                vs["compose"]["include"].as_array().is_some_and(|incs| {
+                                    incs.iter().any(|i| i.get("valueSet").is_some())
+                                })
+                            })) =>
+                {
+                    format!("{label}|{v}")
+                }
+                _ => label,
+            };
+            // A value set that is the whole of one code system: its size is
+            // known, and said (tx.fhir.org VALUESET_TOO_COSTLY_COUNT).
+            let whole_system = super::validate_code::requested_value_set(state, &original)
+                .await
+                .is_some_and(|vs| {
+                    let incs = vs["compose"]["include"].as_array();
+                    incs.is_some_and(|i| {
+                        i.len() == 1
+                            && i[0].get("system").is_some()
+                            && i[0]
+                                .as_object()
+                                .is_some_and(|o| o.keys().all(|k| k == "system" || k == "version"))
+                    }) && vs["compose"].get("exclude").is_none()
+                        && vs["compose"]["inactive"].as_bool() != Some(false)
+                });
+            let total = inner
+                .split_once("contains ")
+                .and_then(|(_, rest)| rest.split_once(" codes"))
+                .and_then(|(n, _)| n.parse::<u64>().ok());
+            let active_only = find_str_param(&original, "activeOnly").as_deref() == Some("true")
+                || find_str_param(&original, "filter").is_some();
+            match total {
+                Some(total) if whole_system && !active_only && label != "??" => {
+                    Err(HtsError::TooCostly(format!(
+                        "The value set '{label}' expansion has {total} codes, which is too many \
+                         to display ({limit})"
+                    )))
+                }
+                _ => Err(HtsError::TooCostly(format!(
+                    "The value set '{label}' expansion has too many codes to produce (>{limit})"
+                ))),
+            }
+        }
+        Err(HtsError::NotFound(msg)) => Err(included_vs_not_found(&original, msg)),
+        Err(e) => Err(super::include_checks::circularity_error(state, &original, e).await),
+        ok => ok,
+    }
+}
+
+/// A value set the requested one includes (`compose.include.valueSet`) that
+/// is not known is named as such (tx.fhir.org `VS_EXP_IMPORT_UNK_PINNED`):
+/// the requested value set itself was found.
+fn included_vs_not_found(params: &[Value], msg: String) -> HtsError {
+    let missing = msg
+        .strip_prefix("A definition for the value Set '")
+        .and_then(|rest| rest.strip_suffix("' could not be found"));
+    let requested = find_str_param(params, "url");
+    match (missing.and_then(|m| m.split_once('|')), requested) {
+        (Some((url, version)), Some(root)) if root.split('|').next() != Some(url) => {
+            HtsError::NotFound(format!(
+                "Unable to find included value set '{url}' version '{version}'"
+            ))
+        }
+        _ => HtsError::NotFound(msg),
+    }
 }
 
 /// tx.fhir.org's `limit` parameter: the most codes the client will take in
@@ -2207,6 +2425,12 @@ async fn process_expand_cached<B: TerminologyBackend>(
     }
     // The value set the request names, read once for the three checks below.
     let requested = RequestedValueSet::of(state, &params).await;
+    // A stored expansion that answers instead of the compose.
+    if let Some(vs) = requested.get(&params)
+        && let Some(result) = crate::stored_expansion::expand(state, &params, &vs).await
+    {
+        return result;
+    }
     if let Some(vs) = requested.get(&params)
         && let Some(result) = Box::pin(snomed_expression_expand(state, &params, &vs)).await
     {
@@ -2221,18 +2445,68 @@ async fn process_expand_cached<B: TerminologyBackend>(
     )
     .await;
     if let Some(vs) = requested.get(&params) {
+        // HGVS is a grammar: its codes cannot be listed.
+        const HGVS: &str = "http://varnomen.hgvs.org";
+        if vs["compose"]["include"].as_array().is_some_and(|incs| {
+            incs.iter()
+                .any(|i| i["system"].as_str() == Some(HGVS) && i.get("concept").is_none())
+        }) {
+            return Err(HtsError::coded(
+                "not-supported",
+                "not-supported",
+                format!(
+                    "The code system '{HGVS}' cannot be expanded because its codes cannot be \
+                     iterated or enumerated in any meaningful sense"
+                ),
+                None,
+            ));
+        }
         if let Some(bytes) = media_type_expand(state, &params, &vs)? {
+            return Ok(bytes);
+        }
+        if let Some(bytes) = bcp47_expand::expand(state, &params, &vs).await? {
             return Ok(bytes);
         }
         if let Some(bytes) = ucum_expand(state, &vs).await? {
             return Ok(bytes);
         }
     }
+    if let Some(bytes) = ndc_expand(state, &params, requested.get(&params).as_deref()).await? {
+        return Ok(bytes);
+    }
+    // `compose.inactive = false` (FHIR R5) is `activeOnly` said by the ValueSet.
+    let active_only = find_bool_param(&params, "activeOnly").unwrap_or(false)
+        || requested
+            .get(&params)
+            .is_some_and(|vs| vs["compose"]["inactive"].as_bool() == Some(false));
+    let checked_vs = requested.get(&params).map(std::borrow::Cow::into_owned);
+    // An include whose filter names a code the code system lacks matches
+    // nothing: expand the value set without it (the expansion-issue added
+    // by `with_include_issues` says why).
+    if let Some(vs) = checked_vs.as_ref() {
+        let broken = super::include_checks::broken_filter_includes(state, vs).await;
+        if !broken.is_empty() {
+            let reduced = super::include_checks::without_includes(vs, &broken);
+            params = super::include_checks::with_inline_value_set(&params, reduced);
+        } else if let Some(rewritten) = super::include_checks::versions_match_rewrite(vs) {
+            params = super::include_checks::with_inline_value_set(&params, rewritten);
+        }
+        super::include_checks::with_compose_system_versions(&mut params, vs);
+    }
+    // Filters on a property only a supplement in scope defines.
+    if let Some(vs) = find_resource_param(&params, "valueSet")
+        .or_else(|| requested.get(&params).map(std::borrow::Cow::into_owned))
+        && let Some(rewritten) =
+            crate::supplements::rewrite_supplement_filters(state, &params, &vs).await
+    {
+        params = super::include_checks::with_inline_value_set(&params, rewritten);
+    }
     if let Some(key) = build_expand_cache_key(&params) {
         if let Some(cached) = expand_handler_cache_get(&state.expand_handler_cache, &key) {
             return Ok(cached);
         }
-        let value = process_expand_inner(state, params).await?;
+        let value = process_expand_inner(state, params, active_only).await?;
+        let value = with_include_issues(state, checked_vs.as_ref(), value).await;
         expand_handler_cache_put(&state.expand_handler_cache, key, value.clone());
         return Ok(value);
     }
@@ -2240,11 +2514,272 @@ async fn process_expand_cached<B: TerminologyBackend>(
         if let Some(cached) = expand_handler_cache_get(&state.inline_compose_handler_cache, &key) {
             return Ok(cached);
         }
-        let value = process_expand_inner(state, params).await?;
+        let value = process_expand_inner(state, params, active_only).await?;
+        let value = with_include_issues(state, checked_vs.as_ref(), value).await;
         expand_handler_cache_put(&state.inline_compose_handler_cache, key, value.clone());
         return Ok(value);
     }
-    process_expand_inner(state, params).await
+    crate::operations::params::check_version_pins(&params)?;
+    let value = process_expand_inner(state, params, active_only).await?;
+    Ok(with_include_issues(state, checked_vs.as_ref(), value).await)
+}
+
+/// `bytes` (an expansion of `vs`) with an `expansion-issue` for each code
+/// `vs`'s definition names that its code system lacks (see
+/// [`super::include_checks`]).
+async fn with_include_issues<B: TerminologyBackend>(
+    state: &AppState<B>,
+    vs: Option<&Value>,
+    bytes: Bytes,
+) -> Bytes {
+    let Some(vs) = vs else {
+        return bytes;
+    };
+    let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
+        return bytes;
+    };
+    let (members, used) = super::include_checks::expansion_members(&value);
+    let problems = super::include_checks::include_problems(
+        state,
+        vs,
+        &used,
+        &members,
+        super::include_checks::Scope {
+            codes: true,
+            filters: true,
+            relevant: None,
+        },
+    )
+    .await;
+    if problems.is_empty() {
+        return bytes;
+    }
+    super::include_checks::add_expansion_issues(&mut value, &problems);
+    serde_json::to_vec(&value).map(Bytes::from).unwrap_or(bytes)
+}
+
+/// Members a request, or the ValueSet, leaves out of the expansion.
+#[derive(Clone, Copy)]
+struct Selection {
+    /// `activeOnly`, or `compose.inactive = false`.
+    active_only: bool,
+    /// `excludeNotForUI`: no abstract (`notSelectable`) concepts.
+    for_ui_only: bool,
+}
+
+impl Selection {
+    fn drops(self, c: &ExpansionContains) -> bool {
+        (self.active_only && c.inactive == Some(true))
+            || (self.for_ui_only && c.is_abstract == Some(true))
+    }
+
+    /// `input` without the dropped members, and how many were dropped. The
+    /// children of a dropped node move up to its level (IG
+    /// `parameters/parameters-expand-all-active`).
+    fn apply(self, input: Vec<ExpansionContains>) -> (Vec<ExpansionContains>, u32) {
+        let mut removed = 0;
+        let mut out = Vec::with_capacity(input.len());
+        for mut entry in input {
+            let (children, below) = self.apply(std::mem::take(&mut entry.contains));
+            removed += below;
+            if self.drops(&entry) {
+                removed += 1;
+                out.extend(children);
+            } else {
+                entry.contains = children;
+                out.push(entry);
+            }
+        }
+        (out, removed)
+    }
+}
+
+/// Expand `req`, keeping only the members `selection` allows.
+///
+/// The backends page and count without knowing which members are inactive or
+/// abstract, so the page has to be cut, and the total taken, after those have
+/// been dropped: expand whole, drop, then page. An expansion too large for
+/// that is read from the start in growing windows until the page is filled;
+/// its total then stays unreported unless the end was reached.
+async fn expand_selected<B: TerminologyBackend>(
+    state: &AppState<B>,
+    ctx: &TenantContext,
+    req: ExpandRequest,
+    selection: Selection,
+) -> Result<crate::types::ExpandResponse, HtsError> {
+    let backend = state.backend();
+    if !selection.active_only && !selection.for_ui_only {
+        return ValueSetOperations::expand(backend, ctx, req).await;
+    }
+    let (count, offset) = (req.count, req.offset);
+    // A tree is returned whole, so there is no page to cut.
+    let paged = (count.is_some() || offset.is_some()) && req.hierarchical != Some(true);
+    let whole = ExpandRequest {
+        count: None,
+        offset: None,
+        ..req.clone()
+    };
+    let unpaged = if paged { &whole } else { &req };
+    let mut resp = match ValueSetOperations::expand(backend, ctx, unpaged.clone()).await {
+        Err(HtsError::TooCostly(_)) if paged && count.is_some() => {
+            let wanted = offset.unwrap_or(0).saturating_add(count.unwrap_or(0));
+            let mut window = wanted.saturating_mul(4).max(200);
+            loop {
+                let windowed = ExpandRequest {
+                    count: Some(window),
+                    ..whole.clone()
+                };
+                let mut resp = ValueSetOperations::expand(backend, ctx, windowed).await?;
+                let reached_end = resp.contains.len() < window as usize;
+                populate_concept_flags(backend, ctx, &mut resp.contains).await;
+                let kept = resp.contains.iter().filter(|c| !selection.drops(c)).count();
+                if reached_end {
+                    resp.total = Some(resp.contains.len() as u32);
+                    break resp;
+                }
+                if kept >= wanted as usize {
+                    resp.total = None;
+                    break resp;
+                }
+                window = window.saturating_mul(4);
+            }
+        }
+        other => {
+            let mut resp = other?;
+            populate_concept_flags(backend, ctx, &mut resp.contains).await;
+            resp
+        }
+    };
+    let (kept, removed) = selection.apply(std::mem::take(&mut resp.contains));
+    resp.contains = kept;
+    resp.total = resp.total.map(|t| t.saturating_sub(removed));
+    if paged {
+        resp.offset = offset;
+        resp.contains = resp
+            .contains
+            .into_iter()
+            .skip(offset.unwrap_or(0) as usize)
+            .take(count.map_or(usize::MAX, |c| c as usize))
+            .collect();
+    }
+    Ok(resp)
+}
+
+/// [`expand_selected`], with the text filter also matching designations in the
+/// language asked for (`displayLanguage`).
+///
+/// The backends match `filter` against codes and the code system's own
+/// displays, so a client working in another language could not find a code by
+/// the very name the expansion shows for it. An expansion too large to read
+/// whole keeps the backend's own text search.
+async fn expand_in_language<B: TerminologyBackend>(
+    state: &AppState<B>,
+    ctx: &TenantContext,
+    params: &[Value],
+    req: ExpandRequest,
+    selection: Selection,
+) -> Result<crate::types::ExpandResponse, HtsError> {
+    let lang = find_str_param(params, "displayLanguage")
+        .and_then(|raw| parse_display_language(&raw))
+        .map(|spec| spec.preferred);
+    let words: Vec<String> = req
+        .filter
+        .as_deref()
+        .unwrap_or_default()
+        .to_lowercase()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let Some(lang) = lang.filter(|_| !words.is_empty()) else {
+        return expand_selected(state, ctx, req, selection).await;
+    };
+    let backend = state.backend();
+    let unfiltered = ExpandRequest {
+        filter: None,
+        count: None,
+        offset: None,
+        hierarchical: Some(false),
+        ..req.clone()
+    };
+    let mut resp = match expand_selected(state, ctx, unfiltered, selection).await {
+        Err(HtsError::TooCostly(_)) => return expand_selected(state, ctx, req, selection).await,
+        other => other?,
+    };
+
+    let mut codes: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    for c in &resp.contains {
+        codes
+            .entry(c.system.clone())
+            .or_default()
+            .push(c.code.clone());
+    }
+    // What each member is called in that language.
+    let mut names: std::collections::HashMap<(String, String), Vec<String>> =
+        std::collections::HashMap::new();
+    let requested = crate::operations::params::collect_use_supplements(params);
+    let mut foreign = false;
+    for (system, codes) in &codes {
+        let own = backend.code_system_language(ctx, system).await?;
+        if own.is_some_and(|own| crate::language::lang_matches(&lang, &own)) {
+            continue;
+        }
+        foreign = true;
+        let mut supplements: Vec<String> = requested
+            .iter()
+            .map(|s| crate::tx_resources::bare(s).to_owned())
+            .collect();
+        {
+            for info in crate::supplements::for_system(backend, ctx, system).await? {
+                let url = crate::tx_resources::bare(&info.supplement_canonical).to_owned();
+                if !supplements.contains(&url)
+                    && crate::supplements::applies_unreferenced(state, &info, None)
+                {
+                    supplements.push(url);
+                }
+            }
+        }
+        let own = backend.concept_designations(ctx, system, codes).await?;
+        // The supplements' designations, and their displays too (in the
+        // supplement's language): a language pack names codes by `display`.
+        let added =
+            crate::supplements::designations(backend, ctx, system, None, &supplements, codes)
+                .await?;
+        for (code, designations) in own.into_iter().chain(added) {
+            names.entry((system.clone(), code)).or_default().extend(
+                designations.into_iter().filter_map(|d| {
+                    d.language
+                        .as_deref()
+                        .is_some_and(|l| crate::language::lang_matches(&lang, l))
+                        .then(|| d.value.to_lowercase())
+                }),
+            );
+        }
+    }
+    if !foreign {
+        return expand_selected(state, ctx, req, selection).await;
+    }
+    let matches = |text: &str| words.iter().all(|w| text.contains(w.as_str()));
+    resp.contains.retain(|c| {
+        matches(&c.code.to_lowercase())
+            || c.display
+                .as_deref()
+                .is_some_and(|d| matches(&d.to_lowercase()))
+            || names
+                .get(&(c.system.clone(), c.code.clone()))
+                .is_some_and(|names| names.iter().any(|n| matches(n)))
+    });
+    resp.total = Some(resp.contains.len() as u32);
+    if req.count.is_some() || req.offset.is_some() {
+        resp.offset = req.offset;
+        resp.contains = resp
+            .contains
+            .into_iter()
+            .skip(req.offset.unwrap_or(0) as usize)
+            .take(req.count.map_or(usize::MAX, |c| c as usize))
+            .collect();
+    }
+    Ok(resp)
 }
 
 /// Key of a `$expand` miss in [`AppState::not_found_urls`]: the ValueSet URL
@@ -2270,6 +2805,7 @@ fn expand_not_found_key(url: &str, qualifiers: [Option<&str>; 4]) -> String {
 async fn process_expand_inner<B: TerminologyBackend>(
     state: &AppState<B>,
     params: Vec<Value>,
+    active_only: bool,
 ) -> Result<Bytes, HtsError> {
     // EX_PROBE: total wall time for the request, plus per-stage breakdown.
     // Stripped after the iter11 diagnosis lands.
@@ -2343,7 +2879,8 @@ async fn process_expand_inner<B: TerminologyBackend>(
     let exclude_nested = find_str_param(&params, "excludeNested").map(|s| s == "true");
     let mut hierarchical = match (hierarchical_param, exclude_nested) {
         (Some(true), _) => Some(true),
-        (_, Some(false)) => Some(true),
+        // A paged request stays flat: a tree has no pages (see below).
+        (_, Some(false)) if count.is_none() && offset.is_none() => Some(true),
         (other, _) => other,
     };
     // Track which signal turned tree mode on so the backend can keep
@@ -2361,7 +2898,14 @@ async fn process_expand_inner<B: TerminologyBackend>(
     // non-is-a composes stay flat, matching the ~100 other IG expand fixtures
     // that omit `excludeNested` and expect a flat list. Only inline `valueSet`
     // composes are inspected; URL-resolved ValueSets keep the flat default.
-    if hierarchical_param.is_none() && exclude_nested.is_none() {
+    //
+    // A paged request stays flat (see below): a client reading a CodeSystem
+    // page by page got the whole tree for every page, without end.
+    if hierarchical_param.is_none()
+        && exclude_nested.is_none()
+        && count.is_none()
+        && offset.is_none()
+    {
         if let Some(systems) = pure_full_system_includes(value_set.as_ref()) {
             let ctx = TenantContext::system();
             let mut all_isa = !systems.is_empty();
@@ -2398,12 +2942,12 @@ async fn process_expand_inner<B: TerminologyBackend>(
         // fixture expecting nesting pages. A text `filter` does NOT suppress it —
         // `search/search-filter-yes` filters and still expects a tree. An explicit
         // `hierarchical=true` / `excludeNested=false` nests regardless.
-        if hierarchical.is_none() && count.is_none() && offset.is_none() {
+        if hierarchical.is_none() {
             let ctx = TenantContext::system();
             let resolved_vs: Option<Value> = if value_set.is_some() {
                 value_set.clone()
             } else if let Some(u) = url.as_ref() {
-                ValueSetOperations::search(
+                ValueSetOperations::find_stored(
                     state.backend(),
                     &ctx,
                     crate::types::ResourceSearchQuery {
@@ -2439,11 +2983,24 @@ async fn process_expand_inner<B: TerminologyBackend>(
     let mut applied_supplements: Vec<SupplementInfo> = Vec::new();
     let mut supplement_inputs: Vec<String> =
         crate::operations::params::collect_use_supplements(&params);
+    // Supplements read from the request's `tx-resource`s (see
+    // `crate::tx_supplements`), not from the store.
+    let mut supplied_only: Vec<String> = Vec::new();
     if !supplement_inputs.is_empty() {
         let ctx = TenantContext::system();
         for raw in &supplement_inputs {
             let bare = raw.split('|').next().unwrap_or(raw);
-            match state.backend().supplement_target(&ctx, bare).await? {
+            let found = match crate::supplements::target_pinned(state.backend(), &ctx, raw).await? {
+                None if !state.is_tx_overlay => {
+                    let info = crate::tx_supplements::target(&params, bare);
+                    if info.is_some() {
+                        supplied_only.push(bare.to_string());
+                    }
+                    info
+                }
+                other => other,
+            };
+            match found {
                 Some(info) => applied_supplements.push(info),
                 None => {
                     return Err(HtsError::NotFound(format!(
@@ -2657,26 +3214,15 @@ async fn process_expand_inner<B: TerminologyBackend>(
         out
     }
     let force_system_versions = collect_version_pins(&params, "force-system-version");
-    let mut system_version_defaults = collect_version_pins(&params, "system-version");
+    let system_version_defaults = collect_version_pins(&params, "system-version");
     // `default-valueset-version` request param (FHIR R5 §$expand): per-VS
     // version pins applied when a `compose.include[].valueSet[]` reference
     // lacks a `|version` suffix. Same `<url>|<version>` shape as the
     // `*-system-version` pins; collected via the same helper.
     let default_value_set_versions = collect_version_pins(&params, "default-valueset-version");
-    // `check-system-version` acts as both a DEFAULT (same shape as
-    // `system-version` — applied only when no other version pin wins) AND
-    // a post-expansion verifier.  When the resolved CS version doesn't
-    // satisfy the pattern, the IG fixtures expect a 4xx OperationOutcome
-    // with `version-error` / VALUESET_VERSION_CHECK
-    // (`version/vs-expand-v-w-check`, `vs-expand-all-v-check`).
+    // `check-system-version` does not choose the version; the one the
+    // expansion used is checked against it afterwards.
     let check_system_versions = collect_version_pins(&params, "check-system-version");
-    for (sys, pat) in &check_system_versions {
-        // `system-version` (DEFAULT) wins over `check-system-version` when
-        // both pins target the same system.
-        system_version_defaults
-            .entry(sys.clone())
-            .or_insert_with(|| pat.clone());
-    }
 
     // ── Cache miss: compute ───────────────────────────────────────────────────
     // Resolve the effective `valueSetVersion` for the top-level url:
@@ -2691,6 +3237,7 @@ async fn process_expand_inner<B: TerminologyBackend>(
     // the same default-version pins to refs lacking a `|version` suffix.
     let default_value_set_versions_for_echo = default_value_set_versions.clone();
     let (url_for_echo, inline_vs_for_echo) = (url.clone(), value_set.clone());
+    let url = crate::snomed::implicit::resolve(state, url).await?;
     let req = ExpandRequest {
         url,
         value_set_version: effective_vs_version,
@@ -2734,7 +3281,11 @@ async fn process_expand_inner<B: TerminologyBackend>(
     let probe_has_inline = req.value_set.is_some();
     let probe_has_filter = req.filter.is_some();
     let probe_count = req.count;
-    let mut resp = match ValueSetOperations::expand(state.backend(), &ctx, req).await {
+    let selection = Selection {
+        active_only,
+        for_ui_only: find_bool_param(&params, "excludeNotForUI").unwrap_or(false),
+    };
+    let mut resp = match expand_in_language(state, &ctx, &params, req, selection).await {
         Ok(r) => {
             let backend_ms = probe_t_backend.elapsed().as_micros() as f64 / 1000.0;
             tracing::debug!(
@@ -2827,7 +3378,7 @@ async fn process_expand_inner<B: TerminologyBackend>(
     let flags_fut = populate_concept_flags(state.backend(), &ctx, &mut resp.contains);
     let source_vs_fut = async {
         if let Some(ref u) = url_for_neg_cache {
-            ValueSetOperations::search(
+            ValueSetOperations::find_stored(
                 state.backend(),
                 &ctx,
                 crate::types::ResourceSearchQuery {
@@ -2911,21 +3462,8 @@ async fn process_expand_inner<B: TerminologyBackend>(
     // OperationOutcome whose text mentions both "supplement" and the missing
     // CS canonical URL (matching `$fragments:supplement|...$`).
     if let Some(vs) = source_vs.as_ref() {
-        if let Some(exts) = vs.get("extension").and_then(|e| e.as_array()) {
-            for ext in exts {
-                if ext.get("url").and_then(|u| u.as_str())
-                    != Some("http://hl7.org/fhir/StructureDefinition/valueset-supplement")
-                {
-                    continue;
-                }
-                let raw = match ext
-                    .get("valueCanonical")
-                    .or_else(|| ext.get("valueUri"))
-                    .and_then(|v| v.as_str())
-                {
-                    Some(s) => s.to_string(),
-                    None => continue,
-                };
+        {
+            for raw in crate::supplements::value_set_supplements(state.backend(), &ctx, vs).await {
                 let bare = raw.split('|').next().unwrap_or(&raw).to_string();
                 if supplement_inputs
                     .iter()
@@ -2933,7 +3471,7 @@ async fn process_expand_inner<B: TerminologyBackend>(
                 {
                     continue;
                 }
-                match state.backend().supplement_target(&ctx, &bare).await {
+                match crate::supplements::target(state.backend(), &ctx, &bare).await {
                     Ok(Some(info)) => {
                         supplement_inputs.push(raw.clone());
                         applied_supplements.push(info);
@@ -2952,32 +3490,103 @@ async fn process_expand_inner<B: TerminologyBackend>(
     // the expansion (`HTS_AUTO_SUPPLEMENTS`, default on), so e.g. zh-Hant
     // designations from a translation supplement reach `includeDesignations`
     // and `displayLanguage` without an explicit `useSupplement`.
-    if state.auto_supplements {
+    {
         let mut systems: Vec<String> = Vec::new();
         collect_contains_systems(&resp.contains, &mut systems);
         for system in systems {
-            for info in state
-                .backend()
-                .supplements_for_system(&ctx, &system)
+            let cs_version = crate::supplements::used_version(&resp, &system);
+            for info in crate::supplements::for_system(state.backend(), &ctx, &system)
                 .await
                 .unwrap_or_default()
             {
-                let bare = info
-                    .supplement_canonical
-                    .split('|')
-                    .next()
-                    .unwrap_or_default()
-                    .to_string();
+                let bare = info.url().to_string();
                 if supplement_inputs
                     .iter()
                     .any(|s| s.split('|').next() == Some(bare.as_str()))
-                    || state.auto_supplements_skip.contains(&bare)
+                    || !crate::supplements::applies_unreferenced(
+                        state,
+                        &info,
+                        cs_version.as_deref(),
+                    )
                 {
                     continue;
                 }
                 supplement_inputs.push(info.supplement_canonical.clone());
                 applied_supplements.push(info);
             }
+            if !state.is_tx_overlay {
+                for info in crate::tx_supplements::globals_for(&params, &system) {
+                    let bare = crate::tx_resources::bare(&info.supplement_canonical).to_string();
+                    if !supplement_inputs
+                        .iter()
+                        .any(|s| crate::tx_resources::bare(s) == bare)
+                    {
+                        supplement_inputs.push(info.supplement_canonical.clone());
+                        supplied_only.push(bare);
+                        applied_supplements.push(info);
+                    }
+                }
+            }
+        }
+    }
+    {
+        let mut systems: Vec<String> = Vec::new();
+        collect_contains_systems(&resp.contains, &mut systems);
+        for system in systems {
+            let cs_version = crate::supplements::used_version(&resp, &system);
+            crate::supplements::check_case_sensitivity(
+                state.backend(),
+                &ctx,
+                &system,
+                cs_version.as_deref(),
+                &applied_supplements,
+            )
+            .await?;
+        }
+    }
+    // Codes users define that the value set lists (see
+    // crate::extension_codes): members, though the code system lacks them.
+    if let Some(vs) = inline_vs_for_echo.as_ref().or(source_vs.as_ref()) {
+        let present: Vec<(String, String)> = resp
+            .contains
+            .iter()
+            .map(|c| (c.system.clone(), c.code.clone()))
+            .collect();
+        for (system, version, code, display) in crate::extension_codes::listed_members(
+            state.backend(),
+            &ctx,
+            vs,
+            &present,
+            &applied_supplements,
+        )
+        .await
+        {
+            resp.contains.push(ExpansionContains {
+                system,
+                version,
+                code,
+                display: Some(display),
+                ..Default::default()
+            });
+            resp.total = resp.total.map(|t| t + 1);
+        }
+    }
+    // ISO 3166 user-assigned codes: the display a supplement gives them.
+    for c in resp.contains.iter_mut() {
+        if c.system == crate::extension_codes::ISO_3166
+            && c.display.as_deref() == Some(crate::extension_codes::USER_ASSIGNED)
+            && let Some(ext) = crate::extension_codes::resolve(
+                state.backend(),
+                &ctx,
+                &c.system,
+                c.version.as_deref(),
+                &c.code,
+                c.display.as_deref(),
+                &applied_supplements,
+            )
+            .await
+        {
+            c.display = Some(ext.display);
         }
     }
     // Rebuild bare_supplement_urls including any VS-extension additions.
@@ -3020,9 +3629,11 @@ async fn process_expand_inner<B: TerminologyBackend>(
                     .or_else(|| p.get("valueCode"))
                     .and_then(|v| v.as_str())
             })
-            .filter_map(|s| {
-                s.split_once('|')
-                    .map(|(a, b)| (a.to_string(), b.to_string()))
+            // A bare token (no `|`) has an empty system: it matches a
+            // designation's language, or its use code from any system.
+            .map(|s| match s.split_once('|') {
+                Some((a, b)) => (a.to_string(), b.to_string()),
+                None => (String::new(), s.to_string()),
             })
             .collect();
         if !designation_filters.is_empty() {
@@ -3035,6 +3646,9 @@ async fn process_expand_inner<B: TerminologyBackend>(
                         filters.iter().any(|(sys, code)| {
                             if sys == "urn:ietf:bcp:47" {
                                 d.language.as_deref() == Some(code.as_str())
+                            } else if sys.is_empty() {
+                                d.language.as_deref() == Some(code.as_str())
+                                    || d.use_code.as_deref() == Some(code.as_str())
                             } else {
                                 d.use_system.as_deref() == Some(sys.as_str())
                                     && d.use_code.as_deref() == Some(code.as_str())
@@ -3121,6 +3735,13 @@ async fn process_expand_inner<B: TerminologyBackend>(
         &population_properties,
     )
     .await;
+    crate::snomed::lookup::expansion_properties(
+        state.backend(),
+        &ctx,
+        &mut resp.contains,
+        &requested_properties,
+    )
+    .await;
     if !bare_supplement_urls.is_empty() {
         apply_supplement_properties(
             state.backend(),
@@ -3130,6 +3751,12 @@ async fn process_expand_inner<B: TerminologyBackend>(
             &population_properties,
         )
         .await;
+        crate::tx_supplements::apply_properties(
+            &params,
+            &supplied_only,
+            &population_properties,
+            &mut resp.contains,
+        );
     }
 
     // ── Walk concept-level extensions (base + supplements) ────────────────────
@@ -3380,7 +4007,7 @@ async fn process_expand_inner<B: TerminologyBackend>(
             let backend = state.backend();
             let ctx = &ctx;
             async move {
-                let cs = crate::traits::CodeSystemOperations::search(
+                let cs = crate::traits::CodeSystemOperations::find_stored(
                     backend,
                     ctx,
                     crate::types::ResourceSearchQuery {
@@ -3407,9 +4034,75 @@ async fn process_expand_inner<B: TerminologyBackend>(
                 .and_then(|c| c.get("language"))
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
+            let lang = crate::language::own_language(url, lang);
             (url.clone(), lang)
         })
         .collect();
+
+    // ── UCUM: a unit's display is the one the value set gives it, else the
+    // unit itself (as tx.fhir.org), and `canonical` is computed. ─────────────
+    ucum_contains(&mut resp.contains, source_vs.as_ref(), &params);
+
+    // ── A display the value set gives an enumerated code is the expansion's
+    // display; the code system's goes with it as a designation (SNOMED CT
+    // 900000000000549004, acceptable), as tx.fhir.org. Not when a display
+    // language was asked for: that picks among the code system's terms.
+    let language_asked = params.iter().any(|p| {
+        matches!(
+            p.get("name").and_then(Value::as_str),
+            Some("displayLanguage") | Some(DISPLAY_LANGUAGE_FROM_HEADER)
+        )
+    });
+    if !language_asked && let Some(vs) = source_vs.as_ref() {
+        let mut listed: std::collections::HashMap<(String, String), String> =
+            std::collections::HashMap::new();
+        for inc in vs["compose"]["include"].as_array().into_iter().flatten() {
+            let Some(sys) = inc["system"].as_str() else {
+                continue;
+            };
+            for c in inc["concept"].as_array().into_iter().flatten() {
+                if let (Some(code), Some(d)) = (c["code"].as_str(), c["display"].as_str()) {
+                    listed.insert((sys.to_string(), code.to_string()), d.to_string());
+                }
+            }
+        }
+        if !listed.is_empty() {
+            let mut languages: std::collections::HashMap<String, Option<String>> =
+                std::collections::HashMap::new();
+            for c in resp.contains.iter_mut() {
+                let Some(vs_display) = listed.get(&(c.system.clone(), c.code.clone())) else {
+                    continue;
+                };
+                let Some(cs_display) = c.display.clone() else {
+                    continue;
+                };
+                if *vs_display == cs_display {
+                    continue;
+                }
+                if !languages.contains_key(&c.system) {
+                    let l = state
+                        .backend()
+                        .code_system_language(&TenantContext::system(), &c.system)
+                        .await
+                        .ok()
+                        .flatten();
+                    languages.insert(c.system.clone(), l);
+                }
+                let language = languages.get(&c.system).cloned().flatten();
+                c.display = Some(vs_display.clone());
+                if !c.designations.iter().any(|d| d.value == cs_display) {
+                    c.designations
+                        .push(crate::types::ExpansionContainsDesignation {
+                            language,
+                            use_system: Some("http://snomed.info/sct".into()),
+                            use_code: Some("900000000000549004".into()),
+                            value: cs_display,
+                            extensions: Vec::new(),
+                        });
+                }
+            }
+        }
+    }
 
     // ── displayLanguage: swap display from matching designation ──────────────
     let display_language = params
@@ -3430,56 +4123,18 @@ async fn process_expand_inner<B: TerminologyBackend>(
                 &spec,
                 &cs_lang_by_url,
                 &bare_supplement_urls,
+                // The display replaced by the language's is kept as a
+                // designation only when designations were asked for.
+                include_designations,
             )
             .await;
-        }
-    }
-
-    // ── activeOnly / compose.inactive=false filter ──────────────────────────
-    // The IG fixtures drop inactive concepts when EITHER:
-    //   - the request passes `activeOnly=true`, OR
-    //   - the source VS has `compose.inactive: false` (FHIR R5)
-    // Post-filter using the freshly-populated inactive flag and adjust
-    // `total` to match.
-    let active_only_request = find_bool_param(&params, "activeOnly").unwrap_or(false);
-    let compose_inactive_false = source_vs
-        .as_ref()
-        .and_then(|vs| vs.get("compose"))
-        .and_then(|c| c.get("inactive"))
-        .and_then(|i| i.as_bool())
-        == Some(false);
-    if active_only_request || compose_inactive_false {
-        // Walk the tree splicing out inactive nodes and promoting their
-        // active descendants up to the parent's level. Mirrors the IG
-        // `parameters/parameters-expand-all-active` semantics: when an
-        // inactive code has active children, those children stay in the
-        // response as roots rather than being dropped with their parent.
-        // Returns the new top-level list and the count of inactive nodes
-        // that were spliced out (used to keep `total` aligned).
-        fn splice_inactive(
-            input: Vec<crate::types::ExpansionContains>,
-        ) -> (Vec<crate::types::ExpansionContains>, u32) {
-            let mut removed: u32 = 0;
-            let mut out: Vec<crate::types::ExpansionContains> = Vec::new();
-            for mut entry in input {
-                let (children, child_removed) =
-                    splice_inactive(std::mem::take(&mut entry.contains));
-                removed += child_removed;
-                if entry.inactive == Some(true) {
-                    removed += 1;
-                    out.extend(children);
-                } else {
-                    entry.contains = children;
-                    out.push(entry);
-                }
-            }
-            (out, removed)
-        }
-
-        let (filtered, removed) = splice_inactive(std::mem::take(&mut resp.contains));
-        resp.contains = filtered;
-        if let Some(t) = resp.total.as_mut() {
-            *t = t.saturating_sub(removed);
+            crate::loinc_shape::drop_unasked_designations(
+                &mut resp.contains,
+                include_designations
+                    || params
+                        .iter()
+                        .any(|p| p.get("name").and_then(|v| v.as_str()) == Some("designation")),
+            );
         }
     }
 
@@ -3626,6 +4281,11 @@ async fn process_expand_inner<B: TerminologyBackend>(
             ) {
                 return false;
             }
+            // `_limit`, `_format`, …: search/HTTP controls, not $expand
+            // parameters (tx.fhir.org does not echo them).
+            if name.starts_with('_') {
+                return false;
+            }
             // `system-version` and `check-system-version` are instruction
             // knobs (default / verify-only semantics).
             //
@@ -3641,10 +4301,11 @@ async fn process_expand_inner<B: TerminologyBackend>(
                     .iter()
                     .find_map(|k| p.get(*k).and_then(|v| v.as_str()))
                     .and_then(|s| s.split_once('|').map(|(u, _)| u.to_string()));
-                let implicit_sys = url_for_echo
-                    .as_deref()
-                    .and_then(|u| u.split_once("?fhir_vs"))
-                    .map(|(s, _)| s);
+                let implicit_sys = url_for_echo.as_deref().and_then(|u| {
+                    u.split_once("?fhir_vs")
+                        .map(|(s, _)| s)
+                        .or_else(|| crate::loinc_shape::implicit_vs_system(u))
+                });
                 let echo = match pin_sys {
                     Some(sys) if implicit_sys == Some(sys.as_str()) => true,
                     Some(sys) => source_vs
@@ -3740,6 +4401,19 @@ async fn process_expand_inner<B: TerminologyBackend>(
                 }
             }
         }
+    }
+
+    // A parameter repeated with the same value is echoed once.
+    {
+        let mut seen: Vec<Value> = Vec::new();
+        emitted_params.retain(|p| {
+            if seen.contains(p) {
+                false
+            } else {
+                seen.push(p.clone());
+                true
+            }
+        });
     }
 
     // Pull additional default expansion parameters from the source ValueSet's
@@ -4076,7 +4750,7 @@ async fn process_expand_inner<B: TerminologyBackend>(
                     Some(v) => v,
                     None => continue,
                 };
-                if !expand_version_satisfies_wildcard(v, chk_pat) {
+                if !version_satisfies_wildcard(v, chk_pat) {
                     violator = Some(v.to_string());
                     break;
                 }
@@ -4433,6 +5107,10 @@ async fn process_expand_inner<B: TerminologyBackend>(
         let compose_vs = inline_vs_for_echo.as_ref().or(source_vs.as_ref());
         if let Some(ext) = snomed_unclosed(compose_vs, url_for_echo.as_deref()) {
             expansion["extension"] = Value::Array(ext);
+        } else if let Some(vs) = compose_vs
+            && crate::extension_codes::includes_open_code_system(state.backend(), &ctx, vs).await
+        {
+            expansion["extension"] = json!([crate::extension_codes::unclosed_extension()]);
         }
     }
     if !fragment_systems.is_empty() {
@@ -4547,7 +5225,7 @@ async fn process_expand_inner<B: TerminologyBackend>(
             let referenced_vs: Option<Value> = if from_request.is_some() {
                 from_request
             } else {
-                ValueSetOperations::search(
+                ValueSetOperations::find_stored(
                     state.backend(),
                     &ctx,
                     crate::types::ResourceSearchQuery {
@@ -4768,17 +5446,18 @@ async fn process_expand_inner<B: TerminologyBackend>(
                 }
             }
             for url in &lookup_urls {
-                if let Ok(mut hits) = crate::traits::CodeSystemOperations::search(
-                    state.backend(),
-                    &ctx,
-                    crate::types::ResourceSearchQuery {
-                        url: Some(url.clone()),
-                        count: Some(1),
-                        ..Default::default()
-                    },
-                )
-                .await
+                if let Some(supplied) = supplied_only
+                    .contains(url)
+                    .then(|| crate::tx_supplements::resource(&params, url))
+                    .flatten()
                 {
+                    crate::tx_supplements::property_uris(supplied, &mut uri_by_code);
+                    continue;
+                }
+                {
+                    let mut hits =
+                        crate::supplements::code_systems_by_url(state.backend(), &ctx, url, 1)
+                            .await;
                     if let Some(cs) = hits.pop() {
                         if let Some(props) = cs.get("property").and_then(|p| p.as_array()) {
                             for entry in props {
@@ -4798,8 +5477,16 @@ async fn process_expand_inner<B: TerminologyBackend>(
                     }
                 }
             }
+            // A requested property that neither the code system declares,
+            // nor any member has, nor is a well-known one, is unknown: it is
+            // ignored, not declared.
             let prop_decls: Vec<Value> = emitted_codes
                 .iter()
+                .filter(|code| {
+                    surfaced.contains(code)
+                        || uri_by_code.contains_key(*code)
+                        || well_known_property_uri(code).is_some()
+                })
                 .map(|code| {
                     let mut entry = json!({"code": code});
                     if let Some(uri) = uri_by_code.get(code) {
@@ -4810,7 +5497,9 @@ async fn process_expand_inner<B: TerminologyBackend>(
                     entry
                 })
                 .collect();
-            expansion["property"] = json!(prop_decls);
+            if !prop_decls.is_empty() {
+                expansion["property"] = json!(prop_decls);
+            }
         }
     }
 
@@ -4831,6 +5520,19 @@ async fn process_expand_inner<B: TerminologyBackend>(
         response["url"] = json!(format!("{}?fhir_vs", crate::snomed::SNOMED_URL));
         response["title"] = json!("SNOMED CT Reference Set (All of SNOMED CT)");
         response["status"] = json!("active");
+    } else if source_vs.is_none() {
+        // Any other implicit SNOMED CT value set keeps the url it was named by.
+        if let Some(u) = url_for_echo
+            .as_deref()
+            .filter(|u| crate::snomed::implicit::is_implicit_url(u))
+        {
+            response["url"] = json!(u);
+        }
+    }
+    if source_vs.is_none()
+        && let Some(u) = url_for_echo.as_deref()
+    {
+        crate::loinc_shape::implicit_vs_metadata(u, &mut response);
     }
     if let Some(ref vs) = source_vs {
         if let Some(obj) = vs.as_object() {
@@ -4862,6 +5564,14 @@ async fn process_expand_inner<B: TerminologyBackend>(
                 "date",
                 "publisher",
             ] {
+                // The publisher is part of the value set's definition, which
+                // an expansion carries only when `includeDefinition=true`
+                // (as tx.fhir.org).
+                if field == "publisher"
+                    && find_bool_param(&params, "includeDefinition") != Some(true)
+                {
+                    continue;
+                }
                 if let Some(v) = obj.get(field) {
                     response[field] = v.clone();
                 }
@@ -5230,7 +5940,7 @@ const VERSION_CHECK_ERR_PREFIX: &str = "__VALUESET_VERSION_CHECK__:";
 /// Returns true if `version` satisfies the wildcard `pattern`. Local copy of
 /// the helper in `backends/sqlite/value_set.rs` so $expand can verify the
 /// `check-system-version` pattern without crossing crate boundaries.
-fn expand_version_satisfies_wildcard(version: &str, pattern: &str) -> bool {
+pub(crate) fn version_satisfies_wildcard(version: &str, pattern: &str) -> bool {
     if pattern == "x" {
         return true;
     }
@@ -5329,7 +6039,9 @@ fn cyclic_reference_response(err: &HtsError) -> Option<Response> {
     let HtsError::VsInvalid(msg) = err else {
         return None;
     };
-    if !msg.starts_with("Cyclic reference detected when ") {
+    if !msg.starts_with("Cyclic reference detected when ")
+        && !msg.starts_with("Found a circularity pointing to ")
+    {
         return None;
     }
     let body = json!({
@@ -5394,9 +6106,14 @@ pub(crate) fn inject_accept_language(headers: &HeaderMap, params: &mut Vec<Value
     if let Some(l) = lang {
         if !already {
             params.push(json!({"name": "displayLanguage", "valueCode": l}));
+            params.push(json!({"name": DISPLAY_LANGUAGE_FROM_HEADER, "valueBoolean": true}));
         }
     }
 }
+
+/// Internal marker: the `displayLanguage` parameter came from the
+/// `Accept-Language` header, not from the request.
+pub(crate) const DISPLAY_LANGUAGE_FROM_HEADER: &str = "__display_language_from_header__";
 
 /// Inject (or replace) the `url` parameter in a params list.
 ///

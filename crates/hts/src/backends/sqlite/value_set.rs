@@ -37,6 +37,8 @@
 //! after filtering.  The `total` field in the response always reflects the
 //! full (pre-pagination) count.
 
+use crate::backends::expansion_cache::{CachedExpansion, serve_from_cached};
+use crate::backends::sqlite::QueryRowCached as _;
 use async_trait::async_trait;
 use helios_persistence::tenant::TenantContext;
 use regex::Regex;
@@ -181,7 +183,7 @@ fn resolve_system_id_with_version_cached(
         crate::backends::cs_precedence_order_by("code_systems")
     );
     let row: Option<(String, Option<String>)> = conn
-        .query_row(&sql, [url], |r| {
+        .query_row_cached(&sql, [url], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
         })
         .optional()
@@ -228,6 +230,21 @@ pub(crate) struct ImplicitConceptIndex {
 
 #[async_trait]
 impl ValueSetOperations for SqliteTerminologyBackend {
+    async fn find_stored(
+        &self,
+        ctx: &TenantContext,
+        query: ResourceSearchQuery,
+    ) -> Result<Vec<serde_json::Value>, HtsError> {
+        let generation = match self.resource_memo.get("ValueSet", &query) {
+            Ok(hit) => return Ok(hit),
+            Err(generation) => generation,
+        };
+        let found = self.search(ctx, query.clone()).await?;
+        self.resource_memo
+            .insert(generation, "ValueSet", &query, &found);
+        Ok(found)
+    }
+
     /// Expand a value set by URL, returning all contained codes.
     ///
     /// Checks the `value_set_expansions` cache first. On cache miss, parses
@@ -507,7 +524,7 @@ impl ValueSetOperations for SqliteTerminologyBackend {
         let backend = self.clone();
 
         let probe_url_inner = probe_url_short_owned.clone();
-        tokio::task::spawn_blocking(move || {
+        super::blocking(move || {
             let probe_t_in_blocking = std::time::Instant::now();
             let probe_pre_spawn_ms =
                 probe_t_pre_spawn.elapsed().as_micros() as f64 / 1000.0;
@@ -635,7 +652,7 @@ impl ValueSetOperations for SqliteTerminologyBackend {
                         format!("inline-compose:{:016x}", fnv64(compose_str.as_bytes()));
 
                     let exists_in_cache: bool = conn
-                        .query_row(
+                        .query_row_cached(
                             "SELECT EXISTS(\
                                  SELECT 1 FROM implicit_expansion_cache \
                                  WHERE url = ?1 LIMIT 1)",
@@ -920,11 +937,47 @@ impl ValueSetOperations for SqliteTerminologyBackend {
                         // same code) and recompute inline.
                         let multi_version =
                             compose_has_multi_version_pins(compose_json.as_deref());
+                        // The cached expansion, unless the request asks for
+                        // something it cannot answer (pinned versions) or
+                        // needs the database as well (a tree).
+                        let in_memory = !multi_version
+                            && req.hierarchical != Some(true)
+                            && req.force_system_versions.is_empty()
+                            && req.system_version_defaults.is_empty()
+                            && req.default_value_set_versions.is_empty();
+                        let held = |id: &str| backend.stored_expansions.read().ok()?.get(id);
+                        let loading = if in_memory {
+                            if let Some(hit) = held(&vs_id) {
+                                return serve_from_cached(&hit, &req);
+                            }
+                            Some(backend.expansion_loads.wait(&vs_id))
+                        } else {
+                            None
+                        };
+                        let generation = if in_memory {
+                            let held = backend.stored_expansions.read().ok();
+                            if let Some(hit) = held.as_ref().and_then(|g| g.get(&vs_id)) {
+                                drop(held);
+                                return serve_from_cached(&hit, &req);
+                            }
+                            held.map(|g| g.generation())
+                        } else {
+                            None
+                        };
                         let cached = if multi_version {
                             Vec::new()
                         } else {
                             fetch_cache(&conn, &vs_id)?
                         };
+                        if let Some(generation) = generation.filter(|_| !cached.is_empty()) {
+                            let expansion = Arc::new(CachedExpansion::new(cached, false));
+                            if let Ok(mut g) = backend.stored_expansions.write() {
+                                g.insert(generation, &vs_id, expansion.clone());
+                            }
+                            drop(loading);
+                            return serve_from_cached(&expansion, &req);
+                        }
+                        drop(loading);
                         if cached.is_empty() {
                             // Fast page for paginated requests on large extensional ValueSets
                             // (e.g. VSAC ValueSets with thousands of explicit codes).
@@ -1061,7 +1114,7 @@ impl ValueSetOperations for SqliteTerminologyBackend {
                         // the >30 s timeout that a blocking recursive-CTE INSERT for
                         // large code systems (e.g. SNOMED CT ~350 K concepts) would cause.
                         let cache_populated: bool = conn
-                            .query_row(
+                            .query_row_cached(
                                 "SELECT EXISTS(\
                                      SELECT 1 FROM implicit_expansion_cache \
                                      WHERE url = ?1 LIMIT 1)",
@@ -1378,7 +1431,7 @@ impl ValueSetOperations for SqliteTerminologyBackend {
     ) -> Result<Option<String>, HtsError> {
         let backend = self.clone();
         let url = url.to_owned();
-        tokio::task::spawn_blocking(move || {
+        super::blocking(move || {
             let conn = backend
                 .pool()
                 .get()
@@ -1452,7 +1505,7 @@ impl ValueSetOperations for SqliteTerminologyBackend {
         let cache_key_owned = cache_key.clone();
         let validate_cache = self.validate_code_response_cache().clone();
 
-        tokio::task::spawn_blocking(move || {
+        super::blocking(move || {
             // Inner closure so we can capture the assembled response on every
             // success path (there are five `return ...` sites below) and write
             // it into `validate_cache` once after the work completes. Errors
@@ -1499,9 +1552,14 @@ impl ValueSetOperations for SqliteTerminologyBackend {
                         // these (small) ValueSets.
                         let multi_version = compose_has_multi_version_pins(compose_json.as_deref());
                         let cached = if multi_version {
-                            Vec::new()
+                            None
                         } else {
-                            fetch_cache(&conn, &vs_id)?
+                            fetch_cache_for_code(
+                                &conn,
+                                &vs_id,
+                                req.system.as_deref(),
+                                &req.code,
+                            )?
                         };
                         // When a `default-valueset-version` pin is in effect the
                         // cached entry (which reflects the unpinned expansion)
@@ -1509,7 +1567,9 @@ impl ValueSetOperations for SqliteTerminologyBackend {
                         // version, so recompute fresh and skip the cache write
                         // — same policy as the $expand path.
                         let has_vs_pin = !req.default_value_set_versions.is_empty();
-                        let codes = if cached.is_empty() || has_vs_pin {
+                        let codes = if let Some(hits) = cached.filter(|_| !has_vs_pin) {
+                            hits
+                        } else {
                             // validate-code is allowed to expand against a VS
                             // whose compose.include pins a CS-version that
                             // doesn't resolve — the validate-code response
@@ -1544,8 +1604,6 @@ impl ValueSetOperations for SqliteTerminologyBackend {
                                 populate_cache(&conn, &vs_id, &codes)?;
                             }
                             codes
-                        } else {
-                            cached
                         };
                         (codes, saved)
                     }
@@ -1762,7 +1820,7 @@ impl ValueSetOperations for SqliteTerminologyBackend {
             //   2. `not-found` / cannot-infer with text
             //      "The System URI could not be determined for the code 'X'
             //       in the ValueSet 'url|version': value set expansion has
-            //       multiple matches: [sys1, sys2]"
+            //       multiple matches: sys1,sys2"
             // and `result=false`.
             if req.system.is_none() && !candidates.is_empty() {
                 let mut distinct_systems: Vec<String> = candidates
@@ -1778,13 +1836,13 @@ impl ValueSetOperations for SqliteTerminologyBackend {
                         Some(v) if !v.is_empty() => format!("{url}|{v}"),
                         _ => url.clone(),
                     };
-                    let systems_list = distinct_systems.join(", ");
+                    let systems_list = distinct_systems.join(",");
                     let cannot_infer_text = format!(
-                        "The System URI could not be determined for the code '{}' in the ValueSet '{}': value set expansion has multiple matches: [{}]",
+                        "The System URI could not be determined for the code '{}' in the ValueSet '{}': value set expansion has multiple matches: {}",
                         req.code, vs_canonical, systems_list
                     );
                     let not_in_vs_text = format!(
-                        "The provided code '#{}' was not found in the value set '{}'",
+                        "The provided code '#{}' is not in the value set '{}'",
                         req.code, vs_canonical
                     );
                     let issues = vec![
@@ -1880,7 +1938,15 @@ impl ValueSetOperations for SqliteTerminologyBackend {
                         .as_ref()
                         .map(|c| cs_version_exists(&conn, &c.system, req_v))
                         .unwrap_or(false);
-                    if code_at_req || !req_version_exists {
+                    // The value set has the requested version of the system
+                    // (other codes of it are members) but not this code in it:
+                    // that version of the code was left out, e.g. excluded.
+                    let version_covered = single.as_ref().is_some_and(|c| {
+                        all_codes
+                            .iter()
+                            .any(|o| o.system == c.system && o.version.as_deref() == Some(req_v))
+                    });
+                    if (code_at_req && !version_covered) || !req_version_exists {
                         single
                     } else {
                         None
@@ -2059,7 +2125,18 @@ impl ValueSetOperations for SqliteTerminologyBackend {
             // see an "Unknown code in CodeSystem 'url' version 'X'" issue
             // even when the code exists at a different version — handled by
             // the version-scoped check below.
+            // A code system that is not case sensitive holds the code in
+            // another case: the code is known, just not in this value set.
+            let ci_code: Option<String> = if found.is_none() {
+                req.system
+                    .as_deref()
+                    .filter(|s| !is_code_in_cs(&conn, s, &req.code))
+                    .and_then(|s| code_in_cs_any_case(&conn, s, &req.code))
+            } else {
+                None
+            };
             let code_unknown_in_cs_anywhere = found.is_none()
+                && ci_code.is_none()
                 && req
                     .system
                     .as_deref()
@@ -2137,10 +2214,11 @@ impl ValueSetOperations for SqliteTerminologyBackend {
             {
                 None
             } else if let Some(sys) = system_for_msg.as_deref() {
+                let echo_code = ci_code.as_deref().unwrap_or(&req.code);
                 match cs_version.as_deref() {
-                    Some(ver) => lookup_display_at_version(&conn, sys, ver, &req.code),
+                    Some(ver) => lookup_display_at_version(&conn, sys, ver, echo_code),
                     // A versionless CodeSystem has no cs_version: take the winning row.
-                    None => lookup_display_any_version(&conn, sys, &req.code),
+                    None => lookup_display_any_version(&conn, sys, echo_code),
                 }
             } else {
                 None
@@ -2228,7 +2306,7 @@ impl ValueSetOperations for SqliteTerminologyBackend {
         }
         let pool = self.pool().clone();
 
-        tokio::task::spawn_blocking(move || {
+        super::blocking(move || {
             let mut conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -2385,7 +2463,7 @@ fn resolve_value_set_versioned(
         crate::backends::vs_precedence_order_by("value_sets")
     );
     let mut stmt = conn
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
     let rows: Vec<(String, Option<String>, Option<String>)> = stmt
         .query_map(rusqlite::params![url, date], |row| {
@@ -2469,6 +2547,85 @@ fn fetch_cache(conn: &Connection, vs_id: &str) -> Result<Vec<ExpansionContains>,
     .map_err(|e| HtsError::StorageError(e.to_string()))?
     .collect::<Result<Vec<_>, _>>()
     .map_err(|e| HtsError::StorageError(e.to_string()))
+}
+
+/// The cached expansion entries of `vs_id` that `$validate-code` may match
+/// `code` with, without reading the whole expansion (a value set over SNOMED CT
+/// caches 100,000+ rows): the exact code, else, in a code system that declares
+/// `caseSensitive: false`, the same code in another case.
+///
+/// `None` when nothing is cached for `vs_id`; `Some(vec![])` when the
+/// expansion is cached and does not hold the code.
+fn fetch_cache_for_code(
+    conn: &Connection,
+    vs_id: &str,
+    system: Option<&str>,
+    code: &str,
+) -> Result<Option<Vec<ExpansionContains>>, HtsError> {
+    let storage = |e: rusqlite::Error| HtsError::StorageError(e.to_string());
+    let entry = |row: &rusqlite::Row<'_>| {
+        Ok(ExpansionContains {
+            system: row.get(0)?,
+            code: row.get(1)?,
+            display: row.get(2)?,
+            version: row.get(3)?,
+            ..Default::default()
+        })
+    };
+    // Steps through the primary key from one system to the next, so it reads
+    // one row per system however large the expansion is.
+    let cached_systems = conn
+        .prepare_cached(
+            "WITH RECURSIVE s(system_url) AS (
+                 SELECT min(system_url) FROM value_set_expansions WHERE value_set_id = ?1
+                 UNION ALL
+                 SELECT (SELECT min(e.system_url) FROM value_set_expansions e
+                         WHERE e.value_set_id = ?1 AND e.system_url > s.system_url)
+                 FROM s WHERE s.system_url IS NOT NULL
+             )
+             SELECT system_url FROM s WHERE system_url IS NOT NULL",
+        )
+        .map_err(storage)?
+        .query_map([vs_id], |row| row.get::<_, String>(0))
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    if cached_systems.is_empty() {
+        return Ok(None);
+    }
+    let systems: Vec<&String> = cached_systems
+        .iter()
+        .filter(|s| system.is_none_or(|wanted| wanted == s.as_str()))
+        .collect();
+    let find = |sql: &str, system: &str| -> Result<Vec<ExpansionContains>, HtsError> {
+        conn.prepare_cached(sql)
+            .map_err(storage)?
+            .query_map(rusqlite::params![vs_id, system, code], entry)
+            .map_err(storage)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage)
+    };
+    let mut hits = Vec::new();
+    for s in &systems {
+        hits.extend(find(
+            "SELECT system_url, code, display, version
+             FROM value_set_expansions
+             WHERE value_set_id = ?1 AND system_url = ?2 AND code = ?3",
+            s,
+        )?);
+    }
+    if hits.is_empty() && code.bytes().any(|b| b.is_ascii_alphabetic()) {
+        for s in systems.iter().filter(|s| cs_is_case_insensitive(conn, s)) {
+            hits.extend(find(
+                "SELECT system_url, code, display, version
+                 FROM value_set_expansions
+                 WHERE value_set_id = ?1 AND system_url = ?2 AND code = ?3 COLLATE NOCASE
+                 ORDER BY code",
+                s,
+            )?);
+        }
+    }
+    Ok(Some(hits))
 }
 
 /// Pre-version-column schema fallback. Identical to the original
@@ -2563,13 +2720,13 @@ fn count_inline_filtered(
         if filters.is_empty() {
             let n: i64 = if filter_lower.len() >= 3 {
                 ensure_concepts_fts(conn, &system_id)?;
-                conn.query_row(
+                conn.query_row_cached(
                     "SELECT COUNT(*) FROM concepts_fts WHERE concepts_fts MATCH ?1 AND system_id = ?2",
                     rusqlite::params![fts5_quote(&filter_lower), system_id],
                     |r| r.get(0),
                 )
             } else {
-                conn.query_row(
+                conn.query_row_cached(
                     "SELECT COUNT(*) FROM concepts WHERE system_id = ?1 \
                        AND (LOWER(code) LIKE ?2 OR LOWER(display) LIKE ?2)",
                     rusqlite::params![system_id, pattern],
@@ -2909,6 +3066,7 @@ fn expand_inline_filtered(
         let has_eq_filter = compose_filters.iter().any(|f| {
             f["op"].as_str().unwrap_or("") == "="
                 && f["property"].as_str().unwrap_or("") != "constraint"
+                && !crate::backends::known_props::is_known_filter(f)
         });
         let sql_text = if has_eq_filter && filter_lower.len() >= 3 && !all_prop_cacheable {
             Some(filter_lower.as_str())
@@ -2954,7 +3112,7 @@ fn expand_inline_filtered(
             //   is applied after the loop (and the set is stored in the cache).
             // Otherwise: apply the Rust text filter here (ECL / generalizes /
             //   multi-property paths that don't push text into SQL).
-            if sql_text.is_some() || all_prop_cacheable {
+            if all_prop_cacheable {
                 results.extend(filter_result);
             } else {
                 results.extend(filter_result.into_iter().filter(|c| {
@@ -3145,6 +3303,9 @@ struct InlineResolutionContext<'a> {
     /// `VALUESET_CIRCULAR_REFERENCE` outcome instead of swallowing it
     /// as a warning.  `None` outside any exclude path.
     exclude_chain: Option<(String, Vec<String>)>,
+    /// The `valueSet[]` references followed to get here, in order: the
+    /// pathway a circularity is reported with.
+    include_path: Vec<String>,
 }
 
 impl<'a> InlineResolutionContext<'a> {
@@ -3170,6 +3331,7 @@ impl<'a> InlineResolutionContext<'a> {
             system_version_defaults: std::collections::HashMap::new(),
             default_value_set_versions: std::collections::HashMap::new(),
             exclude_chain: None,
+            include_path: Vec::new(),
         }
     }
 
@@ -3352,12 +3514,14 @@ fn expand_vs_reference(
         // A value set that includes itself, directly or through others, has
         // no defined expansion (IG `simple/simple-expand-contained-circular`).
         return Err(HtsError::VsInvalid(format!(
-            "Cyclic reference detected when including {ref_url}: the value set includes itself"
+            "Cyclic reference detected when including {ref_url} via [{}]: the value set includes itself",
+            ctx.include_path.join(", ")
         )));
     }
 
     let mut child_ctx = ctx.clone();
     child_ctx.visited.insert(ref_url.to_owned());
+    child_ctx.include_path.push(ref_url.to_owned());
     // Extend the exclude chain (if any) so a downstream cycle detected during
     // a deeper recursion can report the full path it traversed.
     if let Some((_, chain)) = child_ctx.exclude_chain.as_mut() {
@@ -3447,6 +3611,7 @@ fn compute_expansion_depth_inner(
 
     let mut compose: serde_json::Value = serde_json::from_str(raw)
         .map_err(|e| HtsError::Internal(format!("Failed to parse compose_json: {e}")))?;
+    crate::stored_expansion::refuse_incomplete(&compose)?;
 
     // Apply force-system-version / system-version overrides from the request
     // by rewriting the include[].version entries before they reach the
@@ -3675,14 +3840,8 @@ fn expand_includes_per_clause(
                 if let Some(obj) = single_inc.as_object_mut() {
                     obj.remove("valueSet");
                 }
-                let base_codes = expand_single_include_local(
-                    backend,
-                    conn,
-                    &single_inc,
-                    warnings,
-                    &mut system_id_cache,
-                    depth,
-                )?;
+                let base_codes =
+                    expand_single_include_local(conn, &single_inc, warnings, &mut system_id_cache)?;
                 let mut bs: HashSet<(String, String)> = HashSet::new();
                 for c in &base_codes {
                     bs.insert((c.system.clone(), c.code.clone()));
@@ -3722,11 +3881,13 @@ fn expand_includes_per_clause(
 
         // No `valueSet[]` reference on this include — fall through to the
         // local single-include expansion (system + concept + filter).
-        let local =
-            expand_single_include_local(backend, conn, inc, warnings, &mut system_id_cache, depth)?;
+        let local = expand_single_include_local(conn, inc, warnings, &mut system_id_cache)?;
         included.extend(local);
     }
 
+    if includes.len() > 1 {
+        crate::backends::known_props::dedupe_contains(&mut included);
+    }
     Ok(included)
 }
 
@@ -3737,12 +3898,10 @@ fn expand_includes_per_clause(
 /// include carries both local conditions and `valueSet[]` references that need
 /// to be intersected together.
 fn expand_single_include_local(
-    backend: &SqliteTerminologyBackend,
     conn: &Connection,
     inc: &serde_json::Value,
     warnings: &mut Vec<String>,
     system_id_cache: &mut HashMap<String, (String, Option<String>)>,
-    depth: u8,
 ) -> Result<Vec<ExpansionContains>, HtsError> {
     let system_url = match inc["system"].as_str() {
         Some(s) if !s.is_empty() => s,
@@ -3775,7 +3934,7 @@ fn expand_single_include_local(
                 //       `version/vs-expand-v-wb` family.
                 if let Some(inc_ver) = inc_version {
                     let any_row: bool = conn
-                        .query_row(
+                        .query_row_cached(
                             "SELECT 1 FROM code_systems WHERE url = ?1 LIMIT 1",
                             [system_url],
                             |_| Ok(true),
@@ -3827,6 +3986,9 @@ fn expand_single_include_local(
             }
         },
     };
+
+    let respelled = respell_case_insensitive(conn, system_url, &system_id, inc)?;
+    let inc = respelled.as_ref().unwrap_or(inc);
 
     if let Some(mut filter_result) = apply_compose_filters(conn, system_url, &system_id, inc, None)?
     {
@@ -3928,61 +4090,6 @@ fn expand_single_include_local(
                     out.push(c);
                 }
                 crate::backends::sort_by_compose_order(&mut out, explicit_codes);
-            }
-        }
-        // IG `parameters/parameters-expand-enum-*` semantics: when an
-        // explicitly-enumerated concept is abstract (notSelectable=true), the
-        // immediate children appear alongside it in the expansion. This isn't
-        // tied to excludeNested — the IG fixture lists the children flat at
-        // the top level even when nested mode is requested. Surface direct
-        // children here; the activeOnly splice in the operations layer then
-        // reshapes the tree as needed.
-        //
-        // Skip when depth > 0 — the simple/expand-contained fixture
-        // intersects an inline `#vs1` ref (also enumerated, also includes
-        // an abstract code2) with another VS, and the IG expects the
-        // inner expansion to be exactly the enumerated codes (no children
-        // bolted on) so the intersection is well-defined.
-        let abstract_codes_in_set: Vec<String> = if depth == 0 {
-            out.iter()
-                .filter(|c| is_concept_abstract(backend, conn, &c.system, &c.code))
-                .map(|c| c.code.clone())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        for parent_code in abstract_codes_in_set {
-            let mut child_stmt = conn
-                .prepare_cached(
-                    "SELECT c.code, c.display
-                     FROM concept_hierarchy h
-                     JOIN concepts c
-                         ON c.system_id = h.system_id AND c.code = h.child_code
-                     WHERE h.system_id = ?1 AND h.parent_code = ?2",
-                )
-                .map_err(|e| HtsError::StorageError(e.to_string()))?;
-            let child_rows = child_stmt
-                .query_map(rusqlite::params![system_id, parent_code], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-                })
-                .map_err(|e| HtsError::StorageError(e.to_string()))?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(|e| HtsError::StorageError(e.to_string()))?;
-            for (child_code, child_display) in child_rows {
-                if seen_codes.insert(child_code.clone()) {
-                    out.push(ExpansionContains {
-                        system: system_url.to_owned(),
-                        version: cs_version.clone(),
-                        code: child_code,
-                        display: child_display,
-                        is_abstract: None,
-                        inactive: None,
-                        designations: vec![],
-                        properties: vec![],
-                        extensions: vec![],
-                        contains: vec![],
-                    });
-                }
             }
         }
         return Ok(out);
@@ -4121,14 +4228,8 @@ fn build_exclude_sets(
                 if let Some(obj) = single_exc.as_object_mut() {
                     obj.remove("valueSet");
                 }
-                let local = expand_single_include_local(
-                    backend,
-                    conn,
-                    &single_exc,
-                    warnings,
-                    &mut system_id_cache,
-                    depth,
-                )?;
+                let local =
+                    expand_single_include_local(conn, &single_exc, warnings, &mut system_id_cache)?;
                 let local_set: HashSet<(String, String)> =
                     local.into_iter().map(|c| (c.system, c.code)).collect();
                 intersected.retain(|k| local_set.contains(k));
@@ -4158,6 +4259,12 @@ fn build_exclude_sets(
             // version-aware (it removes only the v-pinned codes), even when
             // the VS doesn't carry the `versionsMatch=false` extension that
             // turns whole-system version-aware exclude on.
+            let respelled =
+                match resolve_compose_system_id(conn, &exc_system, exc_version.as_deref())? {
+                    Some((id, _)) => respell_case_insensitive(conn, &exc_system, &id, exc)?,
+                    None => None,
+                };
+            let exc = respelled.as_ref().unwrap_or(exc);
             if let Some(codes) = exc["concept"].as_array() {
                 for entry in codes {
                     if let Some(code) = entry["code"].as_str() {
@@ -4185,8 +4292,7 @@ fn build_exclude_sets(
         // these codes that exist in v" rather than "remove only this code at
         // this version" — collapsed to version-blind by the caller unless
         // the VS sets versionsMatch=false.
-        let local =
-            expand_single_include_local(backend, conn, exc, warnings, &mut system_id_cache, depth)?;
+        let local = expand_single_include_local(conn, exc, warnings, &mut system_id_cache)?;
         for c in local {
             match &exc_version {
                 Some(v) => {
@@ -4202,6 +4308,289 @@ fn build_exclude_sets(
     Ok((denied, denied_versioned, denied_whole_system_versioned))
 }
 
+/// `inc` with its filters in the form the evaluators read, after checking that
+/// they can be answered ([`crate::backends::filters`]); `None` when it has none.
+fn prepare_filters(
+    conn: &Connection,
+    system_url: &str,
+    system_id: &str,
+    inc: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, HtsError> {
+    use crate::backends::filters::{self, SNOMED_REFSET_ROOT};
+
+    let exists = |sql: &str, value: &str| -> Result<bool, HtsError> {
+        conn.query_row_cached(sql, [system_id, value], |r| r.get(0))
+            .map_err(|e| HtsError::StorageError(e.to_string()))
+    };
+    let Some(mut p) = filters::prepare(system_url, inc)? else {
+        return Ok(None);
+    };
+    for i in p.refsets.clone() {
+        let code = p.value(i).to_owned();
+        if exists(
+            "SELECT EXISTS(SELECT 1 FROM refset_members
+                           WHERE system_id = ?1 AND refset_id = ?2)",
+            &code,
+        )? {
+            p.use_members(i);
+        } else if code != SNOMED_REFSET_ROOT
+            && !batch_descendants_in_set(
+                conn,
+                system_id,
+                SNOMED_REFSET_ROOT,
+                false,
+                std::slice::from_ref(&code),
+            )?
+            .is_empty()
+        {
+            return Err(crate::ecl::no_refset_members(&code));
+        }
+    }
+    for (i, links) in p.list_links.clone() {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT DISTINCT cp.value FROM concept_properties cp
+                 JOIN concepts c ON c.id = cp.concept_id
+                 WHERE c.system_id = ?1 AND cp.property = ?2
+                   AND c.code IN (SELECT value FROM json_each(?3))
+                 ORDER BY cp.value",
+            )
+            .map_err(|e| HtsError::StorageError(e.to_string()))?;
+        let codes = serde_json::to_string(&links.codes)
+            .map_err(|e| HtsError::StorageError(e.to_string()))?;
+        let found = stmt
+            .query_map(rusqlite::params![system_id, links.property, codes], |r| {
+                r.get::<_, String>(0)
+            })
+            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+            .map_err(|e| HtsError::StorageError(e.to_string()))?;
+        p.resolve_list_links(i, found);
+    }
+    for i in p.properties.clone() {
+        let property = p.property(i).to_owned();
+        let has_rows = |property: &str| {
+            exists(
+                "SELECT EXISTS(SELECT 1 FROM concept_properties cp
+                               JOIN concepts c ON c.id = cp.concept_id
+                               WHERE c.system_id = ?1 AND cp.property = ?2)",
+                property,
+            )
+        };
+        if has_rows(&property)? {
+            continue;
+        }
+        let aliases = super::code_system::cs_property_local_codes(conn, system_url, &property);
+        let mut renamed = false;
+        for local in aliases.iter().filter(|a| **a != property) {
+            if has_rows(local)? {
+                p.rename_property(i, local);
+                renamed = true;
+                break;
+            }
+        }
+        if renamed || p.parent_as_hierarchy(i) {
+            continue;
+        }
+        let resource: serde_json::Value = conn
+            .query_row_cached(
+                "SELECT resource_json FROM code_systems WHERE id = ?1",
+                [system_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten()
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default();
+        if filters::declares_property(system_url, &resource, &property)
+            || filters::may_be_snomed_attribute(system_url, &property)
+                && exists(
+                    "SELECT EXISTS(SELECT 1 FROM concepts WHERE system_id = ?1 AND code = ?2)",
+                    &property,
+                )?
+        {
+            continue;
+        }
+        return Err(p.unsupported(system_url, i));
+    }
+    Ok(Some(p.inc))
+}
+
+/// [`apply_stored_filters`] plus what the stored property rows alone cannot
+/// answer: filters on the FHIR-defined concept properties
+/// ([`crate::backends::known_props`]), and code values spelled in another case
+/// than a case-insensitive CodeSystem's own.
+fn apply_compose_filters(
+    conn: &Connection,
+    system_url: &str,
+    system_id: &str,
+    inc: &serde_json::Value,
+    text_filter: Option<&str>,
+) -> Result<Option<Vec<ExpansionContains>>, HtsError> {
+    use crate::backends::known_props;
+
+    let Some(prepared) = prepare_filters(conn, system_url, system_id, inc)? else {
+        return Ok(None);
+    };
+    let inc = &prepared;
+    let respelled = respell_case_insensitive(conn, system_url, system_id, inc)?;
+    let inc = respelled.as_ref().unwrap_or(inc);
+    let Some(filters) = inc["filter"].as_array() else {
+        return Ok(None);
+    };
+    let (known, stored): (Vec<_>, Vec<_>) = filters
+        .iter()
+        .cloned()
+        .partition(known_props::is_known_filter);
+    if known.is_empty() {
+        return apply_stored_filters(conn, system_url, system_id, inc, text_filter);
+    }
+    let facts = known_property_facts(conn, system_url, system_id)?;
+    let mut candidates = if stored.is_empty() {
+        match facts.bounded_matches(&known)? {
+            Some(matches) => {
+                return Ok(Some(
+                    matches
+                        .into_iter()
+                        .map(|(code, display)| bare_contains(system_url, code, display))
+                        .collect(),
+                ));
+            }
+            None => query_all_concepts_in_system(conn, system_url, system_id)?,
+        }
+    } else {
+        let mut inc = inc.clone();
+        inc["filter"] = serde_json::Value::Array(stored);
+        apply_stored_filters(conn, system_url, system_id, &inc, text_filter)?.unwrap_or_default()
+    };
+    let mut keep = Vec::with_capacity(candidates.len());
+    for c in &candidates {
+        keep.push(facts.matches(&c.code, &known)?);
+    }
+    let mut keep = keep.into_iter();
+    candidates.retain(|_| keep.next().unwrap_or(false));
+    Ok(Some(candidates))
+}
+
+/// The stored rows behind the FHIR-defined concept properties of a system.
+fn known_property_facts(
+    conn: &Connection,
+    system_url: &str,
+    system_id: &str,
+) -> Result<crate::backends::known_props::KnownFacts, HtsError> {
+    use crate::backends::known_props::{KNOWN_PROPERTY_CODES, KnownFacts};
+    let aliases = KNOWN_PROPERTY_CODES
+        .map(|code| super::code_system::cs_property_local_codes(conn, system_url, code));
+    let all: Vec<&String> = aliases.iter().flatten().collect();
+    let json = serde_json::to_string(&all).map_err(|e| HtsError::StorageError(e.to_string()))?;
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT c.code, c.display, cp.property, cp.value
+             FROM   concept_properties cp
+             JOIN   concepts c ON c.id = cp.concept_id AND c.system_id = ?1
+             WHERE  cp.property IN (SELECT value FROM json_each(?2))",
+        )
+        .map_err(|e| HtsError::StorageError(e.to_string()))?;
+    let rows = stmt
+        .query_map([system_id, json.as_str()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .map_err(|e| HtsError::StorageError(e.to_string()))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| HtsError::StorageError(e.to_string()))?;
+    Ok(KnownFacts::from_rows(rows, &aliases))
+}
+
+/// For a case-insensitive CodeSystem, `inc` with the codes it names spelled as
+/// the CodeSystem spells them; `None` when nothing changes.
+fn respell_case_insensitive(
+    conn: &Connection,
+    system_url: &str,
+    system_id: &str,
+    inc: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, HtsError> {
+    use crate::backends::known_props::{codes_in_include, respell_include};
+    let codes = codes_in_include(inc);
+    if codes.is_empty() || !cs_is_case_insensitive(conn, system_url) {
+        return Ok(None);
+    }
+    let stored = stored_spellings(conn, system_id, &codes)?;
+    let mut inc = inc.clone();
+    respell_include(&mut inc, &stored);
+    Ok(Some(inc))
+}
+
+/// The CodeSystem's own spelling of `code`, for a case-insensitive system that
+/// defines it (see `CodeSystemOperations::stored_spelling`).
+pub(super) fn stored_spelling(
+    conn: &Connection,
+    system_url: &str,
+    version: Option<&str>,
+    code: &str,
+) -> Result<Option<String>, HtsError> {
+    if !cs_is_case_insensitive(conn, system_url) {
+        return Ok(None);
+    }
+    let Some((system_id, _)) = resolve_compose_system_id(conn, system_url, version)? else {
+        return Ok(None);
+    };
+    Ok(stored_spellings(conn, &system_id, &[code.to_owned()])?.remove(&code.to_lowercase()))
+}
+
+/// Lower-cased code → stored code, for those of `codes` the system defines in
+/// some spelling. Exact spellings are answered by the primary key; only the
+/// rest needs a comparison over the system's concepts.
+fn stored_spellings(
+    conn: &Connection,
+    system_id: &str,
+    codes: &[String],
+) -> Result<HashMap<String, String>, HtsError> {
+    fn collect(
+        conn: &Connection,
+        sql: &str,
+        system_id: &str,
+        codes: &[String],
+        out: &mut HashMap<String, String>,
+    ) -> Result<(), HtsError> {
+        let err = |e: rusqlite::Error| HtsError::StorageError(e.to_string());
+        let json =
+            serde_json::to_string(codes).map_err(|e| HtsError::StorageError(e.to_string()))?;
+        let mut stmt = conn.prepare_cached(sql).map_err(err)?;
+        let rows = stmt
+            .query_map([system_id, json.as_str()], |r| r.get::<_, String>(0))
+            .map_err(err)?;
+        for code in rows {
+            let code = code.map_err(err)?;
+            out.entry(code.to_lowercase()).or_insert(code);
+        }
+        Ok(())
+    }
+    let mut out = HashMap::new();
+    collect(
+        conn,
+        "SELECT code FROM concepts
+         WHERE system_id = ?1 AND code IN (SELECT value FROM json_each(?2))",
+        system_id,
+        codes,
+        &mut out,
+    )?;
+    let rest: Vec<String> = codes
+        .iter()
+        .map(|c| c.to_lowercase())
+        .filter(|c| !out.contains_key(c))
+        .collect();
+    if !rest.is_empty() {
+        collect(
+            conn,
+            "SELECT code FROM concepts
+             WHERE system_id = ?1 AND lower(code) IN (SELECT value FROM json_each(?2))",
+            system_id,
+            &rest,
+            &mut out,
+        )?;
+    }
+    Ok(out)
+}
+
 /// Evaluate any ECL or `is-a` filters declared on a compose include clause.
 ///
 /// When a `compose.include[]` entry carries a `filter` array, this function
@@ -4215,7 +4604,6 @@ fn build_exclude_sets(
 /// |------|--------|
 /// | No `filter` key, or `filter` is an empty array | `Ok(None)` — caller should use the normal code-list / all-concepts path |
 /// | At least one recognised filter evaluated successfully | `Ok(Some(concepts))` |
-/// | All filter entries have an unrecognised `property`/`op` | `Ok(Some([]))` — an empty expansion (not all concepts) |
 /// | A recognised filter fails to parse or evaluate | `Err(_)` |
 ///
 /// # Recognised filters
@@ -4228,9 +4616,7 @@ fn build_exclude_sets(
 /// | `concept`     | `generalizes`   | Ancestors-of — translated to `>> <value>` (self + ancestors) |
 /// | _any other_   | `=`           | Property equality — queries `concept_properties` table |
 ///
-/// Unrecognised `(property, op)` pairs emit a `WARN` trace event and are
-/// treated as yielding an empty set so they do not silently expand the whole
-/// code system.
+/// Filters nothing here answers were refused by `prepare_filters`.
 ///
 /// # Filter ordering optimisation
 ///
@@ -4241,99 +4627,17 @@ fn build_exclude_sets(
 /// (O(depth × N_candidates)) rather than expanding the full subtree downward
 /// (O(N_descendants)).  For large hierarchies such as SNOMED CT this can reduce
 /// work from O(350 000) to O(50 × 15).
-fn apply_compose_filters(
+fn apply_stored_filters(
     conn: &Connection,
     system_url: &str,
     system_id: &str,
     inc: &serde_json::Value,
     text_filter: Option<&str>,
 ) -> Result<Option<Vec<ExpansionContains>>, HtsError> {
-    let filters_raw = match inc["filter"].as_array() {
+    let filters: &[serde_json::Value] = match inc["filter"].as_array() {
         Some(f) if !f.is_empty() => f,
         _ => return Ok(None),
     };
-
-    // Normalise R4-encoded filter ops. The R5→R4 ValueSet converter in
-    // org.hl7.fhir.convertors clears `op` when the operator has no R4 enum
-    // value (CHILDOF, DESCENDENTLEAF) and stashes the original code in a
-    // cross-version extension `EXT_VALUESET_FILTER_OP`. The tx-ecosystem
-    // validator round-trips every fixture through this converter when the
-    // server reports `fhirVersion=4.x` (`/metadata`), so requests targeting
-    // an R4 build arrive with `op=null` for any R5-only operator. Restore the
-    // op from the extension before partitioning so the IG `simple-expand-
-    // child-of` "R5/R4 transformation" test resolves to the same hierarchy
-    // path as the R5 case.
-    //
-    // The HAPI converter calls `tgt.addExtension(EXT_VALUESET_FILTER_OP, …)`
-    // on the `op` Enumeration itself, which in FHIR JSON serialises as the
-    // `_op` sibling primitive-extension object (NOT as an entry in
-    // `filter.extension[]`). Check both placements: `_op.extension[]` is
-    // what the converter actually emits today, while `filter.extension[]`
-    // is what some older / hand-rolled clients use for the same purpose.
-    const EXT_FILTER_OP_URL: &str =
-        "http://hl7.org/fhir/5.0/StructureDefinition/extension-ValueSet.compose.include.filter.op";
-    fn find_filter_op_extension(exts: &serde_json::Value) -> Option<&str> {
-        exts.as_array()?.iter().find_map(|ext| {
-            let url = ext.get("url").and_then(|v| v.as_str())?;
-            if url == EXT_FILTER_OP_URL {
-                ext.get("valueCode").and_then(|v| v.as_str())
-            } else {
-                None
-            }
-        })
-    }
-    let filters_owned: Vec<serde_json::Value> = filters_raw
-        .iter()
-        .map(|f| {
-            let mut f = f.clone();
-            let needs_recovery = f
-                .get("op")
-                .and_then(|v| v.as_str())
-                .map(str::is_empty)
-                .unwrap_or(true);
-            if needs_recovery {
-                // First check `_op.extension[]` (the HAPI converter's
-                // canonical placement: extension on the `op` primitive).
-                let recovered = f
-                    .get("_op")
-                    .and_then(|primitive| primitive.get("extension"))
-                    .and_then(find_filter_op_extension)
-                    .map(str::to_owned)
-                    // Fallback: `filter.extension[]` (some clients place the
-                    // cross-version extension on the parent BackboneElement).
-                    .or_else(|| {
-                        f.get("extension")
-                            .and_then(find_filter_op_extension)
-                            .map(str::to_owned)
-                    });
-                if let Some(code) = recovered {
-                    f["op"] = serde_json::Value::String(code);
-                }
-            }
-            crate::backends::apply_vsac_op_modifier(&mut f);
-            f
-        })
-        .collect();
-    let filters: &[serde_json::Value] = &filters_owned;
-
-    // Validate every filter carries a non-empty `value`. ValueSet.compose.
-    // include.filter.value is mandatory per the FHIR spec; the HL7 IG
-    // `errors/broken-filter` fixtures expect a 400 with diagnostic text
-    // "The system <url> filter with property = <p>, op = <o> has no value"
-    // and `tx-issue-type=vs-invalid` whenever it is missing or empty.
-    for f in filters {
-        let value_present = f
-            .get("value")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.is_empty());
-        if !value_present {
-            let property = f["property"].as_str().unwrap_or("");
-            let op = f["op"].as_str().unwrap_or("");
-            return Err(HtsError::VsInvalid(format!(
-                "The system {system_url} filter with property = {property}, op = {op} has no value"
-            )));
-        }
-    }
 
     // Partition into property= filters (fast, indexed), regex filters (must
     // load candidates and match in Rust), and the remaining hierarchy / ECL
@@ -4591,14 +4895,9 @@ fn apply_compose_filters(
             // generalizes: all X such that value is-a X (ancestors of value + self).
             ("concept", "generalizes") => format!(">> {value}"),
             _ => {
-                tracing::warn!(
-                    property,
-                    op,
-                    "Unsupported compose filter — treating as empty set"
-                );
-                any_filter_seen = true;
-                result = Some(vec![]);
-                continue;
+                return Err(HtsError::Internal(format!(
+                    "compose filter {property} {op} was not checked before evaluation"
+                )));
             }
         };
 
@@ -4720,27 +5019,36 @@ fn apply_compose_filters(
                 prev.retain(|c| regex.is_match(&c.code));
             } else {
                 let codes: Vec<String> = prev.iter().map(|c| c.code.clone()).collect();
+                let part_names = crate::loinc_filters::names_parts(system_url, property);
                 let json_codes = serde_json::to_string(&codes)
                     .map_err(|e| HtsError::StorageError(e.to_string()))?;
                 let mut stmt = conn
                     .prepare_cached(
-                        "SELECT c.code, cp.value
+                        "SELECT c.code, cp.value, p.display
                          FROM   concept_properties cp
                          JOIN   concepts c ON c.id = cp.concept_id AND c.system_id = ?1
+                         LEFT JOIN concepts p ON ?4 AND p.system_id = ?1 AND p.code = cp.value
                          WHERE  cp.property = ?2
                            AND  c.code IN (SELECT value FROM json_each(?3))",
                     )
                     .map_err(|e| HtsError::StorageError(e.to_string()))?;
                 let rows = stmt
-                    .query_map(rusqlite::params![system_id, property, json_codes], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                    })
+                    .query_map(
+                        rusqlite::params![system_id, property, json_codes, part_names],
+                        |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, Option<String>>(2)?,
+                            ))
+                        },
+                    )
                     .map_err(|e| HtsError::StorageError(e.to_string()))?
                     .collect::<rusqlite::Result<Vec<_>>>()
                     .map_err(|e| HtsError::StorageError(e.to_string()))?;
                 let mut keep: HashSet<String> = HashSet::new();
-                for (code, val) in rows {
-                    if regex.is_match(&val) {
+                for (code, val, part) in rows {
+                    if regex.is_match(&val) || part.is_some_and(|p| regex.is_match(&p)) {
                         keep.insert(code);
                     }
                 }
@@ -4847,6 +5155,15 @@ fn try_multi_include_property_only(
             return Ok(Some(vec![]));
         }
     };
+
+    for inc in includes {
+        // The SQL below takes the filters as written.
+        if prepare_filters(conn, first_system, &system_id, inc)?
+            .is_some_and(|p| p["filter"] != inc["filter"])
+        {
+            return Ok(None);
+        }
+    }
 
     // Build one sub-select per include clause, joined with UNION.
     // Each sub-select drives from the FIRST filter (uses idx_concept_properties_value),
@@ -4984,7 +5301,7 @@ fn loinc_filter_values(
         return Ok(crate::loinc_filters::with_codes(value, codes));
     }
     let is_loinc: bool = conn
-        .query_row(
+        .query_row_cached(
             "SELECT url = ?2 FROM code_systems WHERE id = ?1",
             rusqlite::params![system_id, crate::loinc_filters::LOINC_URL],
             |r| r.get(0),
@@ -4997,7 +5314,8 @@ fn loinc_filter_values(
                  WHERE c.system_id = ?1 AND c.code >= 'LP' AND c.code < 'LQ'
                    AND (lower(c.display) = lower(?2)
                         OR EXISTS (SELECT 1 FROM concept_designations d
-                                   WHERE d.concept_id = c.id AND lower(d.value) = lower(?2)))
+                                   WHERE d.concept_id = c.id AND d.use_code IS NULL
+                                     AND lower(d.value) = lower(?2)))
                  ORDER BY c.code",
             )
             .map_err(|e| HtsError::StorageError(e.to_string()))?;
@@ -5140,7 +5458,8 @@ fn query_property_eq_exact(
     // narrows to O(K) candidates before filtering by system_id from concepts.
     let mut stmt = conn
         .prepare_cached(
-            "SELECT c.code, c.display
+            // DISTINCT: SNOMED CT repeats an attribute value per role group.
+            "SELECT DISTINCT c.code, c.display
              FROM concept_properties cp
              JOIN concepts c ON c.id = cp.concept_id AND c.system_id = ?1
              WHERE cp.property = ?2
@@ -5214,7 +5533,7 @@ fn query_all_concepts_in_system(
 
 /// `true` when at least one concept row is stored for `system_id`.
 fn system_has_concepts(conn: &Connection, system_id: &str) -> bool {
-    conn.query_row(
+    conn.query_row_cached(
         "SELECT EXISTS(SELECT 1 FROM concepts WHERE system_id = ?1)",
         [system_id],
         |r| r.get::<_, bool>(0),
@@ -5325,7 +5644,7 @@ fn query_descendants_full(
     include_self: bool,
 ) -> Result<Vec<ExpansionContains>, HtsError> {
     let closure_built: bool = conn
-        .query_row(
+        .query_row_cached(
             "SELECT EXISTS(SELECT 1 FROM concept_closure WHERE system_id = ?1)",
             [system_id],
             |r| r.get(0),
@@ -5600,20 +5919,29 @@ fn query_regex_match(
         // covers the (property, value, concept_id) triple.
         let mut stmt = conn
             .prepare_cached(
-                "SELECT c.code, c.display, cp.value
+                "SELECT c.code, c.display, cp.value, p.display
                  FROM   concept_properties cp
                  JOIN   concepts c ON c.id = cp.concept_id AND c.system_id = ?1
+                 LEFT JOIN concepts p ON ?3 AND p.system_id = ?1 AND p.code = cp.value
                  WHERE  cp.property = ?2",
             )
             .map_err(|e| HtsError::StorageError(e.to_string()))?;
         let rows = stmt
-            .query_map([system_id, property], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })
+            .query_map(
+                rusqlite::params![
+                    system_id,
+                    property,
+                    crate::loinc_filters::names_parts(system_url, property)
+                ],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
             .map_err(|e| HtsError::StorageError(e.to_string()))?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| HtsError::StorageError(e.to_string()))?;
@@ -5621,8 +5949,9 @@ fn query_regex_match(
         // any value matches.  Dedupe by code in case more than one value matches.
         let mut seen: HashSet<String> = HashSet::new();
         let mut out: Vec<ExpansionContains> = Vec::new();
-        for (code, display, value) in rows {
-            if regex.is_match(&value) && seen.insert(code.clone()) {
+        for (code, display, value, part) in rows {
+            let matched = regex.is_match(&value) || part.is_some_and(|p| regex.is_match(&p));
+            if matched && seen.insert(code.clone()) {
                 out.push(ExpansionContains {
                     system: system_url.to_owned(),
                     version: None,
@@ -5830,7 +6159,33 @@ fn apply_compose_filters_to_candidates(
     filters: &[serde_json::Value],
     mut candidates: Vec<ExpansionContains>,
 ) -> Result<Vec<ExpansionContains>, HtsError> {
-    for f in filters {
+    let Some(first) = candidates.first() else {
+        return Ok(candidates);
+    };
+    let prepared = prepare_filters(
+        conn,
+        &first.system,
+        system_id,
+        &serde_json::json!({"filter": filters}),
+    )?;
+    let filters = prepared
+        .as_ref()
+        .and_then(|inc| inc["filter"].as_array())
+        .map_or(filters, Vec::as_slice);
+    let (known, filters): (Vec<_>, Vec<_>) = filters
+        .iter()
+        .cloned()
+        .partition(crate::backends::known_props::is_known_filter);
+    if !known.is_empty() && !candidates.is_empty() {
+        let facts = known_property_facts(conn, &candidates[0].system, system_id)?;
+        let mut keep = Vec::with_capacity(candidates.len());
+        for c in &candidates {
+            keep.push(facts.matches(&c.code, &known)?);
+        }
+        let mut keep = keep.into_iter();
+        candidates.retain(|_| keep.next().unwrap_or(false));
+    }
+    for f in &filters {
         if candidates.is_empty() {
             break;
         }
@@ -5890,27 +6245,37 @@ fn apply_compose_filters_to_candidates(
                     candidates.retain(|c| regex.is_match(&c.code));
                 } else {
                     let codes: Vec<String> = candidates.iter().map(|c| c.code.clone()).collect();
+                    let part_names =
+                        crate::loinc_filters::names_parts(&candidates[0].system, property);
                     let json_codes = serde_json::to_string(&codes)
                         .map_err(|e| HtsError::StorageError(e.to_string()))?;
                     let mut stmt = conn
                         .prepare_cached(
-                            "SELECT c.code, cp.value
+                            "SELECT c.code, cp.value, p.display
                              FROM   concept_properties cp
                              JOIN   concepts c ON c.id = cp.concept_id AND c.system_id = ?1
+                             LEFT JOIN concepts p ON ?4 AND p.system_id = ?1 AND p.code = cp.value
                              WHERE  cp.property = ?2
                                AND  c.code IN (SELECT value FROM json_each(?3))",
                         )
                         .map_err(|e| HtsError::StorageError(e.to_string()))?;
                     let rows = stmt
-                        .query_map(rusqlite::params![system_id, property, json_codes], |r| {
-                            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                        })
+                        .query_map(
+                            rusqlite::params![system_id, property, json_codes, part_names],
+                            |r| {
+                                Ok((
+                                    r.get::<_, String>(0)?,
+                                    r.get::<_, String>(1)?,
+                                    r.get::<_, Option<String>>(2)?,
+                                ))
+                            },
+                        )
                         .map_err(|e| HtsError::StorageError(e.to_string()))?
                         .collect::<rusqlite::Result<Vec<_>>>()
                         .map_err(|e| HtsError::StorageError(e.to_string()))?;
                     let mut keep: HashSet<String> = HashSet::new();
-                    for (code, val) in rows {
-                        if regex.is_match(&val) {
+                    for (code, val, part) in rows {
+                        if regex.is_match(&val) || part.is_some_and(|p| regex.is_match(&p)) {
                             keep.insert(code);
                         }
                     }
@@ -5967,7 +6332,11 @@ fn apply_compose_filters_to_candidates(
                     candidates.retain(|c| having.contains(&c.code) == want_present);
                 }
             }
-            _ => {}
+            _ => {
+                return Err(HtsError::Internal(format!(
+                    "compose filter {property} {op} was not checked before evaluation"
+                )));
+            }
         }
     }
     Ok(candidates)
@@ -6219,6 +6588,19 @@ fn compose_page_fast(
         if inc["filter"].as_array().is_some_and(|f| !f.is_empty()) {
             return Ok(None);
         }
+        if inc["valueSet"].as_array().is_some_and(|v| !v.is_empty()) {
+            return Ok(None);
+        }
+    }
+    // Excludes are applied purely by (system, code) below; a filter, valueSet
+    // or whole-system exclude needs the real expansion engine.
+    for exc in compose["exclude"].as_array().into_iter().flatten() {
+        let has_concepts = exc["concept"].as_array().is_some_and(|c| !c.is_empty());
+        let has_filter = exc["filter"].as_array().is_some_and(|f| !f.is_empty());
+        let has_vs = exc["valueSet"].as_array().is_some_and(|v| !v.is_empty());
+        if !has_concepts || has_filter || has_vs {
+            return Ok(None);
+        }
     }
 
     // Collect (system_url, code, embedded_display) triples in compose order.
@@ -6240,6 +6622,10 @@ fn compose_page_fast(
             }
         }
     }
+
+    // A code listed twice is one member of the value set.
+    let mut seen: HashSet<(String, String)> = HashSet::with_capacity(all_triples.len());
+    all_triples.retain(|(sys, code, _)| seen.insert((sys.clone(), code.clone())));
 
     // Apply exclusions (purely code-based).
     let excludes = compose["exclude"].as_array();
@@ -6301,7 +6687,7 @@ fn compose_page_fast(
                 .clone();
 
             if let Some(sid) = system_id {
-                conn.query_row(
+                conn.query_row_cached(
                     "SELECT display FROM concepts WHERE system_id = ?1 AND code = ?2",
                     rusqlite::params![sid, code],
                     |r| r.get(0),
@@ -6410,18 +6796,18 @@ fn bfs_expand_total(
 ) -> Result<u32, HtsError> {
     let n: i64 = match pattern {
         ImplicitVsPattern::AllConcepts => match filter_lower {
-            Some(f) if f.len() >= 3 => conn.query_row(
+            Some(f) if f.len() >= 3 => conn.query_row_cached(
                 "SELECT COUNT(*) FROM concepts_fts WHERE concepts_fts MATCH ?1 AND system_id = ?2",
                 rusqlite::params![fts5_quote(f), system_id],
                 |r| r.get(0),
             ),
-            Some(f) => conn.query_row(
+            Some(f) => conn.query_row_cached(
                 "SELECT COUNT(*) FROM concepts_word_fts \
                  WHERE concepts_word_fts MATCH ?1 AND system_id = ?2",
                 rusqlite::params![fts5_word_prefix(f), system_id],
                 |r| r.get(0),
             ),
-            None => conn.query_row(
+            None => conn.query_row_cached(
                 "SELECT COUNT(*) FROM concepts WHERE system_id = ?1",
                 [system_id],
                 |r| r.get(0),
@@ -6430,7 +6816,7 @@ fn bfs_expand_total(
         ImplicitVsPattern::IsA(root) | ImplicitVsPattern::DescendantOf(root) => {
             let include_root = i64::from(matches!(pattern, ImplicitVsPattern::IsA(_)));
             match filter_lower {
-                Some(f) if f.len() >= 3 => conn.query_row(
+                Some(f) if f.len() >= 3 => conn.query_row_cached(
                     "SELECT COUNT(*)
                      FROM   concepts_fts cf
                      JOIN   concept_closure cc
@@ -6442,7 +6828,7 @@ fn bfs_expand_total(
                     rusqlite::params![fts5_quote(f), system_id, root, include_root],
                     |r| r.get(0),
                 ),
-                Some(f) => conn.query_row(
+                Some(f) => conn.query_row_cached(
                     "SELECT COUNT(*)
                      FROM   concept_closure cc
                      JOIN   concepts c ON c.system_id = ?2 AND c.code = cc.descendant_code
@@ -6453,7 +6839,7 @@ fn bfs_expand_total(
                     rusqlite::params![format!("%{f}%"), system_id, root, include_root],
                     |r| r.get(0),
                 ),
-                None => conn.query_row(
+                None => conn.query_row_cached(
                     "SELECT COUNT(*) FROM concept_closure
                      WHERE system_id = ?1 AND ancestor_code = ?2
                        AND (descendant_code != ?2 OR ?3)",
@@ -6787,7 +7173,7 @@ fn resolve_compose_system_id(
         crate::backends::cs_precedence_order_by("code_systems")
     );
     let mut stmt = conn
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
 
     let rows: Vec<(String, Option<String>)> = stmt
@@ -6841,7 +7227,7 @@ fn find_cs_for_implicit_vs(
     vs_url: &str,
     date: Option<&str>,
 ) -> Result<String, HtsError> {
-    conn.query_row(
+    conn.query_row_cached(
         "SELECT url FROM code_systems \
          WHERE json_extract(resource_json, '$.valueSet') = ?1 \
            AND (?2 IS NULL OR json_extract(resource_json, '$.date') <= ?2)",
@@ -6889,7 +7275,7 @@ fn build_hierarchical_expansion(
             crate::backends::cs_precedence_order_by("code_systems")
         );
         if let Some(id) = conn
-            .query_row(&sql, [sys_url], |row| row.get::<_, String>(0))
+            .query_row_cached(&sql, [sys_url], |row| row.get::<_, String>(0))
             .optional()
             .map_err(|e| HtsError::StorageError(e.to_string()))?
         {
@@ -6959,7 +7345,7 @@ fn populate_cache(
 
     // Re-check inside the lock: another VU may have populated this while we
     // were waiting to acquire the write lock.
-    let already: bool = match conn.query_row(
+    let already: bool = match conn.query_row_cached(
         "SELECT EXISTS(SELECT 1 FROM value_set_expansions WHERE value_set_id = ?1 LIMIT 1)",
         [vs_id],
         |r| r.get(0),
@@ -7153,7 +7539,9 @@ fn is_concept_abstract(
     for c in abstract_codes.iter() {
         params.push(c as &dyn rusqlite::ToSql);
     }
-    let result = conn.query_row(&sql, params.as_slice(), |_| Ok(())).is_ok();
+    let result = conn
+        .query_row_cached(&sql, params.as_slice(), |_| Ok(()))
+        .is_ok();
 
     if let Ok(mut w) = cache.write() {
         super::bounded_cache_insert(
@@ -7190,7 +7578,7 @@ fn lookup_value_set_version(
         crate::backends::vs_precedence_order_by("value_sets")
     );
     let v: Option<String> = conn
-        .query_row(&sql, rusqlite::params![url], |row| {
+        .query_row_cached(&sql, rusqlite::params![url], |row| {
             row.get::<_, Option<String>>(0)
         })
         .ok()
@@ -7211,7 +7599,7 @@ fn lookup_value_set_version(
 /// CodeSystem 'url' version 'Y'") when the VS validation already failed
 /// because the code is absent from the underlying CS.
 fn is_code_in_cs(conn: &Connection, system_url: &str, code: &str) -> bool {
-    conn.query_row(
+    conn.query_row_cached(
         "SELECT 1
          FROM concepts c
          JOIN code_systems s ON s.id = c.system_id
@@ -7221,6 +7609,24 @@ fn is_code_in_cs(conn: &Connection, system_url: &str, code: &str) -> bool {
         |_| Ok(()),
     )
     .is_ok()
+}
+
+/// The code as `system_url` spells it when that code system declares
+/// `caseSensitive: false` and holds `code` in another case.
+fn code_in_cs_any_case(conn: &Connection, system_url: &str, code: &str) -> Option<String> {
+    if !cs_is_case_insensitive(conn, system_url) {
+        return None;
+    }
+    conn.query_row_cached(
+        "SELECT c.code
+         FROM concepts c
+         JOIN code_systems s ON s.id = c.system_id
+         WHERE s.url = ?1 AND lower(c.code) = lower(?2)
+         LIMIT 1",
+        rusqlite::params![system_url, code],
+        |r| r.get(0),
+    )
+    .ok()
 }
 
 /// Like [`is_code_in_cs`] but scoped to a specific stored CS version.  Used
@@ -7234,7 +7640,7 @@ fn is_code_in_cs_at_version(
     version: &str,
     code: &str,
 ) -> bool {
-    conn.query_row(
+    conn.query_row_cached(
         "SELECT 1
          FROM concepts c
          JOIN code_systems s ON s.id = c.system_id
@@ -7252,7 +7658,7 @@ fn is_code_in_cs_at_version(
 /// (drives UNKNOWN_CODESYSTEM_VERSION). The two cases produce different
 /// response shapes per the IG `version/*-vbb-*` fixtures.
 fn cs_version_exists(conn: &Connection, system_url: &str, version: &str) -> bool {
-    conn.query_row(
+    conn.query_row_cached(
         "SELECT 1 FROM code_systems WHERE url = ?1 AND version = ?2 LIMIT 1",
         rusqlite::params![system_url, version],
         |_| Ok(()),
@@ -7281,7 +7687,7 @@ fn cs_version_for_msg(
         crate::backends::cs_precedence_order_by("code_systems")
     );
     let v: Option<String> = conn
-        .query_row(&sql, rusqlite::params![system_url], |row| {
+        .query_row_cached(&sql, rusqlite::params![system_url], |row| {
             row.get::<_, Option<String>>(0)
         })
         .ok()
@@ -7313,7 +7719,7 @@ fn cs_content_for_url(
         crate::backends::cs_precedence_order_by("code_systems")
     );
     let v: Option<String> = conn
-        .query_row(&sql, rusqlite::params![system_url], |row| {
+        .query_row_cached(&sql, rusqlite::params![system_url], |row| {
             row.get::<_, Option<String>>(0)
         })
         .ok()
@@ -7339,7 +7745,7 @@ fn cs_is_case_insensitive(conn: &Connection, system_url: &str) -> bool {
          ORDER BY {} LIMIT 1",
         crate::backends::cs_precedence_order_by("code_systems")
     );
-    conn.query_row(&sql, rusqlite::params![system_url], |row| {
+    conn.query_row_cached(&sql, rusqlite::params![system_url], |row| {
         row.get::<_, Option<i64>>(0)
     })
     .ok()
@@ -7557,7 +7963,7 @@ fn lookup_display_any_version(conn: &Connection, system_url: &str, code: &str) -
          WHERE s.url = ?1 AND c.code = ?2 ORDER BY {} LIMIT 1",
         crate::backends::cs_precedence_order_by("s")
     );
-    conn.query_row(&sql, rusqlite::params![system_url, code], |row| {
+    conn.query_row_cached(&sql, rusqlite::params![system_url, code], |row| {
         row.get::<_, Option<String>>(0)
     })
     .ok()
@@ -7570,7 +7976,7 @@ fn lookup_display_at_version(
     version: &str,
     code: &str,
 ) -> Option<String> {
-    conn.query_row(
+    conn.query_row_cached(
         "SELECT c.display FROM concepts c \
          JOIN code_systems cs ON c.system_id = cs.id \
          WHERE cs.url = ?1 AND cs.version = ?2 AND c.code = ?3",
@@ -7974,7 +8380,9 @@ fn is_concept_inactive(
     for c in inactive_codes.iter() {
         params.push(c as &dyn rusqlite::ToSql);
     }
-    let result = conn.query_row(&sql, params.as_slice(), |_| Ok(())).is_ok();
+    let result = conn
+        .query_row_cached(&sql, params.as_slice(), |_| Ok(()))
+        .is_ok();
 
     if let Ok(mut w) = cache.write() {
         super::bounded_cache_insert(
@@ -8098,10 +8506,10 @@ fn finish_validate_code_response(
                 }
             }
             // The IG validator compares this text with the format
-            //   "The provided code 'system#code ('Display')' was not found in the value set 'url'"
+            //   "The provided code 'system#code ('Display')' is not in the value set 'url'"
             // when the caller provided a display, otherwise without the display.
             let not_in_vs_text = format!(
-                "The provided code '{qualified_with_display}' was not found in the value set '{url_with_version}'"
+                "The provided code '{qualified_with_display}' is not in the value set '{url_with_version}'"
             );
             // Special case: code is valid in the underlying CodeSystem but
             // inactive, and the VS filtered it out (compose.inactive=false
@@ -8233,7 +8641,7 @@ fn finish_validate_code_response(
                 let abstract_text =
                     format!("Code '{qualified}' is abstract, and not allowed in this context");
                 let not_in_vs_text = format!(
-                    "The provided code '{qualified}' was not found in the value set '{url_with_version}'"
+                    "The provided code '{qualified}' is not in the value set '{url_with_version}'"
                 );
                 issues.push(crate::types::ValidationIssue {
                     severity: "error".into(),
@@ -8439,7 +8847,7 @@ fn validate_fhir_vs(
     match pattern {
         ImplicitVsPattern::AllConcepts => {
             let row = conn
-                .query_row(
+                .query_row_cached(
                     "SELECT code, display FROM concepts \
                      WHERE system_id = ?1 AND code = ?2",
                     rusqlite::params![system_id, code],
@@ -8470,7 +8878,7 @@ fn validate_fhir_vs(
             }
             // O(1) closure lookup: is root_code an ancestor-or-self of code?
             let is_member: bool = conn
-                .query_row(
+                .query_row_cached(
                     "SELECT EXISTS(
                          SELECT 1 FROM concept_closure
                          WHERE system_id = ?1 AND ancestor_code = ?2 AND descendant_code = ?3
@@ -8485,7 +8893,7 @@ fn validate_fhir_vs(
             }
 
             let display: Option<String> = conn
-                .query_row(
+                .query_row_cached(
                     "SELECT display FROM concepts WHERE system_id = ?1 AND code = ?2",
                     rusqlite::params![system_id, code],
                     |r| r.get(0),
@@ -8523,7 +8931,7 @@ fn validate_fhir_vs(
 /// approach for large systems such as SNOMED CT (~350 K concepts).
 fn ensure_implicit_cache(conn: &Connection, url: &str, date: Option<&str>) -> Result<(), HtsError> {
     let populated: bool = conn
-        .query_row(
+        .query_row_cached(
             "SELECT EXISTS(SELECT 1 FROM implicit_expansion_cache WHERE url = ?1 LIMIT 1)",
             [url],
             |r| r.get(0),
@@ -8564,7 +8972,7 @@ fn ensure_implicit_cache(conn: &Connection, url: &str, date: Option<&str>) -> Re
 
     // Re-check inside the lock: another VU may have populated this while we
     // were waiting to acquire the write lock.
-    let still_empty: bool = match conn.query_row(
+    let still_empty: bool = match conn.query_row_cached(
         "SELECT NOT EXISTS(SELECT 1 FROM implicit_expansion_cache WHERE url = ?1 LIMIT 1)",
         [url],
         |r| r.get(0),
@@ -8645,7 +9053,7 @@ fn lookup_in_implicit_cache(
     system: Option<&str>,
 ) -> Result<Option<ExpansionContains>, HtsError> {
     let row = if let Some(sys) = system {
-        conn.query_row(
+        conn.query_row_cached(
             "SELECT system_url, code, display
              FROM implicit_expansion_cache
              WHERE url = ?1 AND code = ?2 AND system_url = ?3
@@ -8670,7 +9078,7 @@ fn lookup_in_implicit_cache(
             },
         )
     } else {
-        conn.query_row(
+        conn.query_row_cached(
             "SELECT system_url, code, display
              FROM implicit_expansion_cache
              WHERE url = ?1 AND code = ?2
@@ -9001,7 +9409,7 @@ fn implicit_fts_rowids(block: i64) -> (i64, i64) {
 
 /// The rowid block of `url`'s implicit-expansion FTS rows, if they are built.
 fn implicit_fts_block(conn: &Connection, url: &str) -> Result<Option<i64>, HtsError> {
-    conn.query_row(
+    conn.query_row_cached(
         "SELECT block FROM implicit_expansion_fts_built WHERE url = ?1",
         [url],
         |r| r.get(0),
@@ -9106,7 +9514,7 @@ fn ensure_concepts_fts(conn: &Connection, system_id: &str) -> Result<(), HtsErro
     // O(1) primary-key lookup via the tracker table; avoids the old O(N_total)
     // FTS content scan that read through every row before finding the target system.
     let populated: bool = conn
-        .query_row(
+        .query_row_cached(
             "SELECT EXISTS(SELECT 1 FROM concepts_fts_built WHERE system_id = ?1)",
             [system_id],
             |r| r.get(0),
@@ -9123,7 +9531,7 @@ fn ensure_concepts_fts(conn: &Connection, system_id: &str) -> Result<(), HtsErro
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
 
     // Re-check inside the lock: another task may have built the index while we waited.
-    let still_empty: bool = match conn.query_row(
+    let still_empty: bool = match conn.query_row_cached(
         "SELECT NOT EXISTS(SELECT 1 FROM concepts_fts_built WHERE system_id = ?1)",
         [system_id],
         |r| r.get(0),
@@ -9225,7 +9633,7 @@ fn implicit_cache_count(
         Some(f) if f.len() >= 3 => {
             let (lo, hi) = implicit_fts_rowids(ensure_implicit_fts(conn, url)?);
             let match_expr = fts5_quote(f);
-            conn.query_row(
+            conn.query_row_cached(
                 "SELECT COUNT(*) FROM implicit_expansion_fts
                  WHERE implicit_expansion_fts MATCH ?1 AND rowid BETWEEN ?2 AND ?3",
                 rusqlite::params![match_expr, lo, hi],
@@ -9236,14 +9644,14 @@ fn implicit_cache_count(
             // Short filter (1–2 chars): word-prefix FTS count avoids O(N) LIKE scan.
             let (lo, hi) = implicit_fts_rowids(ensure_implicit_fts(conn, url)?);
             let prefix_expr = fts5_word_prefix(f);
-            conn.query_row(
+            conn.query_row_cached(
                 "SELECT COUNT(*) FROM implicit_expansion_word_fts
                  WHERE implicit_expansion_word_fts MATCH ?1 AND rowid BETWEEN ?2 AND ?3",
                 rusqlite::params![prefix_expr, lo, hi],
                 |r| r.get(0),
             )
         }
-        None => conn.query_row(
+        None => conn.query_row_cached(
             "SELECT COUNT(*) FROM implicit_expansion_cache WHERE url = ?1",
             [url],
             |r| r.get(0),
@@ -9396,7 +9804,7 @@ fn populate_implicit_cache(
 
     // Re-check inside the lock: another VU may have populated this while we
     // were waiting to acquire the write lock.
-    let already: bool = match conn.query_row(
+    let already: bool = match conn.query_row_cached(
         "SELECT EXISTS(SELECT 1 FROM implicit_expansion_cache WHERE url = ?1 LIMIT 1)",
         [url],
         |r| r.get(0),
@@ -9480,7 +9888,7 @@ pub(crate) fn prebuild_concepts_fts(conn: &Connection) -> usize {
     // for the untracked ones, so a fully-built DB confirms "nothing to do" with
     // a cheap scan of a small table and no full `concepts` scan.
     let needs_build: bool = conn
-        .query_row(
+        .query_row_cached(
             "SELECT EXISTS(
                  SELECT 1 FROM code_systems cs
                  WHERE cs.id NOT IN (SELECT system_id FROM concepts_fts_built)
@@ -9589,7 +9997,7 @@ pub(crate) fn prebuild_concepts_fts(conn: &Connection) -> usize {
 /// request without waiting for a background build thread.
 pub(crate) fn prebuild_implicit_index(conn: &Connection, index: &super::ImplicitIndex) {
     let urls: Vec<String> = conn
-        .prepare(
+        .prepare_cached(
             "SELECT DISTINCT url FROM implicit_expansion_cache \
              WHERE url NOT LIKE 'inline-compose:%'",
         )
@@ -9696,7 +10104,7 @@ fn populate_inline_compose_index(
 /// inline-compose requests without ever entering `spawn_blocking`.
 pub(crate) fn prebuild_inline_compose_index(conn: &Connection, index: &super::InlineComposeIndex) {
     let keys: Vec<String> = conn
-        .prepare(
+        .prepare_cached(
             "SELECT DISTINCT url FROM implicit_expansion_cache \
              WHERE url LIKE 'inline-compose:%'",
         )
@@ -9880,7 +10288,7 @@ fn load_plain_corpus_and_cache(
     // COUNT before loading to avoid pulling millions of rows for large systems.
     // On too-large: store a zero-entry sentinel so all subsequent requests
     // skip this check entirely (no repeated COUNT queries).
-    let corpus_count: i64 = match conn.query_row(
+    let corpus_count: i64 = match conn.query_row_cached(
         "SELECT COUNT(*) FROM concepts \
          WHERE system_id IN (SELECT value FROM json_each(?1))",
         rusqlite::params![ids_json],

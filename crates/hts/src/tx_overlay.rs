@@ -31,6 +31,7 @@ use crate::error::HtsError;
 use crate::import::BundleImportBackend;
 use crate::state::AppState;
 use crate::traits::{CodeSystemOperations, TerminologyBackend, ValueSetOperations};
+use crate::tx_resources::{compose_canonicals, request_canonicals, str_of};
 
 /// Most overlays kept at once (least recently built evicted first).
 const OVERLAY_CACHE_MAX: usize = 32;
@@ -77,29 +78,6 @@ impl TxOverlayCache {
     }
 }
 
-fn tx_resources(params: &[Value]) -> Vec<&Value> {
-    params
-        .iter()
-        .filter(|p| p.get("name").and_then(Value::as_str) == Some("tx-resource"))
-        .filter_map(|p| p.get("resource"))
-        .filter(|r| {
-            matches!(
-                r.get("resourceType").and_then(Value::as_str),
-                Some("CodeSystem" | "ValueSet" | "ConceptMap")
-            )
-        })
-        .collect()
-}
-
-fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
-}
-
-/// `url` of a canonical `url|version`.
-fn bare(canonical: &str) -> &str {
-    canonical.split('|').next().unwrap_or(canonical)
-}
-
 /// A resource without the parts a store adds or rewrites on import.
 fn comparable(v: &Value) -> Value {
     let mut v = v.clone();
@@ -109,137 +87,6 @@ fn comparable(v: &Value) -> Value {
         }
     }
     v
-}
-
-/// The canonicals a request names directly: code systems (`system`, Coding
-/// systems, CodeSystem `url`, `useSupplement`, version pins) and value sets
-/// (`url`, the compose of an inline `valueSet`).
-fn request_canonicals(params: &[Value], out: &mut BTreeSet<String>) {
-    fn coding_systems(v: &Value, out: &mut BTreeSet<String>) {
-        if let Some(s) = str_of(v, "system") {
-            out.insert(bare(s).to_string());
-        }
-        for c in v
-            .get("coding")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(s) = str_of(c, "system") {
-                out.insert(bare(s).to_string());
-            }
-        }
-    }
-    for p in params {
-        let name = p.get("name").and_then(Value::as_str).unwrap_or_default();
-        if name == "tx-resource" {
-            continue;
-        }
-        for key in ["valueUri", "valueCanonical", "valueString", "valueUrl"] {
-            if let Some(s) = str_of(p, key) {
-                if s.contains("://") || s.starts_with("urn:") {
-                    out.insert(bare(s).to_string());
-                }
-            }
-        }
-        for key in ["valueCoding", "valueCodeableConcept"] {
-            if let Some(v) = p.get(key) {
-                coding_systems(v, out);
-            }
-        }
-        if let Some(r) = p.get("resource") {
-            compose_canonicals(r, out);
-        }
-        for part in p
-            .get("part")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(v) = part.get("valueCoding") {
-                coding_systems(v, out);
-            }
-        }
-    }
-}
-
-/// The code systems and value sets a ValueSet's compose (and its contained
-/// value sets) refers to; a CodeSystem supplement's base.
-fn compose_canonicals(r: &Value, out: &mut BTreeSet<String>) {
-    if let Some(s) = str_of(r, "supplements") {
-        out.insert(bare(s).to_string());
-    }
-    for c in r
-        .get("contained")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        compose_canonicals(c, out);
-    }
-    // A ConceptMap: its scopes, the code systems it maps between, and the
-    // maps its `unmapped` rules defer to.
-    if r.get("resourceType").and_then(Value::as_str) == Some("ConceptMap") {
-        for key in [
-            "sourceScopeUri",
-            "sourceScopeCanonical",
-            "targetScopeUri",
-            "targetScopeCanonical",
-            "sourceUri",
-            "sourceCanonical",
-            "targetUri",
-            "targetCanonical",
-        ] {
-            if let Some(s) = str_of(r, key) {
-                out.insert(bare(s).to_string());
-            }
-        }
-        for g in r
-            .get("group")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            for key in ["source", "target"] {
-                if let Some(s) = str_of(g, key) {
-                    out.insert(bare(s).to_string());
-                }
-            }
-            if let Some(u) = g.get("unmapped") {
-                for key in ["otherMap", "url", "valueSet"] {
-                    if let Some(s) = str_of(u, key) {
-                        out.insert(bare(s).to_string());
-                    }
-                }
-            }
-        }
-        return;
-    }
-    let Some(compose) = r.get("compose") else {
-        return;
-    };
-    for key in ["include", "exclude"] {
-        for inc in compose
-            .get(key)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(s) = str_of(inc, "system") {
-                out.insert(bare(s).to_string());
-            }
-            for vs in inc
-                .get("valueSet")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                if let Some(s) = vs.as_str().filter(|s| !s.starts_with('#')) {
-                    out.insert(bare(s).to_string());
-                }
-            }
-        }
-    }
 }
 
 async fn stored_code_systems<B: TerminologyBackend>(
@@ -339,7 +186,7 @@ pub async fn overlay_for<B: TerminologyBackend>(
     if state.is_tx_overlay {
         return None;
     }
-    let supplied = tx_resources(params);
+    let supplied = crate::tx_resources::supplied(params);
     if supplied.is_empty() {
         return None;
     }
@@ -356,7 +203,9 @@ pub async fn overlay_for<B: TerminologyBackend>(
     if let Some(cached) = state.tx_overlays.get(key) {
         return cached;
     }
-    let overlay = match build_overlay(state, &supplied, direct).await {
+    let overlay = match build_overlay(state, &supplied, &crate::tx_resources::used(params), direct)
+        .await
+    {
         Ok(o) => o,
         Err(e) => {
             tracing::warn!(error = %e, "tx-resource overlay could not be built; using the main store");
@@ -370,6 +219,7 @@ pub async fn overlay_for<B: TerminologyBackend>(
 async fn build_overlay<B: TerminologyBackend>(
     state: &AppState<B>,
     supplied: &[&Value],
+    used: &[&Value],
     direct: BTreeSet<String>,
 ) -> Result<Option<Arc<AppState<SqliteTerminologyBackend>>>, HtsError> {
     let ctx = TenantContext::system();
@@ -396,10 +246,13 @@ async fn build_overlay<B: TerminologyBackend>(
         .map(|r| json!({"resource": (*r).clone()}))
         .collect();
 
-    // Copy the stored resources the request and the supplied resources
-    // depend on, following value set references.
+    // Copy the stored resources the request and the supplied resources it uses
+    // depend on, following value set references. What the other supplied
+    // resources refer to is irrelevant to the answer: copying it too would send
+    // every request back to the main store as soon as one unrelated resource
+    // mentions SNOMED CT or LOINC.
     let mut pending: Vec<(String, usize)> = direct.into_iter().map(|c| (c, 0)).collect();
-    for r in supplied {
+    for r in used {
         let mut refs = BTreeSet::new();
         compose_canonicals(r, &mut refs);
         pending.extend(refs.into_iter().map(|c| (c, 0)));
@@ -410,6 +263,11 @@ async fn build_overlay<B: TerminologyBackend>(
         .any(|(c, _)| c == crate::ucum_validate::UCUM_URL)
     {
         pending.push((crate::ucum::UCUM_COMMON.to_string(), 0));
+    }
+    // So do language tag expansions, on the common languages value set (see
+    // crate::bcp47).
+    if pending.iter().any(|(c, _)| c == crate::bcp47::SYSTEM) {
+        pending.push((crate::bcp47::LANGUAGES_VS.to_string(), 0));
     }
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut copied_concepts = 0usize;
@@ -475,17 +333,51 @@ async fn build_overlay<B: TerminologyBackend>(
     overlay_backend
         .import_bundle(&ctx, bundle.to_string().as_bytes())
         .await?;
+    // What the overlay applies without being asked: never a supplement the
+    // client sent that is not global (see crate::supplements), nor one
+    // pinned to a version of its code system the overlay does not hold.
+    // `supplements_for_system` drives every automatic use, so its memo is
+    // seeded with the filtered lists (an overlay is never written to).
+    let skip: std::collections::HashSet<String> = supplied
+        .iter()
+        .filter(|r| str_of(r, "content") == Some("supplement"))
+        .filter(|r| !crate::supplements::is_global(r))
+        .filter_map(|r| str_of(r, "url").map(str::to_string))
+        .collect();
+    let targets: BTreeSet<String> = entries
+        .iter()
+        .filter(|e| str_of(&e["resource"], "content") == Some("supplement"))
+        .filter_map(|e| str_of(&e["resource"], "supplements"))
+        .map(|t| crate::tx_resources::bare(t).to_string())
+        .collect();
+    for target in targets {
+        let versions: Vec<String> = stored_code_systems(&overlay_backend, &ctx, &target)
+            .await
+            .iter()
+            .filter(|cs| str_of(cs, "content") != Some("supplement"))
+            .filter_map(|cs| str_of(cs, "version").map(str::to_string))
+            .collect();
+        let list: Vec<crate::traits::SupplementInfo> = overlay_backend
+            .supplements_for_system(&ctx, &target)
+            .await?
+            .into_iter()
+            .filter(|i| !skip.contains(i.url()))
+            .filter(|i| {
+                versions.is_empty()
+                    || versions
+                        .iter()
+                        .any(|v| crate::supplements::applies_to_version(i, Some(v)))
+            })
+            .collect();
+        if let Ok(mut w) = overlay_backend.supplements_cache.write() {
+            w.insert(target, list);
+        }
+    }
     let mut overlay = AppState::new(overlay_backend)
         .with_max_expansion_size(state.max_expansion_size)
         .with_max_expansion_size_ceiling(state.max_expansion_size_ceiling)
         .with_auto_supplements(state.auto_supplements);
     overlay.is_tx_overlay = true;
-    overlay.auto_supplements_skip = Arc::new(
-        supplied
-            .iter()
-            .filter(|r| str_of(r, "content") == Some("supplement"))
-            .filter_map(|r| str_of(r, "url").map(str::to_string))
-            .collect(),
-    );
+    overlay.auto_supplements_skip = Arc::new(skip);
     Ok(Some(Arc::new(overlay)))
 }

@@ -10,6 +10,7 @@
 //! |--------|-------------|
 //! | [`batch`] | `POST /` — FHIR batch/transaction |
 //! | [`closure`] | `POST /ConceptMap/$closure` |
+//! | [`compare`] | `GET/POST /ValueSet/$compare`, `/ValueSet/{id}/$compare` |
 //! | [`crud`] | `GET/POST/PUT/DELETE /CodeSystem`, `/ValueSet`, `/ConceptMap` |
 //! | [`expand`] | `GET/POST /ValueSet/$expand` |
 //! | [`format`] | Content-type negotiation and JSON→XML serialization (shared) |
@@ -26,6 +27,7 @@
 //!
 //! [`batch`]: self::batch
 //! [`closure`]: self::closure
+//! [`compare`]: self::compare
 //! [`crud`]: self::crud
 //! [`expand`]: self::expand
 //! [`format`]: self::format
@@ -43,11 +45,13 @@
 pub mod batch;
 pub mod batch_validate;
 pub mod closure;
+pub mod compare;
 pub mod crud;
 pub mod expand;
 pub mod format;
 pub mod health;
 pub mod import_bundle;
+pub(crate) mod include_checks;
 pub mod lookup;
 pub mod metadata;
 pub mod params;

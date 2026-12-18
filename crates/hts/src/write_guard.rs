@@ -175,6 +175,7 @@ pub const READ_OPERATIONS: &[&str] = &[
     "$batch-validate-code",
     "$translate",
     "$closure",
+    "$compare",
 ];
 
 /// Whether `(method, path)` changes terminology state. `/ui` and `/admin`

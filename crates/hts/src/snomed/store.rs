@@ -1,5 +1,6 @@
 //! Reading and writing the `snomed_*` tables, for both backends.
 
+use crate::backends::sqlite::QueryRowCached as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -53,6 +54,7 @@ mod sqlite {
             "snomed_concepts",
             "snomed_relationships",
             "snomed_mrcm",
+            "snomed_components",
             "snomed_model_stamps",
         ] {
             tx.execute(
@@ -105,6 +107,14 @@ mod sqlite {
                     .execute(params![system_id, k, a, c1, c2, c3, c4])
                     .map_err(err)? as u64;
             }
+            let mut st = tx
+                .prepare_cached(
+                    "INSERT INTO snomed_components (system_id, kind, data) VALUES (?1, ?2, ?3)",
+                )
+                .map_err(err)?;
+            for (k, d) in &data.components {
+                n += st.execute(params![system_id, k, d]).map_err(err)? as u64;
+            }
         }
         tx.execute(
             "INSERT INTO snomed_model_stamps (system_id, stamp) VALUES (?1, ?2)",
@@ -117,7 +127,7 @@ mod sqlite {
 
     /// The import stamp of `system_id`'s model, if it has one.
     pub fn stamp(conn: &Connection, system_id: &str) -> Result<Option<String>, HtsError> {
-        conn.query_row(
+        conn.query_row_cached(
             "SELECT stamp FROM snomed_model_stamps WHERE system_id = ?1",
             [system_id],
             |r| r.get(0),
@@ -132,11 +142,12 @@ mod sqlite {
             return Ok(None);
         };
         if let Some(m) = model::cached(&stamp) {
+            ensure_extras(conn, system_id, &m)?;
             return Ok(Some(m));
         }
         let mut rows = ModelRows::default();
         let mut st = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT s.code, s.active, s.primitive, c.display,
                         substr(s.terms, 1, instr(s.terms || char(10), char(10)) - 1)
                  FROM snomed_concepts s
@@ -158,7 +169,7 @@ mod sqlite {
             .collect::<rusqlite::Result<_>>()
             .map_err(err)?;
         let mut st = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT source_code, rel_group, type_code, value, concrete
                  FROM snomed_relationships WHERE system_id = ?1",
             )
@@ -171,7 +182,9 @@ mod sqlite {
             .collect::<rusqlite::Result<_>>()
             .map_err(err)?;
         let mut st = conn
-            .prepare("SELECT refset_id, referenced_code FROM refset_members WHERE system_id = ?1")
+            .prepare_cached(
+                "SELECT refset_id, referenced_code FROM refset_members WHERE system_id = ?1",
+            )
             .map_err(err)?;
         rows.refset_members = st
             .query_map([system_id], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -179,7 +192,7 @@ mod sqlite {
             .collect::<rusqlite::Result<_>>()
             .map_err(err)?;
         let mut st = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT kind, attribute_code, c1, c2, c3, c4 FROM snomed_mrcm WHERE system_id = ?1",
             )
             .map_err(err)?;
@@ -197,10 +210,20 @@ mod sqlite {
             .map_err(err)?
             .collect::<rusqlite::Result<_>>()
             .map_err(err)?;
+        let mut st = conn
+            .prepare_cached(
+                "SELECT code, effective_time, module_id FROM snomed_concepts WHERE system_id = ?1",
+            )
+            .map_err(err)?;
+        rows.concept_meta = st
+            .query_map([system_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)?;
         let mut m = SnomedModel::build(rows);
         m.system_id = system_id.to_string();
         m.version = conn
-            .query_row(
+            .query_row_cached(
                 "SELECT version FROM code_systems WHERE id = ?1",
                 [system_id],
                 |r| r.get(0),
@@ -208,7 +231,62 @@ mod sqlite {
             .optional()
             .map_err(err)?
             .flatten();
-        Ok(Some(model::remember(&stamp, m)))
+        let m = model::remember(&stamp, m);
+        ensure_extras(conn, system_id, &m)?;
+        Ok(Some(m))
+    }
+
+    /// Load `model`'s [`Extras`](super::super::extras::Extras) if it has
+    /// not got them yet.
+    pub fn ensure_extras(
+        conn: &Connection,
+        system_id: &str,
+        model: &SnomedModel,
+    ) -> Result<(), HtsError> {
+        if model.extras.get().is_some() {
+            return Ok(());
+        }
+        let rows = components(conn, system_id, false)?;
+        let _ = model
+            .extras
+            .set(Arc::new(super::super::extras::Extras::build(rows)));
+        Ok(())
+    }
+
+    /// Load `model`'s descriptions if it has not got them yet.
+    pub fn ensure_descriptions(
+        conn: &Connection,
+        system_id: &str,
+        model: &SnomedModel,
+    ) -> Result<(), HtsError> {
+        if model.descriptions.get().is_some() {
+            return Ok(());
+        }
+        let rows = components(conn, system_id, true)?;
+        let _ = model
+            .descriptions
+            .set(Arc::new(super::super::extras::build_descriptions(
+                model, rows,
+            )));
+        Ok(())
+    }
+
+    /// The `snomed_components` rows: the descriptions, or the others.
+    fn components(
+        conn: &Connection,
+        system_id: &str,
+        descriptions: bool,
+    ) -> Result<Vec<(String, String)>, HtsError> {
+        let sql = if descriptions {
+            "SELECT kind, data FROM snomed_components WHERE system_id = ?1 AND kind = 'D'"
+        } else {
+            "SELECT kind, data FROM snomed_components WHERE system_id = ?1 AND kind <> 'D'"
+        };
+        let mut st = conn.prepare_cached(sql).map_err(err)?;
+        st.query_map([system_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)
     }
 
     /// Stored rows of `codes`.
@@ -270,6 +348,31 @@ mod sqlite {
         Ok(out)
     }
 
+    /// The first of `refsets` that is a reference set but has no members here.
+    pub fn memberless(
+        conn: &Connection,
+        system_id: &str,
+        refsets: &[String],
+    ) -> Result<Option<String>, HtsError> {
+        for r in refsets {
+            let unknown: bool = conn
+                .query_row_cached(
+                    "SELECT NOT EXISTS(SELECT 1 FROM refset_members
+                                       WHERE system_id = ?1 AND refset_id = ?2)
+                        AND EXISTS(SELECT 1 FROM concept_closure
+                                   WHERE system_id = ?1 AND ancestor_code = ?3
+                                     AND descendant_code = ?2)",
+                    params![system_id, r, crate::backends::filters::SNOMED_REFSET_ROOT],
+                    |row| row.get(0),
+                )
+                .map_err(err)?;
+            if unknown {
+                return Ok(Some(r.clone()));
+            }
+        }
+        Ok(None)
+    }
+
     /// The stored system id of `url|version` (the latest version when
     /// unpinned).
     pub fn system_id(
@@ -277,7 +380,7 @@ mod sqlite {
         url: &str,
         version: Option<&str>,
     ) -> Result<Option<String>, HtsError> {
-        conn.query_row(
+        conn.query_row_cached(
             "SELECT id FROM code_systems c WHERE url = ?1 AND (?2 IS NULL OR version = ?2)
              ORDER BY EXISTS (SELECT 1 FROM snomed_model_stamps s WHERE s.system_id = c.id) DESC,
                       version IS NULL, version DESC
@@ -292,8 +395,10 @@ mod sqlite {
 
 #[cfg(feature = "sqlite")]
 pub use sqlite::{
-    concepts as concepts_sqlite, load as load_sqlite, missing as missing_sqlite,
-    stamp as stamp_sqlite, system_id as system_id_sqlite, write as write_sqlite,
+    concepts as concepts_sqlite, ensure_descriptions as ensure_descriptions_sqlite,
+    ensure_extras as ensure_extras_sqlite, load as load_sqlite, memberless as memberless_sqlite,
+    missing as missing_sqlite, stamp as stamp_sqlite, system_id as system_id_sqlite,
+    write as write_sqlite,
 };
 
 // ── PostgreSQL ──────────────────────────────────────────────────────────────
@@ -301,6 +406,7 @@ pub use sqlite::{
 #[cfg(feature = "postgres")]
 mod pg {
     use super::*;
+    use crate::backends::postgres::{CachedQuery as _, PgClient};
     use tokio_postgres::Client;
 
     fn err(e: tokio_postgres::Error) -> HtsError {
@@ -332,6 +438,7 @@ mod pg {
             "snomed_concepts",
             "snomed_relationships",
             "snomed_mrcm",
+            "snomed_components",
             "snomed_model_stamps",
         ] {
             tx.execute(
@@ -387,6 +494,18 @@ mod pg {
                 .await
                 .map_err(err)?;
         }
+        for chunk in data.components.chunks(50_000) {
+            let k: Vec<&str> = chunk.iter().map(|r| r.0.as_str()).collect();
+            let d: Vec<&str> = chunk.iter().map(|r| r.1.as_str()).collect();
+            n += tx
+                .execute(
+                    "INSERT INTO snomed_components (system_id, kind, data)
+                     SELECT $1, * FROM UNNEST($2::text[], $3::text[])",
+                    &[&system_id, &k, &d],
+                )
+                .await
+                .map_err(err)?;
+        }
         tx.execute(
             "INSERT INTO snomed_model_stamps (system_id, stamp) VALUES ($1, $2)",
             &[&system_id, &uuid::Uuid::new_v4().to_string()],
@@ -416,6 +535,7 @@ mod pg {
             return Ok(None);
         };
         if let Some(m) = model::cached(&stamp) {
+            ensure_extras(client, system_id, &m).await?;
             return Ok(Some(m));
         }
         let mut rows = ModelRows::default();
@@ -463,6 +583,16 @@ mod pg {
             .into_iter()
             .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5)))
             .collect();
+        rows.concept_meta = client
+            .query(
+                "SELECT code, effective_time, module_id FROM snomed_concepts WHERE system_id = $1",
+                &[&system_id],
+            )
+            .await
+            .map_err(err)?
+            .into_iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .collect();
         let mut m = SnomedModel::build(rows);
         m.system_id = system_id.to_string();
         m.version = client
@@ -473,16 +603,71 @@ mod pg {
             .await
             .map_err(err)?
             .and_then(|r| r.get(0));
-        Ok(Some(model::remember(&stamp, m)))
+        let m = model::remember(&stamp, m);
+        ensure_extras(client, system_id, &m).await?;
+        Ok(Some(m))
+    }
+
+    /// PostgreSQL twin of the SQLite `ensure_extras`.
+    pub async fn ensure_extras(
+        client: &Client,
+        system_id: &str,
+        model: &SnomedModel,
+    ) -> Result<(), HtsError> {
+        if model.extras.get().is_some() {
+            return Ok(());
+        }
+        let rows = components(client, system_id, false).await?;
+        let _ = model
+            .extras
+            .set(Arc::new(super::super::extras::Extras::build(rows)));
+        Ok(())
+    }
+
+    /// PostgreSQL twin of the SQLite `ensure_descriptions`.
+    pub async fn ensure_descriptions(
+        client: &Client,
+        system_id: &str,
+        model: &SnomedModel,
+    ) -> Result<(), HtsError> {
+        if model.descriptions.get().is_some() {
+            return Ok(());
+        }
+        let rows = components(client, system_id, true).await?;
+        let _ = model
+            .descriptions
+            .set(Arc::new(super::super::extras::build_descriptions(
+                model, rows,
+            )));
+        Ok(())
+    }
+
+    async fn components(
+        client: &Client,
+        system_id: &str,
+        descriptions: bool,
+    ) -> Result<Vec<(String, String)>, HtsError> {
+        let sql = if descriptions {
+            "SELECT kind, data FROM snomed_components WHERE system_id = $1 AND kind = 'D'"
+        } else {
+            "SELECT kind, data FROM snomed_components WHERE system_id = $1 AND kind <> 'D'"
+        };
+        Ok(client
+            .query(sql, &[&system_id])
+            .await
+            .map_err(err)?
+            .into_iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect())
     }
 
     pub async fn concepts(
-        client: &Client,
+        client: &PgClient,
         system_id: &str,
         codes: &[String],
     ) -> Result<HashMap<String, ConceptInfo>, HtsError> {
         let rows = client
-            .query(
+            .cq(
                 "SELECT s.code, s.active, s.primitive, s.effective_time, s.module_id, s.terms,
                         s.inactive_terms, c.display
                  FROM snomed_concepts s
@@ -535,13 +720,38 @@ mod pg {
             .collect())
     }
 
-    pub async fn system_id(
+    /// The first of `refsets` that is a reference set but has no members here.
+    pub async fn memberless(
         client: &Client,
+        system_id: &str,
+        refsets: &[String],
+    ) -> Result<Option<String>, HtsError> {
+        for r in refsets {
+            let row = client
+                .query_one(
+                    "SELECT NOT EXISTS(SELECT 1 FROM refset_members
+                                       WHERE system_id = $1 AND refset_id = $2)
+                        AND EXISTS(SELECT 1 FROM concept_closure
+                                   WHERE system_id = $1 AND ancestor_code = $3
+                                     AND descendant_code = $2)",
+                    &[&system_id, r, &crate::backends::filters::SNOMED_REFSET_ROOT],
+                )
+                .await
+                .map_err(err)?;
+            if row.get::<_, bool>(0) {
+                return Ok(Some(r.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    pub async fn system_id(
+        client: &PgClient,
         url: &str,
         version: Option<&str>,
     ) -> Result<Option<String>, HtsError> {
         Ok(client
-            .query_opt(
+            .cq_opt(
                 "SELECT id FROM code_systems c WHERE url = $1 AND ($2::text IS NULL OR version = $2)
                  ORDER BY EXISTS (SELECT 1 FROM snomed_model_stamps s WHERE s.system_id = c.id) DESC,
                           version DESC NULLS LAST
@@ -556,6 +766,7 @@ mod pg {
 
 #[cfg(feature = "postgres")]
 pub use pg::{
-    concepts as concepts_pg, load as load_pg, missing as missing_pg, stamp as stamp_pg,
-    system_id as system_id_pg, write as write_pg,
+    concepts as concepts_pg, ensure_descriptions as ensure_descriptions_pg,
+    ensure_extras as ensure_extras_pg, load as load_pg, memberless as memberless_pg,
+    missing as missing_pg, stamp as stamp_pg, system_id as system_id_pg, write as write_pg,
 };

@@ -52,8 +52,14 @@ use helios_persistence::tenant::TenantContext;
 /// `Arc` in O(1). Without this, the bench's cold-miss stampede burned
 /// 50× redundant 5,975-row INSERTs on a single VSAC VS (EX04). On error the
 /// cell stays empty so the next caller retries cleanly.
-pub(crate) type ComposeExpansionCache =
-    Arc<RwLock<HashMap<u64, Arc<tokio::sync::OnceCell<Arc<value_set::CachedExpansion>>>>>>;
+pub(crate) type ComposeExpansionCache = Arc<
+    RwLock<
+        HashMap<
+            u64,
+            Arc<tokio::sync::OnceCell<Arc<crate::backends::expansion_cache::CachedExpansion>>>,
+        >,
+    >,
+>;
 
 /// `$lookup` response memo. Mirrors SQLite's `lookup_response_cache`
 /// (backends/sqlite/code_system.rs:240+).
@@ -110,6 +116,11 @@ pub(crate) struct PgMeta {
     pub(super) supplement_target: RwLock<HashMap<String, Option<crate::traits::SupplementInfo>>>,
     /// CodeSystem URL → codes of the `concept[]` tree in its stored JSON.
     pub(super) json_concept_codes: RwLock<HashMap<String, Arc<HashSet<String>>>>,
+    /// SNOMED CT `(url, version)` → storage id of the edition used for it.
+    #[allow(clippy::type_complexity)]
+    pub(super) snomed_system_id: RwLock<HashMap<(String, Option<String>), Option<String>>>,
+    /// Stored resources the operations work on.
+    pub(super) resources: crate::backends::resource_memo::ResourceMemo,
 }
 
 impl PgMeta {
@@ -132,8 +143,10 @@ impl PgMeta {
             supplement_codes,
             latest_version,
             supplement_target,
-            json_concept_codes
+            json_concept_codes,
+            snomed_system_id
         );
+        self.resources.clear();
     }
 }
 
@@ -722,6 +735,7 @@ impl PostgresTerminologyBackend {
         })?;
 
         schema::migrate_p25_data2_pg(client).await?;
+        schema::migrate_expansion_rules_pg(client).await?;
 
         // Backfill `concept_closure` for any system that has hierarchy edges
         // but no closure rows yet. Idempotent and per-system, so existing
@@ -1790,6 +1804,24 @@ impl BundleImportBackend for PostgresTerminologyBackend {
             .await
             .map_err(|e| HtsError::StorageError(format!("Pool error: {}", error_chain(&e))))?;
         let written = crate::snomed::store::write_pg(&mut client, url, version, &data).await?;
+        self.invalidate_caches();
+        self.bump_terminology_epoch().await;
+        Ok(written)
+    }
+
+    async fn import_ndc_tables(
+        &self,
+        _ctx: &TenantContext,
+        url: &str,
+        version: Option<&str>,
+        data: crate::ndc::NdcTables,
+    ) -> Result<u64, HtsError> {
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| HtsError::StorageError(format!("Pool error: {}", error_chain(&e))))?;
+        let written = crate::ndc::store::pg::write(&mut client, url, version, &data).await?;
         self.invalidate_caches();
         self.bump_terminology_epoch().await;
         Ok(written)

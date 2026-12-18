@@ -130,7 +130,8 @@ fn error_messages_locate_the_unknown_unit() {
     );
     assert_eq!(
         error_message("mg/"),
-        "Error processing unit 'mg/': The unit is not a valid UCUM expression"
+        "Error processing unit 'mg/': unexpected end of expression looking for a symbol or a \
+         number at character 4"
     );
 }
 
@@ -236,6 +237,7 @@ fn deep_brackets_do_not_overflow_the_stack() {
         .spawn(move || {
             assert!(canonical(&code).is_none());
             assert!(!is_valid_ucum_code(&code));
+            assert!(parse_error(&code).is_some());
             let _ = subsumes(&code, "m");
             let _ = description(&code);
             let _ = error_message(&code);

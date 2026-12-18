@@ -37,9 +37,13 @@ pub fn check(m: &SnomedModel, e: &SubExpression) -> Result<(), String> {
             .filter_map(|r| m.idx(&r.to_string()))
             .any(|r| m.subsumes(r, t))
         {
+            let root = m
+                .idx(&CONCEPT_MODEL_ATTRIBUTE.to_string())
+                .map(|r| m.label(r))
+                .unwrap_or_else(|| CONCEPT_MODEL_ATTRIBUTE.to_string());
             return Err(format!(
-                "Concept {} is not valid in this context (must be a descendent of one of {CONCEPT_MODEL_ATTRIBUTE},{LINKAGE_CONCEPT})",
-                a.name.id
+                "Concept {} is not valid in this context (must be a descendant of {root})",
+                m.label(t)
             ));
         }
         match &a.value {
@@ -58,12 +62,10 @@ pub fn check(m: &SnomedModel, e: &SubExpression) -> Result<(), String> {
                     m.label(t)
                 ));
             }
-            if !grouped && rule.grouped {
-                return Err(format!(
-                    "The SNOMED CT concept model requires the attribute {} to be in a relationship group",
-                    m.label(t)
-                ));
-            }
+            // An ungrouped attribute the concept model groups is the Close To
+            // User Form of the self-grouped one (SNOMED CT postcoordination
+            // guide, "Adding a Self-grouped Attribute"): valid, and read as a
+            // group of its own.
         }
         match counts.iter_mut().find(|(x, _)| *x == t) {
             Some(c) => c.1 += 1,

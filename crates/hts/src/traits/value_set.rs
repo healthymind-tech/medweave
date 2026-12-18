@@ -28,6 +28,17 @@ pub trait ValueSetOperations: Send + Sync {
         query: ResourceSearchQuery,
     ) -> Result<Vec<serde_json::Value>, HtsError>;
 
+    /// [`Self::search`] for an operation that needs the stored ValueSet it
+    /// works on. One request asks for the same resource several times, so a
+    /// backend may answer from memory, as fresh as its other caches.
+    async fn find_stored(
+        &self,
+        ctx: &TenantContext,
+        query: ResourceSearchQuery,
+    ) -> Result<Vec<serde_json::Value>, HtsError> {
+        self.search(ctx, query).await
+    }
+
     /// Count the ValueSet resources matching `query`, ignoring `_count` and
     /// `_offset`. Used for `Bundle.total` and `_summary=count`.
     async fn count(&self, ctx: &TenantContext, query: ResourceSearchQuery)

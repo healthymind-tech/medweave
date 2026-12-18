@@ -26,6 +26,10 @@ pub fn is_valid_ucum_code(code: &str) -> bool {
     if code.is_empty() {
         return false;
     }
+    // What the UCUM reference parser rejects is not a unit.
+    if crate::ucum::parse_error(code).is_some() {
+        return false;
+    }
     if validate_ucum_expression(code).is_ok() || crate::ucum::canonical(code).is_some() {
         return true;
     }

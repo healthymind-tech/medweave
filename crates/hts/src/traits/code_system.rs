@@ -50,6 +50,17 @@ pub trait CodeSystemOperations: Send + Sync {
         query: ResourceSearchQuery,
     ) -> Result<Vec<serde_json::Value>, HtsError>;
 
+    /// [`Self::search`] for an operation that needs the stored CodeSystem it
+    /// works on. One request asks for the same resource several times, so a
+    /// backend may answer from memory, as fresh as its other caches.
+    async fn find_stored(
+        &self,
+        ctx: &TenantContext,
+        query: ResourceSearchQuery,
+    ) -> Result<Vec<serde_json::Value>, HtsError> {
+        self.search(ctx, query).await
+    }
+
     /// Count the CodeSystem resources matching `query`, ignoring `_count` and
     /// `_offset`. Used for `Bundle.total` and `_summary=count`.
     async fn count(&self, ctx: &TenantContext, query: ResourceSearchQuery)
@@ -142,6 +153,21 @@ pub trait CodeSystemOperations: Send + Sync {
         Ok(false)
     }
 
+    /// The stored spelling of `code` in the CodeSystem `url` (at `version`),
+    /// when that system is case-insensitive (`caseSensitive: false`) and
+    /// defines the code in another case. `None` otherwise; only asked once
+    /// the code as given was not found.
+    async fn stored_spelling(
+        &self,
+        ctx: &TenantContext,
+        url: &str,
+        version: Option<&str>,
+        code: &str,
+    ) -> Result<Option<String>, HtsError> {
+        let _ = (ctx, url, version, code);
+        Ok(None)
+    }
+
     /// `$hm-explore` (HealthyMind): the console explorers' paged reads
     /// (see [`crate::explore`]). The default answers 501.
     async fn explore(
@@ -177,6 +203,16 @@ pub trait CodeSystemOperations: Send + Sync {
         _codes: &[String],
     ) -> Result<std::collections::HashMap<String, crate::snomed::ConceptInfo>, HtsError> {
         Ok(std::collections::HashMap::new())
+    }
+
+    /// A read of the NDC tables ([`crate::ndc::store`]). The default keeps
+    /// none.
+    async fn ndc_query(
+        &self,
+        _ctx: &TenantContext,
+        _q: crate::ndc::NdcQuery,
+    ) -> Result<crate::ndc::NdcAnswer, HtsError> {
+        Ok(crate::ndc::NdcAnswer::NoStore)
     }
 
     /// Batch-fetch designations for a list of concept codes in the given
@@ -326,10 +362,62 @@ pub trait CodeSystemOperations: Send + Sync {
 /// `supplement_canonical` is the supplement's own canonical, ready to drop
 /// into a `used-supplement` parameter (`"url|version"` when version is
 /// available).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SupplementInfo {
     pub target_url: String,
     pub supplement_canonical: String,
+    /// The version of the supplemented code system the supplement is
+    /// pinned to (`CodeSystem.supplements` = `url|version`), if any.
+    pub target_version: Option<String>,
+    /// `codesystem-supplement-type` (`lang-pack`, `extension-codes`, …).
+    pub kind: Option<String>,
+    /// Used whether or not it is referenced: a `lang-pack` or
+    /// `extension-codes` supplement with `codesystem-supplement-global`.
+    pub global: bool,
+    /// `CodeSystem.caseSensitive` as the supplement states it, if it does.
+    pub case_sensitive: Option<bool>,
+}
+
+impl SupplementInfo {
+    /// Fill the metadata read from the stored supplement: its `supplements`
+    /// canonical, its `extension` array (JSON text) and its `caseSensitive`.
+    pub fn with_meta(
+        mut self,
+        supplements: Option<&str>,
+        extension_json: Option<&str>,
+        case_sensitive: Option<bool>,
+    ) -> Self {
+        self.target_version = supplements
+            .and_then(|s| s.split_once('|'))
+            .map(|(_, v)| v.to_owned())
+            .filter(|v| !v.is_empty());
+        let ext: Vec<serde_json::Value> = extension_json
+            .and_then(|t| serde_json::from_str(t).ok())
+            .unwrap_or_default();
+        let find = |url: &str| {
+            ext.iter()
+                .find(|e| e.get("url").and_then(|u| u.as_str()) == Some(url))
+        };
+        self.kind = find("http://hl7.org/fhir/StructureDefinition/codesystem-supplement-type")
+            .and_then(|e| e.get("valueCode").or_else(|| e.get("valueString")))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        self.global = matches!(self.kind.as_deref(), Some("lang-pack" | "extension-codes"))
+            && find("http://hl7.org/fhir/StructureDefinition/codesystem-supplement-global")
+                .and_then(|e| e.get("valueBoolean"))
+                .and_then(|v| v.as_bool())
+                == Some(true);
+        self.case_sensitive = case_sensitive;
+        self
+    }
+
+    /// The supplement's own canonical URL, without `|version`.
+    pub fn url(&self) -> &str {
+        self.supplement_canonical
+            .split('|')
+            .next()
+            .unwrap_or(&self.supplement_canonical)
+    }
 }
 
 /// Per-concept flags surfaced in `expansion.contains[]`.
