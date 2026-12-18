@@ -9,8 +9,23 @@ use axum::routing::get;
 use axum::{Json, Router};
 use tower::ServiceExt;
 
-/// The script policy every UI response carries next to the framing policy.
-const SCRIPT_POLICY: &str = "script-src 'self'; object-src 'none'; base-uri 'none'";
+/// Every UI response carries one framing policy and a script policy: the
+/// console's own CSP on an HTML page (`script-src 'self' 'sha256-…'`), the
+/// shared script policy on anything else.
+fn assert_policies(headers: &HeaderMap, frame_ancestors: &str, what: &str) {
+    let policies = values(headers, header::CONTENT_SECURITY_POLICY);
+    let framing: Vec<&String> = policies
+        .iter()
+        .filter(|policy| policy.contains("frame-ancestors"))
+        .collect();
+    assert_eq!(framing, [frame_ancestors], "{what}: {policies:?}");
+    assert!(
+        policies
+            .iter()
+            .any(|policy| policy.contains("script-src 'self'")),
+        "{what}: {policies:?}"
+    );
+}
 
 fn app() -> Router {
     let fhir = Router::new().route(
@@ -48,11 +63,7 @@ fn values(headers: &HeaderMap, name: header::HeaderName) -> Vec<String> {
 }
 
 fn assert_framing_denied(headers: &HeaderMap, what: &str) {
-    assert_eq!(
-        values(headers, header::CONTENT_SECURITY_POLICY),
-        ["frame-ancestors 'none'", SCRIPT_POLICY],
-        "{what}"
-    );
+    assert_policies(headers, "frame-ancestors 'none'", what);
     assert_eq!(values(headers, header::X_FRAME_OPTIONS), ["DENY"], "{what}");
 }
 

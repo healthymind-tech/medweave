@@ -5,9 +5,27 @@
 //! event handler, no `javascript:` URL and no `eval`. A template or script
 //! that needs one of them would not fail any server-side test: the page
 //! would render and then quietly not work. These tests fail instead.
+//!
+//! Fork: the one deliberate inline script is the first-paint theme stamp
+//! ([`THEME_BOOT`]). The HFS console allows it by its sha256 in its own
+//! Content-Security-Policy (`crates/ui/src/shell.rs`), and the HTS console
+//! sends no script policy, so it runs on both; every other template is held
+//! to the rule.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// `src` prefixes of a script on the UI's own origin: a literal `/ui/` path,
+/// or the fork's asset-path helpers, which render `/ui/assets/v/{build}`
+/// (HFS, `shell::asset_base`) and the HTS console's `/ui/...` asset base.
+const SAME_ORIGIN_SRC: &[&str] = &[
+    " src=\"/ui/",
+    " src=\"{{ status.assets() }}/",
+    " src=\"{{ crate::paths::assets() }}/",
+];
+
+/// The inline first-paint theme stamp, allowed by its hash (see above).
+const THEME_BOOT: &str = "templates/partials/theme-boot.html";
 
 fn crate_dir(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
@@ -67,12 +85,17 @@ fn is_event_handler_attribute(token: &str) -> bool {
 
 #[test]
 fn every_script_element_loads_a_file_or_carries_json_data() {
+    let theme_boot = crate_dir(THEME_BOOT);
     for (path, text) in templates() {
+        if path == theme_boot {
+            continue;
+        }
         for (at, _) in text.match_indices("<script") {
             let tag_end = text[at..].find('>').expect("script tag closes");
             let tag = &text[at..at + tag_end];
             assert!(
-                tag.contains(" src=\"/ui/") || tag.contains("type=\"application/json\""),
+                SAME_ORIGIN_SRC.iter().any(|src| tag.contains(src))
+                    || tag.contains("type=\"application/json\""),
                 "{}: `{tag}>` would be refused by script-src 'self'",
                 path.display()
             );
@@ -151,4 +174,15 @@ fn template_comments_are_dropped_and_handlers_are_recognised() {
     assert!(!is_event_handler_attribute("once"));
     assert!(!is_event_handler_attribute("on"));
     assert!(!is_event_handler_attribute("data-on=\"1\""));
+}
+
+/// The exemption above holds only while the HFS console pins the theme stamp
+/// by its hash: without it the stamp would be refused there.
+#[test]
+fn the_theme_stamp_is_pinned_by_its_hash_in_the_console_policy() {
+    let shell = fs::read_to_string(crate_dir("../ui/src/shell.rs")).expect("shell.rs");
+    assert!(
+        shell.contains("script-src 'self' 'sha256-{}'") && shell.contains("theme_boot_hash()"),
+        "the console CSP no longer pins the theme stamp by its hash"
+    );
 }

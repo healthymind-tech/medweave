@@ -163,6 +163,10 @@ pub static HTS_ENV_ALIASES: &[EnvAlias] = &[
     merged("HTS_ADMIN_ALLOWED_ORIGINS", "HFS_ADMIN_ALLOWED_ORIGINS"),
     merged("HTS_ADMIN_COOKIE_SECURE", "HFS_ADMIN_COOKIE_SECURE"),
     ignored(
+        "HTS_UI_FRAME_ANCESTORS",
+        "terminology pages are part of the HFS console and follow HFS_UI_FRAME_ANCESTORS",
+    ),
+    ignored(
         "HTS_CONSOLE_REQUIRE_LOGIN",
         "terminology pages follow HFS_CONSOLE_AUTH_MODE (one sign-in)",
     ),

@@ -98,15 +98,18 @@ fn theme_boot_hash() -> &'static str {
 }
 
 /// The console's Content-Security-Policy (design §12): scripts only from
-/// this origin (plus the hashed first-paint theme stamp), no plugins, no
-/// framing. Styles allow inline attributes (`style=` on a few elements).
+/// this origin (plus the hashed first-paint theme stamp), no plugins.
+/// Styles allow inline attributes (`style=` on a few elements). Framing is
+/// not decided here: [`crate::framing`] adds its own `frame-ancestors`
+/// policy (`HFS_UI_FRAME_ANCESTORS`, nobody by default), which a directive in
+/// this header would override.
 pub(crate) fn content_security_policy() -> &'static str {
     static CSP: OnceLock<String> = OnceLock::new();
     CSP.get_or_init(|| {
         format!(
             "default-src 'self'; script-src 'self' 'sha256-{}'; style-src 'self' 'unsafe-inline'; \
              img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; \
-             object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+             object-src 'none'; base-uri 'self'",
             theme_boot_hash()
         )
     })
@@ -211,6 +214,8 @@ mod tests {
         let csp = content_security_policy();
         assert!(csp.contains("script-src 'self' 'sha256-"));
         assert!(!csp.contains("unsafe-eval"));
+        // Left to the framing layer, which a directive here would override.
+        assert!(!csp.contains("frame-ancestors"));
         assert!(!theme_boot_hash().is_empty());
     }
 }

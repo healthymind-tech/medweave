@@ -55,13 +55,22 @@ async fn listed_origins_are_named_on_pages_and_fragments() {
             .iter()
             .map(|value| value.to_str().unwrap().to_string())
             .collect();
+        // One framing policy, naming the listed origins; the script policy
+        // next to it is the console's own CSP on an HTML page.
+        let framing: Vec<&String> = policies
+            .iter()
+            .filter(|policy| policy.contains("frame-ancestors"))
+            .collect();
         assert_eq!(
-            policies,
-            [
-                "frame-ancestors 'self' https://portal.example.org",
-                "script-src 'self'; object-src 'none'; base-uri 'none'"
-            ],
-            "htmx: {htmx}"
+            framing,
+            ["frame-ancestors 'self' https://portal.example.org"],
+            "htmx: {htmx}: {policies:?}"
+        );
+        assert!(
+            policies
+                .iter()
+                .any(|policy| policy.contains("script-src 'self'")),
+            "htmx: {htmx}: {policies:?}"
         );
         assert!(
             response.headers().get(header::X_FRAME_OPTIONS).is_none(),
