@@ -335,7 +335,7 @@ The server is configured via environment variables:
 | `HFS_TENANT_STRICT_VALIDATION` | false | Error on tenant mismatch |
 | `HFS_AUTH_TENANT_CLAIM` | tenant_id | JWT claim carrying the tenant id (read by `helios-auth`); the dead `HFS_JWT_TENANT_CLAIM` is refused at startup |
 | `HFS_TERMINOLOGY_SERVER` | - | Terminology server for the `:in` / `:not-in` / token `:above` / `:below` search modifiers (see below) |
-| `HFS_SEARCH_TERMINOLOGY_FAIL` | closed | When a search's ValueSet / hierarchy expansion fails: `closed` (the search fails with an OperationOutcome), `empty` (the parameter matches nothing), `open` (the parameter is dropped; returns a superset) |
+| `HFS_SEARCH_TERMINOLOGY_FAIL` | closed | When a search's ValueSet / hierarchy expansion fails: `closed` (the search fails with an OperationOutcome), `empty` (the parameter matches nothing), `open` (the parameter is dropped and named in an `incomplete` outcome entry; returns a superset; `Prefer: handling=strict` fails instead) |
 | `HFS_SEARCH_EXPANSION_PAGE_SIZE` | 1000 | `$expand` page size (`count`) for search modifiers; keep it below the terminology server's expansion limit (`HTS_MAX_EXPANSION_SIZE`) |
 | `HFS_SEARCH_EXPANSION_MAX_CODES` | 10000 | Largest expansion a search modifier may be rewritten into; larger ones fail as `422 too-costly` |
 | `HFS_SEARCH_EXPANSION_CACHE_TTL_SECS` | 60 | How long a successful expansion is reused by identical searches; `0` disables the cache |
@@ -376,7 +376,12 @@ the default `HFS_SEARCH_TERMINOLOGY_FAIL=closed` it fails with an
 | Terminology server unreachable, timed out, `5xx` or unparseable | `503 transient` |
 
 `empty` makes the parameter match nothing instead; `open` restores the
-pre-fork behaviour (the parameter is dropped with a warning in the log).
+pre-fork behaviour: the parameter is dropped, and the searchset carries a
+`search.mode = outcome` warning (issue code `incomplete`) naming it
+(upstream #3466; `_summary=count` has no entry list for it). Under `open` a
+request sent with `Prefer: handling=strict` still fails as under `closed`.
+A 2xx expansion body over `HFS_TERMINOLOGY_MAX_RESPONSE_BYTES` (64 MiB) is
+not read and counts as too large (`422`).
 Without `HFS_TERMINOLOGY_SERVER` these modifiers are `501`. An empty
 expansion matches nothing (`:in`, `:below`, `:above`) or excludes nothing
 (`:not-in`).

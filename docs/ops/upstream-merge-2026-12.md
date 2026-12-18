@@ -477,3 +477,325 @@ are run-to-run noise on the shared box, not a code change).
 ### Behaviour changes, environment, migrations
 None for clients with the default. No schema change (the catalog and
 tables are created only when the feature is on). No compose change.
+
+---
+
+## Stage 4 — upstream main `ea2988ba3` (2026-12-08)
+
+Base: `hm/upstream-v0.2.12`. Upstream: 181 commits since v0.2.12 (170
+first-parent, 147 of them `fix(`), almost all security hardening. **127
+conflicted paths**. Merge `13406e6fa`; build fixes `d7282fe26`; upstream
+suites adapted `a7a67bb7a` / `13b29dab9`; stage 3's `sof_views` schema pin
+merged in (`092c8ee2a`). Finished on `hm/upstream-stage4-finish`: the
+pending ports below, upstream #3762 and this section.
+
+### Conflicts by area and decisions
+
+**Bulk submit** — upstream's egress module (#2903 and the fixes built on
+it: #3295/#3605 DNS check before a proxied request, #3344/#3309 token
+destination binding, #3306 redirects inside the tenant's providers, #3316
+memory cap for encrypted files, #3308 minimum stream rate, #3391 JWE off
+the runtime) **replaces** the fork's outbound-policy variant for
+`$bulk-submit`, being the more complete of the two. The console's own
+outbound calls (endpoint terminology servers, OIDC discovery, package
+registries) keep `HFS_OUTBOUND_ALLOW`.
+
+**REST** — #3433 Subscription activation handshake, #3366 panicked handler
+→ 500 OperationOutcome, the large-Bundle gate (`HFS_LARGE_BUNDLE_CONCURRENCY`),
+#3324 `HFS_AUTH_REQUIRE_TENANT_CLAIM` (default off), #3342 Host allow-list
+(`HFS_ALLOWED_HOSTS`), #3287 request-size check, #3349/#3280/#3600 patient
+scope and PATCH disclosure checks. The fork's scope/compartment layers,
+per-endpoint auth and strict env reader are kept; upstream logic that
+landed in them half-merged was finished on `hm/upstream-stage4-finish`
+(next section).
+
+**HTS** — fork identity model, caches and background bootstrap kept.
+Adopted: the upstream limits (#3266, #3267, #3277, #3284, #3300, #3317,
+#3332, #3374), #3395 element-name check, #3430 package-owned PUT → 409,
+Host allow-list, #3353 opaque 500s, version-aware hierarchy keys. The
+upstream identity/transaction rework is **not** adopted (every later HTS
+merge will conflict there); the hts-ui framing layer is dropped in favour of
+the fork CSP.
+
+**Validator / FHIRPath** — fork engine; #3336 bounded AST cache, #3329
+error classes, #3269 chain depth, #3402/#3602 slicing, #3339/#3270
+FHIRPath budgets, #3348 terminology redirects only within the origin.
+
+**Persistence / subscriptions / audit / UI** — no schema-ladder change
+(PostgreSQL stays at 57); #3399 PostgreSQL `channel_binding`; #3385
+supervised audit writer; #3378 bounded audit events; WebSocket queued-bytes
+budget and credential deadlines; per-tenant Subscription cap; UI framing
+refusal (#3355) and terminology access gating; stage 2's in-place history
+restore kept. Materialized views stay off by default (stage 3).
+
+**Not adopted** — upstream's subscription dispatch scheduler with per-tenant
+shares (#3341/#3345; the fork cluster engine stays) and the lazy
+stored-profile loader (#3294/#3315; the fork registers profiles on write).
+
+### Pending ports finished (`hm/upstream-stage4-finish`)
+The merge had kept five upstream security fixes compiled but inactive
+(`allow(dead_code)`, a test compiled out) or reverted to the fork form "to
+port later". Each is now wired into the fork's structures, with tests:
+
+- **#3367 terminology response cap.** Upstream capped its own reqwest
+  client; the fork's remote terminology calls all go through one
+  `ReqwestTransport` (`HFS_TERMINOLOGY=remote`, an endpoint's own
+  terminology server), so the cap is applied there and covers search
+  expansion, validation, SQL-on-FHIR and the console alike: a 2xx body over
+  `HFS_TERMINOLOGY_MAX_RESPONSE_BYTES` (64 MiB; `0` = no limit) fails with
+  the new `TxError::ResponseTooLarge` (a declared `Content-Length` before any
+  byte is read, a streamed body as soon as it passes the limit; a search
+  answers `422`), and at most 64 KiB of an error body is read. The search
+  client now reads an error OperationOutcome from those 64 KiB, as upstream
+  does (the fork had cut every error body to 512 characters before parsing,
+  so a long OperationOutcome lost its text). The embedded service is
+  in-process and not capped. Upstream's four transport tests re-enabled.
+- **#3290 audit of a handler's 403.** A request the scope layer granted
+  and its handler then refused (a conditional write without `search`, a
+  target outside the launch patient's compartment) leaves an outcome-8
+  AuditEvent after the grant, with the handler's reason (≤512 characters).
+  Wired in `run_authorized`, so the default and the per-endpoint auth layer
+  both record it. `tests/handler_denial_audit.rs` (upstream) passes.
+- **#3320 `_include` information leak.** Include directives whose type the
+  token may not read are removed before the backend search and the
+  "omitted types" outcome is built from the request alone; an untyped
+  `_include` is narrowed to the readable targets of its parameter. Before,
+  the outcome appeared only when such a resource had been found and dropped
+  (telling the token it exists) and those resources used up the include
+  cap. Type-level and compartment search; the per-resource filter (with the
+  fork's patient shared types) stays and no longer reports.
+- **#3466 dropped terminology parameter.** The fork already fails closed by
+  default (`HFS_SEARCH_TERMINOLOGY_FAIL=closed`). Under the opt-in `open`
+  policy a parameter whose expansion failed is still dropped, but the
+  searchset now names it in a `search.mode = outcome` warning (code
+  `incomplete`) — direct, chained and `_has` terminals — and a request with
+  `Prefer: handling=strict` fails as under `closed`.
+- **Console login hardening** (upstream #3338, #3351, #3371, #3264, and the
+  REST half of #3375):
+  - the HFS_AUTH web login (`/ui/login` without the console sign-in) sets and
+    reads its cookies as `__Host-hfs_session` / `__Host-hfs_login` when they
+    are `Secure`; the REST session bearer reads the same name. The UI's
+    cross-site guard (merged from #3375) already looked for the `__Host-`
+    name while the fork's login still set `hfs_session`, so on HTTPS the
+    `/ui` cross-origin read refusal never fired; it does now;
+  - the REST layer lets the session cookie stand in for a bearer only on a
+    request from this origin, on every method (it used to refuse only
+    cross-site requests and foreign writes): a refused request is `401`,
+    logged and audited as a cross-origin refusal. Under
+    `HFS_AUTH_MODE=write-protect` an anonymous read still passes (the
+    cookie is simply not used);
+  - a callback that fails on the server's side (session store, token
+    endpoint out of reach) is `502` with a fixed sentence, its text logged
+    only; the token exchange no longer copies a non-OAuth error body (an
+    IdP or proxy error page can name internal hosts) into the error. The
+    fork's console OIDC sign-in gets the same split: `OidcOutcome::Unavailable`
+    (session store, OIDC client configuration, token endpoint unreachable,
+    session creation) → `502`, the request's own failures stay `400` with
+    their reason;
+  - a session whose verified token carries a tenant claim the API refuses is
+    bound to no tenant (notice `auth-tenant-claim-refused`), and a
+    tenant-bound token is refused the tenant and bulk-import admin pages.
+
+  Not ported (owner decision needed): the `__Host-` prefix for the console's
+  own cookies (`hfs_console`, `hfs_csrf`). They are already `HttpOnly`,
+  `SameSite=Strict` and duplicate-refusing, but renaming them signs every
+  console user out once at the upgrade.
+
+- **#3291 failed-authentication flood** (found by the stage-4 suites, not
+  in the original list): every failed authentication wrote a warn line and
+  an AuditEvent, so an unauthenticated client could cause one audit write
+  per request. The first 10 failures per peer (IPv6 by /64) per 60 s are
+  logged and audited in full, later ones are counted and summarised in one
+  line and one AuditEvent when the window closes; at most 4096 peers are
+  tracked. A cross-origin session-cookie refusal draws on the same budget
+  (upstream #3365). Admin-credential failures keep their own lockout.
+- **#3355 framing of the web consoles** (found by the web UI suites).
+  HFS: the console's own Content-Security-Policy still ended in
+  `frame-ancestors 'none'`, and the merged framing layer leaves a directive
+  a handler set alone, so `HFS_UI_FRAME_ANCESTORS` had no effect — every
+  `/ui` response refused framing whatever it listed. The console policy no
+  longer decides framing; the framing layer adds the configured
+  `frame-ancestors` (nobody by default) and `X-Frame-Options`. HTS: the
+  merge had dropped the HTS half, so the standalone `hts` console sent no
+  framing policy and **could be framed** (clickjacking). Ported:
+  `HTS_UI_FRAME_ANCESTORS` (nobody by default). Not adopted: upstream's
+  extra `script-src 'self'` header on HTS pages, which would refuse the
+  fork's inline first-paint theme stamp (HFS pins it by hash). Under `hfs`
+  the terminology pages follow `HFS_UI_FRAME_ANCESTORS`.
+- **zh-Hant:** eight strings the merge and these ports added to en/de/es
+  (sign-in failures, withheld figures, diff budgets, a SQL Library notice).
+
+
+### Also ported from after `ea2988ba3`: #3762 numbers beyond 15 digits
+A decimal written with 16–17 significant digits (`63.502931800000006`, a
+typical computed lab value) was not found by an `eq` search on itself, and
+`ne` matched it: the indexer kept ~15 digits (`Decimal::try_from(f64)`) and
+the `eq` range `[v − ½·10⁻ᵖ, v + ½·10⁻ᵖ)` collapsed to nothing when the
+precision is finer than the `f64` spacing. Now the number goes through its
+text in both directions (the index holds the same `f64` as the resource),
+the upper bound becomes the next `f64` when it would collapse, and the
+canonical-unit range (`kg`→`g`, the offset `Cel`→`K`) is built by one
+shared function that keeps it non-empty. Covers number and quantity search
+on SQLite, PostgreSQL (and the Elasticsearch / MongoDB paths, which use the
+same predicate). **Values already indexed keep their rounded value until
+reindexed**: after the upgrade, run a reindex of the types with decimal
+search values (Observation, RiskAssessment, …) from the Jobs page.
+
+### Tests adapted
+The stage-4 merge brought in upstream suites that had never been run
+against the fork (no PR, so no CI): 39 tests of the rest+hfs selection
+failed on the merged branch. Besides the ports above:
+- `search_in_expansion_failure` (#3481) runs under
+  `HFS_SEARCH_TERMINOLOGY_FAIL=open` (upstream's lenient default); the fork's
+  status table is kept (`410`/`501` from the terminology server → `503`, a
+  `too-costly` OperationOutcome on a `400` → `400`), and the strict error now
+  names the parameter as written (`search parameter 'subject.gender:in' could
+  not be resolved: …`).
+- `sof_operation_audit`, `export_job_confinement`: server-wide
+  SQL-on-FHIR needs `system/*.r` / `user/*.r` in the fork, so the narrow
+  tokens became wildcard ones; refusals are the scope layer's.
+- `compartment_search_audit` (#3318): the fork's audit classifier already
+  records a compartment search as a query; its subtype is `search-type` and an
+  instance history follows the Query pattern (no resource entity).
+- `read_only_system_role_refusals`: a system read role may read reindex
+  status in the fork (console viewer), so that call is `404`, not `403`.
+- `handler_denial_audit`: a refused batch entry is outcome `4` in the fork.
+- Web UI suites (`helios-ui`, `helios-hts-ui`, never run on stage 4
+  before): `auth_posture_figures_http` (#3323) and the diff-budget tests of
+  `router_http` select the fork's design-system markup (`ds-` classes, KPI
+  row, `61,400` not `61.4k`); `frame_headers_*` (#3355) check one
+  `frame-ancestors` policy next to the console's own script policy;
+  `sql_tables_terminology_scope_http` (#3369) likewise (`ds-badge` chips);
+  the ui-chrome `script_policy` test exempts the hashed theme stamp and
+  checks the console still pins it; `login_callback_failure_http` finds the fixed sentence on the fork's
+  sign-in error page; hts-ui `detail_lookup_paging` (#3374) leaves the
+  fork's targeted `?_id=` probe out of its paging log and expects the fork's
+  `404` not-found page.
+- Two stale fork copies of bulk-submit tests (#3309 path prefixes and
+  manifest origin), a terminology fixture without `resourceType` (#3481),
+  a unit-test flake on the shared HTTP pool, and `hfs/tests/shutdown_signal`
+  (its `Host: x` probe is answered `421` by the #3342 allow-list).
+- **Ignored pending a decision (3):** `history_scopes` ×2 and
+  `system_level_operation_scopes::system_history_needs_an_all_resource_search_grant`
+  — upstream #3428 authorizes type and system history with the *search*
+  permission; the fork still uses read for direct requests (a Bundle entry
+  already follows #3428, so the two disagree).
+
+From the merge itself:
+Bulk-submit suites (jwe, jwe_inflate, jwks, oauth) take the upstream
+versions (the implementation is upstream egress now); duplicated tests from
+the merge removed (`auth/config.rs`, `chain_access.rs`); upstream suites
+building `AuthMiddlewareState` / `AuditMiddlewareState` / bundles get the
+fork fields; the per-tenant dispatch share assertions removed (#3341/#3345
+not adopted); `stored_profile_lifecycle.rs` removed (#3294/#3315 not
+adopted). On `hm/upstream-stage4-finish`: the #3367 transport tests run
+again, `terminology_integration` asserts the #3466 outcome instead of the
+fork's silent drop, the web-login unit tests use the `__Host-` names.
+
+### Behaviour changes clients may notice
+- Audit: failed authentications beyond 10 per peer per minute are summarised,
+  not recorded one by one.
+- Search: under `HFS_SEARCH_TERMINOLOGY_FAIL=open` the searchset carries an
+  `incomplete` outcome entry for a dropped parameter, and `Prefer:
+  handling=strict` fails instead of dropping. An `_include` of a type the
+  token may not read is named in the "omitted types" outcome whether or not
+  such a resource exists. `eq`/`ne` on 16–17-digit decimals now match as
+  written (after a reindex for stored data).
+- Terminology: a remote terminology response over 64 MiB fails the call
+  (search: `422`).
+- Auth: a request carrying the HFS_AUTH web-login cookie from another origin
+  (a sibling subdomain included) is `401` on every method; after the
+  upgrade the web-login cookie is `__Host-hfs_session` on HTTPS, so web-login
+  users sign in once more (the console's own sign-in is unchanged). A
+  callback failing on the server side is `502` without detail.
+- Audit: a handler's 403 after a scope grant leaves an extra outcome-8 event.
+- HTS console: refuses framing by default (`X-Frame-Options: DENY`,
+  `frame-ancestors 'none'`); a deployment that embeds it sets
+  `HTS_UI_FRAME_ANCESTORS`.
+- From the upstream merge itself: panicked handler → `500` OperationOutcome
+  (#3366); requests to a host not in `HFS_ALLOWED_HOSTS` → `421` when that is
+  set (unset: no check on a non-loopback bind); reads of a deleted resource
+  under a `patient/` scope → `403` (#3349); a JSON Patch `copy`/`move` needs
+  read (#3600); a written `active` Subscription is activated through the
+  handshake (#3433); the HFS web UI refuses framing (#3355); HTS 500s
+  carry no internal text (#3353); per-tenant Subscription cap (1000); an
+  email Subscription is refused unless its domain is listed in
+  `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS` (#3327).
+
+### Environment
+Opt-in (unset keeps today's behaviour): `HFS_ALLOWED_HOSTS` (unset: loopback
+names and the `HFS_BASE_URL` host on a loopback bind, no check on any other
+bind — the containers bind `0.0.0.0`), `HFS_AUTH_REQUIRE_TENANT_CLAIM`
+(false), `HFS_TRUSTED_PROXIES`, `HFS_PG_CHANNEL_BINDING`.
+
+New limits with a default (each can be raised):
+`HFS_TERMINOLOGY_MAX_RESPONSE_BYTES` (64 MiB), `HFS_UI_FRAME_ANCESTORS`
+(unset: no framing of `/ui`), `HTS_UI_FRAME_ANCESTORS` (standalone `hts`;
+unset: no framing of `/ui/hts`), `HFS_LARGE_BUNDLE_CONCURRENCY` (2 on SQLite),
+`HFS_SUBSCRIPTION_MAX_SUBSCRIPTIONS_PER_TENANT` (1000),
+`HFS_SUBSCRIPTION_WS_MAX_QUEUED_BYTES` (256 MiB),
+`HFS_SUBSCRIPTION_WS_MAX_UNBOUND_CONNECTIONS` (256), the bulk-export /
+bulk-submit / `$nl-search` budgets (`HFS_EXPORT_*`, `HFS_BULK_SUBMIT_*`,
+`HFS_NL_SEARCH_GLOBAL_DAILY_LIMIT`).
+
+**Needs a setting if used:** `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS`
+— unset, *every email Subscription is refused* (upstream #3327). A
+deployment with email channels must list its domains (or `*`).
+
+Parsed and validated but without effect (the fork's cluster engine,
+#3341/#3345 not adopted): `HFS_SUBSCRIPTION_DISPATCH_CONCURRENCY_PER_TENANT`,
+`HFS_SUBSCRIPTION_EVENT_QUEUE_CAPACITY_PER_TENANT`.
+
+### Migrations
+HFS PostgreSQL: none (schema 57, 18 hm migrations). HTS: one-time native
+ConceptMap authority-rank backfill (ledger marker
+`#migration:native-concept-map-authority-rank-3158`). After the upgrade:
+the #3762 reindex above.
+
+### Verification
+Local, on `hm/upstream-stage4-finish` (toolchain 1.100.0, the CI
+selections of `.github/scripts/hm-test-args.py`):
+
+- `cargo fmt`; clippy with the production feature set and with every
+  persistence backend (`-D warnings`, the CI allow-list): clean.
+- rest + hfs (docker-free selection, 188 targets): 3,498 passed, 0 failed,
+  6 ignored (the 3 #3428 tests above and 3 ignored upstream).
+- persistence, SQLite (37 targets): 2,935 passed, 0 failed, 6 ignored;
+  the #3762 tests included.
+- persistence, PostgreSQL 16 (`postgres_tests` and the other PG suites
+  against a throwaway server): 3,439 passed, 1 failed (below), 9
+  ignored. On the first run 48 tests failed with connection or testcontainer start-up timeouts
+  (host load 25–36); 47 of them passed when run again.
+  `postgres_2075_broad_prepared_count_skips_negative_source_probes` still
+  times out: its fixture inserts 262,145 index rows under the pool's 30 s
+  `statement_timeout`, and one such insert alone took 16 s on that host.
+  Nothing on this branch touches the schema, indexes or triggers of
+  `search_index`. **To confirm in CI** (the hm-ci PostgreSQL job).
+- services + web UI (CI job `services+ui`: auth, admin-auth, audit,
+  subscriptions, ui, ui-chrome, hts-ui, terminology): 2,748 passed, 0 failed (97 targets).
+  Before the fixes above, 21 tests of this job failed (#3355 framing,
+  zh-Hant parity, and suites written against upstream markup).
+- hts: 1,502 passed, **16 failed, all already failing on the stage-4
+  merge** (`092c8ee2a`, run on a clean checkout: the same 16 tests, the same
+  messages). They are HTS suites of the merge never run against the fork:
+  Host allow-list `421` in `embedded_tx_is_byte_identical_to_standalone`
+  and `admin_api::browser_sign_in_session_and_sign_out` (#3342), the ECL
+  compose budget (`ecl_compose_budget` ×5), element-name write checks
+  (`element_name_writes` ×3), abandoned-request caches (×2), cached
+  `$expand` misses (×2), the batch-validate fault text and SNOMED
+  association ranking. **Open: stage 4 is not ready to merge until these
+  are fixed or adapted.**
+- Not run here: the clippy `--all-features` job, the Playwright UI suites
+  (the console CSP change keeps the theme-stamp hash; `no-cdn.spec.ts`
+  reads it from the joined header), MongoDB/Elasticsearch suites (no
+  change to those backends beyond the shared #3762 range code, which their
+  unit tests cover).
+
+### Production-data rehearsal and bench
+**Not run yet.** The production-data rehearsal (2026-12-10 dumps, as
+in stages 1–3) and the release bench against stage 3 are still to do: the
+build host was shared at load 20–36 throughout, which would make a bench
+meaningless and a rehearsal start-up time unrepresentative. Expected from
+the code: no HFS schema change (57, 18 hm migrations), one HTS ledger
+backfill (#3158), and the #3762 reindex of number/quantity types as an
+optional follow-up.
