@@ -68,7 +68,12 @@ async fn search(
         .get("_offset")
         .map(|value| value.parse().unwrap())
         .unwrap_or(0);
-    upstream.offsets.lock().await.push(offset);
+    // The fork first tries a targeted `?_id=` search (an HTS that ignores it
+    // answers with an unfiltered first page, as here). Only the paging that
+    // follows is what these tests are about, so the probe is not recorded.
+    if !params.contains_key("_id") {
+        upstream.offsets.lock().await.push(offset);
+    }
     let end = STORED.min(offset + count.min(upstream.page_size));
     let entries: Vec<Value> = (offset.min(end)..end)
         .map(|index| json!({ "resource": concept_map(index) }))
@@ -141,7 +146,9 @@ async fn ui_against(page_size: usize, links: bool) -> (Router, Arc<Mutex<Vec<usi
     )
 }
 
-async fn detail(app: &Router, id: &str) -> String {
+/// The detail page of `id`, answered with `status`: `200`, or `404` for an id
+/// no page holds (the fork renders its not-found page shell with that status).
+async fn detail_with(app: &Router, id: &str, status: StatusCode) -> String {
     let response = app
         .clone()
         .oneshot(
@@ -152,9 +159,13 @@ async fn detail(app: &Router, id: &str) -> String {
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK, "{id}");
+    assert_eq!(response.status(), status, "{id}");
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+async fn detail(app: &Router, id: &str) -> String {
+    detail_with(app, id, StatusCode::OK).await
 }
 
 #[tokio::test]
@@ -175,7 +186,7 @@ async fn a_resource_after_a_page_that_ended_early_is_found() {
 async fn the_lookup_stops_at_the_page_with_no_next_link() {
     let (app, offsets) = ui_against(3, true).await;
 
-    let missing = detail(&app, "no-such-map").await;
+    let missing = detail_with(&app, "no-such-map", StatusCode::NOT_FOUND).await;
     assert!(!missing.contains("http://example.org/cm/"), "{missing}");
     // Four pages hold the 11 stored maps; the last one links no further.
     // The page may run the lookup more than once; each run reads all four.
@@ -195,7 +206,7 @@ async fn an_upstream_without_links_is_read_by_page_length() {
     let last = detail(&app, "paged-10").await;
     assert!(last.contains("http://example.org/cm/paged-10"));
 
-    let missing = detail(&app, "no-such-map").await;
+    let missing = detail_with(&app, "no-such-map", StatusCode::NOT_FOUND).await;
     assert!(!missing.contains("http://example.org/cm/"), "{missing}");
     // No request went past the first, short page.
     let offsets = offsets.lock().await;

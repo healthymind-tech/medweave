@@ -1123,11 +1123,22 @@ impl HttpTransport for ReqwestTransport {
     }
 }
 
+/// The transport of the server's own terminology client, shared by every
+/// caller.
+#[cfg(not(test))]
 fn shared_transport() -> Arc<dyn HttpTransport> {
     static TRANSPORT: std::sync::OnceLock<Arc<ReqwestTransport>> = std::sync::OnceLock::new();
     TRANSPORT
         .get_or_init(|| Arc::new(ReqwestTransport::new()))
         .clone()
+}
+
+/// Unit tests run each on a runtime of its own: a pooled connection made on a
+/// finished test's runtime fails the next request to a reused port ("runtime
+/// dropped the dispatch task"), so each test client gets its own transport.
+#[cfg(test)]
+fn shared_transport() -> Arc<dyn HttpTransport> {
+    Arc::new(ReqwestTransport::new())
 }
 
 fn guarded_transport() -> Arc<dyn HttpTransport> {
@@ -1807,6 +1818,7 @@ mod tests {
     #[test]
     fn test_extract_flattens_nested_contains() {
         let response = json!({
+            "resourceType": "ValueSet",
             "expansion": {
                 "contains": [{
                     "system": "http://hl7.org/fhir/sid/icd-10-cm", "code": "E11",

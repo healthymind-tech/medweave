@@ -335,12 +335,28 @@ async fn a_refused_batch_entry_leaves_a_denial() {
         "{body}"
     );
 
+    // Fork: a refused request (4xx) is audited with outcome `4` (minor
+    // failure, `helios_audit::rest_event::outcome_for_status`); upstream
+    // records `8`. Either way there is exactly one failed per-entry event.
+    let failures = || -> Vec<Value> {
+        handler_sink
+            .all()
+            .into_iter()
+            .filter(|e| e["outcome"] == "4" || e["outcome"] == "8")
+            .collect()
+    };
     for _ in 0..100 {
-        if !handler_sink.denials().is_empty() {
+        if !failures().is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let denials = handler_sink.denials();
+    let denials = failures();
     assert_eq!(denials.len(), 1, "{:#?}", handler_sink.all());
+    assert!(
+        denials[0]["outcomeDesc"]
+            .as_str()
+            .is_some_and(|d| d.starts_with("Insufficient scope for search on Patient")),
+        "{denials:#?}"
+    );
 }

@@ -191,7 +191,7 @@ async fn reads_from(scopes: Option<&str>) -> (String, Arc<Hits>) {
 fn row(reads_from: &str, alias: &str) -> String {
     let start = reads_from
         .find(&format!(
-            r#"<code class="lib-tables__alias">{alias}</code>"#
+            r#"<code class="ds-lib-tables__alias">{alias}</code>"#
         ))
         .unwrap_or_else(|| panic!("no row for {alias}: {reads_from}"));
     let row_start = reads_from[..start].rfind("<li").unwrap();
@@ -204,13 +204,13 @@ fn assert_not_looked_up(reads_from: &str, alias: &str) {
     assert!(row.contains("Not looked up"), "{row}");
     assert!(row.contains("row--alert"), "{row}");
     assert!(!row.contains("Not found"), "{row}");
-    assert!(!row.contains("tag--type"), "{row}");
+    assert!(!row.contains("ds-badge--type"), "{row}");
 }
 
 fn assert_value_set_shown(reads_from: &str) {
     let cardio = row(reads_from, "cardio");
     assert!(
-        cardio.contains(r#"<span class="tag tag--type">ValueSet</span>"#),
+        cardio.contains(r#"<span class="ds-badge ds-badge--type">ValueSet</span>"#),
         "{cardio}"
     );
     assert!(cardio.contains("Cardiology codes"), "{cardio}");
@@ -219,7 +219,7 @@ fn assert_value_set_shown(reads_from: &str) {
 fn assert_concept_map_shown(reads_from: &str) {
     let icd = row(reads_from, "icd");
     assert!(
-        icd.contains(r#"<span class="tag tag--type">ConceptMap</span>"#),
+        icd.contains(r#"<span class="ds-badge ds-badge--type">ConceptMap</span>"#),
         "{icd}"
     );
     assert!(icd.contains("IdsToIcd"), "{icd}");

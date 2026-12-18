@@ -33,6 +33,9 @@ use serde_json::{Value, json};
 const USER_OBSERVATION: &str = "user-observation-token";
 /// `user/Patient.rs`, no launch patient.
 const USER_PATIENT: &str = "user-patient-token";
+/// `user/*.rs`, no launch patient. In the fork only such a token may start a
+/// server-wide `$sql-export` (it reads every type).
+const USER_ALL: &str = "user-all-token";
 /// `patient/*.rs` with launch patient `pA`.
 const PATIENT_A: &str = "patient-a-token";
 /// `patient/*.rs` with launch patient `pB`.
@@ -59,6 +62,7 @@ impl AuthProvider for StubProvider {
         let (scopes, patient) = match token {
             USER_OBSERVATION => ("user/Observation.rs", None),
             USER_PATIENT => ("user/Patient.rs", None),
+            USER_ALL => ("user/*.rs", None),
             PATIENT_A => ("patient/*.rs", Some("pA")),
             PATIENT_B => ("patient/*.rs", Some("pB")),
             PATIENT_B_OBSERVATION => ("patient/Observation.rs", Some("pB")),
@@ -331,9 +335,12 @@ async fn sql_export_output_needs_the_grant_on_the_types_the_job_read() {
     seed(&harness.backend).await;
     let server = &harness.server;
 
+    // Fork: the kick-off needs a scope that reads every type (`USER_ALL`);
+    // the job records the type it read, and its output then needs a grant on
+    // that type, whichever token of the subject asks.
     let kickoff = server
         .post("/$sql-export")
-        .add_header(AUTHORIZATION, bearer(USER_OBSERVATION))
+        .add_header(AUTHORIZATION, bearer(USER_ALL))
         .add_header(PREFER, HeaderValue::from_static("respond-async"))
         .json(&json!({
             "resourceType": "ViewDefinition",
@@ -354,7 +361,7 @@ async fn sql_export_output_needs_the_grant_on_the_types_the_job_read() {
 
     let mut done = None;
     for _ in 0..100 {
-        let poll = get(server, &status, USER_OBSERVATION).await;
+        let poll = get(server, &status, USER_ALL).await;
         match poll.status_code() {
             StatusCode::ACCEPTED => tokio::time::sleep(Duration::from_millis(50)).await,
             StatusCode::SEE_OTHER => {

@@ -4,6 +4,9 @@
 //! without totals, picker counts or a chart, and the type rails render
 //! without counts. The posture flag and the dashboard provider are both
 //! process-wide, so this binary owns them and every phase runs in one test.
+//!
+//! Selectors follow the fork's design-system markup (`ds-` classes, KPI
+//! row instead of the stat grid); the assertions are upstream's (#3323).
 
 use axum::{Router, body::Body, http::Request, http::StatusCode};
 use http_body_util::BodyExt;
@@ -20,7 +23,7 @@ mod html;
 use html::Dom;
 
 /// Figures chosen so that none of their renderings can appear on a page by
-/// accident: `7,131` in the picker and the rails, `61.4k` stored resources,
+/// accident: `7,131` in the picker and the rails, `61,400` stored resources,
 /// `17` types in use, `23` running exports and `29` active imports.
 const ORGANIZATIONS: u64 = 7_131;
 const STORED: u64 = 61_400;
@@ -96,7 +99,7 @@ async fn get(path: &str) -> Dom {
 /// The visible figures of the stat cards, in card order, unavailable ones
 /// left out.
 fn stat_values(dom: &Dom) -> Vec<String> {
-    dom.all(".stat-grid .stat__value:not(.stat__value--unavailable)")
+    dom.all(".ds-kpi-row .ds-kpi__value:not(.ds-kpi__value--unknown)")
         .iter()
         .map(|value| value.text())
         .collect()
@@ -121,12 +124,12 @@ async fn an_anonymous_bearer_only_browser_is_shown_no_tenant_figures() {
     let home = get("/ui").await;
     home.one(r#"p[data-dash-notice="live"]"#);
     assert_eq!(
-        home.one(r#"#chart-pick [data-pick-name="Organization"] .chart-pick__count"#)
+        home.one(r#"#chart-pick [data-pick-name="Organization"] .ds-chart-pick__count"#)
             .text(),
         "7,131"
     );
     let shown = stat_values(&home);
-    for figure in ["17", "61.4k", "23", "29"] {
+    for figure in ["17", "61,400", "23", "29"] {
         assert!(
             shown.iter().any(|value| value == figure),
             "auth off: {figure} is on a card: {shown:?}"
@@ -139,7 +142,7 @@ async fn an_anonymous_bearer_only_browser_is_shown_no_tenant_figures() {
     for path in RAIL_ROUTES {
         let dom = get(path).await;
         assert_eq!(
-            dom.one(r##"#type-rail-list a.filter-rail__item[data-type="Organization"] .count"##)
+            dom.one(r##"#type-rail-list a.ds-filter-rail__item[data-type="Organization"] .count"##)
                 .text(),
             "7,131",
             "auth off: {path} shows the rail count"
@@ -160,7 +163,7 @@ async fn an_anonymous_bearer_only_browser_is_shown_no_tenant_figures() {
             text.contains("this request carries no verified sign-in"),
             "{path}: the line says why: {text}"
         );
-        for figure in ["7,131", "7131", "61.4k"] {
+        for figure in ["7,131", "7131", "61,400"] {
             assert!(!text.contains(figure), "{path}: {figure} is on the page");
         }
         let shown = stat_values(&dom);
@@ -171,7 +174,7 @@ async fn an_anonymous_bearer_only_browser_is_shown_no_tenant_figures() {
             );
         }
         assert_eq!(
-            dom.count("#dash-chart .stat__value:not(.stat__value--unavailable)"),
+            dom.count("#dash-chart .ds-stat__value:not(.ds-stat__value--unavailable)"),
             0,
             "{path}: no chart total"
         );
@@ -181,17 +184,17 @@ async fn an_anonymous_bearer_only_browser_is_shown_no_tenant_figures() {
             "{path}: the picker offers no type"
         );
         assert_eq!(
-            dom.one("#chart-pick p.chart-pick__none").text(),
+            dom.one("#chart-pick p.ds-chart-pick__none").text(),
             "Resource figures are not shown without a verified sign-in.",
             "{path}"
         );
         assert_eq!(
-            dom.one("#dash-chart .chart-empty").text(),
+            dom.one("#dash-chart .ds-chart-empty").text(),
             "Resource figures are not shown without a verified sign-in.",
             "{path}"
         );
-        assert_eq!(dom.count("svg.chart"), 0, "{path}: nothing is charted");
-        assert_eq!(dom.count(".chart-legend li"), 0, "{path}: no legend");
+        assert_eq!(dom.count("svg.ds-chart"), 0, "{path}: nothing is charted");
+        assert_eq!(dom.count(".ds-chart-legend li"), 0, "{path}: no legend");
         let live = dom.one("#dash-live");
         assert!(
             !live.has_attr("hx-get") && !live.has_attr("data-dash-refresh"),
@@ -205,13 +208,13 @@ async fn an_anonymous_bearer_only_browser_is_shown_no_tenant_figures() {
     }
     let spanish = get("/ui?lang=es").await;
     assert_eq!(
-        spanish.one("#dash-chart .chart-empty").text(),
+        spanish.one("#dash-chart .ds-chart-empty").text(),
         "Las cifras de recursos no se muestran sin un inicio de sesión verificado."
     );
 
     for path in RAIL_ROUTES {
         let dom = get(path).await;
-        dom.one(r##"#type-rail-list a.filter-rail__item[data-type="Organization"]"##);
+        dom.one(r##"#type-rail-list a.ds-filter-rail__item[data-type="Organization"]"##);
         assert_eq!(dom.count(".count"), 0, "{path}: the rail carries no count");
         assert!(!dom.text().contains("7,131"), "{path}");
     }

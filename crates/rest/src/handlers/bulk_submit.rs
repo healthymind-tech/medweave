@@ -1926,7 +1926,11 @@ mod tests {
         assert!(!err.contains("secret123"), "{err}");
         assert!(!err.contains("  "), "single-spaced: {err}");
 
-        let mapped = outbound(&["https://auth.example=t1|t2"]);
+        // The manifest's location must be mapped too (upstream #3309).
+        let mapped = outbound(&[
+            "https://auth.example=t1|t2",
+            "https://provider.example=t1|t2",
+        ]);
         assert_eq!(refusal(&mapped, "t1"), None);
         assert_eq!(refusal(&mapped, "t2"), None);
         let err = refusal(&mapped, "t3").expect("another tenant is refused");

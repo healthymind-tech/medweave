@@ -5935,7 +5935,8 @@ mod tests {
         for bad in [
             "https://auth.example",
             "https://auth.example=",
-            "https://auth.example/realm=t1",
+            // A path prefix is a valid location (upstream #3309); a query is not.
+            "https://auth.example/realm?x=t1",
             "not a url=t1",
         ] {
             let cfg = BulkSubmitConfig {

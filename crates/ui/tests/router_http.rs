@@ -3919,11 +3919,13 @@ async fn a_diff_past_its_budgets_is_truncated_with_a_notice() {
     .await;
 
     assert_eq!(
-        html.matches(r#"class="diff-line diff-line--"#).count(),
+        html.matches(r#"class="ds-diff-line ds-diff-line--"#)
+            .count(),
         4_000
     );
     assert_eq!(
-        html.matches(r#"class="diff-change diff-change--"#).count(),
+        html.matches(r#"class="ds-diff-change ds-diff-change--"#)
+            .count(),
         1_000
     );
     assert_eq!(html.matches("diff__truncated").count(), 2);
@@ -3962,7 +3964,8 @@ async fn a_diff_under_a_long_key_does_not_repeat_the_key_in_every_row() {
     .await;
 
     assert_eq!(
-        html.matches(r#"class="diff-change diff-change--"#).count(),
+        html.matches(r#"class="ds-diff-change ds-diff-change--"#)
+            .count(),
         1_000
     );
     assert!(html.contains("/a999</code>"));

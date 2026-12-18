@@ -267,11 +267,20 @@ async fn the_read_only_role_is_refused_reindex() {
         .await;
     assert_forbidden_naming(&by_type, "system/reindex");
 
+    // Fork decision: reading reindex jobs also accepts a system read scope
+    // (a console viewer sees the endpoint's rebuilds, see
+    // `handlers/reindex.rs` § Authorization), so the status of an unknown job
+    // is a `404`, not a `403`. Starting and cancelling stay refused.
     let status = server
         .get("/$reindex-status/any")
         .add_header(AUTHORIZATION, bearer(READ_ONLY))
         .await;
-    assert_forbidden_naming(&status, "system/reindex");
+    assert_eq!(
+        status.status_code(),
+        StatusCode::NOT_FOUND,
+        "{}",
+        status.text()
+    );
 
     let cancel = server
         .delete("/$reindex-status/any")

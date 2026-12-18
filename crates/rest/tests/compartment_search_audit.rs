@@ -147,7 +147,10 @@ async fn compartment_search_is_audited_as_a_search() {
     ] {
         let event = audited_get(&server, &sink, path).await;
         assert_eq!(action(&event), Some("E"), "{path}: action");
-        assert_eq!(subtypes(&event), ["search"], "{path}: subtype");
+        // Fork: the subtype is the `restful-interaction` code of the
+        // classified interaction (`helios_audit::interaction`); a compartment
+        // search is a `search-type` on the target type (upstream: `search`).
+        assert_eq!(subtypes(&event), ["search-type"], "{path}: subtype");
         assert_eq!(
             entity_references(&event, "2"),
             Vec::<String>::new(),
@@ -171,8 +174,11 @@ async fn read_and_instance_history_of_the_compartment_resource_keep_their_entity
     assert_eq!(entity_references(&read, "2"), ["Patient/p1"]);
     assert_eq!(entity_references(&read, "1"), ["Patient/p1"]);
 
+    // Fork: an instance history is recorded on the BALP Query pattern (a
+    // query entity carrying the request) with the patient entity; it does
+    // not add a resource entity as upstream does.
     let history = audited_get(&server, &sink, "/Patient/p1/_history").await;
     assert_eq!(action(&history), Some("E"));
-    assert_eq!(entity_references(&history, "2"), ["Patient/p1"]);
+    assert_eq!(subtypes(&history), ["history-instance"]);
     assert_eq!(entity_references(&history, "1"), ["Patient/p1"]);
 }
