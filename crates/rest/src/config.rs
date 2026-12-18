@@ -52,7 +52,7 @@
 //! | `HFS_VALIDATION_CONSTRAINTS` | true | Evaluate FHIRPath invariants |
 //! | `HFS_VALIDATION_CONSTRAINT_BUDGET_MS` | 10000 | Time one resource's FHIRPath invariants may take; the ones not reached are reported as one error (0 = no limit) |
 //! | `HFS_VALIDATION_SUPPRESS_CONSTRAINTS` | dom-6 | Comma-separated constraint ids to skip |
-//! | `HFS_VALIDATION_TERMINOLOGY` | embedded | Required-binding checks: embedded (offline FHIR core value sets), remote (`$validate-code` against `HFS_TERMINOLOGY_SERVER`), or off |
+//! | `HFS_VALIDATION_TERMINOLOGY` | auto | Required-binding checks: embedded (offline FHIR core value sets), remote (`$validate-code` against `HFS_TERMINOLOGY_SERVER`), or off; auto (the default) is remote when a terminology service is configured, else embedded |
 //! | `HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS` | 3000 | Per-check terminology timeout |
 //! | `HFS_VALIDATION_TERMINOLOGY_FAIL` | open | Terminology outage posture: open (warn) or closed (error) |
 //! | `HFS_VALIDATION_THREADS` | half the CPUs | Threads write-path validation runs on, off the async workers; a Bundle's entries are validated in parallel chunks on them. `0` validates on the request's task |
@@ -887,12 +887,14 @@ pub struct ValidationConfig {
     pub constraint_budget_ms: u64,
     /// Constraint ids never evaluated (comma-separated in the env var).
     pub suppress_constraints: Vec<String>,
-    /// Terminology binding checking: `embedded` (default — offline checks
-    /// against the FHIR core value sets embedded in helios-fhir-validator),
-    /// `remote` (embedded core value sets first, then
-    /// `HFS_TERMINOLOGY_SERVER`'s `ValueSet/$validate-code` for everything
-    /// the pack cannot judge), `remote-only` (every binding goes to the
-    /// server), or `off`.
+    /// Terminology binding checking: `auto` (default — `remote` when a
+    /// terminology service is configured, `HFS_TERMINOLOGY_SERVER` or the
+    /// embedded HTS, else `embedded`), `embedded` (offline checks against
+    /// the FHIR core value sets embedded in helios-fhir-validator: LOINC,
+    /// SNOMED CT and UCUM codes are not checked), `remote` (embedded core
+    /// value sets first, then the terminology service's
+    /// `ValueSet/$validate-code` for everything the pack cannot judge),
+    /// `remote-only` (every binding goes to the server), or `off`.
     pub terminology: String,
     /// Per-check terminology timeout, in milliseconds.
     pub terminology_timeout_ms: u64,
@@ -1001,7 +1003,7 @@ impl Default for ValidationConfig {
             constraints: true,
             constraint_budget_ms: 10_000,
             suppress_constraints: vec!["dom-6".to_string()],
-            terminology: "embedded".to_string(),
+            terminology: "auto".to_string(),
             terminology_timeout_ms: 3000,
             terminology_fail: "open".to_string(),
             display_issues: "warning".to_string(),
@@ -1149,10 +1151,10 @@ impl ValidationConfig {
         }
         if !matches!(
             self.terminology.as_str(),
-            "off" | "embedded" | "remote" | "remote-only"
+            "auto" | "off" | "embedded" | "remote" | "remote-only"
         ) {
             errors.push(format!(
-                "HFS_VALIDATION_TERMINOLOGY '{}' invalid (expected off|embedded|remote|remote-only)",
+                "HFS_VALIDATION_TERMINOLOGY '{}' invalid (expected auto|off|embedded|remote|remote-only)",
                 self.terminology
             ));
         }
@@ -4008,6 +4010,41 @@ mod tests {
     fn test_validate_valid() {
         let config = ServerConfig::default();
         assert!(config.validate().is_ok());
+    }
+
+    /// `HFS_VALIDATION_TERMINOLOGY` defaults to `auto`, which needs no
+    /// terminology service (it falls back to the embedded core value sets);
+    /// an explicit `remote` still does.
+    #[test]
+    fn validation_terminology_defaults_to_auto() {
+        let config = ServerConfig::default();
+        assert_eq!(config.validation.terminology, "auto");
+        assert!(config.terminology_server.is_none() && !config.terminology_embedded);
+        assert!(config.validate().is_ok());
+
+        for mode in ["remote", "remote-only"] {
+            let mut config = ServerConfig::default();
+            config.validation.terminology = mode.into();
+            let errors = config.validate().expect_err(mode);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.contains("requires HFS_TERMINOLOGY_SERVER")),
+                "{errors:?}"
+            );
+            config.terminology_server = Some("http://hts:8090".into());
+            assert!(config.validate().is_ok(), "{mode} with a server");
+        }
+
+        let mut config = ServerConfig::default();
+        config.validation.terminology = "sometimes".into();
+        let errors = config.validate().expect_err("invalid mode");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("expected auto|off|embedded|remote|remote-only")),
+            "{errors:?}"
+        );
     }
 
     /// `HFS_DEFAULT_TENANT=__system__` is the #317 isolation hole in

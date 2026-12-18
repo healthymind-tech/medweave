@@ -61,6 +61,7 @@ in the go-live ticket. "Owner" is a role; fill in names per site.
 - [ ] IGs installed at the versions the senders use ([ig-update-sop.md](ig-update-sop.md)); examples validate
 - [ ] XML senders: a sample of each sender's real messages passes `$validate`. Child elements out of the FHIR order are errors (as the HL7 validator reports them), so under `enforce` such writes get `422`. If a sender cannot be fixed before go-live, set `HFS_VALIDATION_XML_ELEMENT_ORDER=warning` (accepted and logged as a warning; server-wide) and track the fix; do not use `off`, which hides the issue
 - [ ] `HFS_VALIDATION_MODE` decided per integration (off / log / enforce) and documented
+- [ ] `HFS_VALIDATION_TERMINOLOGY=remote` (the production compose file and Kubernetes config set it): LOINC, SNOMED CT and UCUM codes are only checked against HTS in remote mode; `embedded` checks the FHIR core value sets only. The default, `auto`, is remote whenever a terminology service is configured
 - [ ] Custom SearchParameters the hospital needs installed and reindexed
 
 ## H. Functional acceptance

@@ -16,7 +16,9 @@ data:
   HFS_TERMINOLOGY_TIMEOUT_SECS: "30"
   HFS_VALIDATION_MODE: "off"
   HFS_VALIDATION_STORED_PROFILES: "true"
-  HFS_VALIDATION_TERMINOLOGY: embedded
+  # Core value sets locally, then HTS. LOINC, SNOMED CT and UCUM codes are
+  # only checked in remote mode; "embedded" checks the FHIR core value sets only.
+  HFS_VALIDATION_TERMINOLOGY: remote
   HFS_ADMIN_UI: "true"
   HFS_ADMIN_COOKIE_SECURE: "true"
   HFS_ADMIN_TRUSTED_PROXIES: 10.0.0.0/8
