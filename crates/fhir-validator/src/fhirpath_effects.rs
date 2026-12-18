@@ -563,6 +563,18 @@ fn evaluate_at(
     let path = scope.path;
     let relative = path.split_once('.').map(|(_, rest)| rest).unwrap_or("");
     if relative.is_empty() {
+        // At the root `%context` is the resource itself.
+        let rooted;
+        let context = if scope.expression.contains("%context")
+            && let Some(this) = context.this.as_deref()
+        {
+            let mut c = context.clone();
+            c.set_variable_result("context", this.clone());
+            rooted = c;
+            &rooted
+        } else {
+            context
+        };
         return match helios_fhirpath::evaluator::evaluate(ast, context, None) {
             Ok(result) => coerce(result, scope.empty_fails),
             Err(e) => ConstraintOutcome::NotEvaluable(format!("evaluation error: {e}")),
@@ -647,6 +659,17 @@ fn evaluate_at(
 fn effective_expression<'a>(id: &str, expression: &'a str) -> Cow<'a, str> {
     if id == "txt-2" && expression.trim() == "htmlChecks()" {
         return Cow::Borrowed("htmlChecks2()");
+    }
+    // R4 and R4B publish que-12 as `enableWhen.count() > 2`, against its own
+    // text ("more than one enableWhen"); the HL7 validator reads `> 1`.
+    if id == "que-12" && expression.contains("enableWhen.count() > 2") {
+        return Cow::Owned(expression.replace("enableWhen.count() > 2", "enableWhen.count() > 1"));
+    }
+    // R4 publishes que-7 as `answer is Boolean`: the System type, which a
+    // FHIR `answerBoolean` is not, so every `exists` condition failed. R4B
+    // on read `answer is boolean`, as the HL7 validator judges R4 too.
+    if id == "que-7" && expression.contains("answer is Boolean") {
+        return Cow::Owned(expression.replace("answer is Boolean", "answer is boolean"));
     }
     if expression.contains(".as(") {
         return Cow::Owned(expression.replace(".as(", ".ofType("));

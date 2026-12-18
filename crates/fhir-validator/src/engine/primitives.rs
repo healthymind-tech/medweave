@@ -53,7 +53,7 @@
 //! carrying a `\d`/`\w` pattern in some future primitive would land outside it,
 //! so the invariant has to be rechecked when the packs change.
 
-use super::errors::{self, ErrorKind};
+use super::errors::{self, ErrorKind, Severity};
 use super::walk::WalkCtx;
 use crate::schema::FhirSchema;
 use regex::bytes::{Regex, RegexBuilder};
@@ -133,6 +133,30 @@ pub(super) fn validate_primitive(ctx: &mut WalkCtx<'_>, schema: &FhirSchema, dat
         return;
     }
 
+    // base64Binary: whitespace is tolerated with a warning in every release
+    // (R4's pattern allows it, R5's does not; the HL7 validator accepts it
+    // everywhere: line-wrapped base64 from v2 and CDA documents is common),
+    // and what remains must be base64.
+    if type_name == "base64Binary"
+        && let Some(s) = data.as_str()
+    {
+        let compact: String = s.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        if !is_base64(&compact) {
+            ctx.error(
+                ErrorKind::PrimitiveValue,
+                errors::msg_primitive_regex(type_name, s),
+            );
+        } else if compact.len() != s.len() {
+            ctx.error_with_severity(
+                ErrorKind::PrimitiveValue,
+                "Base64 encoded values SHOULD not contain any whitespace (per RFC 4648)"
+                    .to_string(),
+                Severity::Warning,
+            );
+        }
+        return;
+    }
+
     if let Some(pattern) = &schema.regex
         && let Some(s) = data.as_str()
         && let Some(re) = compiled(pattern)
@@ -141,6 +165,37 @@ pub(super) fn validate_primitive(ctx: &mut WalkCtx<'_>, schema: &FhirSchema, dat
         ctx.error(
             ErrorKind::PrimitiveValue,
             errors::msg_primitive_regex(type_name, s),
+        );
+        return;
+    }
+
+    // A `urn:uuid:` names a UUID, written in lower case (the `uuid` type's
+    // own pattern says so; a `uri`, `url` or `canonical` is held to it too,
+    // as the HL7 validator does).
+    if matches!(type_name, "uri" | "url" | "canonical")
+        && let Some(uuid) = data.as_str().and_then(|s| s.strip_prefix("urn:uuid:"))
+        && !is_lowercase_uuid(uuid)
+    {
+        ctx.error(
+            ErrorKind::PrimitiveValue,
+            format!("UUIDs must be valid and lowercase ({uuid})"),
+        );
+        return;
+    }
+
+    // A canonical names a resource by its canonical URL: absolute, or a
+    // `#fragment` to a contained resource ("Library/x" is neither; the HL7
+    // validator rejects it).
+    if type_name == "canonical"
+        && let Some(url) = data.as_str()
+        && !url.starts_with('#')
+        && !has_scheme(url)
+    {
+        ctx.error(
+            ErrorKind::PrimitiveValue,
+            format!(
+                "Canonical URLs must be absolute URLs if they are not fragment references ({url})"
+            ),
         );
         return;
     }
@@ -226,6 +281,36 @@ fn has_leap_second(type_name: &str, value: &str) -> bool {
     time.split(':')
         .nth(2)
         .is_some_and(|seconds| seconds.starts_with("60"))
+}
+
+/// Whether `s` is base64 as the HL7 validator judges a base64Binary: the
+/// RFC 4648 alphabet and `=`, in groups of four. Misplaced padding is left
+/// to the decoding checks (an Attachment's data is decoded and reported
+/// there), as in the HL7 validator, which reports it once.
+fn is_base64(s: &str) -> bool {
+    s.len().is_multiple_of(4)
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+}
+
+/// Whether `url` starts with a URI scheme (`http:`, `urn:`, `mailto:` ...).
+fn has_scheme(url: &str) -> bool {
+    let Some((scheme, _)) = url.split_once(':') else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// `8-4-4-4-12` lower-case hex digits.
+fn is_lowercase_uuid(s: &str) -> bool {
+    let groups: Vec<&str> = s.split('-').collect();
+    groups.len() == 5
+        && groups
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(g, n)| g.len() == n && g.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
 /// A uri in the HL7 FHIR namespace that the HL7 validator cannot resolve

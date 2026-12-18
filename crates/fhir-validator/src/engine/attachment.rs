@@ -50,8 +50,11 @@ pub(super) fn check_attachment(
             ),
         );
     }
-    if let Some(size) = attachment.get("size").and_then(Value::as_u64)
-        && size != decoded.len() as u64
+    // `unsignedInt` up to R4B, `integer64` (a JSON string) from R5.
+    if let Some(size) = attachment.get("size").and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+    }) && size != decoded.len() as u64
     {
         ctx.error(
             ErrorKind::PrimitiveValue,

@@ -289,6 +289,23 @@ fn code_system(cs: &Value, path: &str, errors: &mut Vec<ValidationError>) {
     let concepts = array_of(cs, "concept");
     let count = count_concepts(concepts);
 
+    // A supplement is no version of the code system it supplements: with
+    // that system's url, `url|version` claims to be one.
+    if let (Some(url), Some(supplemented)) = (url, supplements)
+        && supplemented.split('|').next() == Some(url)
+    {
+        let canonical = match str_of(cs, "version") {
+            Some(v) => format!("{url}|{v}"),
+            None => url.to_string(),
+        };
+        err(
+            errors,
+            format!("{path}.url"),
+            format!(
+                "The supplement '{canonical}' has the url of the code system it supplements, so it claims to be a version of that code system. A supplement needs a canonical url of its own"
+            ),
+        );
+    }
     // metaChecks
     if supplements.is_some() {
         if content != Some("supplement") {
