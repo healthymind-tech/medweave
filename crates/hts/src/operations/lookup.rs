@@ -125,22 +125,22 @@ fn lookup_cache_put(cache: &LookupHandlerCache, key: String, value: Arc<Value>) 
     }
 }
 
-/// Iter 7i — Is this canonical request key in the negative cache (the last
-/// observation was `NotFound`)?
-fn lookup_not_found_contains(cache: &NotFoundCache, key: &str) -> bool {
-    cache.read().map(|g| g.contains(key)).unwrap_or(false)
+/// Iter 7i — The message of the `NotFound` this canonical request key was
+/// last answered with, when it is in the negative cache.
+fn lookup_not_found_get(cache: &NotFoundCache, key: &str) -> Option<String> {
+    cache.read().ok()?.get(key).cloned()
 }
 
 /// Iter 7i — Mark this canonical request key as definitively unknown until
 /// the next bundle import wipes the cache. Bounded to
 /// [`NOT_FOUND_CACHE_MAX`] entries so an adversary probing many unique
 /// codes cannot grow the cache without bound.
-fn lookup_not_found_put(cache: &NotFoundCache, key: String) {
+fn lookup_not_found_put(cache: &NotFoundCache, key: String, message: String) {
     if let Ok(mut guard) = cache.write() {
         if guard.len() >= NOT_FOUND_CACHE_MAX {
             return;
         }
-        guard.insert(key);
+        guard.insert(key, message);
     }
 }
 
@@ -198,14 +198,11 @@ pub(crate) async fn process_lookup<B: TerminologyBackend>(
         if let Some(cached) = lookup_cache_get(&state.lookup_handler_cache, key) {
             return Ok((*cached).clone());
         }
-        if lookup_not_found_contains(&state.lookup_not_found_cache, key) {
-            // Reconstruct the same NotFound the slow path would have
-            // produced. Both backends (postgres/code_system.rs:1456 and
-            // sqlite/code_system.rs:1795) use the same `"Concept not found:
-            // {code}"` shape, so match that exactly to keep the cached
-            // negative response byte-identical to a fresh slow-path miss.
-            let code = find_str_param(&params, "code").unwrap_or_default();
-            return Err(HtsError::NotFound(format!("Concept not found: {code}")));
+        if let Some(message) = lookup_not_found_get(&state.lookup_not_found_cache, key) {
+            // The message of the miss that filled the entry, so the cached
+            // answer reads like the fresh one: an unknown CodeSystem is not
+            // reported as an unknown code (upstream #2787).
+            return Err(HtsError::NotFound(message));
         }
     }
     let result = snomed_lookup(state, params).await;
@@ -213,8 +210,8 @@ pub(crate) async fn process_lookup<B: TerminologyBackend>(
         (Ok(value), Some(key)) => {
             lookup_cache_put(&state.lookup_handler_cache, key, Arc::new(value.clone()));
         }
-        (Err(HtsError::NotFound(_)), Some(key)) => {
-            lookup_not_found_put(&state.lookup_not_found_cache, key);
+        (Err(HtsError::NotFound(message)), Some(key)) => {
+            lookup_not_found_put(&state.lookup_not_found_cache, key, message.clone());
         }
         _ => {}
     }

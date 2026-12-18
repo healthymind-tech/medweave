@@ -67,13 +67,17 @@ pub const EXPAND_CACHE_MAX: usize = 2048;
 /// Maximum number of ValueSet URLs to remember as definitively absent.
 pub const NOT_FOUND_CACHE_MAX: usize = 10_000;
 
-/// Negative-result cache: ValueSet URLs that returned 404 on the last expand.
+/// Negative-result cache: requests that were answered 404 on their last
+/// attempt, each with the message of that miss.
 ///
-/// Keyed on the canonical ValueSet URL only (filter/count/offset are irrelevant
-/// — a missing URL is always missing).  Bounded to avoid unbounded growth when
-/// a client probes many non-existent URLs.  Cleared together with
+/// The key says everything the miss depended on: for `$expand` the ValueSet
+/// URL with the version and `date` the request pinned (a miss for one version
+/// or date says nothing about the url, upstream #2787), for `$lookup` the
+/// canonical request key. A hit answers the stored message unchanged, so a
+/// cached miss reads like the fresh one. Bounded to avoid unbounded growth
+/// when a client probes many non-existent URLs. Cleared together with
 /// [`ExpandCache`] after every successful bundle import.
-pub type NotFoundCache = Arc<RwLock<HashSet<String>>>;
+pub type NotFoundCache = Arc<RwLock<HashMap<String, String>>>;
 
 /// Thread-safe per-AppState cache for fully-assembled `$validate-code` JSON
 /// responses (both `CodeSystem/$validate-code` and `ValueSet/$validate-code`).
@@ -251,8 +255,8 @@ pub struct AppState<B: TerminologyBackend> {
     /// Iter 7i — targets LK05 (PG ~50% of SQLite). The positive
     /// [`LookupHandlerCache`] populates only on `Ok(_)`, so each not-found
     /// request paid supplement-resolve + backend lookup + per-system
-    /// language fetch + Parameters builder anyway. This `HashSet<String>`
-    /// of canonical [`build_lookup_cache_key`] strings short-circuits ALL
+    /// language fetch + Parameters builder anyway. This map from canonical
+    /// [`build_lookup_cache_key`] strings to the miss's message short-circuits ALL
     /// of that — same key space as the positive cache, no risk of
     /// stale-positive shadowing because the negative cache is only
     /// consulted after the positive miss.
@@ -352,13 +356,13 @@ impl<B: TerminologyBackend> AppState<B> {
             auto_supplements: true,
             max_search_page_bytes: crate::config::DEFAULT_MAX_SEARCH_PAGE_BYTES,
             expand_cache: Arc::new(RwLock::new(HashMap::new())),
-            not_found_urls: Arc::new(RwLock::new(HashSet::new())),
+            not_found_urls: Arc::new(RwLock::new(HashMap::new())),
             cs_validate_code_handler_cache: Arc::new(RwLock::new(HashMap::new())),
             vs_validate_code_handler_cache: Arc::new(RwLock::new(HashMap::new())),
             expand_handler_cache: Arc::new(RwLock::new(HashMap::new())),
             inline_compose_handler_cache: Arc::new(RwLock::new(HashMap::new())),
             lookup_handler_cache: Arc::new(RwLock::new(HashMap::new())),
-            lookup_not_found_cache: Arc::new(RwLock::new(HashSet::new())),
+            lookup_not_found_cache: Arc::new(RwLock::new(HashMap::new())),
             #[cfg(feature = "sqlite")]
             tx_overlays: Arc::new(crate::tx_overlay::TxOverlayCache::default()),
             is_tx_overlay: false,
