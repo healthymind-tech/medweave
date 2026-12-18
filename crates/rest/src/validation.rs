@@ -3487,6 +3487,9 @@ pub fn to_outcome_issue(error: &ValidationError) -> Issue {
         | ErrorKind::ResourceRule
         | ErrorKind::Signature
         | ErrorKind::UrlUnresolved => IssueType::Invalid,
+        // An XML child element out of order (HL7 validator
+        // Validation_VAL_Profile_OutOfOrder: `invalid`).
+        ErrorKind::ElementOrder => IssueType::Invalid,
         ErrorKind::UnknownSchema | ErrorKind::UnknownProfile => IssueType::NotSupported,
         // Everything structural: unknown-element, shape, cardinality,
         // slicing, choices, wrong container type.
