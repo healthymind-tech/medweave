@@ -1318,3 +1318,58 @@ async fn a_ceiling_below_the_limit_never_lowers_it() {
     let app = capped_app(5, 2, bundles::r4_bundle()).await;
     assert_eq!(expand_status(app, body, Some("10")).await, StatusCode::OK);
 }
+
+/// A `$expand` miss for one version (or under a version pin, or for a date)
+/// is remembered for that same request only: it must not hide the stored
+/// ValueSet from a request that names just its URL, and a repeat of the miss
+/// answers the same message as the first (upstream #2787). The negative cache
+/// was keyed on the url (plus `valueSetVersion`), so `url|9.9` or a
+/// `default-valueset-version` pin to a missing version made the stored
+/// ValueSet answer 404 to everyone until the next write.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expand_miss_for_a_version_does_not_hide_the_value_set() {
+    let url = bundles::LIMBS_VS_URL;
+    let pinned = format!("{url}|9.9");
+    let probes: Vec<(&str, String)> = vec![
+        (
+            "url|version",
+            TestApp::params(&[("url", "valueUri", &pinned)]),
+        ),
+        (
+            "valueSetVersion",
+            TestApp::params(&[
+                ("url", "valueUri", url),
+                ("valueSetVersion", "valueString", "9.9"),
+            ]),
+        ),
+        (
+            "default-valueset-version",
+            TestApp::params(&[
+                ("url", "valueUri", url),
+                ("default-valueset-version", "valueCanonical", &pinned),
+            ]),
+        ),
+    ];
+    let plain = TestApp::params(&[("url", "valueUri", url)]);
+    for (what, probe) in probes {
+        // A fresh server per probe, so each miss is the first one.
+        let app = TestApp::new().await;
+        app.import_bundle_ok(bundles::r4_bundle()).await;
+
+        let (status, fresh) = app.post_fhir("/ValueSet/$expand", probe.clone()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{what}: {fresh}");
+        let (status, cached) = app.post_fhir("/ValueSet/$expand", probe).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{what}: {cached}");
+        assert_eq!(
+            cached, fresh,
+            "{what}: a cached miss reads like the fresh one"
+        );
+
+        let (status, body) = app.post_fhir("/ValueSet/$expand", plain.clone()).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{what}: the miss must not hide the stored ValueSet: {body}"
+        );
+    }
+}

@@ -2247,6 +2247,26 @@ async fn process_expand_cached<B: TerminologyBackend>(
     process_expand_inner(state, params).await
 }
 
+/// Key of a `$expand` miss in [`AppState::not_found_urls`]: the ValueSet URL
+/// plus everything that decides which definition of it the store is asked
+/// for. A request that names only the URL keys on the URL alone.
+///
+/// The qualifiers are kept apart, not folded into one effective version: the
+/// NotFound text differs between `url|v` and `valueSetVersion=v`, and the
+/// cached answer has to be the one this exact request gets on a miss.
+fn expand_not_found_key(url: &str, qualifiers: [Option<&str>; 4]) -> String {
+    if qualifiers.iter().all(Option::is_none) {
+        return url.to_string();
+    }
+    let mut key = url.to_string();
+    for qualifier in qualifiers {
+        // U+0000 cannot occur in a URL, a version or a date.
+        key.push('\0');
+        key.push_str(qualifier.unwrap_or(""));
+    }
+    key
+}
+
 async fn process_expand_inner<B: TerminologyBackend>(
     state: &AppState<B>,
     params: Vec<Value>,
@@ -2501,26 +2521,6 @@ async fn process_expand_inner<B: TerminologyBackend>(
         }
     }
 
-    // ── Negative-cache check (URL-based 404s) ─────────────────────────────────
-    // URLs that previously returned NotFound are remembered here so we can skip
-    // all backend queries on repeated requests (saves 5+ SQLite round-trips per
-    // hit).
-    // Keyed on `url` or `url|valueSetVersion`: a miss for one pinned version
-    // must not shadow a different version (or the unpinned latest) of the same
-    // canonical URL.
-    let neg_cache_key: Option<String> =
-        url.as_ref()
-            .map(|u| match find_str_param(&params, "valueSetVersion") {
-                Some(v) => format!("{u}|{v}"),
-                None => u.clone(),
-            });
-    if let (Some(url_str), Some(key)) = (&url, &neg_cache_key)
-        && let Ok(neg) = state.not_found_urls.read()
-        && neg.contains(key.as_str())
-    {
-        return Err(HtsError::NotFound(url_str.clone()));
-    }
-
     // `tx-resource` parameters provide ad-hoc terminology that the caller does
     // not want to import. Each is a full FHIR resource (typically a ValueSet)
     // that the backend should treat as in-scope only for this single request —
@@ -2578,6 +2578,45 @@ async fn process_expand_inner<B: TerminologyBackend>(
     } else {
         (url, value_set)
     };
+    // ── Negative-cache check (URL-based 404s) ─────────────────────────────────
+    // Requests that previously returned NotFound for their ValueSet are
+    // remembered here so we can skip all backend queries on repeats (saves 5+
+    // SQLite round-trips per hit). Checked after the tx-resource shortcut: a
+    // request that supplies the ValueSet inline never consults the store for
+    // that URL, so an earlier miss recorded for a url-only request must not
+    // answer it.
+    //
+    // The key carries the version and `date` the request pinned, so a miss
+    // for one version (or for a date the ValueSet does not reach) answers
+    // only that same request and never hides the stored ValueSet; the entry
+    // holds the message of the miss, so a cached miss reads like the fresh
+    // one (upstream #2787).
+    let not_found_key = url.as_ref().map(|url_str| {
+        let version_param = find_str_param(&params, "valueSetVersion");
+        let pinned_default =
+            collect_version_pins(&params, "default-valueset-version").remove(url_str.as_str());
+        let date = find_str_param(&params, "date");
+        expand_not_found_key(
+            url_str,
+            [
+                pipe_version.as_deref(),
+                version_param.as_deref(),
+                pinned_default.as_deref(),
+                date.as_deref(),
+            ],
+        )
+    });
+    if let Some(ref key) = not_found_key {
+        let cached = state
+            .not_found_urls
+            .read()
+            .ok()
+            .and_then(|neg| neg.get(key).cloned());
+        if let Some(message) = cached {
+            return Err(HtsError::NotFound(message));
+        }
+    }
+
     // Preserve the URL before it moves into ExpandRequest so we can record it
     // in the negative cache if the backend returns NotFound. Also clone the
     // inline ValueSet body (when present) so we can echo its top-level
@@ -2722,16 +2761,9 @@ async fn process_expand_inner<B: TerminologyBackend>(
             // `valueset-version/expand-indirect-expand-zero-pinned-wrong`
             // fixture which pins `default-valueset-version` to a non-existent
             // version of an imported ValueSet.
-            if let Some(ref url_str) = url_for_neg_cache {
-                let msg_names_top =
-                    msg.contains(&format!("'{url_str}'")) || msg.contains(&format!("'{url_str}|"));
-                if msg_names_top
-                    && let Ok(mut neg) = state.not_found_urls.write()
-                    && neg.len() < NOT_FOUND_CACHE_MAX
-                {
-                    neg.insert(neg_cache_key.clone().unwrap_or_else(|| url_str.clone()));
-                }
-            }
+            let msg_names_top = url_for_neg_cache.as_ref().is_some_and(|url_str| {
+                msg.contains(&format!("'{url_str}'")) || msg.contains(&format!("'{url_str}|"))
+            });
             // The IG fixtures format VS-not-found errors as
             //   "A definition for the value Set 'url|version' could not be found"
             // when a `valueSetVersion` was supplied. Rewrite the backend's
@@ -2745,6 +2777,14 @@ async fn process_expand_inner<B: TerminologyBackend>(
                 } else {
                     msg
                 };
+            // Remembered with this same message, so a repeat reads like it.
+            if msg_names_top
+                && let Some(key) = not_found_key
+                && let Ok(mut neg) = state.not_found_urls.write()
+                && neg.len() < NOT_FOUND_CACHE_MAX
+            {
+                neg.insert(key, msg.clone());
+            }
             return Err(HtsError::NotFound(msg));
         }
         Err(e) => return Err(e),
