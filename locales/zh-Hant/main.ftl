@@ -207,6 +207,8 @@ chart-approximate-note = 約略值：由近期寫入計數得出，仍在與儲�
 # primary). Shown in the chart area; the notice line below explains it.
 chart-counts-unsupported = 此儲存後端無法提供資源數量。
 chart-counts-unsupported-note = 此儲存後端無法計算已儲存的資源數量，因此不顯示總數或圖表。這不代表租戶是空的。
+chart-withheld = 未經驗證的登入不會顯示資源數據。
+chart-withheld-note = 不顯示總數或圖表：此請求沒有經過驗證的登入，伺服器無法判斷可以顯示哪個租戶的數據。這不代表租戶是空的。
 # #1078: when the figures on the page were read. $time is a UTC time,
 # prefixed with the date when it is not today (e.g. "14:02:31 UTC").
 chart-as-of = 資料時間：{ $time }。
@@ -261,6 +263,8 @@ history-metadata-hidden = { $count ->
    *[other]已隱藏{ $count }項中繼資料變更
 }
 history-textual = 顯示完整文字差異
+history-changes-truncated = 只顯示前 { $count } 項欄位變更；這兩個版本的差異更多。
+history-textual-truncated = 只顯示前 { $count } 行；這兩個版本差異過大，無法完整逐行比較。
 history-only-metadata = 這兩個版本之間只有中繼資料不同。
 history-identical = 這兩個版本完全相同。
 history-deleted = { $version } 是刪除操作——沒有可比較的內容。
@@ -1114,6 +1118,7 @@ lib-tables-target-not-a-table = 不是資料表
 lib-tables-target-not-a-table-detail = 只能讀取 ViewDefinition 或 SQL 檢視表。
 lib-tables-target-unresolved = 未查詢
 lib-tables-target-unresolved-detail = 只會查詢前 { $max } 個不同的相依項目。
+lib-tables-target-withheld-detail = { $resource } 不是已儲存的 ViewDefinition 或 SQL View。要在術語伺服器上檢查它，需要同時搜尋 ValueSet 與 ConceptMap 的權限，而此工作階段沒有。
 lib-tables-add-table-label = 資料表
 # The always-visible add row's own search field placeholder (#1238).
 lib-tables-add-table-placeholder = 新增資料表…
@@ -1473,7 +1478,10 @@ sql-param-default = 預設值
 
 ## Bearer-only authentication (#1560): auth is on, no browser sign-in configured
 auth-admin-scope = 此頁面管理整個伺服器的租戶與大量匯入提交。你的登入不包含具備所需權限的系統範圍（檢視需 system/*.r、建立需 system/*.c、刪除需 system/*.d），因此請求已被拒絕。
+auth-admin-tenant-bound = 此頁面管理整個伺服器的租戶與大量匯入提交。你的登入綁定於單一租戶，因此無論持有哪些範圍，都無法管理伺服器。請使用不帶租戶聲明的系統層級帳號登入。
 auth-unverified-session = 此伺服器無法驗證你登入的存取權杖，因此無法判斷你可檢視的租戶，此頁面已被拒絕。請登出後重新登入；若問題持續，請管理員檢查伺服器的權杖驗證設定（簽發者、受眾與簽章金鑰）。
+auth-login-unavailable = 登入失敗：此伺服器無法完成登入。問題出在伺服器，而不是你的請求。請稍後再試；若問題持續，請管理員檢查伺服器記錄。
+auth-tenant-claim-refused = 你的登入已驗證，但存取權杖所指定的租戶不是此伺服器能服務的租戶（該聲明格式錯誤，或指向保留給內部使用的租戶），因此此頁面已被拒絕。請管理員檢查身分提供者為你的帳號簽發的租戶聲明。
 auth-bearer-only = 此伺服器已啟用身分驗證，但未設定瀏覽器登入。從瀏覽器呼叫 FHIR API 的頁面——資源、批次／交易、已儲存的查詢與偏好設定——會被以 401 拒絕。請設定 HFS_UI_LOGIN_CLIENT_ID 以啟用登入，或直接以 bearer token 使用 API。
 batch-sign-in-required = 此伺服器未設定瀏覽器登入，因此本頁面無法為請求進行身分驗證。請設定 HFS_UI_LOGIN_CLIENT_ID，才能從此處執行 bundle。
 batch-too-large = 此 bundle 超過伺服器可接受的大小。請將其拆成較小的 bundle，或提高伺服器的 HFS_MAX_BODY_SIZE。
