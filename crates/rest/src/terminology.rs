@@ -48,29 +48,24 @@ use serde_json::{Value, json};
 use tracing::debug;
 
 /// Largest 2xx response body the client reads, in bytes after decompression.
-#[allow(dead_code)] // upstream #3367 response caps: pending port into the fork transport
 const DEFAULT_MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Environment variable overriding [`DEFAULT_MAX_RESPONSE_BYTES`], in bytes.
-#[allow(dead_code)] // upstream #3367 response caps: pending port into the fork transport
 const MAX_RESPONSE_BYTES_ENV: &str = "HFS_TERMINOLOGY_MAX_RESPONSE_BYTES";
 
 /// How much of a non-2xx response body is read, in bytes. The rest is not read.
-#[allow(dead_code)] // upstream #3367 response caps: pending port into the fork transport
 const ERROR_BODY_BYTES: usize = 64 * 1024;
 
 /// Resolves the 2xx response body limit from [`MAX_RESPONSE_BYTES_ENV`].
 ///
 /// Falls back to [`DEFAULT_MAX_RESPONSE_BYTES`] when unset or unparseable.
 /// `0` means "no limit".
-#[allow(dead_code)] // upstream #3367 response caps: pending port into the fork transport
 fn max_response_bytes() -> u64 {
     parse_max_response_bytes(std::env::var(MAX_RESPONSE_BYTES_ENV).ok().as_deref())
 }
 
 /// Pure half of [`max_response_bytes`], testable without the process
 /// environment.
-#[allow(dead_code)] // upstream #3367 response caps: pending port into the fork transport
 fn parse_max_response_bytes(raw: Option<&str>) -> u64 {
     match raw.map(|raw| raw.trim().parse::<u64>()) {
         Some(Ok(0)) => u64::MAX,
@@ -79,40 +74,42 @@ fn parse_max_response_bytes(raw: Option<&str>) -> u64 {
     }
 }
 
-/// Reads a 2xx response body of at most `max_bytes` decoded bytes as JSON,
-/// failing as soon as the limit is passed rather than after the whole body
-/// has been buffered. A `Content-Length` above the limit fails before any
-/// byte of the body is read.
-#[allow(dead_code)] // upstream #3367 response caps: pending port into the fork transport
-async fn read_json(
+/// Why [`read_capped`] stopped before the end of a body.
+enum CappedReadError {
+    /// The body passed the limit (declared or streamed).
+    TooLarge,
+    /// The transfer failed.
+    Transfer(reqwest::Error),
+}
+
+/// Reads a 2xx response body of at most `max_bytes` decoded bytes, failing
+/// as soon as the limit is passed rather than after the whole body has been
+/// buffered. A `Content-Length` above the limit fails before any byte of the
+/// body is read.
+async fn read_capped(
     mut response: reqwest::Response,
     max_bytes: u64,
-) -> Result<Value, TerminologyError> {
+) -> Result<bytes::Bytes, CappedReadError> {
     if response
         .content_length()
         .is_some_and(|declared| declared > max_bytes)
     {
-        return Err(TerminologyError::ResponseTooLarge { limit: max_bytes });
+        return Err(CappedReadError::TooLarge);
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| TerminologyError::Network(redact_urls_in(&e.to_string())))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(CappedReadError::Transfer)? {
         if (body.len() as u64).saturating_add(chunk.len() as u64) > max_bytes {
-            return Err(TerminologyError::ResponseTooLarge { limit: max_bytes });
+            return Err(CappedReadError::TooLarge);
         }
         body.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&body).map_err(|e| TerminologyError::Parse(e.to_string()))
+    Ok(body.into())
 }
 
 /// The first [`ERROR_BODY_BYTES`] decoded bytes of a non-2xx response body,
-/// as text, or fewer when the body is shorter or the transfer fails. Nothing
-/// past them is read.
-#[allow(dead_code)] // upstream #3367 response caps: pending port into the fork transport
-async fn read_error_body(mut response: reqwest::Response) -> String {
+/// or fewer when the body is shorter or the transfer fails. Nothing past them
+/// is read.
+async fn read_error_body(mut response: reqwest::Response) -> bytes::Bytes {
     let mut body = Vec::new();
     while body.len() < ERROR_BODY_BYTES
         && let Ok(Some(chunk)) = response.chunk().await
@@ -120,7 +117,7 @@ async fn read_error_body(mut response: reqwest::Response) -> String {
         let take = chunk.len().min(ERROR_BODY_BYTES - body.len());
         body.extend_from_slice(&chunk[..take]);
     }
-    String::from_utf8_lossy(&body).into_owned()
+    body.into()
 }
 
 /// Errors that can occur when communicating with a terminology server.
@@ -238,7 +235,6 @@ impl TerminologyError {
 const ERROR_DETAIL_CHARS: usize = 500;
 
 /// How much of a failed response's body the debug log carries, in characters.
-#[allow(dead_code)] // upstream #3367 response caps: pending port into the fork transport
 const LOGGED_ERROR_BODY_CHARS: usize = 2048;
 
 fn detail_suffix(detail: &Option<String>) -> String {
@@ -253,11 +249,13 @@ fn detail_suffix(detail: &Option<String>) -> String {
 /// The error reaches HFS clients (`$sqlquery-run` answers with it), so it
 /// carries the status and, for an OperationOutcome body, the text of its
 /// issues. Any other body is written to the debug log only, truncated.
-/// Only the first [`ERROR_BODY_BYTES`] of the body are read.
-#[allow(dead_code)] // upstream #3367 response caps: pending port into the fork transport
-async fn server_error(response: reqwest::Response) -> TerminologyError {
-    let status = response.status().as_u16();
-    let body = read_error_body(response).await;
+/// Only the first [`ERROR_BODY_BYTES`] of the body are looked at (the HTTP
+/// transport reads no more than that of an error response; the embedded
+/// service's answer is cut the same way).
+fn server_error(response: &TxResponse) -> TerminologyError {
+    let status = response.status;
+    let read = response.body.len().min(ERROR_BODY_BYTES);
+    let body = String::from_utf8_lossy(&response.body[..read]);
     tracing::debug!(
         status,
         body = %truncate_chars(&body, LOGGED_ERROR_BODY_CHARS),
@@ -491,12 +489,16 @@ impl TerminologyServiceClient {
         &self.service
     }
 
-    /// Runs one request; a transport failure becomes [`TerminologyError::Network`].
+    /// Runs one request; a transport failure becomes [`TerminologyError::Network`],
+    /// a 2xx body over the transport's limit [`TerminologyError::ResponseTooLarge`].
     async fn send(&self, request: TxRequest) -> Result<TxResponse, TerminologyError> {
         self.service
             .call(request.with_timeout(self.timeout))
             .await
-            .map_err(|e| TerminologyError::Network(redact_urls_in(&tx_error_text(&e))))
+            .map_err(|e| match e {
+                TxError::ResponseTooLarge { limit } => TerminologyError::ResponseTooLarge { limit },
+                e => TerminologyError::Network(redact_urls_in(&tx_error_text(&e))),
+            })
     }
 
     /// Returns the configured base URL.
@@ -624,10 +626,7 @@ impl TerminologyServiceClient {
             .send(TxRequest::post_json("ValueSet/$expand", &body))
             .await?;
         if !response.is_success() {
-            return Err(server_error_from_body(
-                response.status,
-                &truncated_body(&response),
-            ));
+            return Err(server_error(&response));
         }
         serde_json::from_slice(&response.body)
             .map_err(|e| TerminologyError::Parse(redact_urls_in(&e.to_string())))
@@ -695,10 +694,7 @@ impl TerminologyServiceClient {
             return Ok(None);
         }
         if !response.is_success() {
-            return Err(server_error_from_body(
-                response.status,
-                &truncated_body(&response),
-            ));
+            return Err(server_error(&response));
         }
         serde_json::from_slice(&response.body)
             .map(Some)
@@ -997,18 +993,20 @@ pub fn tx_error_text(error: &TxError) -> String {
     }
 }
 
-fn truncated_body(response: &TxResponse) -> String {
-    String::from_utf8_lossy(&response.body)
-        .chars()
-        .take(512)
-        .collect()
-}
-
 /// [`HttpTransport`] over reqwest for [`RemoteTerminology`]: a 2 s connect
 /// timeout, the request's own deadline, and no proxy (the terminology server
 /// is a configured internal endpoint; see [`TerminologyServiceClient::new`]).
+///
+/// How much of a response is read is capped (upstream #3367): a 2xx body
+/// over `HFS_TERMINOLOGY_MAX_RESPONSE_BYTES` (64 MiB; `0` = no limit) fails
+/// the call with [`TxError::ResponseTooLarge`] — a declared `Content-Length`
+/// before any byte is read, a streamed body as soon as it passes the limit —
+/// and only the first 64 KiB of any other body are read. Every remote caller
+/// (search expansion, validation, SQL-on-FHIR, the console) goes through it.
 pub struct ReqwestTransport {
     client: reqwest::Client,
+    /// Largest 2xx body read, in decoded bytes.
+    max_response_bytes: u64,
 }
 
 impl ReqwestTransport {
@@ -1020,7 +1018,15 @@ impl ReqwestTransport {
                 .no_proxy()
                 .build()
                 .expect("terminology HTTP client"),
+            max_response_bytes: max_response_bytes(),
         }
+    }
+
+    /// The same transport with an explicit 2xx body limit, in decoded bytes,
+    /// in place of `HFS_TERMINOLOGY_MAX_RESPONSE_BYTES`.
+    pub fn with_max_response_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_response_bytes = max_bytes;
+        self
     }
 
     /// The same transport under the outbound policy (SSRF guard): for the
@@ -1037,6 +1043,7 @@ impl ReqwestTransport {
             )
             .build()
             .expect("terminology HTTP client"),
+            max_response_bytes: max_response_bytes(),
         }
     }
 }
@@ -1093,13 +1100,21 @@ impl HttpTransport for ReqwestTransport {
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        let body = response.bytes().await.map_err(|e| {
-            if e.is_timeout() {
-                TxError::Timeout(request.timeout)
-            } else {
-                TxError::Unavailable(reqwest_error_chain(&e))
-            }
-        })?;
+        let body = if response.status().is_success() {
+            read_capped(response, self.max_response_bytes)
+                .await
+                .map_err(|e| match e {
+                    CappedReadError::TooLarge => TxError::ResponseTooLarge {
+                        limit: self.max_response_bytes,
+                    },
+                    CappedReadError::Transfer(e) if e.is_timeout() => {
+                        TxError::Timeout(request.timeout)
+                    }
+                    CappedReadError::Transfer(e) => TxError::Unavailable(reqwest_error_chain(&e)),
+                })?
+        } else {
+            read_error_body(response).await
+        };
         Ok(TxResponse {
             status,
             content_type,
@@ -2249,7 +2264,6 @@ mod tests {
         }
     }
 
-    #[cfg(any())] // upstream #3367 transport tests: pending port into the fork transport
     /// Serves one connection: answers with `status_line` and a chunked body,
     /// without a `Content-Length`, of up to `total` bytes of JSON whitespace.
     /// Returns the base URL and a handle that yields how many body bytes were
@@ -2296,10 +2310,22 @@ mod tests {
         (uri, handle)
     }
 
-    #[cfg(any())] // upstream #3367 transport tests: pending port into the fork transport
     const STREAMED_BODY_BYTES: usize = 32 * 1024 * 1024;
 
-    #[cfg(any())] // upstream #3367 transport tests: pending port into the fork transport
+    /// A remote client whose HTTP transport reads 2xx bodies of at most
+    /// `max_bytes` (in place of `HFS_TERMINOLOGY_MAX_RESPONSE_BYTES`).
+    fn capped_client(uri: &str, max_bytes: u64) -> TerminologyServiceClient {
+        let transport: Arc<dyn HttpTransport> =
+            Arc::new(ReqwestTransport::new().with_max_response_bytes(max_bytes));
+        let remote = RemoteTerminology::new(uri, None, DEFAULT_REQUEST_TIMEOUT, transport).unwrap();
+        TerminologyServiceClient::from_service(
+            uri,
+            Arc::new(remote),
+            ExpansionLimits::default(),
+            DEFAULT_REQUEST_TIMEOUT,
+        )
+    }
+
     #[tokio::test]
     async fn test_success_body_declared_above_the_limit_fails_the_call() {
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -2315,12 +2341,11 @@ mod tests {
             .mount(&server)
             .await;
 
-        let mut client = TerminologyServiceClient::new(server.uri());
-        client.max_response_bytes = length;
+        let client = capped_client(&server.uri(), length);
         let codes = client.expand_value_set("http://vs").await.unwrap();
         assert_eq!(codes.len(), 1);
 
-        client.max_response_bytes = length - 1;
+        let client = capped_client(&server.uri(), length - 1);
         let too_large = |result: Option<TerminologyError>| {
             let err = result.expect("the body is above the limit");
             assert!(
@@ -2340,12 +2365,10 @@ mod tests {
         too_large(client.find_concept_map("http://cm").await.err());
     }
 
-    #[cfg(any())] // upstream #3367 transport tests: pending port into the fork transport
     #[tokio::test]
     async fn test_streamed_success_body_is_dropped_once_it_passes_the_limit() {
         let (uri, served) = chunked_body_server("200 OK", STREAMED_BODY_BYTES).await;
-        let mut client = TerminologyServiceClient::new(uri);
-        client.max_response_bytes = 64 * 1024;
+        let client = capped_client(&uri, 64 * 1024);
 
         let err = client
             .find_concept_map("http://cm")
@@ -2360,7 +2383,6 @@ mod tests {
         assert!(sent < STREAMED_BODY_BYTES, "the whole body was read");
     }
 
-    #[cfg(any())] // upstream #3367 transport tests: pending port into the fork transport
     #[tokio::test]
     async fn test_only_the_start_of_an_error_body_is_read() {
         let (uri, served) =
@@ -2387,7 +2409,6 @@ mod tests {
         assert!(sent < STREAMED_BODY_BYTES, "the whole body was read");
     }
 
-    #[cfg(any())] // upstream #3367 transport tests: pending port into the fork transport
     #[tokio::test]
     async fn test_error_body_past_the_read_limit_is_not_relayed() {
         use wiremock::{Mock, MockServer, ResponseTemplate};
