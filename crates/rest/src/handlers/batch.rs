@@ -998,6 +998,7 @@ where
             Ok((resource_type, _)) => pending.push(crate::validation::PendingWrite {
                 resource_type,
                 resource,
+                parse_issues: Vec::new(),
             }),
             Err(e) => {
                 bad_url = Some(RestError::InvalidElementValue {

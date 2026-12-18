@@ -32,6 +32,7 @@ use crate::responses::format_resource_response;
 use crate::responses::operation_outcome::{IssueType, OperationOutcomeBuilder};
 use crate::state::AppState;
 use crate::validation::validation_outcome;
+use helios_fhir_validator::ValidationError;
 
 /// Query-string fallbacks for the operation inputs (GET, or POST without a
 /// `Parameters` wrapper).
@@ -46,6 +47,9 @@ struct ValidateInputs {
     resource: Option<Value>,
     mode: ValidateMode,
     profiles: Vec<String>,
+    /// The index of the `Parameters.parameter` the resource came from, when
+    /// the body was the operation's wrapper.
+    resource_part: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,20 +112,24 @@ fn unwrap_inputs(
     resource_type: Option<&str>,
 ) -> Result<ValidateInputs, RestError> {
     let mut resource = None;
+    let mut resource_part = None;
     let mut mode_raw: Option<String> = None;
     let mut profiles: Vec<String> = Vec::new();
 
     if let Some(body) = body {
         if is_operation_wrapper(&body, resource_type) {
-            for param in body
+            for (index, param) in body
                 .get("parameter")
                 .and_then(Value::as_array)
                 .map(|a| a.as_slice())
                 .unwrap_or_default()
+                .iter()
+                .enumerate()
             {
                 match param.get("name").and_then(Value::as_str) {
                     Some("resource") => {
                         resource = param.get("resource").cloned();
+                        resource_part = Some(index);
                     }
                     Some("mode") => {
                         mode_raw = param
@@ -168,14 +176,52 @@ fn unwrap_inputs(
         resource,
         mode,
         profiles,
+        resource_part,
     })
 }
 
+/// The issues of reading an XML body ([`FhirResource`]'s second field) that
+/// concern the resource being validated, with paths rooted at it: those
+/// inside the wrapper's `resource` part when the body was a `Parameters`
+/// wrapper (the wrapper's own are not the resource's), else all of them.
+fn xml_issues_of_resource(
+    issues: Vec<ValidationError>,
+    inputs: &ValidateInputs,
+) -> Vec<ValidationError> {
+    let Some(part) = inputs.resource_part else {
+        return issues;
+    };
+    let Some(root) = inputs
+        .resource
+        .as_ref()
+        .and_then(|r| r.get("resourceType"))
+        .and_then(Value::as_str)
+    else {
+        return Vec::new();
+    };
+    let prefix = format!("Parameters.parameter.{part}.resource");
+    issues
+        .into_iter()
+        .filter_map(|mut issue| {
+            let rest = issue.path.strip_prefix(&prefix)?;
+            if !rest.is_empty() && !rest.starts_with('.') {
+                return None;
+            }
+            issue.path = format!("{root}{rest}");
+            Some(issue)
+        })
+        .collect()
+}
+
 /// Shared tail: run validation and shape the 200 OperationOutcome response.
+///
+/// `xml_issues` are the problems reading an XML body found (elements out of
+/// order), already rooted at the resource: reported before the validator's.
 async fn respond<S>(
     state: &AppState<S>,
     fhir_version: helios_fhir::FhirVersion,
     inputs: ValidateInputs,
+    xml_issues: Vec<ValidationError>,
     resource_type: &str,
     tenant_id: &str,
     req_headers: &HeaderMap,
@@ -219,10 +265,11 @@ where
         });
     }
 
-    let issues = state
+    let validated = state
         .validation()
         .validate_resource(fhir_version, &resource, inputs.profiles, Some(tenant_id))
         .await;
+    let issues: Vec<ValidationError> = xml_issues.into_iter().chain(validated).collect();
 
     debug!(
         resource_type = %resource_type,
@@ -247,16 +294,18 @@ pub async fn validate_type_handler<S>(
     version: FhirVersionExtractor,
     Query(query): Query<ValidateQuery>,
     req_headers: HeaderMap,
-    FhirResource(body): FhirResource,
+    FhirResource(body, xml_issues): FhirResource,
 ) -> RestResult<Response>
 where
     S: ResourceStorage + Send + Sync,
 {
     let inputs = unwrap_inputs(Some(body), &query, Some(&resource_type))?;
+    let xml_issues = xml_issues_of_resource(xml_issues, &inputs);
     respond(
         &state,
         version.storage_version_or(state.config().default_fhir_version),
         inputs,
+        xml_issues,
         &resource_type,
         tenant.tenant_id(),
         &req_headers,
@@ -291,6 +340,7 @@ where
         &state,
         version.storage_version_or(state.config().default_fhir_version),
         inputs,
+        Vec::new(),
         &resource_type,
         tenant.tenant_id(),
         &req_headers,
@@ -307,16 +357,18 @@ pub async fn validate_instance_post_handler<S>(
     version: FhirVersionExtractor,
     Query(query): Query<ValidateQuery>,
     req_headers: HeaderMap,
-    FhirResource(body): FhirResource,
+    FhirResource(body, xml_issues): FhirResource,
 ) -> RestResult<Response>
 where
     S: ResourceStorage + Send + Sync,
 {
     let inputs = unwrap_inputs(Some(body), &query, Some(&resource_type))?;
+    let xml_issues = xml_issues_of_resource(xml_issues, &inputs);
     respond(
         &state,
         version.storage_version_or(state.config().default_fhir_version),
         inputs,
+        xml_issues,
         &resource_type,
         tenant.tenant_id(),
         &req_headers,
@@ -358,6 +410,32 @@ mod tests {
         // An empty Parameters is a resource too.
         let body = json!({"resourceType": "Parameters"});
         assert_eq!(inputs(body.clone(), "Parameters").resource.unwrap(), body);
+    }
+
+    #[test]
+    fn xml_issues_are_rooted_at_the_unwrapped_resource() {
+        use helios_fhir_validator::ErrorKind;
+        let issue =
+            |path: &str| ValidationError::new(ErrorKind::ElementOrder, path.into(), "m".into());
+        let body = json!({"resourceType": "Parameters", "parameter": [
+            {"name": "mode", "valueCode": "create"},
+            {"name": "resource", "resource": {"resourceType": "Patient"}}]});
+        let wrapped = inputs(body, "Patient");
+        let got = xml_issues_of_resource(
+            vec![
+                issue("Parameters.parameter.1.resource.name.0"),
+                issue("Parameters.parameter.1.resource"),
+                issue("Parameters.parameter.0.valueCode"),
+                issue("Parameters.parameter.1.resourceX"),
+            ],
+            &wrapped,
+        );
+        let paths: Vec<_> = got.iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(paths, ["Patient.name.0", "Patient"]);
+        // An unwrapped body keeps every issue as it is.
+        let raw = inputs(json!({"resourceType": "Patient"}), "Patient");
+        let got = xml_issues_of_resource(vec![issue("Patient.name.0")], &raw);
+        assert_eq!(got[0].path, "Patient.name.0");
     }
 
     #[test]

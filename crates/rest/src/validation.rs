@@ -279,7 +279,17 @@ pub struct PendingWrite<'a> {
     pub resource_type: String,
     /// The body; cleaned in place.
     pub resource: &'a mut Value,
+    /// What reading the body found that its JSON form no longer shows (an
+    /// XML body's children out of order, see
+    /// [`crate::extractors::FhirResource`]): reported with the validator's
+    /// issues, so under `enforce` an error among them rejects the write.
+    /// Empty for JSON bodies.
+    pub parse_issues: Vec<ValidationError>,
 }
+
+/// One item of a validation chunk: `(position, resource type, resource,
+/// parse issues)`.
+type ChunkItem = (usize, String, Value, Vec<ValidationError>);
 
 /// What a pool thread hands back for one chunk of a Bundle.
 struct ValidatedChunk {
@@ -929,7 +939,7 @@ impl ValidationService {
     ) -> Result<(), RestError> {
         let mut log = IssueBatch::default();
         let result = self
-            .prepare_write_collect(tenant, version, resource_type, resource, &mut log)
+            .prepare_write_collect(tenant, version, resource_type, resource, &[], &mut log)
             .await;
         self.issue_log.record(log);
         result
@@ -938,12 +948,14 @@ impl ValidationService {
     /// [`Self::prepare_write`] for the request handlers: the same checks with
     /// the same outcome, run on the validation thread pool
     /// ([`crate::validation_pool`]) instead of the request's async task.
+    /// `parse_issues` are those of [`PendingWrite::parse_issues`].
     pub async fn prepare_write_offloaded(
         self: &Arc<Self>,
         tenant: &str,
         version: FhirVersion,
         resource_type: &str,
         resource: &mut Value,
+        parse_issues: Vec<ValidationError>,
     ) -> Result<(), RestError> {
         self.prepare_writes(
             tenant,
@@ -951,6 +963,7 @@ impl ValidationService {
             vec![PendingWrite {
                 resource_type: resource_type.to_string(),
                 resource,
+                parse_issues,
             }],
         )
         .await
@@ -1000,6 +1013,7 @@ impl ValidationService {
                         version,
                         &write.resource_type,
                         write.resource,
+                        &write.parse_issues,
                         cleaned,
                         &mut log,
                     )
@@ -1019,7 +1033,7 @@ impl ValidationService {
         let chunk_size = crate::validation_pool::chunk_size(writes.len());
         let mut jobs = Vec::with_capacity(writes.len().div_ceil(chunk_size));
         for (chunk_index, chunk) in writes.chunks_mut(chunk_size).enumerate() {
-            let items: Vec<(usize, String, Value)> = chunk
+            let items: Vec<ChunkItem> = chunk
                 .iter_mut()
                 .enumerate()
                 .map(|(offset, write)| {
@@ -1027,6 +1041,7 @@ impl ValidationService {
                         chunk_index * chunk_size + offset,
                         std::mem::take(&mut write.resource_type),
                         std::mem::take(write.resource),
+                        std::mem::take(&mut write.parse_issues),
                     )
                 })
                 .collect();
@@ -1088,14 +1103,14 @@ impl ValidationService {
         &self,
         tenant: &str,
         version: FhirVersion,
-        items: Vec<(usize, String, Value)>,
+        items: Vec<ChunkItem>,
         cleaned: bool,
         first_failed: Option<&std::sync::atomic::AtomicUsize>,
     ) -> ValidatedChunk {
         use std::sync::atomic::Ordering;
         let mut log = IssueBatch::default();
         let mut done = Vec::with_capacity(items.len());
-        for (position, resource_type, mut resource) in items {
+        for (position, resource_type, mut resource, parse_issues) in items {
             let checked = if first_failed.is_some_and(|f| position > f.load(Ordering::Acquire)) {
                 // An earlier entry already rejected the Bundle.
                 Ok(())
@@ -1106,6 +1121,7 @@ impl ValidationService {
                         version,
                         &resource_type,
                         &mut resource,
+                        &parse_issues,
                         cleaned,
                         &mut log,
                     )
@@ -1161,6 +1177,7 @@ impl ValidationService {
                         version,
                         &write.resource_type,
                         write.resource,
+                        &write.parse_issues,
                         cleaned,
                         &mut log,
                     )
@@ -1175,7 +1192,7 @@ impl ValidationService {
         let chunk_size = crate::validation_pool::chunk_size(count);
         let mut jobs = Vec::with_capacity(count.div_ceil(chunk_size));
         for (chunk_index, chunk) in writes.chunks_mut(chunk_size).enumerate() {
-            let items: Vec<(usize, String, Value)> = chunk
+            let items: Vec<ChunkItem> = chunk
                 .iter_mut()
                 .enumerate()
                 .map(|(offset, write)| {
@@ -1183,6 +1200,7 @@ impl ValidationService {
                         chunk_index * chunk_size + offset,
                         std::mem::take(&mut write.resource_type),
                         std::mem::take(write.resource),
+                        std::mem::take(&mut write.parse_issues),
                     )
                 })
                 .collect();
@@ -1235,23 +1253,25 @@ impl ValidationService {
 
     /// One resource of [`Self::prepare_writes`]: [`Self::prepare_write`]'s
     /// steps, minus the cleanup when the caller already did it.
+    #[allow(clippy::too_many_arguments)]
     async fn validate_pending(
         &self,
         tenant: &str,
         version: FhirVersion,
         resource_type: &str,
         resource: &mut Value,
+        parse_issues: &[ValidationError],
         cleaned: bool,
         log: &mut IssueBatch,
     ) -> Result<(), RestError> {
         if !cleaned {
             return self
-                .prepare_write_collect(tenant, version, resource_type, resource, log)
+                .prepare_write_collect(tenant, version, resource_type, resource, parse_issues, log)
                 .await;
         }
         let started = std::time::Instant::now();
         let result = self
-            .check_write_collect(tenant, version, resource_type, resource, log)
+            .check_write_collect(tenant, version, resource_type, resource, parse_issues, log)
             .await;
         debug!(
             target: "helios_fhir_validator::timing",
@@ -1271,12 +1291,13 @@ impl ValidationService {
         version: FhirVersion,
         resource_type: &str,
         resource: &mut Value,
+        parse_issues: &[ValidationError],
         log: &mut IssueBatch,
     ) -> Result<(), RestError> {
         let started = std::time::Instant::now();
         let result = if self.effective_mode() == ValidationMode::Enforce {
             let checked = self
-                .check_write_collect(tenant, version, resource_type, resource, log)
+                .check_write_collect(tenant, version, resource_type, resource, parse_issues, log)
                 .await;
             if checked.is_ok() {
                 drop_empty_elements(resource);
@@ -1284,7 +1305,7 @@ impl ValidationService {
             checked
         } else {
             drop_empty_elements(resource);
-            self.check_write_collect(tenant, version, resource_type, resource, log)
+            self.check_write_collect(tenant, version, resource_type, resource, parse_issues, log)
                 .await
         };
         debug!(
@@ -1317,19 +1338,21 @@ impl ValidationService {
     ) -> Result<(), RestError> {
         let mut log = IssueBatch::default();
         let result = self
-            .check_write_collect(tenant, version, resource_type, resource, &mut log)
+            .check_write_collect(tenant, version, resource_type, resource, &[], &mut log)
             .await;
         self.issue_log.record(log);
         result
     }
 
-    /// [`Self::check_write`], with the issues to log added to `log`.
+    /// [`Self::check_write`], with the issues to log added to `log`;
+    /// `parse_issues` ([`PendingWrite::parse_issues`]) come first.
     async fn check_write_collect(
         &self,
         tenant: &str,
         version: FhirVersion,
         resource_type: &str,
         resource: &Value,
+        parse_issues: &[ValidationError],
         log: &mut IssueBatch,
     ) -> Result<(), RestError> {
         // FHIR server manager: the endpoint's mode and required profiles.
@@ -1354,9 +1377,14 @@ impl ValidationService {
         } else {
             None
         };
-        let issues = self
+        let validated = self
             .validate_resource(version, resource, required, Some(tenant))
             .await;
+        let issues = if parse_issues.is_empty() {
+            validated
+        } else {
+            parse_issues.iter().cloned().chain(validated).collect()
+        };
         if issues.is_empty() {
             return Ok(());
         }

@@ -113,6 +113,7 @@ impl EndpointIngestValidator {
             .map(|entry| PendingWrite {
                 resource_type: entry.resource_type.clone(),
                 resource: &mut entry.resource,
+                parse_issues: Vec::new(),
             })
             .collect();
         let outcomes = self

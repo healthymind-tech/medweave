@@ -1558,6 +1558,11 @@ where
     // Mirrors the pattern already used in `crates/sof/src/server.rs`.
     let router = router.layer(DefaultBodyLimit::max(config.max_body_size));
 
+    // The release a body without a `fhirVersion` parameter is read as.
+    let router = router.layer(axum::Extension(crate::extractors::DefaultFhirVersion(
+        config.default_fhir_version,
+    )));
+
     // Apply remaining middleware
     router.layer(service_builder)
 }
