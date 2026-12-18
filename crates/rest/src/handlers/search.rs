@@ -1011,6 +1011,8 @@ struct DroppedTerminologyParam {
     /// The parameter as the client wrote it, modifier included
     /// (`code:in`, `subject.gender:in`).
     param: String,
+    /// The value the client gave it (the ValueSet canonical, `system|code`).
+    value: String,
     /// Why the expansion failed, safe to show the client.
     reason: String,
 }
@@ -1031,7 +1033,7 @@ fn append_terminology_dropped_outcome(
     }
     let list = dropped
         .iter()
-        .map(|d| format!("{} ({})", d.param, d.reason))
+        .map(|d| format!("{}={} ({})", d.param, d.value, d.reason))
         .collect::<Vec<_>>()
         .join("; ");
     append_warning_outcome_with_code(
@@ -1714,6 +1716,7 @@ impl TerminologyExpander for ChainTerminologyExpander<'_> {
                 self.dropped.lock().unwrap_or_else(|p| p.into_inner()).push(
                     DroppedTerminologyParam {
                         param: format!("{param}:{modifier}"),
+                        value: value.to_string(),
                         reason,
                     },
                 );
@@ -1812,7 +1815,11 @@ async fn expand_terminology_params(
                 Rewrite::Unchanged => Some((key, value)),
                 Rewrite::Dropped => None,
                 Rewrite::Abandoned { reason } => {
-                    dropped.push(DroppedTerminologyParam { param: key, reason });
+                    dropped.push(DroppedTerminologyParam {
+                        param: key,
+                        value: value.clone(),
+                        reason,
+                    });
                     None
                 }
                 Rewrite::Failed { kind, message } => {
@@ -2447,11 +2454,8 @@ mod tests {
             .await;
             match result {
                 Err(RestError::ServiceUnavailable { message }) => {
-                    assert!(message.contains("'code'"), "{key}: {message}");
-                    assert!(
-                        message.contains(&format!("':{}'", key.split_once(':').unwrap().1)),
-                        "{key}: {message}"
-                    );
+                    // Names the parameter as written, modifier included.
+                    assert!(message.contains(&format!("'{key}'")), "{key}: {message}");
                     assert!(message.contains("could not be reached"), "{key}: {message}");
                 }
                 other => panic!("{key}: expected 503, got {other:?}"),

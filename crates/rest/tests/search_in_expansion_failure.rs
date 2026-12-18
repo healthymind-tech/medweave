@@ -28,6 +28,11 @@
 //!   Bundle (strict: the entry fails, the batch does not).
 //!
 //! The terminology server is a wiremock stub answering `POST /ValueSet/$expand`.
+//!
+//! Fork: lenient handling is the opt-in `HFS_SEARCH_TERMINOLOGY_FAIL=open`
+//! (the default, `closed`, fails as strict does), and the status mapping is
+//! the fork's table (`400`/`404` → `400`, `422` → `422`, anything else →
+//! `503`); see the two tests that say so.
 
 use axum::http::{HeaderValue, StatusCode, header::HeaderName};
 use axum_test::TestServer;
@@ -87,10 +92,14 @@ async fn hfs(ts_url: &str) -> TestServer {
     )
     .expect("SQLite in-memory failed");
     backend.init_schema().expect("Schema init failed");
-    let config = ServerConfig {
+    // Fork: upstream's lenient default is the opt-in
+    // `HFS_SEARCH_TERMINOLOGY_FAIL=open` (the fork default, `closed`, fails
+    // the search as strict handling does).
+    let mut config = ServerConfig {
         terminology_server: Some(ts_url.to_string()),
         ..ServerConfig::for_testing()
     };
+    config.search_terminology.fail = "open".to_string();
     let server = TestServer::new(create_app_with_config(backend, config)).unwrap();
 
     for resource in [
@@ -271,12 +280,13 @@ async fn too_costly_expansion_is_422_under_strict() {
     assert_failure(&ts.uri(), StatusCode::UNPROCESSABLE_ENTITY).await;
 }
 
-/// `too-costly` is read from the OperationOutcome's issue code, whatever the
-/// HTTP status.
+/// Upstream reads `too-costly` from the OperationOutcome's issue code,
+/// whatever the HTTP status. Fork: the status decides (README "Terminology
+/// search modifiers"): a `400` is the client's, `422` is too costly.
 #[tokio::test]
-async fn too_costly_outcome_on_400_is_422_under_strict() {
+async fn too_costly_outcome_on_400_is_400_under_strict() {
     let ts = terminology_stub(400, outcome("too-costly")).await;
-    assert_failure(&ts.uri(), StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert_failure(&ts.uri(), StatusCode::BAD_REQUEST).await;
 }
 
 /// The text `too-costly` elsewhere in the body (here, the ValueSet URL echoed
@@ -304,16 +314,19 @@ async fn terminology_server_error_is_503_under_strict() {
     assert_failure(&ts.uri(), StatusCode::SERVICE_UNAVAILABLE).await;
 }
 
-/// Every other status the terminology server may answer, mapped.
+/// Every other status the terminology server may answer, mapped. Fork
+/// table (README "Terminology search modifiers"): `400` / `404` are the
+/// client's, `422` too costly, anything else a terminology server failure
+/// (`503`); upstream also maps `410` to `400` and `501` to `501`.
 #[tokio::test]
 async fn terminology_status_mapping_under_strict() {
     for (stub_status, expected) in [
         (400, StatusCode::BAD_REQUEST),
-        (410, StatusCode::BAD_REQUEST),
+        (410, StatusCode::SERVICE_UNAVAILABLE),
         (401, StatusCode::SERVICE_UNAVAILABLE),
         (403, StatusCode::SERVICE_UNAVAILABLE),
         (429, StatusCode::SERVICE_UNAVAILABLE),
-        (501, StatusCode::NOT_IMPLEMENTED),
+        (501, StatusCode::SERVICE_UNAVAILABLE),
         (502, StatusCode::SERVICE_UNAVAILABLE),
     ] {
         let ts = terminology_stub(stub_status, outcome("exception")).await;

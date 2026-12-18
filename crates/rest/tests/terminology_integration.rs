@@ -267,7 +267,7 @@ fn assert_dropped_outcome(body: &Value, param: &str) {
     assert_eq!(issue["severity"], "warning", "{issue}");
     assert_eq!(issue["code"], "incomplete", "{issue}");
     let text = issue.to_string();
-    assert!(text.contains(&format!("{param} (")), "{param}: {text}");
+    assert!(text.contains(&format!("{param}=")), "{param}: {text}");
     assert!(!text.contains("19999"), "{text}");
 }
 
@@ -442,7 +442,7 @@ async fn test_in_modifier_fails_closed_on_hts_unavailable() {
         let issue = body["issue"][0].to_string();
         assert!(issue.contains("could not be reached"), "{key}: {issue}");
         assert!(
-            issue.contains("'code' "),
+            issue.contains(&format!("'{key}'")),
             "{key} names the parameter: {issue}"
         );
         // Nothing about the server's address leaks.
@@ -1335,8 +1335,7 @@ async fn test_chained_in_modifier_fails_closed_on_hts_unavailable() {
             "{key}"
         );
         let issue = response.json::<Value>()["issue"][0].to_string();
-        let display = key.trim_end_matches(":in");
-        assert!(issue.contains(&format!("'{display}'")), "{key}: {issue}");
+        assert!(issue.contains(&format!("'{key}'")), "{key}: {issue}");
     }
 
     // Opt-in fail-open: the chained parameter is dropped.

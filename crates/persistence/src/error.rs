@@ -464,9 +464,7 @@ pub enum SearchError {
     /// `too-costly`, and an unreachable or failing server is a transient
     /// `503`. The parameter is named as the client wrote it, chain or `_has`
     /// key included.
-    #[error(
-        "search modifier ':{modifier}' on parameter '{param}' could not be resolved: {message}"
-    )]
+    #[error("search parameter '{param}:{modifier}' could not be resolved: {message}")]
     TerminologyFailure {
         /// Modifier name (e.g., `in`, `not-in`, `below`).
         modifier: String,
