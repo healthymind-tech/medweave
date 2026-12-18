@@ -82,6 +82,38 @@ fn constraint_evaluator(budget_ms: u64) -> FhirPathConstraintEvaluator {
 /// StructureDefinitions.
 type TenantProfileMap = DashMap<(String, FhirVersion), Arc<RwLock<SchemaRegistry>>>;
 
+/// A tenant's SearchParameter registry (see
+/// [`ValidationService::use_search_parameters`]).
+pub type SearchParameterLookup = dyn Fn(&str) -> Arc<parking_lot::RwLock<helios_persistence::search::SearchParameterRegistry>>
+    + Send
+    + Sync;
+
+/// The tenant whose registry answers when a request names none.
+pub(crate) const DEFAULT_LOOKUP_TENANT: &str = "default";
+
+/// [`helios_fhir_validator::SearchParameterSource`] over one tenant's
+/// registry. A core parameter is reported as `url|<FHIR version>`, as the
+/// HL7 validator names it.
+struct TenantSearchParameters {
+    registry: Arc<parking_lot::RwLock<helios_persistence::search::SearchParameterRegistry>>,
+    version: FhirVersion,
+}
+
+impl helios_fhir_validator::SearchParameterSource for TenantSearchParameters {
+    fn search_parameter(&self, canonical: &str) -> Option<(String, String)> {
+        let (url, pinned) = split_canonical(canonical);
+        let definition = self.registry.read().get_by_url(url)?;
+        let reported = match pinned {
+            Some(v) => format!("{url}|{v}"),
+            None if url.starts_with("http://hl7.org/fhir/SearchParameter/") => {
+                format!("{url}|{}", self.version.full_version())
+            }
+            None => url.to_string(),
+        };
+        Some((definition.param_type.to_string(), reported))
+    }
+}
+
 /// Per-tenant, per-version `ImplementationGuide.global` declarations of the
 /// stored ImplementationGuides, keyed by the IG's logical id:
 /// `(resource type, profile canonical)` pairs.
@@ -223,6 +255,15 @@ pub struct ValidationService {
     /// `Bundle.signature` verification (`HFS_VALIDATION_SIGNATURES`);
     /// `None` = off.
     signatures: Option<helios_fhir_validator::SignatureOptions>,
+    /// The stored Questionnaires, which a QuestionnaireResponse is checked
+    /// against. Set once the server's storage is known; until then (and
+    /// without it) responses are not checked against their Questionnaire.
+    questionnaires:
+        std::sync::OnceLock<Arc<dyn crate::validation_questionnaires::StoredQuestionnaires>>,
+    /// The tenant's SearchParameter registry (core + custom), which a
+    /// CapabilityStatement's `searchParam.type` is held to. Set once the
+    /// server's storage is known.
+    search_parameters: std::sync::OnceLock<Arc<SearchParameterLookup>>,
     /// Severity of an unresolvable HL7-namespace uri
     /// (`HFS_VALIDATION_HL7_URLS`); `None` = off.
     hl7_urls: Option<Severity>,
@@ -347,6 +388,8 @@ impl Default for ValidationService {
             terminology_timeout: Duration::from_millis(3000),
             endpoint_terminology: DashMap::new(),
             signatures: Some(helios_fhir_validator::SignatureOptions::default()),
+            questionnaires: Default::default(),
+            search_parameters: Default::default(),
             hl7_urls: Some(Severity::Error),
             issue_log: ValidationLog::default(),
         }
@@ -455,6 +498,8 @@ impl ValidationService {
             terminology_timeout: Duration::from_millis(config.terminology_timeout_ms),
             endpoint_terminology: DashMap::new(),
             signatures,
+            questionnaires: Default::default(),
+            search_parameters: Default::default(),
             hl7_urls: match config.hl7_urls.as_str() {
                 "off" => None,
                 "warning" => Some(Severity::Warning),
@@ -793,6 +838,21 @@ impl ValidationService {
             global_profiles: self.global_profiles_for(tenant, version),
             hl7_urls: self.hl7_urls,
         };
+        let questionnaires =
+            self.questionnaires
+                .get()
+                .map(|store| crate::validation_questionnaires::ForTenant {
+                    store: Arc::clone(store),
+                    tenant,
+                    version,
+                });
+        let search_parameters = self
+            .search_parameters
+            .get()
+            .map(|lookup| TenantSearchParameters {
+                registry: lookup(tenant.unwrap_or(crate::validation::DEFAULT_LOOKUP_TENANT)),
+                version,
+            });
         let handlers = EffectHandlers {
             constraints: self
                 .constraint_evaluator
@@ -811,6 +871,12 @@ impl ValidationService {
             resource_rules: true,
             best_practice: self.best_practice,
             signatures: self.signatures.as_ref(),
+            questionnaires: questionnaires
+                .as_ref()
+                .map(|q| q as &dyn helios_fhir_validator::QuestionnaireSource),
+            search_parameters: search_parameters
+                .as_ref()
+                .map(|s| s as &dyn helios_fhir_validator::SearchParameterSource),
         };
         let validation = validator.validate(resource, version, &opts, &handlers);
         if runs_off_the_async_workers(resource) {
@@ -823,6 +889,21 @@ impl ValidationService {
         } else {
             validation.await
         }
+    }
+
+    /// Hold CapabilityStatement search parameters to the SearchParameters
+    /// `lookup` finds for a tenant from now on. Only the first call counts.
+    pub fn use_search_parameters(&self, lookup: Arc<SearchParameterLookup>) {
+        let _ = self.search_parameters.set(lookup);
+    }
+
+    /// Check QuestionnaireResponses against the Questionnaires in `store`
+    /// from now on. Only the first call counts.
+    pub fn use_questionnaires(
+        &self,
+        store: Arc<dyn crate::validation_questionnaires::StoredQuestionnaires>,
+    ) {
+        let _ = self.questionnaires.set(store);
     }
 
     /// The one entry point for a client-supplied resource body on a REST

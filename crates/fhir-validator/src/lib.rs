@@ -70,6 +70,7 @@ pub mod editor;
 pub mod effects;
 pub mod engine;
 pub mod packs;
+pub mod questionnaire;
 pub mod resolver;
 pub mod schema;
 pub mod signature;
@@ -87,13 +88,15 @@ pub use editor::{
 };
 pub use effects::{
     CodedValue, ConstraintEvaluator, ConstraintOutcome, ConstraintSession, Deferred,
-    DeferredConstraint, EffectHandlers, MemberOfAnswers, SliceBinding, TerminologyError,
-    TerminologyErrorKind, TerminologyFailMode, TerminologyProvider, TxCheck, TxVerdict,
+    DeferredConstraint, EffectHandlers, MemberOfAnswers, SearchParameterSource, SliceBinding,
+    TerminologyError, TerminologyErrorKind, TerminologyFailMode, TerminologyProvider, TxCheck,
+    TxVerdict,
 };
 pub use engine::{
     ErrorKind, Severity, SyncOutcome, UnknownExtensionPolicy, UnknownProfilePolicy,
     ValidationError, ValidationOptions, Validator, dotted_to_fhirpath,
 };
+pub use questionnaire::QuestionnaireSource;
 pub use resolver::{CompositeResolver, SchemaRegistry, SchemaResolver};
 pub use schema::{Binding, Constraint, FhirSchema, Match, Slice, Slicing};
 pub use signature::{SignatureOptions, SignatureTrust};

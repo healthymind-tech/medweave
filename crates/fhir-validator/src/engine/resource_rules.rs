@@ -161,10 +161,144 @@ pub(crate) fn resource_rule_errors(resource: &Value) -> Vec<ValidationError> {
         match rt {
             "CodeSystem" => code_system(res, &path, &mut errors),
             "ValueSet" => value_set(res, &path, &mut errors),
+            "Questionnaire" => questionnaire(res, &path, &mut errors),
             _ => {}
         }
     }
     errors
+}
+
+/// `CapabilityStatement.rest.resource.searchParam`: a parameter that names
+/// its SearchParameter (`definition`) must have that parameter's `type`
+/// (the HL7 validator: "Type mismatch - SearchParameter 'X' type is token,
+/// but type here is string"). Parameters that cannot be looked up are not
+/// judged.
+pub(crate) fn search_param_type_errors(
+    resource: &Value,
+    source: &dyn crate::effects::SearchParameterSource,
+) -> Vec<ValidationError> {
+    let mut errors = Vec::new();
+    let root = resource
+        .get("resourceType")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let mut found = Vec::new();
+    resources(resource, root, false, &mut found);
+    for (path, res, _) in found {
+        let rt = res.get("resourceType").and_then(Value::as_str);
+        // A SearchParameter derived from another keeps its type.
+        if rt == Some("SearchParameter")
+            && let (Some(derived_from), Some(ty)) =
+                (str_of(res, "derivedFrom"), str_of(res, "type"))
+            && let Some((defined, canonical)) = source.search_parameter(derived_from)
+            && defined != ty
+        {
+            err(
+                &mut errors,
+                path.clone(),
+                format!(
+                    "The type {ty} is different to the type {defined} in the derivedFrom SearchParameter {canonical}"
+                ),
+            );
+        }
+        if rt != Some("CapabilityStatement") {
+            continue;
+        }
+        for (r, rest) in array_of(res, "rest").iter().enumerate() {
+            for (t, resource) in array_of(rest, "resource").iter().enumerate() {
+                for (p, param) in array_of(resource, "searchParam").iter().enumerate() {
+                    let (Some(definition), Some(ty)) =
+                        (str_of(param, "definition"), str_of(param, "type"))
+                    else {
+                        continue;
+                    };
+                    let Some((defined, canonical)) = source.search_parameter(definition) else {
+                        continue;
+                    };
+                    if defined != ty {
+                        err(
+                            &mut errors,
+                            format!("{path}.rest.{r}.resource.{t}.searchParam.{p}"),
+                            format!(
+                                "Type mismatch - SearchParameter '{canonical}' type is {defined}, but type here is {ty}"
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    errors
+}
+
+/// The question an `enableWhen` depends on has to exist, outside the item
+/// itself, and ought to come first (`QuestionnaireValidator`).
+fn questionnaire(q: &Value, path: &str, errors: &mut Vec<ValidationError>) {
+    /// Every item in document order: its path and how many come below it.
+    fn flatten<'a>(parent: &'a Value, path: &str, out: &mut Vec<(String, &'a Value, usize)>) {
+        for (n, item) in array_of(parent, "item").iter().enumerate() {
+            let at = out.len();
+            let path = format!("{path}.item.{n}");
+            out.push((path.clone(), item, 0));
+            flatten(item, &path, out);
+            out[at].2 = out.len() - at - 1;
+        }
+    }
+    let mut items = Vec::new();
+    flatten(q, path, &mut items);
+    let mut by_link: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (n, (_, item, _)) in items.iter().enumerate() {
+        if let Some(link) = str_of(item, "linkId") {
+            by_link.entry(link).or_default().push(n);
+        }
+    }
+    for (n, (path, item, below)) in items.iter().enumerate() {
+        for condition in array_of(item, "enableWhen") {
+            let Some(question) = str_of(condition, "question") else {
+                err(
+                    errors,
+                    path.clone(),
+                    "Questions with an enableWhen must have a value for the question link".into(),
+                );
+                continue;
+            };
+            let targets = by_link.get(question).map_or(&[][..], Vec::as_slice);
+            if targets.iter().any(|t| *t > n && *t <= n + below) {
+                err(
+                    errors,
+                    path.clone(),
+                    "Questions with an enableWhen cannot refer to an inner question for its enableWhen condition".into(),
+                );
+            } else if targets.is_empty() {
+                err(
+                    errors,
+                    path.clone(),
+                    format!(
+                        "Unable to find an item with the linkId '{question}' which is referenced in the enableWhen for '{}'",
+                        str_of(item, "linkId").unwrap_or_default()
+                    ),
+                );
+            } else if targets[0] == n {
+                err(
+                    errors,
+                    path.clone(),
+                    "Target for this question enableWhen can't reference itself".into(),
+                );
+            } else if targets[0] > n {
+                errors.push(
+                    ValidationError::new(
+                        ErrorKind::ResourceRule,
+                        path.clone(),
+                        format!(
+                            "The target of this enableWhen rule ({question}) comes after the question itself"
+                        ),
+                    )
+                    .with_severity(super::errors::Severity::Warning),
+                );
+            }
+        }
+    }
 }
 
 /// `Identifier.system = urn:ietf:rfc:3986` requires a full URI as value.
@@ -664,6 +798,72 @@ mod tests {
             errors,
             vec![
                 "Measure.subjectCodeableConcept.coding.0.system Coding.system must be an absolute reference, not a local reference"
+            ]
+        );
+    }
+
+    /// `supplement-same-url[-unversioned]`: a supplement needs a url of its
+    /// own; one with its code system's url claims to be a version of it.
+    #[test]
+    fn a_supplement_has_its_own_url() {
+        for supplements in ["http://example.org/cs/s", "http://example.org/cs/s|1.0.0"] {
+            let errors = messages(json!({"resourceType": "CodeSystem", "status": "draft",
+                "url": "http://example.org/cs/s", "version": "2.0.0",
+                "content": "supplement", "supplements": supplements}));
+            assert_eq!(
+                errors,
+                vec![
+                    "CodeSystem.url The supplement 'http://example.org/cs/s|2.0.0' has the url of the code system it supplements, so it claims to be a version of that code system. A supplement needs a canonical url of its own"
+                ],
+                "{supplements}"
+            );
+        }
+        let errors = messages(json!({"resourceType": "CodeSystem", "status": "draft",
+            "url": "http://example.org/cs/s-de", "content": "supplement",
+            "supplements": "http://example.org/cs/s"}));
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    /// CapabilityStatement `searchParam.type` against the SearchParameter
+    /// its `definition` names (`capstmt`).
+    #[test]
+    fn capability_search_param_types() {
+        struct Core;
+        impl crate::effects::SearchParameterSource for Core {
+            fn search_parameter(&self, canonical: &str) -> Option<(String, String)> {
+                (canonical
+                    == "http://hl7.org/fhir/SearchParameter/AllergyIntolerance-clinical-status")
+                    .then(|| ("token".to_string(), format!("{canonical}|4.0.1")))
+            }
+        }
+        let cs = json!({"resourceType": "CapabilityStatement", "rest": [{"mode": "server",
+        "resource": [{"type": "AllergyIntolerance", "searchParam": [
+            {"name": "clinical-status", "type": "date",
+             "definition": "http://hl7.org/fhir/SearchParameter/AllergyIntolerance-clinical-status"},
+            {"name": "clinical-status2", "type": "token",
+             "definition": "http://hl7.org/fhir/SearchParameter/AllergyIntolerance-clinical-status"},
+            {"name": "x", "type": "string", "definition": "http://example.org/SearchParameter/unknown"}
+        ]}]}]});
+        let errors: Vec<String> = search_param_type_errors(&cs, &Core)
+            .into_iter()
+            .map(|e| format!("{} {}", e.path, e.message))
+            .collect();
+        let sp = json!({"resourceType": "SearchParameter", "type": "date",
+            "derivedFrom": "http://hl7.org/fhir/SearchParameter/AllergyIntolerance-clinical-status"});
+        let derived: Vec<String> = search_param_type_errors(&sp, &Core)
+            .into_iter()
+            .map(|e| format!("{} {}", e.path, e.message))
+            .collect();
+        assert_eq!(
+            derived,
+            vec![
+                "SearchParameter The type date is different to the type token in the derivedFrom SearchParameter http://hl7.org/fhir/SearchParameter/AllergyIntolerance-clinical-status|4.0.1"
+            ]
+        );
+        assert_eq!(
+            errors,
+            vec![
+                "CapabilityStatement.rest.0.resource.0.searchParam.0 Type mismatch - SearchParameter 'http://hl7.org/fhir/SearchParameter/AllergyIntolerance-clinical-status|4.0.1' type is token, but type here is date"
             ]
         );
     }

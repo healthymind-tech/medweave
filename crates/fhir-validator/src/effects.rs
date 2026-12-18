@@ -412,6 +412,18 @@ pub trait ConstraintEvaluator: Send + Sync {
             version,
         })
     }
+
+    /// The expressions a Questionnaire puts on `response`; `None` when this
+    /// evaluator has none (they are then reported as not evaluated).
+    fn expressions<'a>(
+        &'a self,
+        response: &'a Value,
+        questionnaire: &'a Value,
+        version: FhirVersion,
+    ) -> Option<Box<dyn crate::questionnaire::Expressions + 'a>> {
+        let _ = (response, questionnaire, version);
+        None
+    }
 }
 
 /// See [`ConstraintEvaluator::session`].
@@ -550,6 +562,20 @@ pub struct EffectHandlers<'a> {
     /// Verify `Bundle.signature` (JWS) as the HL7 validator does; `None`
     /// skips signatures.
     pub signatures: Option<&'a crate::signature::SignatureOptions>,
+    /// Check every QuestionnaireResponse against its Questionnaire, looked
+    /// up here unless it was sent along ([`crate::questionnaire`]); `None`
+    /// skips the check.
+    pub questionnaires: Option<&'a dyn crate::questionnaire::QuestionnaireSource>,
+    /// The SearchParameters a CapabilityStatement's `searchParam.definition`
+    /// names, so its `type` can be held to theirs; `None` skips the check.
+    pub search_parameters: Option<&'a dyn SearchParameterSource>,
+}
+
+/// Looks SearchParameters up by canonical URL.
+pub trait SearchParameterSource: Send + Sync {
+    /// The `type` (`token`, `string`, ...) of the SearchParameter `canonical`
+    /// names, and its canonical as reported (`url|version`), when known.
+    fn search_parameter(&self, canonical: &str) -> Option<(String, String)>;
 }
 
 impl Default for EffectHandlers<'_> {
@@ -565,6 +591,8 @@ impl Default for EffectHandlers<'_> {
             resource_rules: false,
             best_practice: false,
             signatures: None,
+            questionnaires: None,
+            search_parameters: None,
         }
     }
 }
