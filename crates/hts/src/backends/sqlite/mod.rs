@@ -33,7 +33,7 @@ pub(crate) fn record_value_set_dependencies(
 }
 
 pub(crate) use code_system::invalidate_cs_language_cache;
-pub(crate) use request_scope::request_blocking;
+pub(crate) use request_scope::{cancelled as request_cancelled, request_blocking};
 pub(crate) use value_set::drop_implicit_fts;
 pub(crate) use value_set::invalidate_cs_id_cache;
 

@@ -787,6 +787,11 @@ fn typeahead_word_match(display: &str, query: &str) -> bool {
 /// useless for any working set larger than `max` (e.g. diverse-code `$lookup`
 /// traffic against a 600 K-concept SNOMED system). Random replacement keeps the
 /// same memory ceiling while letting hot keys re-enter the cache.
+///
+/// Nothing is stored on behalf of a SQLite request that has been dropped: its
+/// statements may have been interrupted, and `value` may come from one that
+/// was (upstream #3310, `sqlite::request_scope`). PostgreSQL work runs inside
+/// the request future and stops with it, so it never gets here abandoned.
 pub(crate) fn bounded_cache_insert<K, V, S>(
     map: &mut std::collections::HashMap<K, V, S>,
     key: K,
@@ -799,7 +804,7 @@ pub(crate) fn bounded_cache_insert<K, V, S>(
     // A key above `BACKEND_CACHE_MAX_KEY_BYTES` is not stored: the keys are
     // built from request parameters, so their size is the caller's choice
     // (upstream 184a7e286 / #3519).
-    if max == 0 || !cache_key_fits(&key) {
+    if max == 0 || !cache_key_fits(&key) || request_abandoned() {
         return;
     }
     // Only evict when inserting a genuinely new key would exceed the bound;
@@ -814,6 +819,17 @@ pub(crate) fn bounded_cache_insert<K, V, S>(
         }
     }
     map.insert(key, value);
+}
+
+/// Whether the SQLite request the current thread works for was dropped.
+#[cfg(feature = "sqlite")]
+fn request_abandoned() -> bool {
+    sqlite::request_cancelled()
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn request_abandoned() -> bool {
+    false
 }
 
 #[cfg(test)]

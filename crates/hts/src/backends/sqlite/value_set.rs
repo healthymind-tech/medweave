@@ -187,7 +187,11 @@ fn resolve_system_id_with_version_cached(
         .optional()
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
 
-    if let Some(ref rec) = row {
+    // Not for a dropped request: its statements may have been interrupted
+    // (upstream #3310).
+    if let Some(ref rec) = row
+        && !super::request_scope::cancelled()
+    {
         if let Ok(mut w) = cs_id_cache().write() {
             w.entry(database.into_owned())
                 .or_default()
@@ -8584,6 +8588,11 @@ fn ensure_implicit_cache(conn: &Connection, url: &str, date: Option<&str>) -> Re
         None => None,
     };
 
+    // The fill is shielded from the cancellation of its request once it runs,
+    // so it is not started for a request already dropped: what that request
+    // computed so far may rest on an interrupted statement (upstream #3310).
+    super::request_scope::check()?;
+    let _shield = super::request_scope::shield();
     // BEGIN IMMEDIATE acquires the write lock upfront so concurrent callers
     // cannot both see an empty cache and then duplicate-write the expansion.
     conn.execute_batch("BEGIN IMMEDIATE")
@@ -8820,6 +8829,9 @@ fn ensure_implicit_index(
         trigram_idx,
     });
 
+    // An index built for a dropped request is not kept: the statements
+    // behind it may have been interrupted (upstream #3310).
+    super::request_scope::check()?;
     {
         let mut guard = index
             .write()
@@ -9418,6 +9430,10 @@ fn populate_implicit_cache(
     url: &str,
     codes: &[ExpansionContains],
 ) -> Result<(), HtsError> {
+    // `codes` computed for a dropped request are not stored: the fill is
+    // shielded once it runs, so it must not start (upstream #3310).
+    super::request_scope::check()?;
+    let _shield = super::request_scope::shield();
     // BEGIN IMMEDIATE acquires the write lock upfront so concurrent callers
     // cannot both see an empty cache and then duplicate-write the expansion.
     conn.execute_batch("BEGIN IMMEDIATE")
@@ -9711,7 +9727,10 @@ fn populate_inline_compose_index(
         .collect();
 
     let concept_idx = Arc::new(build_concept_index_from_entries(entries));
-    if let Ok(mut guard) = index.write() {
+    // Not kept for a dropped request (upstream #3310).
+    if !super::request_scope::cancelled()
+        && let Ok(mut guard) = index.write()
+    {
         guard.entry(cache_key.to_string()).or_insert(concept_idx);
     }
 }
@@ -9776,7 +9795,10 @@ pub(crate) fn prebuild_inline_compose_index(conn: &Connection, index: &super::In
             .collect();
 
         let concept_idx = Arc::new(build_concept_index_from_entries(entries));
-        if let Ok(mut guard) = index.write() {
+        // Not kept for a dropped request (upstream #3310).
+        if !super::request_scope::cancelled()
+            && let Ok(mut guard) = index.write()
+        {
             guard.insert(key.clone(), concept_idx);
         }
         loaded += 1;
@@ -9828,7 +9850,10 @@ fn populate_property_cache(
         })
         .collect();
     let concept_idx = Arc::new(build_concept_index_from_entries(entries));
-    if let Ok(mut guard) = cache.write() {
+    // Not kept for a dropped request (upstream #3310).
+    if !super::request_scope::cancelled()
+        && let Ok(mut guard) = cache.write()
+    {
         guard.entry(cache_key.to_string()).or_insert(concept_idx);
     }
 }
@@ -9926,7 +9951,9 @@ fn load_plain_corpus_and_cache(
         // Store a zero-entry sentinel so subsequent requests (both the async
         // hot path and this function's own fast path) skip the COUNT query.
         let sentinel = Arc::new(build_concept_index_from_entries(vec![]));
-        if let Ok(mut guard) = cache.write() {
+        if !super::request_scope::cancelled()
+            && let Ok(mut guard) = cache.write()
+        {
             guard.entry(cache_key.to_string()).or_insert(sentinel);
         }
         tracing::debug!(
@@ -9986,7 +10013,10 @@ fn load_plain_corpus_and_cache(
         .collect();
 
     let concept_idx = Arc::new(build_concept_index_from_entries(entries));
-    if let Ok(mut guard) = cache.write() {
+    // Not kept for a dropped request (upstream #3310).
+    if !super::request_scope::cancelled()
+        && let Ok(mut guard) = cache.write()
+    {
         guard
             .entry(cache_key.to_string())
             .or_insert_with(|| concept_idx.clone());
@@ -10092,11 +10122,19 @@ mod tests {
                 populate_cache(&conn, "vs", &[]),
                 Err(HtsError::TooCostly(_))
             ));
+            // The fork's implicit-expansion fills stand where upstream's
+            // `with_immediate_txn` does.
+            assert!(matches!(
+                populate_implicit_cache(&conn, "http://example.org/cs?fhir_vs", &[]),
+                Err(HtsError::TooCostly(_))
+            ));
             assert!(conn.is_autocommit(), "no fill was started");
         }
 
         ask("http://example.org/cs");
         assert_eq!(lens(&backend), [1; 7], "a request that is awaited does");
+        populate_implicit_cache(&conn, "http://example.org/cs?fhir_vs", &[])
+            .expect("a fill runs again");
     }
 
     #[test]
