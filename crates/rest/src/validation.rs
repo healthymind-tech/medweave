@@ -2421,6 +2421,27 @@ pub type ServiceTerminologyProvider = RemoteTerminologyProvider;
 
 /// How long `$validate-code` verdicts are cached.
 const CACHE_TTL: Duration = Duration::from_secs(300);
+
+/// An HTTP status that may clear on retry: a timeout, rate limit or
+/// server-side failure.
+fn transient(status: u16) -> bool {
+    status == 408 || status == 429 || status >= 500
+}
+
+/// Code systems defined by a grammar (UCUM, media types, language tags): a
+/// terminology server judges their codes by form, whatever CodeSystem
+/// resource (often a `content: not-present` stub) it holds.
+fn grammar_system(system: &str) -> bool {
+    matches!(
+        system,
+        "http://unitsofmeasure.org" | "urn:ietf:bcp:13" | "urn:ietf:bcp:47"
+    )
+}
+
+/// A code-system or value-set lookup behind a negative `$validate-code`
+/// failed, so whether that "no" is real is not known.
+#[derive(Debug)]
+struct ProbeFailed;
 /// How long a "ValueSet not found" answer is remembered.
 const UNKNOWN_VALUE_SET_TTL: Duration = Duration::from_secs(60);
 
@@ -2570,6 +2591,14 @@ impl RemoteTerminologyProvider {
 
     /// `(contentless, complete)` for `system` (see `contentless_systems`).
     async fn system_content(&self, system: &str) -> Option<(bool, bool)> {
+        // Code systems defined by a grammar (UCUM, media types, language
+        // tags): the server judges a code by its form whatever its
+        // CodeSystem resource says (the FHIR packages ship media types as a
+        // `content: not-present` stub), so its "no" stands ("xml" is no
+        // media type), as with tx.fhir.org and the HL7 validator.
+        if grammar_system(system) {
+            return Some((false, true));
+        }
         if let Some(entry) = self.contentless_systems.get(system)
             && entry.1.elapsed() < CACHE_TTL
         {
@@ -2586,7 +2615,10 @@ impl RemoteTerminologyProvider {
             .await
             .ok()?;
         if !response.is_success() {
-            return None;
+            // A server that does not offer the search (404, 405, 403…)
+            // gives a lasting "cannot say", as if the system had content
+            // but was not complete; a transient failure gives nothing.
+            return (!transient(response.status)).then_some((false, false));
         }
         let bundle: Value = serde_json::from_slice(&response.body).ok()?;
         if bundle.get("resourceType").and_then(Value::as_str) != Some("Bundle") {
@@ -2617,6 +2649,35 @@ impl RemoteTerminologyProvider {
         Some((contentless, complete))
     }
 
+    /// Whether the server does not know code system `system` at all
+    /// (`CodeSystem/$validate-code` for `code` answers UNKNOWN_CODESYSTEM).
+    /// `None` when the server could not be asked.
+    async fn system_unknown(&self, system: &str, code: &str) -> Option<bool> {
+        let coding = json!({ "system": system, "code": code });
+        let check = TxCheck::Coding(&coding);
+        let key = Self::cache_key(&check, None);
+        if let Some(Ok(cached)) = self.cached(&check, &key) {
+            return Some(cached.unknown_system);
+        }
+        let (op, payload) = Self::request(&check, None);
+        let response = self
+            .send(
+                helios_terminology::TxRequest::post_json(op.to_string(), &payload)
+                    .with_timeout(self.timeout),
+            )
+            .await
+            .ok()?;
+        if !response.is_success() {
+            // A refusal (4xx) is no "unknown system"; a transient failure
+            // is nothing known.
+            return (!transient(response.status)).then_some(false);
+        }
+        let body: Value = serde_json::from_slice(&response.body).ok()?;
+        let verdict = Self::read_verdict(&check, &body).ok()?;
+        self.remember(key, verdict.clone());
+        Some(verdict.unknown_system)
+    }
+
     /// The `compose` of `value_set` (`url|version` honoured when the server
     /// returns several versions). `None` when the server could not be asked.
     async fn value_set_compose(&self, value_set: &str) -> Option<Value> {
@@ -2636,7 +2697,9 @@ impl RemoteTerminologyProvider {
             .await
             .ok()?;
         if !response.is_success() {
-            return None;
+            // No search here (a lasting answer: no compose to go by), or a
+            // transient failure (nothing known).
+            return (!transient(response.status)).then_some(Value::Null);
         }
         let bundle: Value = serde_json::from_slice(&response.body).ok()?;
         let entries = bundle.get("entry").and_then(Value::as_array)?;
@@ -2671,7 +2734,7 @@ impl RemoteTerminologyProvider {
         value_set: &str,
         coded: &CodedValue,
         body: &Value,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, ProbeFailed> {
         if let Some(system) = Self::caused_by_unknown_system(body) {
             // An unknown code system the value set does not draw on makes
             // the code plainly not a member (as the HL7 validator says);
@@ -2692,9 +2755,9 @@ impl RemoteTerminologyProvider {
                         || inc.get("valueSet").is_some()
                 })
             {
-                return None;
+                return Ok(None);
             }
-            return Some(system);
+            return Ok(Some(system));
         }
         let systems = Self::coded_systems(coded);
         if systems.is_empty() {
@@ -2705,10 +2768,12 @@ impl RemoteTerminologyProvider {
             // the inference finds nothing and the answer is `false` for
             // every code, `USD` included. That is "cannot check" too.
             if !matches!(coded, CodedValue::Code(_)) {
-                return None;
+                return Ok(None);
             }
-            let compose = self.value_set_compose(value_set).await?;
-            let includes = compose.get("include").and_then(Value::as_array)?;
+            let compose = self.value_set_compose(value_set).await.ok_or(ProbeFailed)?;
+            let Some(includes) = compose.get("include").and_then(Value::as_array) else {
+                return Ok(None);
+            };
             for include in includes {
                 let Some(system) = include.get("system").and_then(Value::as_str) else {
                     continue;
@@ -2717,19 +2782,71 @@ impl RemoteTerminologyProvider {
                     .get("concept")
                     .and_then(Value::as_array)
                     .is_some_and(|c| !c.is_empty());
-                if !enumerated && self.system_has_no_content(system).await? {
-                    return Some(system.to_string());
+                if enumerated {
+                    continue;
+                }
+                if grammar_system(system) {
+                    // Taken on trust above (judged by its grammar), unless
+                    // the server says it does not know the system at all:
+                    // then its "no" for every language tag is no answer.
+                    if let CodedValue::Code(code) = coded
+                        && self.system_unknown(system, code).await.ok_or(ProbeFailed)?
+                    {
+                        return Ok(Some(system.to_string()));
+                    }
+                    continue;
+                }
+                if self
+                    .system_has_no_content(system)
+                    .await
+                    .ok_or(ProbeFailed)?
+                {
+                    return Ok(Some(system.to_string()));
                 }
             }
-            return None;
+            return Ok(None);
+        }
+        // A Coding of a grammar system the server does not know at all,
+        // which the value set takes wholesale.
+        if let CodedValue::Coding(coding) = coded
+            && let (Some(system), Some(code)) = (
+                coding.get("system").and_then(Value::as_str),
+                coding.get("code").and_then(Value::as_str),
+            )
+            && grammar_system(system)
+        {
+            let compose = self.value_set_compose(value_set).await.ok_or(ProbeFailed)?;
+            let wholesale = compose
+                .get("include")
+                .and_then(Value::as_array)
+                .is_some_and(|includes| {
+                    includes.iter().any(|inc| {
+                        inc.get("system").and_then(Value::as_str) == Some(system)
+                            && inc
+                                .get("concept")
+                                .and_then(Value::as_array)
+                                .is_none_or(|c| c.is_empty())
+                    })
+                });
+            if !wholesale {
+                return Ok(None);
+            }
+            let unknown = self.system_unknown(system, code).await.ok_or(ProbeFailed)?;
+            return Ok(unknown.then(|| system.to_string()));
         }
         for system in &systems {
-            if !self.system_has_no_content(system).await? {
-                return None;
+            if !self
+                .system_has_no_content(system)
+                .await
+                .ok_or(ProbeFailed)?
+            {
+                return Ok(None);
             }
         }
-        let compose = self.value_set_compose(value_set).await?;
-        let includes = compose.get("include").and_then(Value::as_array)?;
+        let compose = self.value_set_compose(value_set).await.ok_or(ProbeFailed)?;
+        let Some(includes) = compose.get("include").and_then(Value::as_array) else {
+            return Ok(None);
+        };
         let unenumerated = |system: &str| {
             includes.iter().any(|inc| {
                 inc.get("system").and_then(Value::as_str) == Some(system)
@@ -2739,10 +2856,10 @@ impl RemoteTerminologyProvider {
                         .is_none_or(|c| c.is_empty())
             })
         };
-        systems
+        Ok(systems
             .iter()
             .all(|s| unenumerated(s))
-            .then(|| systems[0].clone())
+            .then(|| systems[0].clone()))
     }
 
     /// The `$validate-code` Parameters for one check: `url` (version
@@ -3039,7 +3156,18 @@ impl RemoteTerminologyProvider {
             return Err(error);
         }
         let verdict = Self::read_verdict(check, body.unwrap_or(&Value::Null))?;
-        self.remember(key, verdict.clone());
+        // A "no" (not a member, unknown code) may only mean the server cannot
+        // check the code: it is remembered once `check_unverifiable` has
+        // confirmed it, never before — a concurrent validation must not read
+        // the unconfirmed "no" from the cache in between (Money.currency
+        // drew "not in currencies" errors when two validations raced).
+        let provisional = match check {
+            TxCheck::InValueSet(..) => !verdict.valid,
+            TxCheck::Coding(_) => verdict.unknown_code.is_some(),
+        };
+        if !provisional {
+            self.remember(key, verdict.clone());
+        }
         Ok(verdict)
     }
 
@@ -3248,20 +3376,43 @@ impl RemoteTerminologyProvider {
                 .get("system")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if self.system_is_complete(system).await != Some(true) {
+            let complete = self.system_is_complete(system).await;
+            if complete != Some(true) {
                 let mut v = v.clone();
                 v.unknown_code = None;
-                self.remember(Self::cache_key(check, language), v.clone());
+                // Remembered only when the server said the system is not
+                // complete; a failed lookup is not an answer to keep.
+                if complete.is_some() {
+                    self.remember(Self::cache_key(check, language), v.clone());
+                } else {
+                    self.cache.remove(&Self::cache_key(check, language));
+                }
                 return Ok(v);
             }
+            // Confirmed: the code system is complete and lacks the code.
+            self.remember(Self::cache_key(check, language), v.clone());
             return verdict;
         }
         let TxCheck::InValueSet(value_set, coded) = check else {
             return verdict;
         };
-        if matches!(&verdict, Ok(v) if !v.valid)
-            && let Some(system) = self.unverifiable_system(value_set, coded, body).await
-        {
+        if !matches!(&verdict, Ok(v) if !v.valid) {
+            return verdict;
+        }
+        let unverifiable = match self.unverifiable_system(value_set, coded, body).await {
+            Ok(found) => found,
+            Err(ProbeFailed) => {
+                // Whether the "no" only means "cannot check" is itself
+                // unknown (the code-system or value-set lookup failed): an
+                // outage, under the terminology failure policy, and not a
+                // "no" remembered for minutes.
+                self.cache.remove(&Self::cache_key(check, None));
+                return Err(TerminologyError::new(format!(
+                    "could not confirm the answer for '{value_set}': a lookup on the terminology server failed"
+                )));
+            }
+        };
+        if let Some(system) = unverifiable {
             let key = Self::cache_key(check, None);
             self.cache.remove(&key);
             let message = format!(
@@ -3272,6 +3423,10 @@ impl RemoteTerminologyProvider {
             self.unverifiable
                 .insert(key, (message.clone(), Instant::now()));
             return Err(TerminologyError::unknown_code_system(message));
+        }
+        // Confirmed: a real "not a member".
+        if let Ok(v) = &verdict {
+            self.remember(Self::cache_key(check, None), v.clone());
         }
         verdict
     }
