@@ -657,6 +657,41 @@ END $$;
 /// ASCII bytes of `"HTS_BOOT"`.
 pub const HTS_BOOTSTRAP_LOCK: i64 = 0x4854_535f_424f_4f54u64 as i64; // "HTS_BOOT"
 
+/// Runs the startup data repairs, one instance at a time, and again when
+/// PostgreSQL cancels them for a deadlock.
+///
+/// Two replicas starting together used to update the same rows in different
+/// orders and one of them failed to start. The lock rules that out between
+/// starting instances; a running one that is importing does not take it, so a
+/// deadlock with that is retried.
+pub(super) async fn with_migration_lock(
+    client: &mut deadpool_postgres::Object,
+    work: impl AsyncFn(&mut deadpool_postgres::Object) -> Result<(), crate::error::HtsError>,
+) -> Result<(), crate::error::HtsError> {
+    const HTS_MIGRATION_LOCK: i64 = 0x4854_535f_4d49_4752u64 as i64; // "HTS_MIGR"
+    const ATTEMPTS: u32 = 6;
+    let db = |e: tokio_postgres::Error| crate::error::HtsError::StorageError(e.to_string());
+    client
+        .execute("SELECT pg_advisory_lock($1)", &[&HTS_MIGRATION_LOCK])
+        .await
+        .map_err(db)?;
+    let mut attempt = 1;
+    let result = loop {
+        match work(client).await {
+            Err(e) if attempt < ATTEMPTS && e.to_string().contains("deadlock detected") => {
+                tracing::warn!(attempt, "startup migration hit a deadlock; trying again");
+                tokio::time::sleep(std::time::Duration::from_millis(200 << attempt)).await;
+                attempt += 1;
+            }
+            other => break other,
+        }
+    };
+    let _ = client
+        .execute("SELECT pg_advisory_unlock($1)", &[&HTS_MIGRATION_LOCK])
+        .await;
+    result
+}
+
 /// Runs `work` while holding [`HTS_BOOTSTRAP_LOCK`] on one dedicated
 /// connection checked out from `pool`.
 ///

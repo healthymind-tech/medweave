@@ -3077,3 +3077,105 @@ async fn compose_ops_not_in_on_concept_excludes_codes() {
         assert_eq!(codes, expected, "concept not-in {value}");
     }
 }
+
+/// Startup's resource-id repair while another transaction writes: the writer
+/// has bumped the terminology epoch (as every write to the resource tables
+/// does, holding that row until commit) and then touches a row of a group the
+/// repair rewrites. The repair used to update the group's rows first and then
+/// wait for the epoch row from its own trigger, so the writer's update closed
+/// a cycle and PostgreSQL cancelled it with "deadlock detected" (instances
+/// starting while another imported). The repair now takes the epoch row
+/// before any group row, never waits for a row, and finishes the group once
+/// the writer commits.
+#[tokio::test]
+async fn startup_id_repair_does_not_deadlock_with_a_writer() {
+    let (base, uid) = test_ctx!("idrepair");
+    let declared = format!("idrepair-{uid}");
+    let entry = |version: &str| {
+        serde_json::json!({ "resource": {
+            "resourceType": "ValueSet",
+            "id": declared,
+            "url": format!("{base}vs"),
+            "version": version,
+            "status": "active",
+            "compose": { "include": [{ "system": format!("{base}cs") }] }
+        }})
+    };
+    let bundle = serde_json::json!({
+        "resourceType": "Bundle",
+        "type": "collection",
+        "entry": [entry("1"), entry("2")]
+    });
+    let backend = fresh_backend().await;
+    backend
+        .import_bundle(&ctx(), &serde_json::to_vec(&bundle).unwrap())
+        .await
+        .expect("import both versions");
+    let client = backend.pool().get().await.expect("connection");
+    // (Opened before the group is broken: opening a backend runs the repair.)
+    let writer = backend.pool().get().await.expect("connection");
+    let fhir_ids = |client: deadpool_postgres::Object| {
+        let declared = declared.clone();
+        async move {
+            let rows = client
+                .query(
+                    "SELECT fhir_id FROM value_sets WHERE resource_json->>'id' = $1 ORDER BY id",
+                    &[&declared],
+                )
+                .await
+                .expect("read fhir_id");
+            (
+                client,
+                rows.iter()
+                    .map(|r| r.get::<_, Option<String>>(0))
+                    .collect::<Vec<_>>(),
+            )
+        }
+    };
+    // Both versions report the same id: what the repair splits.
+    client
+        .execute(
+            "UPDATE value_sets SET fhir_id = $1 WHERE resource_json->>'id' = $1",
+            &[&declared],
+        )
+        .await
+        .expect("make the versions share an id");
+
+    // The writer: holds the epoch row, as an import does after its first
+    // write to a resource table.
+    writer
+        .batch_execute("BEGIN; UPDATE terminology_epoch SET epoch = epoch + 1 WHERE id = 1")
+        .await
+        .expect("hold the epoch row");
+
+    let url = db_url().await.to_owned();
+    let starting = tokio::spawn(async move {
+        PostgresTerminologyBackend::with_pool_size(&url, 4)
+            .await
+            .map(|_| ())
+    });
+    // Let the starting instance reach the repair, then write the group.
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let write = writer
+        .execute(
+            "UPDATE value_sets SET updated_at = updated_at WHERE resource_json->>'id' = $1",
+            &[&declared],
+        )
+        .await;
+    assert!(
+        write.is_ok(),
+        "the writer must not be cancelled by the startup repair: {write:?}"
+    );
+    writer.batch_execute("COMMIT").await.expect("commit");
+
+    tokio::time::timeout(std::time::Duration::from_secs(60), starting)
+        .await
+        .expect("startup finishes")
+        .expect("startup task")
+        .expect("startup succeeds");
+
+    let (_client, ids) = fhir_ids(client).await;
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1], "the repair split the group: {ids:?}");
+    assert!(ids.iter().all(Option::is_some), "{ids:?}");
+}

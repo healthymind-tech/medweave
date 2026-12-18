@@ -78,8 +78,36 @@ pub(crate) async fn reassign<C: GenericClient + Sync>(
     table: &str,
     declared: &[String],
 ) -> Result<(), HtsError> {
+    match reassign_rows(client, table, declared, RowLocks::Wait).await? {
+        Reassigned::Done | Reassigned::Busy => Ok(()),
+    }
+}
+
+/// How [`reassign_rows`] treats the rows it is about to rewrite.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowLocks {
+    /// Take them as the `UPDATE` reaches them, waiting for their writers
+    /// (a write transaction recomputing the ids of what it wrote).
+    Wait,
+    /// Lock every row of the groups up front with `FOR UPDATE NOWAIT` and give
+    /// up when one is held ([`repair`]).
+    NoWait,
+}
+
+enum Reassigned {
+    Done,
+    /// A row of the groups is held by another transaction ([`RowLocks::NoWait`]).
+    Busy,
+}
+
+async fn reassign_rows<C: GenericClient + Sync>(
+    client: &C,
+    table: &str,
+    declared: &[String],
+    locks: RowLocks,
+) -> Result<Reassigned, HtsError> {
     if declared.is_empty() {
-        return Ok(());
+        return Ok(Reassigned::Done);
     }
     let mut ids: BTreeSet<String> = declared.iter().cloned().collect();
     let more = client
@@ -94,18 +122,29 @@ pub(crate) async fn reassign<C: GenericClient + Sync>(
         .map_err(db)?;
     ids.extend(more.into_iter().map(|r| r.get::<_, String>(0)));
     let ids: Vec<String> = ids.into_iter().collect();
-    let rows: Vec<GroupRow> = client
+    let lock_clause = match locks {
+        RowLocks::Wait => String::new(),
+        RowLocks::NoWait => format!(" FOR UPDATE OF {table} NOWAIT"),
+    };
+    let rows = match client
         .query(
             &format!(
                 "SELECT id, resource_json->>'id', version, fhir_id FROM {table} \
                  WHERE resource_json->>'id' = ANY($1) \
-                 ORDER BY resource_json->>'id', {}",
+                 ORDER BY resource_json->>'id', {}{lock_clause}",
                 group_order_by(table)
             ),
             &[&ids],
         )
         .await
-        .map_err(db)?
+    {
+        Ok(rows) => rows,
+        Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::LOCK_NOT_AVAILABLE) => {
+            return Ok(Reassigned::Busy);
+        }
+        Err(e) => return Err(db(e)),
+    };
+    let rows: Vec<GroupRow> = rows
         .into_iter()
         .map(|r| GroupRow {
             storage_id: r.get(0),
@@ -115,7 +154,7 @@ pub(crate) async fn reassign<C: GenericClient + Sync>(
         })
         .collect();
     if rows.is_empty() {
-        return Ok(());
+        return Ok(Reassigned::Done);
     }
     let in_batch: HashSet<&str> = rows.iter().map(|r| r.storage_id.as_str()).collect();
     let mut reserved: HashSet<String> = HashSet::new();
@@ -151,7 +190,7 @@ pub(crate) async fn reassign<C: GenericClient + Sync>(
         changes = resource_ids::assign(&rows, &reserved);
     }
     if changes.is_empty() {
-        return Ok(());
+        return Ok(Reassigned::Done);
     }
     let (sids, fids): (Vec<String>, Vec<String>) = changes.into_iter().unzip();
     client
@@ -164,13 +203,35 @@ pub(crate) async fn reassign<C: GenericClient + Sync>(
         )
         .await
         .map_err(db)?;
-    Ok(())
+    Ok(Reassigned::Done)
 }
 
 /// Startup repair: assign ids to rows that have none (written before the
 /// column existed) and split every group whose rows report the same id —
 /// e.g. LOINC 2.80 and 2.83 both reporting `loinc`. Idempotent.
+///
+/// It runs while other instances may be serving and importing into the same
+/// database (a rolling restart, a second replica, `hts import`), so it never
+/// waits for a lock while it holds one, and cannot be part of a deadlock:
+///
+/// - Every write to the resource tables bumps the one `terminology_epoch` row
+///   (a statement trigger) and keeps it locked until commit. A repair that
+///   updated rows first and then reached the epoch row from its own trigger
+///   could wait there for an import that was in turn waiting for those rows
+///   (`INSERT … ON CONFLICT` on a row the repair had just updated): the
+///   deadlock seen when instances started during an import. Each repair
+///   transaction therefore locks the epoch row first, holding nothing yet,
+///   with a short `lock_timeout`.
+/// - It then locks the rows of the groups it rewrites with
+///   `FOR UPDATE NOWAIT`. A row held by another transaction means a writer is
+///   in the middle of that group (and recomputes its ids itself), so the
+///   groups are left for later, as is everything when the epoch row stays
+///   busy.
+///
+/// Groups left this way are tried again a few times, then left to the next
+/// start; until then their rows report the id they had.
 pub async fn repair(client: &mut deadpool_postgres::Object) -> Result<usize, HtsError> {
+    const PASSES: u32 = 3;
     let mut fixed = 0;
     for table in TABLES {
         let pending: Vec<String> = client
@@ -194,19 +255,87 @@ pub async fn repair(client: &mut deadpool_postgres::Object) -> Result<usize, Hts
         if pending.is_empty() {
             continue;
         }
-        let tx = client.transaction().await.map_err(db)?;
-        for chunk in pending.chunks(1000) {
-            reassign(&*tx, table, chunk).await?;
+        let mut left: Vec<String> = pending;
+        let mut done = 0;
+        for pass in 1..=PASSES {
+            let mut busy = Vec::new();
+            for chunk in left.chunks(1000) {
+                if repair_groups(client, table, chunk).await? {
+                    done += chunk.len();
+                } else if chunk.len() == 1 {
+                    busy.extend_from_slice(chunk);
+                } else {
+                    // One group in use holds back no other.
+                    for group in chunk {
+                        if repair_groups(client, table, std::slice::from_ref(group)).await? {
+                            done += 1;
+                        } else {
+                            busy.push(group.clone());
+                        }
+                    }
+                }
+            }
+            left = busy;
+            if left.is_empty() || pass == PASSES {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500 * u64::from(pass))).await;
         }
-        tx.commit().await.map_err(db)?;
-        tracing::info!(
-            table,
-            groups = pending.len(),
-            "Assigned unique resource ids"
-        );
-        fixed += pending.len();
+        if done > 0 {
+            tracing::info!(table, groups = done, "Assigned unique resource ids");
+        }
+        if !left.is_empty() {
+            tracing::warn!(
+                table,
+                groups = left.len(),
+                "Resource id repair skipped groups another transaction is writing; \
+                 that write assigns their ids, else the next start repairs them"
+            );
+        }
+        fixed += done;
     }
     Ok(fixed)
+}
+
+/// One repair transaction over the groups `declared` (see [`repair`]):
+/// `false` when the epoch row or a row of the groups is held by another
+/// transaction, and nothing was changed.
+async fn repair_groups(
+    client: &mut deadpool_postgres::Object,
+    table: &str,
+    declared: &[String],
+) -> Result<bool, HtsError> {
+    let busy = |e: &tokio_postgres::Error| {
+        e.code() == Some(&tokio_postgres::error::SqlState::LOCK_NOT_AVAILABLE)
+    };
+    let tx = client.transaction().await.map_err(db)?;
+    tx.batch_execute("SET LOCAL lock_timeout = '2s'")
+        .await
+        .map_err(db)?;
+    match tx
+        .query(
+            "SELECT 1 FROM terminology_epoch WHERE id = 1 FOR UPDATE",
+            &[],
+        )
+        .await
+    {
+        Ok(_) => {}
+        Err(e) if busy(&e) => {
+            let _ = tx.rollback().await;
+            return Ok(false);
+        }
+        Err(e) => return Err(db(e)),
+    }
+    match reassign_rows(&*tx, table, declared, RowLocks::NoWait).await? {
+        Reassigned::Done => {
+            tx.commit().await.map_err(db)?;
+            Ok(true)
+        }
+        Reassigned::Busy => {
+            let _ = tx.rollback().await;
+            Ok(false)
+        }
+    }
 }
 
 /// Resolve a requested id to `(storage id, reported id)`: the row reporting

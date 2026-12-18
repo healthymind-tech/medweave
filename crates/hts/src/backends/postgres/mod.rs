@@ -676,41 +676,7 @@ impl PostgresTerminologyBackend {
             schema::apply(&client).await.map_err(|e| {
                 HtsError::StorageError(format!("Failed to apply HTS schema: {}", error_chain(&e)))
             })?;
-            schema::migrate_version_sort_pg(&client)
-                .await
-                .map_err(|e| {
-                    HtsError::StorageError(format!(
-                        "Failed to backfill version_sort: {}",
-                        error_chain(&e)
-                    ))
-                })?;
-
-            // Unique reported ids across versions; repairs databases where
-            // versions still share one id (see `crate::resource_ids`).
-            fhir_ids::repair(&mut client).await?;
-
-            schema::migrate_p25_data_pg(&client).await.map_err(|e| {
-                HtsError::StorageError(format!(
-                    "Failed to apply the CDCREC/UCUM repair migration: {}",
-                    error_chain(&e)
-                ))
-            })?;
-
-            schema::migrate_p25_data2_pg(&client).await?;
-
-            // Backfill `concept_closure` for any system that has hierarchy edges
-            // but no closure rows yet. Idempotent and per-system, so existing
-            // closures aren't rebuilt. For a fresh CI database, this is a no-op
-            // because `hts import` already triggered the build via
-            // `migrate_concept_closure_pg` at the end of the import phase.
-            schema::migrate_concept_closure_pg(&mut client)
-                .await
-                .map_err(|e| {
-                    HtsError::StorageError(format!(
-                        "Failed to build concept_closure: {}",
-                        error_chain(&e)
-                    ))
-                })?;
+            schema::with_migration_lock(&mut client, Self::migrate_data).await?;
             client.release().await;
         }
 
@@ -733,6 +699,44 @@ impl PostgresTerminologyBackend {
             closure_count_cache: Arc::new(RwLock::new(HashMap::new())),
             root_prefix_cache: Arc::new(RwLock::new(HashMap::new())),
         })
+    }
+
+    /// The data repairs every start checks for; all idempotent.
+    async fn migrate_data(client: &mut deadpool_postgres::Object) -> Result<(), HtsError> {
+        schema::migrate_version_sort_pg(client).await.map_err(|e| {
+            HtsError::StorageError(format!(
+                "Failed to backfill version_sort: {}",
+                error_chain(&e)
+            ))
+        })?;
+
+        // Unique reported ids across versions; repairs databases where
+        // versions still share one id (see `crate::resource_ids`).
+        fhir_ids::repair(client).await?;
+
+        schema::migrate_p25_data_pg(client).await.map_err(|e| {
+            HtsError::StorageError(format!(
+                "Failed to apply the CDCREC/UCUM repair migration: {}",
+                error_chain(&e)
+            ))
+        })?;
+
+        schema::migrate_p25_data2_pg(client).await?;
+
+        // Backfill `concept_closure` for any system that has hierarchy edges
+        // but no closure rows yet. Idempotent and per-system, so existing
+        // closures aren't rebuilt. For a fresh CI database, this is a no-op
+        // because `hts import` already triggered the build via
+        // `migrate_concept_closure_pg` at the end of the import phase.
+        schema::migrate_concept_closure_pg(client)
+            .await
+            .map_err(|e| {
+                HtsError::StorageError(format!(
+                    "Failed to build concept_closure: {}",
+                    error_chain(&e)
+                ))
+            })?;
+        Ok(())
     }
 
     /// Borrow the underlying `deadpool-postgres` connection pool.
