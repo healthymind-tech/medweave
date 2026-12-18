@@ -2077,14 +2077,18 @@ pub(crate) async fn process_expand<B: TerminologyBackend>(
                 .and_then(|vs| vs.get("url").and_then(Value::as_str).map(str::to_string))
         })
         .unwrap_or_else(|| "??".to_string());
-    process_expand_cached(state, params)
-        .await
-        .map_err(|e| match e {
-            HtsError::TooCostly(_) => HtsError::TooCostly(format!(
+    process_expand_cached(state, params).await.map_err(|e| {
+        // A refusal for size reads as tx.fhir.org words it; any other
+        // too-costly refusal (the compose's hierarchy-term budget, upstream
+        // #3300; the depth bound; an abandoned request) keeps its reason.
+        if e.is_expansion_size_refusal() {
+            HtsError::TooCostly(format!(
                 "The value set '{label}' expansion has too many codes to produce (>{limit})"
-            )),
-            other => other,
-        })
+            ))
+        } else {
+            e
+        }
+    })
 }
 
 /// tx.fhir.org's `limit` parameter: the most codes the client will take in

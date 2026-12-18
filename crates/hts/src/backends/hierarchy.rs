@@ -353,6 +353,8 @@ mod tests {
             let (nodes, map) = chain(len);
             let err = nest_expansion(nodes, &map, None).expect_err("too deep");
             assert!(matches!(err, HtsError::TooCostly(_)), "{len}: {err}");
+            // The depth bound, not the size limit: `$expand` keeps this reason.
+            assert!(!err.is_expansion_size_refusal(), "{len}: {err}");
         }
     }
 
@@ -403,6 +405,7 @@ mod tests {
         let (nodes, map) = ladder(4);
         let err = nest_expansion(nodes, &map, Some(29)).expect_err("30 nodes, limit 29");
         assert!(matches!(err, HtsError::TooCostly(_)), "{err}");
+        assert!(err.is_expansion_size_refusal(), "{err}");
     }
 
     #[test]

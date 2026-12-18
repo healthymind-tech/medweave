@@ -295,8 +295,13 @@ pub const MAX_COMPOSE_FOCUS_CONCEPTS: usize = parser::MAX_FOCUS_CONCEPTS;
 /// # Errors
 ///
 /// Returns `HtsError::TooCostly` when the total passes the limit.
-#[cfg(feature = "sqlite")]
-pub fn check_compose_focus_budget(compose: &serde_json::Value) -> Result<(), HtsError> {
+///
+/// Both backends apply it (upstream #3300 wired SQLite only): what it bounds
+/// is the number of hierarchy walks a compose asks for, not a property of one
+/// store.
+pub fn check_compose_focus_budget(
+    compose: &serde_json::Value,
+) -> Result<(), crate::error::HtsError> {
     let mut total = 0usize;
     for key in ["include", "exclude"] {
         let Some(clauses) = compose[key].as_array() else {
@@ -309,7 +314,7 @@ pub fn check_compose_focus_budget(compose: &serde_json::Value) -> Result<(), Hts
             for filter in filters {
                 total = total.saturating_add(filter_focus_concepts(filter));
                 if total > MAX_COMPOSE_FOCUS_CONCEPTS {
-                    return Err(HtsError::TooCostly(format!(
+                    return Err(crate::error::HtsError::TooCostly(format!(
                         "the ValueSet compose filters carry more than the maximum of \
                          {MAX_COMPOSE_FOCUS_CONCEPTS} hierarchy terms in total"
                     )));
@@ -321,7 +326,6 @@ pub fn check_compose_focus_budget(compose: &serde_json::Value) -> Result<(), Hts
 }
 
 /// The hierarchy terms one compose filter asks for.
-#[cfg(feature = "sqlite")]
 fn filter_focus_concepts(filter: &serde_json::Value) -> usize {
     let property = filter["property"].as_str().unwrap_or("");
     let op = filter["op"].as_str().unwrap_or("");
@@ -377,9 +381,10 @@ pub fn filter_candidates(
     }
 }
 
-#[cfg(all(test, feature = "sqlite"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::HtsError;
     use serde_json::{Value, json};
 
     fn chain(terms: usize) -> String {

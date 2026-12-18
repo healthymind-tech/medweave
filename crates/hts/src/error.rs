@@ -188,6 +188,24 @@ impl HtsError {
         ))
     }
 
+    /// Whether this is the refusal of an expansion for its size: more codes
+    /// (or hierarchy entries) than the limit in force.
+    ///
+    /// `$expand` reports these in tx.fhir.org's wording ("… expansion has too
+    /// many codes to produce (>N)"). Every other `too-costly` refusal — the
+    /// hierarchy-term budget of a compose, the hierarchy depth bound, an
+    /// abandoned request — keeps its own message, which names the real
+    /// reason.
+    pub fn is_expansion_size_refusal(&self) -> bool {
+        match self {
+            HtsError::TooCostly(msg) => {
+                msg.contains("exceeds the server limit of")
+                    || msg.contains("more than the limit of")
+            }
+            _ => false,
+        }
+    }
+
     /// An [`HtsError::Coded`] error.
     pub fn coded(
         code: &'static str,
@@ -364,5 +382,42 @@ mod outcome_tests {
                 .and_then(|v| v.to_str().ok()),
             Some(BUSY_RETRY_AFTER_SECS.to_string().as_str())
         );
+    }
+
+    /// The refusals for size `$expand` rewords, and the other too-costly
+    /// refusals that keep their own reason. Each message is the one its
+    /// producer writes (`expansion_too_costly`, the SQLite and PostgreSQL
+    /// expansion caps, `operations::expand`'s implicit-set cap; the compose
+    /// budget, the closure cap, an abandoned request).
+    #[test]
+    fn only_size_refusals_are_expansion_size_refusals() {
+        for size in [
+            HtsError::expansion_too_costly("ValueSet expansion", 20, 10),
+            HtsError::TooCostly(
+                "ValueSet expansion contains 20 codes which exceeds the server limit of 10 \
+                 (set HTS_MAX_EXPANSION_SIZE to raise it)"
+                    .into(),
+            ),
+            HtsError::TooCostly(
+                "The value set 'http://x/vs' has 20 codes, more than the limit of 10".into(),
+            ),
+        ] {
+            assert!(size.is_expansion_size_refusal(), "{size}");
+        }
+        let half = json!({"property": "constraint", "op": "=",
+                          "value": vec!["<< 1"; 600].join(" OR ")});
+        let over_budget = json!({"include": [{"system": "s", "filter": [half.clone(), half]}]});
+        for other in [
+            crate::ecl::check_compose_focus_budget(&over_budget).unwrap_err(),
+            HtsError::TooCostly(
+                "$closure accepts at most 1000 concepts per request, got 1001".into(),
+            ),
+            HtsError::TooCostly(
+                "the request was abandoned before its database work finished".into(),
+            ),
+            HtsError::NotFound("exceeds the server limit of".into()),
+        ] {
+            assert!(!other.is_expansion_size_refusal(), "{other}");
+        }
     }
 }

@@ -2142,6 +2142,8 @@ async fn compute_expansion_inner_body(
 
     let compose: serde_json::Value = serde_json::from_str(raw)
         .map_err(|e| HtsError::Internal(format!("Failed to parse compose_json: {e}")))?;
+    // The hierarchy-term budget of one compose, as on SQLite (upstream #3300).
+    crate::ecl::check_compose_focus_budget(&compose)?;
 
     let empty_arr = vec![];
     let includes = compose["include"].as_array().unwrap_or(&empty_arr);
