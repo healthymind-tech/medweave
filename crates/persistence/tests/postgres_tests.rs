@@ -7775,6 +7775,132 @@ mod postgres_integration {
         assert_eq!(ids, ["ow-30", "ow-20", "ow-10"]);
     }
 
+    /// Upstream #3762: a quantity or a number written with 16 or 17
+    /// significant digits (`63.502931800000006`) is found by `eq` on itself as
+    /// written and excluded by `ne`, also through the canonical unit (`g` for
+    /// `kg`) and an offset conversion (`Cel` → `K`).
+    #[tokio::test]
+    async fn postgres_integration_eq_on_a_value_beyond_f64_precision() {
+        use helios_persistence::core::SearchProvider;
+        use helios_persistence::types::{
+            SearchParamType, SearchParameter, SearchQuery, SearchValue,
+        };
+
+        let backend = create_backend().await;
+        let tenant = create_tenant("beyond-f64");
+        for (id, value, code) in [
+            ("w-full", 63.502931800000006, "kg"),
+            ("w-other", 64.0, "kg"),
+            ("t-full", 0.30000000000000004, "Cel"),
+        ] {
+            backend
+                .create(
+                    &tenant,
+                    "Observation",
+                    json!({
+                        "id": id,
+                        "resourceType": "Observation",
+                        "status": "final",
+                        "code": {"coding": [{"code": "29463-7"}]},
+                        "valueQuantity": {
+                            "value": value,
+                            "unit": code,
+                            "system": "http://unitsofmeasure.org",
+                            "code": code
+                        }
+                    }),
+                    FhirVersion::default(),
+                )
+                .await
+                .expect("seed Observation");
+        }
+        for (id, value) in [("r-full", 0.30000000000000004), ("r-other", 0.3)] {
+            backend
+                .create(
+                    &tenant,
+                    "RiskAssessment",
+                    json!({
+                        "resourceType": "RiskAssessment",
+                        "id": id,
+                        "status": "final",
+                        "prediction": [{"probabilityDecimal": value}]
+                    }),
+                    FhirVersion::default(),
+                )
+                .await
+                .expect("seed RiskAssessment");
+        }
+
+        let search = |resource_type: &'static str,
+                      name: &'static str,
+                      param_type: SearchParamType,
+                      value: &str| {
+            SearchQuery::new(resource_type)
+                .with_parameter(SearchParameter {
+                    name: name.to_string(),
+                    param_type,
+                    modifier: None,
+                    values: vec![SearchValue::parse(value)],
+                    chain: vec![],
+                    components: vec![],
+                })
+                .with_count(100)
+        };
+        let quantity_cases: [(&str, &[&str]); 8] = [
+            ("63.502931800000006", &["w-full"]),
+            (
+                "63.502931800000006|http://unitsofmeasure.org|kg",
+                &["w-full"],
+            ),
+            ("63.5029318", &["w-full"]),
+            ("ne63.502931800000006", &["t-full", "w-other"]),
+            (
+                "63502.931800000006|http://unitsofmeasure.org|g",
+                &["w-full"],
+            ),
+            ("63502.9318|http://unitsofmeasure.org|g", &["w-full"]),
+            (
+                "0.30000000000000004|http://unitsofmeasure.org|Cel",
+                &["t-full"],
+            ),
+            ("ne0.30000000000000004|http://unitsofmeasure.org|Cel", &[]),
+        ];
+        let number_cases: [(&str, &[&str]); 3] = [
+            ("0.30000000000000004", &["r-full"]),
+            ("ne0.30000000000000004", &["r-other"]),
+            ("0.3", &["r-full", "r-other"]),
+        ];
+        let cases = quantity_cases
+            .iter()
+            .map(|(v, e)| {
+                (
+                    "Observation",
+                    "value-quantity",
+                    SearchParamType::Quantity,
+                    *v,
+                    *e,
+                )
+            })
+            .chain(number_cases.iter().map(|(v, e)| {
+                (
+                    "RiskAssessment",
+                    "probability",
+                    SearchParamType::Number,
+                    *v,
+                    *e,
+                )
+            }));
+        for (resource_type, name, param_type, value, expected) in cases {
+            let result = backend
+                .search(&tenant, &search(resource_type, name, param_type, value))
+                .await
+                .unwrap_or_else(|e| panic!("search {name}={value} failed: {e}"));
+            let mut ids: Vec<&str> = result.resources.items.iter().map(|r| r.id()).collect();
+            ids.sort();
+            assert_eq!(ids, expected, "{name}={value}");
+        }
+    }
+
     #[tokio::test]
     async fn postgres_integration_quantity_comparators_ignore_search_precision() {
         use helios_persistence::core::SearchProvider;
