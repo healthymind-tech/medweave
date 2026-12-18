@@ -1677,15 +1677,26 @@ async fn post_token_with(
     let status = response.status();
     let body = response.text().await.unwrap_or_default();
     if !status.is_success() {
-        let detail = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|v| {
-                v.get("error_description")
-                    .or_else(|| v.get("error"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| body.chars().take(200).collect());
+        // Only an OAuth error response's own text is passed on (upstream
+        // #3351): any other body — a proxy's or an IdP's error page — can
+        // name internal hosts, and goes to the log, cut short.
+        let oauth_error = serde_json::from_str::<Value>(&body).ok().and_then(|v| {
+            v.get("error_description")
+                .or_else(|| v.get("error"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+        let Some(detail) = oauth_error else {
+            let excerpt: String = body.chars().take(200).collect();
+            tracing::warn!(
+                status = %status,
+                body = %excerpt,
+                "token endpoint answered an error that is not an OAuth error response"
+            );
+            return Err(AuthError::ValidationError(format!(
+                "token endpoint answered {status}"
+            )));
+        };
         return Err(AuthError::ValidationError(format!(
             "token endpoint answered {status}: {detail}"
         )));

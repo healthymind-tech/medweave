@@ -357,30 +357,52 @@ fn is_exempt_path(path: &str) -> bool {
     EXEMPT_PATHS.contains(&path)
 }
 
-/// The bearer a web-UI session stands for, when this request carries a valid
-/// session cookie, sessions are configured, and the request is not cross-site
-/// (issue #1449). `None` otherwise — including when the session's access
-/// token has expired and could not be refreshed, which drops the session.
+/// What a request's web-UI session cookie amounts to (issue #1449).
+enum SessionBearer {
+    /// The bearer the session stands for.
+    Bearer(String),
+    /// No usable session: none is configured, the request carries no session
+    /// cookie, or the session's access token has expired and could not be
+    /// refreshed, which drops the session.
+    NoSession,
+    /// The request carries a session cookie but came from another origin, a
+    /// sibling subdomain included, so the cookie was not looked at as a
+    /// credential. Holds the owner of the session the cookie names, when
+    /// this node holds such a session.
+    RefusedForOrigin(Option<helios_auth::SessionPrincipal>),
+}
+
+/// Resolves the session cookie of a request that sent no `Authorization`.
+///
+/// The cookie is read under the name the session store issues it
+/// ([`helios_auth::LoginConfig::session_cookie`]: `__Host-hfs_session` when
+/// it is `Secure`, upstream #3338), and stands in for a bearer only when the
+/// request comes from this origin ([`helios_auth::is_cross_origin`]),
+/// whatever its method (upstream #3375): a read from another origin runs
+/// searches as the user and keeps the session alive just as a write would.
+/// The public origin (`HFS_BASE_URL`) counts as this origin, since a
+/// `Host`-rewriting proxy leaves it in the browser's `Origin`.
 async fn session_bearer(
     auth_state: &AuthMiddlewareState,
-    method: &axum::http::Method,
     headers: &axum::http::HeaderMap,
-) -> Option<String> {
-    let sessions = auth_state.sessions.as_ref()?;
-    // A write must come from this origin to ride the cookie (upstream #2941):
-    // `SameSite=Lax` still sends it on a sibling subdomain's POST, and a
-    // plain-HTTP browser sends no `Sec-Fetch-Site`. The public origin
-    // (`HFS_BASE_URL`) is accepted too, since a `Host`-rewriting proxy leaves
-    // it in the browser's `Origin`.
-    if helios_auth::is_cross_site(headers)
-        || helios_auth::is_foreign_write(method, headers, &auth_state.public_base_url)
-    {
-        return None;
+) -> SessionBearer {
+    let Some(sessions) = auth_state.sessions.as_ref() else {
+        return SessionBearer::NoSession;
+    };
+    let Some(session_id) = helios_auth::cookie_value(headers, sessions.config().session_cookie())
+    else {
+        return SessionBearer::NoSession;
+    };
+    if helios_auth::is_cross_origin(headers, &auth_state.public_base_url) {
+        return SessionBearer::RefusedForOrigin(
+            sessions.get(&session_id).map(|session| session.principal),
+        );
     }
-    let session_id = helios_auth::cookie_value(headers, helios_auth::SESSION_COOKIE)?;
     match sessions.access_token(&session_id).await {
-        helios_auth::AccessOutcome::Token(token) => Some(format!("Bearer {token}")),
-        helios_auth::AccessOutcome::NoSession => None,
+        helios_auth::AccessOutcome::Token(token) => {
+            SessionBearer::Bearer(format!("Bearer {token}"))
+        }
+        helios_auth::AccessOutcome::NoSession => SessionBearer::NoSession,
     }
 }
 
@@ -446,17 +468,52 @@ pub async fn authenticate_request(
     // bearer (#1449). Turn a valid session into the bearer it stands for and
     // let the normal validation below run on it. Only when the request sent no
     // `Authorization` of its own — an explicit bearer always wins — and never
-    // for a cross-site request, so another origin cannot ride the cookie.
+    // for a request from another origin, so no other origin can ride the
+    // cookie: that refusal is answered `401`, logged and audited as such.
     let auth_header = match auth_header {
         Some(h) => Some(h),
-        None => match session_bearer(auth_state, request.method(), request.headers()).await {
-            Some(bearer) => {
+        None => match session_bearer(auth_state, request.headers()).await {
+            SessionBearer::Bearer(bearer) => {
                 if let Ok(value) = bearer.parse() {
                     request.headers_mut().insert(header::AUTHORIZATION, value);
                 }
                 Some(bearer)
             }
-            None => None,
+            SessionBearer::NoSession => None,
+            // Write-protect mode serves this read anonymously anyway: the
+            // cookie is simply not used.
+            SessionBearer::RefusedForOrigin(_)
+                if auth_state.config.effective_mode() == helios_auth::AuthMode::WriteProtect
+                    && anonymous_read_allowed(&method, &path) =>
+            {
+                None
+            }
+            SessionBearer::RefusedForOrigin(user) => {
+                let origin = helios_auth::RequestOrigin::from_headers(request.headers());
+                warn!(
+                    path = %path,
+                    method = %method,
+                    origin = origin.origin.as_deref().unwrap_or(""),
+                    sec_fetch_site = origin.sec_fetch_site.as_deref().unwrap_or(""),
+                    sub = user.as_ref().map(|u| u.subject.as_str()).unwrap_or(""),
+                    "Session cookie refused: cross-origin request"
+                );
+                if !auth_state
+                    .audit_exclusion_filter
+                    .is_excluded(&path, &method)
+                {
+                    crate::audit::record_cross_origin_refusal(
+                        auth_state.audit_sink.as_ref(),
+                        &auth_state.audit_source_observer,
+                        &origin,
+                        user.as_ref(),
+                    )
+                    .await;
+                }
+                return Err(unauthorized_response(
+                    &AuthError::CrossOriginRefused.to_string(),
+                ));
+            }
         },
     };
 

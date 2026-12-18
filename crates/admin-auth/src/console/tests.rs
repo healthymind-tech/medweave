@@ -1833,3 +1833,58 @@ async fn console_actions_reach_the_audit_hook() {
     assert_eq!(signed_in.actor, "local:bob");
     assert_eq!(signed_in.via, "local");
 }
+
+/// Upstream #3351 in the console's own OIDC flow: a callback the server
+/// cannot complete because its side failed (here the token endpoint is out
+/// of reach) is `Unavailable` — the detail for the log, not the browser —
+/// while a callback the request got wrong stays `Failed` with its reason.
+#[tokio::test(flavor = "multi_thread")]
+async fn oidc_callback_server_side_failure_is_unavailable() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    // Nothing listens on port 1: the code exchange cannot connect.
+    let app = Router::new().route(
+        "/.well-known/openid-configuration",
+        get({
+            let base = base.clone();
+            move || async move {
+                axum::Json(serde_json::json!({
+                    "issuer": base,
+                    "authorization_endpoint": format!("{base}/authorize"),
+                    "token_endpoint": "http://127.0.0.1:1/token",
+                }))
+            }
+        }),
+    );
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let rt = oidc_rt(&base, &[]).await;
+
+    let (pending, url) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
+    let state = url::Url::parse(&url)
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .map(|(_, v)| v.into_owned())
+        .unwrap();
+    let h = with_cookie(&pending);
+    match rt
+        .complete_oidc(&h, None, Some("the-code"), Some(&state), None)
+        .await
+    {
+        OidcOutcome::Unavailable(detail) => {
+            assert!(detail.contains("token endpoint"), "{detail}")
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // A forged state is the request's own failure.
+    let (pending, _) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
+    let h = with_cookie(&pending);
+    assert!(matches!(
+        rt.complete_oidc(&h, None, Some("the-code"), Some("forged"), None)
+            .await,
+        OidcOutcome::Failed(_)
+    ));
+}

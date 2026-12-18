@@ -254,8 +254,15 @@ pub enum OidcOutcome {
         /// IdP logout, when available.
         end_session: Option<String>,
     },
-    /// The flow failed.
+    /// The flow failed for a reason of the request's own (a stale, replayed
+    /// or mismatched callback, a code or ID token the identity provider or
+    /// this server refused): shown to the browser.
     Failed(String),
+    /// The server's side failed (the session store, the OIDC client
+    /// configuration, the token endpoint out of reach): the detail is for
+    /// the server log only, the browser gets a fixed sentence and `502`
+    /// (upstream #3351).
+    Unavailable(String),
 }
 
 /// What a sign-out needs to send.
@@ -1300,7 +1307,7 @@ impl ConsoleAuth {
         let doc = match self.sessions.get(&key, sessions::KIND_PENDING).await {
             Ok(Some(d)) => d,
             Ok(None) => return OidcOutcome::Failed("the sign-in expired; start again".into()),
-            Err(e) => return OidcOutcome::Failed(format!("session store unavailable: {e}")),
+            Err(e) => return OidcOutcome::Unavailable(format!("session store unavailable: {e}")),
         };
         // Exactly once: the callback whose delete removed the row proceeds.
         match self.sessions.delete(&key, sessions::KIND_PENDING).await {
@@ -1318,7 +1325,7 @@ impl ConsoleAuth {
         }
         let runtime = match self.oidc_runtime().await {
             Ok(r) => r,
-            Err(e) => return OidcOutcome::Failed(e),
+            Err(e) => return OidcOutcome::Unavailable(e),
         };
         if let Some(fp) = &pending.test_of
             && *fp != runtime.fingerprint
@@ -1329,6 +1336,7 @@ impl ConsoleAuth {
         }
         let tokens = match runtime.client.exchange_code(code, &pending.verifier).await {
             Ok(t) => t,
+            Err(helios_auth::AuthError::InternalError(e)) => return OidcOutcome::Unavailable(e),
             Err(e) => return OidcOutcome::Failed(e.to_string()),
         };
         if let Err(e) = helios_auth::check_id_claims(
@@ -1422,7 +1430,7 @@ impl ConsoleAuth {
                     next: pending.next,
                 }
             }
-            Err(e) => OidcOutcome::Failed(e),
+            Err(e) => OidcOutcome::Unavailable(e),
         }
     }
 

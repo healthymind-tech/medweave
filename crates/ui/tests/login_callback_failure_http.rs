@@ -119,9 +119,11 @@ async fn an_unreachable_token_endpoint_is_answered_502_with_a_fixed_sentence() {
     let (status, cookies, body, port) = failed_callback("en").await;
     let port = port.to_string();
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
-    assert_eq!(
-        body,
-        "Login failed: this server could not complete the sign-in. The problem is on the server, not in your request. Try again in a moment; if it keeps happening, ask the administrator to check the server log."
+    // The fork shows the fixed sentence on its sign-in error page, not as a
+    // bare body; nothing else on the page may carry the cause (below).
+    assert!(
+        body.contains("Login failed: this server could not complete the sign-in. The problem is on the server, not in your request. Try again in a moment; if it keeps happening, ask the administrator to check the server log."),
+        "{body}"
     );
     for leaked in [
         "token endpoint",
@@ -150,5 +152,6 @@ async fn the_fixed_sentence_follows_the_request_locale() {
     let _serial = SERIAL.lock().await;
     let (status, _, body, _) = failed_callback("es").await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
-    assert!(body.starts_with("Inicio de sesión fallido"), "{body}");
+    assert!(body.contains("Inicio de sesión fallido"), "{body}");
+    assert!(body.contains(r#"<html lang="es">"#), "{body}");
 }
