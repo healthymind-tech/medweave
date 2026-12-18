@@ -271,8 +271,13 @@ fn eval_term(chars: &[char], pos: &mut usize, depth: usize) -> Option<Canonical>
 
 fn eval_component(chars: &[char], pos: &mut usize, depth: usize) -> Option<Canonical> {
     if chars.get(*pos) == Some(&'(') {
+        // A bracket is a level like a unit's definition: without the bound a
+        // code of a few thousand `(` overflowed the stack.
+        if depth > 40 {
+            return None;
+        }
         *pos += 1;
-        let inner = eval_term(chars, pos, depth)?;
+        let inner = eval_term(chars, pos, depth + 1)?;
         if chars.get(*pos) != Some(&')') {
             return None;
         }

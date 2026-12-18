@@ -53,6 +53,40 @@ pub mod pg_evaluator;
 
 pub use parser::{ConceptOperator, EclExpr, FocusConcept};
 
+/// The operands of a left-deep chain of `OR`s (`a OR b OR c` parses as
+/// `Or(Or(a, b), c)`), in written order. An operand that is itself an `OR`
+/// in parentheses stays one operand; its depth is bounded by the parser's
+/// nesting limit.
+///
+/// The evaluators walk a chain with these in a loop: a chain is as deep as it
+/// is long (up to [`parser::MAX_FOCUS_CONCEPTS`] terms), and recursing once
+/// per term overflowed the stack and aborted the process — at a few hundred
+/// terms for PostgreSQL's boxed async recursion.
+pub(crate) fn or_operands(expr: &EclExpr) -> Vec<&EclExpr> {
+    let mut operands = Vec::new();
+    let mut current = expr;
+    while let EclExpr::Or(left, right) = current {
+        operands.push(right.as_ref());
+        current = left;
+    }
+    operands.push(current);
+    operands.reverse();
+    operands
+}
+
+/// The operands of a left-deep chain of `AND`s, as [`or_operands`].
+pub(crate) fn and_operands(expr: &EclExpr) -> Vec<&EclExpr> {
+    let mut operands = Vec::new();
+    let mut current = expr;
+    while let EclExpr::And(left, right) = current {
+        operands.push(right.as_ref());
+        current = left;
+    }
+    operands.push(current);
+    operands.reverse();
+    operands
+}
+
 /// A resolved concept from the database.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedConcept {

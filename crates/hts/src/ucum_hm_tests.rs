@@ -223,3 +223,28 @@ fn membership_in_ucum_value_sets() {
     assert!(in_value_set(&not_volume, "mg"));
     assert!(!in_value_set(&not_volume, "mL"));
 }
+
+/// Deeply bracketed codes are refused or not reduced, never recursed into
+/// until the stack overflows (which aborted the process): the canonical-form
+/// evaluator took any number of `(`.
+#[test]
+fn deep_brackets_do_not_overflow_the_stack() {
+    let n = 20_000;
+    let code = format!("{}m{}", "(".repeat(n), ")".repeat(n));
+    let ok = std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            assert!(canonical(&code).is_none());
+            assert!(!is_valid_ucum_code(&code));
+            let _ = subsumes(&code, "m");
+            let _ = description(&code);
+            let _ = error_message(&code);
+            true
+        })
+        .unwrap()
+        .join()
+        .expect("no stack overflow");
+    assert!(ok);
+    // Brackets as deep as a real code are still reduced.
+    assert!(canonical("((m))").is_some());
+}

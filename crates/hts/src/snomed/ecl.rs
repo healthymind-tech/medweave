@@ -127,16 +127,42 @@ impl std::fmt::Display for EclError {
 
 // ── Parser ──────────────────────────────────────────────────────────────────
 
+/// Deepest accepted nesting of the recursive rules (sub expression
+/// constraints and refinements): two levels per bracket, so as many brackets
+/// as the SQL subset's [`crate::ecl::parser::MAX_NESTING_DEPTH`].
+pub const MAX_DEPTH: usize = 2 * crate::ecl::parser::MAX_NESTING_DEPTH;
+
+/// Parse an expression constraint.
+///
+/// Bounded like the SQL subset's parser (`crate::ecl::parser`): at most
+/// [`MAX_EXPRESSION_LEN`](crate::ecl::parser::MAX_EXPRESSION_LEN) bytes,
+/// [`MAX_DEPTH`] nested rules and
+/// [`MAX_FOCUS_CONCEPTS`](crate::ecl::parser::MAX_FOCUS_CONCEPTS) concept
+/// references. Without them a deeply bracketed expression recursed until the
+/// stack overflowed and aborted the process, and a long `OR` chain became an
+/// equally deep tree for the SQL evaluators ([`Ecl::to_simple`]).
 pub fn parse(text: &str) -> Result<Ecl, EclError> {
+    use crate::ecl::parser::{MAX_EXPRESSION_LEN, MAX_FOCUS_CONCEPTS};
+    if text.len() > MAX_EXPRESSION_LEN {
+        return Err(EclError(format!(
+            "expression exceeds the maximum length of {MAX_EXPRESSION_LEN} bytes"
+        )));
+    }
     let mut p = P {
         s: text.as_bytes(),
         text,
         pos: 0,
+        depth: 0,
     };
     let e = p.expression_constraint()?;
     p.ws();
     if p.pos < p.s.len() {
         return Err(p.err("unexpected text"));
+    }
+    if e.focus_count() > MAX_FOCUS_CONCEPTS {
+        return Err(EclError(format!(
+            "expression has more than the maximum of {MAX_FOCUS_CONCEPTS} concepts"
+        )));
     }
     Ok(e)
 }
@@ -145,11 +171,28 @@ struct P<'a> {
     s: &'a [u8],
     text: &'a str,
     pos: usize,
+    /// Recursive rules open at the current position ([`MAX_DEPTH`]).
+    depth: usize,
 }
 
 impl P<'_> {
     fn err(&self, what: &str) -> EclError {
         EclError(format!("{what} at character {}", self.pos + 1))
+    }
+
+    /// Run a recursive rule one level deeper, refusing past [`MAX_DEPTH`].
+    /// The level is given back on every path, failures included: callers
+    /// backtrack and try another rule.
+    fn nested<T>(&mut self, rule: fn(&mut Self) -> Result<T, EclError>) -> Result<T, EclError> {
+        if self.depth >= MAX_DEPTH {
+            return Err(self.err(&format!(
+                "nesting is deeper than the maximum of {MAX_DEPTH}"
+            )));
+        }
+        self.depth += 1;
+        let result = rule(self);
+        self.depth -= 1;
+        result
     }
 
     fn ws(&mut self) {
@@ -316,6 +359,10 @@ impl P<'_> {
     }
 
     fn sub_expression_constraint(&mut self) -> Result<Ecl, EclError> {
+        self.nested(Self::sub_expression_constraint_at)
+    }
+
+    fn sub_expression_constraint_at(&mut self) -> Result<Ecl, EclError> {
         let op = self.operator();
         self.ws();
         let member_of = self.eat("^") || self.keyword("memberOf");
@@ -476,6 +523,10 @@ impl P<'_> {
     }
 
     fn refinement(&mut self) -> Result<Refinement, EclError> {
+        self.nested(Self::refinement_at)
+    }
+
+    fn refinement_at(&mut self) -> Result<Refinement, EclError> {
         let first = self.sub_refinement()?;
         self.ws();
         let save = self.pos;
@@ -671,6 +722,39 @@ impl P<'_> {
 // ── Analysis ────────────────────────────────────────────────────────────────
 
 impl Ecl {
+    /// How many sub expression constraints (focus concepts, wildcards) it
+    /// has, outside filters.
+    fn focus_count(&self) -> usize {
+        fn sub(e: &Ecl) -> usize {
+            match e {
+                Ecl::Sub { focus, .. } => {
+                    1 + match focus {
+                        Focus::MemberOf(x) | Focus::Nested(x) => sub(x),
+                        _ => 0,
+                    }
+                }
+                Ecl::Refined(b, r) => sub(b) + refinement(r),
+                Ecl::Dotted(b, attrs) => sub(b) + attrs.iter().map(sub).sum::<usize>(),
+                Ecl::And(v) | Ecl::Or(v) => v.iter().map(sub).sum(),
+                Ecl::Minus(a, b) => sub(a) + sub(b),
+            }
+        }
+        fn refinement(r: &Refinement) -> usize {
+            match r {
+                Refinement::Attribute(a) => {
+                    sub(&a.name)
+                        + match &a.comparison {
+                            Comparison::Expression { value, .. } => sub(value),
+                            _ => 0,
+                        }
+                }
+                Refinement::Group(_, r) => refinement(r),
+                Refinement::And(v) | Refinement::Or(v) => v.iter().map(refinement).sum(),
+            }
+        }
+        sub(self)
+    }
+
     /// Every concept id named, for existence checks.
     pub fn concept_ids(&self) -> Vec<String> {
         fn sub(e: &Ecl, out: &mut Vec<String>) {
@@ -1297,6 +1381,115 @@ impl<'m> Evaluator<'m> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Run `f` on a 2 MiB stack, the size of the runtime's threads: a stack
+    /// overflow aborts the test binary.
+    fn on_small_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .expect("no stack overflow")
+    }
+
+    /// Deep brackets are refused, not recursed into until the stack
+    /// overflows (which aborted the process), in every recursive rule:
+    /// grouped constraints, `^`, refinement groups, bracketed refinements,
+    /// attribute values and filters.
+    #[test]
+    fn deep_nesting_is_refused_without_overflowing() {
+        let n = 10_000;
+        let inputs = [
+            format!("{}404684003{}", "(".repeat(n), ")".repeat(n)),
+            format!("{}404684003{}", "^ (".repeat(n), ")".repeat(n)),
+            format!(
+                "< 404684003 : {}363698007 = 404684003{}",
+                "{ ".repeat(n),
+                " }".repeat(n)
+            ),
+            format!(
+                "< 404684003 : {}363698007 = 404684003{}",
+                "(".repeat(n),
+                ")".repeat(n)
+            ),
+            format!(
+                "< 404684003 : {}404684003{}",
+                "363698007 = (< 404684003 : ".repeat(n / 4),
+                ")".repeat(n / 4)
+            ),
+            format!(
+                "{}404684003{}",
+                "< 404684003 {{ C moduleId = (".repeat(n / 4),
+                ") }}".repeat(n / 4)
+            ),
+            // Unbalanced: what a fuzzer sends.
+            "(".repeat(60_000),
+        ];
+        for input in inputs {
+            let shown = input[..40.min(input.len())].to_string();
+            let e = on_small_stack(move || parse(&input).unwrap_err());
+            assert!(
+                e.0.contains("nesting is deeper") || e.0.contains("maximum length"),
+                "{shown}…: {e:?}"
+            );
+        }
+        // The limit itself parses.
+        let k = crate::ecl::parser::MAX_NESTING_DEPTH - 1;
+        let at = format!("{}404684003{}", "(".repeat(k), ")".repeat(k));
+        assert!(on_small_stack(move || parse(&at).is_ok()));
+    }
+
+    /// Nested brackets near the limit are parsed in bounded time: the
+    /// refinement rules backtrack, which must not compound per level.
+    #[test]
+    fn nesting_near_the_limit_parses_quickly() {
+        let k = MAX_DEPTH / 2 - 1;
+        let inputs = [
+            format!(
+                "< 404684003 : {}363698007 = 404684003{}",
+                "(".repeat(k),
+                ")".repeat(k)
+            ),
+            format!("< 404684003 : {}x", "(".repeat(k)),
+            format!(
+                "< 404684003 : {}404684003{}",
+                "363698007 = (< 404684003 : ".repeat(k / 2),
+                ")".repeat(k / 2)
+            ),
+            format!(
+                "< 404684003 : {}404684003",
+                "363698007 = (< 404684003 : (".repeat(k / 3)
+            ),
+        ];
+        for input in inputs {
+            let started = std::time::Instant::now();
+            let _ = on_small_stack(move || parse(&input).is_ok());
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(2),
+                "{:?}",
+                started.elapsed()
+            );
+        }
+    }
+
+    /// A chain longer than the SQL subset accepts is refused; one at the
+    /// limit becomes a chain the SQL evaluators walk in a loop.
+    #[test]
+    fn long_chains_are_bounded() {
+        let max = crate::ecl::parser::MAX_FOCUS_CONCEPTS;
+        let chain = |n: usize| vec!["<< 404684003"; n].join(" OR ");
+        let e = parse(&chain(max + 1)).unwrap_err();
+        assert!(e.0.contains("more than the maximum"), "{e:?}");
+        let stars = vec!["*"; max + 1].join(" OR ");
+        assert!(parse(&stars).is_err());
+        let ok = chain(max);
+        let simple = on_small_stack(move || {
+            let e = parse(&ok).expect("a chain at the limit parses");
+            crate::ecl::or_operands(&e.to_simple().expect("in the SQL subset")).len()
+        });
+        assert_eq!(simple, max);
+    }
 
     #[test]
     fn parses_the_operators_and_refinements() {

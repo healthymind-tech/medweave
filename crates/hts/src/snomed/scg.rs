@@ -144,12 +144,18 @@ impl std::fmt::Display for SyntaxError {
     }
 }
 
+/// Deepest accepted nesting of bracketed attribute values (`a = (b = (…))`).
+/// A deeper expression recursed until the stack overflowed and aborted the
+/// process.
+pub const MAX_NESTING_DEPTH: usize = 32;
+
 /// Parse an expression.
 pub fn parse(text: &str) -> Result<Expression, SyntaxError> {
     let mut p = Parser {
         s: text.as_bytes(),
         text,
         pos: 0,
+        depth: 0,
     };
     p.ws();
     let status = if p.eat_str("===") {
@@ -172,6 +178,8 @@ struct Parser<'a> {
     s: &'a [u8],
     text: &'a str,
     pos: usize,
+    /// Bracketed attribute values open at the current position.
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -296,9 +304,17 @@ impl Parser<'_> {
         self.ws();
         let value = match self.peek() {
             Some(b'(') => {
+                if self.depth >= MAX_NESTING_DEPTH {
+                    return Err(self.err(&format!(
+                        "nesting is deeper than the maximum of {MAX_NESTING_DEPTH}"
+                    )));
+                }
                 self.pos += 1;
                 self.ws();
-                let e = self.sub_expression()?;
+                self.depth += 1;
+                let e = self.sub_expression();
+                self.depth -= 1;
+                let e = e?;
                 self.expect(b')')?;
                 AttributeValue::Expression(Box::new(e))
             }
@@ -532,6 +548,30 @@ pub fn strip_terms(code: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Deeply bracketed attribute values are refused, not recursed into
+    /// until the stack overflows (which aborted the process).
+    #[test]
+    fn deep_nesting_is_refused_without_overflowing() {
+        let nested = |n: usize| {
+            format!(
+                "{}24028007{}",
+                "367430006:405813007=(".repeat(n),
+                ")".repeat(n)
+            )
+        };
+        assert!(parse(&nested(MAX_NESTING_DEPTH)).is_ok());
+        let e = parse(&nested(MAX_NESTING_DEPTH + 1)).unwrap_err();
+        assert!(e.message.contains("nesting"), "{e}");
+        let deep = nested(50_000);
+        let e = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || parse(&deep).unwrap_err())
+            .unwrap()
+            .join()
+            .expect("no stack overflow");
+        assert!(e.message.contains("nesting"), "{e}");
+    }
 
     #[test]
     fn parses_and_renders_nested_refinements() {

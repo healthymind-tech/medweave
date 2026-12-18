@@ -3179,3 +3179,69 @@ async fn startup_id_repair_does_not_deadlock_with_a_writer() {
     assert_ne!(ids[0], ids[1], "the repair split the group: {ids:?}");
     assert!(ids.iter().all(Option::is_some), "{ids:?}");
 }
+
+/// The longest ECL chains the parser accepts are evaluated on PostgreSQL
+/// without overflowing a 2 MiB stack, in full and against an earlier
+/// filter's candidates. The evaluator recursed once per term through boxed
+/// async calls, each a nested `poll` frame: a compose of 256-term chains
+/// overflowed the stack and aborted the process.
+#[test]
+fn the_longest_ecl_chains_evaluate_on_postgres() {
+    let codes = std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let backend = fresh_backend().await;
+                    let (base, uid) = test_ctx!("eclchain");
+                    let cs = format!("{base}cs");
+                    let bundle = serde_json::json!({
+                        "resourceType": "Bundle", "type": "collection",
+                        "entry": [{"resource": {
+                            "resourceType": "CodeSystem", "id": format!("eclchain-{uid}"),
+                            "url": cs, "status": "active", "content": "complete",
+                            "concept": [{"code": "body", "concept": [
+                                {"code": "limb", "concept": [{"code": "arm"}, {"code": "leg"}]},
+                                {"code": "head"}
+                            ]}]
+                        }}]
+                    });
+                    backend
+                        .import_bundle(&ctx(), &serde_json::to_vec(&bundle).unwrap())
+                        .await
+                        .unwrap();
+                    let max = helios_hts::ecl::parser::MAX_FOCUS_CONCEPTS;
+                    let or = vec!["<< limb"; max].join(" OR ");
+                    let and = vec!["<< body"; max].join(" AND ");
+                    let constraint = |ecl: &str| {
+                        serde_json::json!({"property": "constraint", "op": "=", "value": ecl})
+                    };
+                    let mut out = Vec::new();
+                    for filters in [
+                        serde_json::json!([constraint(&or)]),
+                        serde_json::json!([constraint(&and)]),
+                        // The second constraint tests the first one's codes.
+                        serde_json::json!([constraint(&or), constraint(&and)]),
+                    ] {
+                        out.push(
+                            compose_ops_expand(
+                                &backend,
+                                serde_json::json!({"include": [{"system": cs, "filter": filters}]}),
+                                None,
+                            )
+                            .await,
+                        );
+                    }
+                    out
+                })
+        })
+        .unwrap()
+        .join()
+        .expect("no stack overflow");
+    assert_eq!(codes[0], ["arm", "leg", "limb"]);
+    assert_eq!(codes[1], ["arm", "body", "head", "leg", "limb"]);
+    assert_eq!(codes[2], ["arm", "leg", "limb"]);
+}
