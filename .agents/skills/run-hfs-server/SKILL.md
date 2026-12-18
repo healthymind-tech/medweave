@@ -346,7 +346,7 @@ StructureDefinitions (per tenant) become validatable profiles on write.
 | `HFS_VALIDATION_CONSTRAINTS` | `true` | Evaluate FHIRPath invariants |
 | `HFS_VALIDATION_CONSTRAINT_BUDGET_MS` | `10000` | Time one resource's FHIRPath invariants may take; the ones not reached are reported as one error (`0` = no limit) |
 | `HFS_VALIDATION_SUPPRESS_CONSTRAINTS` | `dom-6` | Comma-separated constraint ids to skip |
-| `HFS_VALIDATION_TERMINOLOGY` | `off` | Required-binding checks: `off` or `remote` (`ValueSet/$validate-code` against `HFS_TERMINOLOGY_SERVER`) |
+| `HFS_VALIDATION_TERMINOLOGY` | `auto` | Required-binding checks: `auto` (default: `remote` when a terminology service is configured, `HFS_TERMINOLOGY_SERVER` or the embedded HTS, else `embedded`); `off`; `embedded` (offline, the FHIR core value sets shipped with the validator; LOINC, SNOMED CT and UCUM codes are not checked); `remote` (embedded core value sets first, then `ValueSet/$validate-code` against the terminology service for every value set the pack cannot judge, with `url\|version` canonicals split into `url` + `valueSetVersion`); `remote-only` (every binding goes to the server). An explicit `remote` without a terminology service is a startup error |
 | `HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS` | `3000` | Per-check terminology timeout |
 | `HFS_VALIDATION_TERMINOLOGY_FAIL` | `open` | Terminology outage posture: `open` (warn) or `closed` (error) |
 | `HFS_VALIDATION_STORED_PROFILES` | `true` | Maintain per-tenant profile registries from stored StructureDefinitions |

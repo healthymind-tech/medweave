@@ -60,6 +60,7 @@ in the go-live ticket. "Owner" is a role; fill in names per site.
 - [ ] Release calendar owners assigned ([terminology-release-calendar.md](terminology-release-calendar.md))
 - [ ] IGs installed at the versions the senders use ([ig-update-sop.md](ig-update-sop.md)); examples validate
 - [ ] `HFS_VALIDATION_MODE` decided per integration (off / log / enforce) and documented
+- [ ] `HFS_VALIDATION_TERMINOLOGY=remote` (the production compose file and Kubernetes config set it): LOINC, SNOMED CT and UCUM codes are only checked against HTS in remote mode; `embedded` checks the FHIR core value sets only. The default, `auto`, is remote whenever a terminology service is configured
 - [ ] Custom SearchParameters the hospital needs installed and reindexed
 
 ## H. Functional acceptance
