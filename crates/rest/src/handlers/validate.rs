@@ -269,7 +269,12 @@ where
         .validation()
         .validate_resource(fhir_version, &resource, inputs.profiles, Some(tenant_id))
         .await;
-    let issues: Vec<ValidationError> = xml_issues.into_iter().chain(validated).collect();
+    let issues: Vec<ValidationError> = state
+        .validation()
+        .xml_parse_issues(xml_issues)
+        .into_iter()
+        .chain(validated)
+        .collect();
 
     debug!(
         resource_type = %resource_type,

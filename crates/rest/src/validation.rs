@@ -267,6 +267,9 @@ pub struct ValidationService {
     /// Severity of an unresolvable HL7-namespace uri
     /// (`HFS_VALIDATION_HL7_URLS`); `None` = off.
     hl7_urls: Option<Severity>,
+    /// Severity of an XML child element out of order
+    /// (`HFS_VALIDATION_XML_ELEMENT_ORDER`); `None` = not reported.
+    xml_element_order: Option<Severity>,
     /// Rate-limited log of the issues a write is not rejected for
     /// (`HFS_VALIDATION_LOG_*`, see [`crate::validation_log`]).
     issue_log: ValidationLog,
@@ -401,6 +404,7 @@ impl Default for ValidationService {
             questionnaires: Default::default(),
             search_parameters: Default::default(),
             hl7_urls: Some(Severity::Error),
+            xml_element_order: Some(Severity::Error),
             issue_log: ValidationLog::default(),
         }
     }
@@ -511,6 +515,11 @@ impl ValidationService {
             questionnaires: Default::default(),
             search_parameters: Default::default(),
             hl7_urls: match config.hl7_urls.as_str() {
+                "off" => None,
+                "warning" => Some(Severity::Warning),
+                _ => Some(Severity::Error),
+            },
+            xml_element_order: match config.xml_element_order.as_str() {
                 "off" => None,
                 "warning" => Some(Severity::Warning),
                 _ => Some(Severity::Error),
@@ -905,6 +914,24 @@ impl ValidationService {
     /// `lookup` finds for a tenant from now on. Only the first call counts.
     pub fn use_search_parameters(&self, lookup: Arc<SearchParameterLookup>) {
         let _ = self.search_parameters.set(lookup);
+    }
+
+    /// The issues of reading an XML body ([`PendingWrite::parse_issues`],
+    /// [`crate::extractors::FhirResource`]) as this server reports them:
+    /// children out of order ([`ErrorKind::ElementOrder`]) at the
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER` severity (`error` by default, as
+    /// the HL7 validator; `warning` lets a misordered sender's writes through
+    /// under `enforce` while it is fixed), or dropped when it is `off`.
+    pub fn xml_parse_issues(&self, issues: Vec<ValidationError>) -> Vec<ValidationError> {
+        issues
+            .into_iter()
+            .filter_map(|issue| match issue.kind {
+                ErrorKind::ElementOrder => self
+                    .xml_element_order
+                    .map(|severity| issue.with_severity(severity)),
+                _ => Some(issue),
+            })
+            .collect()
     }
 
     /// Check QuestionnaireResponses against the Questionnaires in `store`
@@ -1383,7 +1410,10 @@ impl ValidationService {
         let issues = if parse_issues.is_empty() {
             validated
         } else {
-            parse_issues.iter().cloned().chain(validated).collect()
+            self.xml_parse_issues(parse_issues.to_vec())
+                .into_iter()
+                .chain(validated)
+                .collect()
         };
         if issues.is_empty() {
             return Ok(());
@@ -4149,5 +4179,70 @@ mod remote_terminology_redaction_tests {
             .expect_err("the server answers 503");
         assert_redacted(err.message(), &addr.to_string());
         assert!(err.message().contains("503"), "{}", err.message());
+    }
+}
+
+#[cfg(test)]
+mod xml_element_order_tests {
+    use super::*;
+
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER` sets the severity of the XML
+    /// reader's out-of-order issues (`off` drops them) and touches no other
+    /// issue.
+    #[test]
+    fn the_setting_decides_the_severity_of_order_issues() {
+        let issues = || {
+            vec![
+                ValidationError::new(
+                    ErrorKind::ElementOrder,
+                    "Patient.name.0".into(),
+                    "Element 'name' is out of order (found after gender)".into(),
+                ),
+                ValidationError::new(
+                    ErrorKind::PrimitiveValue,
+                    "Patient.birthDate".into(),
+                    "not a date".into(),
+                ),
+            ]
+        };
+        let severities = |order: &str| {
+            let config = ValidationConfig {
+                xml_element_order: order.into(),
+                terminology: "off".into(),
+                ..Default::default()
+            };
+            ValidationService::from_config(&config, None, FhirVersion::R4)
+                .xml_parse_issues(issues())
+                .into_iter()
+                .map(|i| (i.kind, i.severity))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            severities("error"),
+            [
+                (ErrorKind::ElementOrder, Severity::Error),
+                (ErrorKind::PrimitiveValue, Severity::Error)
+            ]
+        );
+        assert_eq!(
+            severities("warning"),
+            [
+                (ErrorKind::ElementOrder, Severity::Warning),
+                (ErrorKind::PrimitiveValue, Severity::Error)
+            ]
+        );
+        assert_eq!(
+            severities("off"),
+            [(ErrorKind::PrimitiveValue, Severity::Error)]
+        );
+        // The service's own default is the HL7 validator's: an error.
+        assert_eq!(
+            ValidationService::default()
+                .xml_parse_issues(issues())
+                .into_iter()
+                .map(|i| i.severity)
+                .collect::<Vec<_>>(),
+            [Severity::Error, Severity::Error]
+        );
     }
 }

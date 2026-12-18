@@ -1273,6 +1273,12 @@ mod element_order {
     }
 
     async fn server_in(mode: &str) -> TestServer {
+        server_with(mode, "error").await
+    }
+
+    /// A server with `HFS_VALIDATION_MODE=mode` and
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER=order`.
+    async fn server_with(mode: &str, order: &str) -> TestServer {
         let backend = SqliteBackend::with_config(":memory:", SqliteBackendConfig::default())
             .expect("Failed to create SQLite backend");
         backend.init_schema().expect("Failed to init schema");
@@ -1285,6 +1291,7 @@ mod element_order {
             default_tenant: "test-tenant".to_string(),
             validation: ValidationConfig {
                 mode: mode.to_string(),
+                xml_element_order: order.to_string(),
                 ..Default::default()
             },
             ..ServerConfig::for_testing()
@@ -1293,6 +1300,8 @@ mod element_order {
         TestServer::new(helios_rest::routing::fhir_routes::create_routes(state))
             .expect("Failed to create test server")
     }
+
+    const MISORDERED_P1: &str = r#"<Patient xmlns="http://hl7.org/fhir"><id value="p1"/><gender value="male"/><active value="true"/></Patient>"#;
 
     async fn write(server: &TestServer, put: bool, xml: &'static str) -> axum_test::TestResponse {
         let request = if put {
@@ -1316,7 +1325,6 @@ mod element_order {
     /// stored. `log` and `off` store both.
     #[tokio::test]
     async fn enforce_refuses_xml_writes_out_of_order() {
-        const MISORDERED_P1: &str = r#"<Patient xmlns="http://hl7.org/fhir"><id value="p1"/><gender value="male"/><active value="true"/></Patient>"#;
         const ORDERED_P1: &str = r#"<Patient xmlns="http://hl7.org/fhir"><id value="p1"/><active value="true"/><gender value="male"/></Patient>"#;
         let server = server_in("enforce").await;
         for put in [false, true] {
@@ -1340,6 +1348,66 @@ mod element_order {
                 .await
                 .assert_status(StatusCode::CREATED);
         }
+    }
+
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER` under `enforce`: `error` refuses a
+    /// misordered XML write (422) and `$validate` reports errors; `warning`
+    /// stores it and `$validate` reports the same issues as warnings; `off`
+    /// stores it and reports nothing.
+    #[tokio::test]
+    async fn xml_element_order_setting_under_enforce() {
+        for (order, status, severity) in [
+            ("error", StatusCode::UNPROCESSABLE_ENTITY, Some("error")),
+            ("warning", StatusCode::CREATED, Some("warning")),
+            ("off", StatusCode::CREATED, None),
+        ] {
+            let server = server_with("enforce", order).await;
+            let response = write(&server, false, MISORDERED_P1).await;
+            response.assert_status(status);
+            if status == StatusCode::CREATED {
+                // Stored as sent, order aside.
+                let stored: Value = response.json();
+                assert_eq!(stored["gender"], "male", "{order}: {stored:#}");
+                assert_eq!(stored["active"], true, "{order}: {stored:#}");
+                // An update goes the same way: created by PUT, then a new
+                // version.
+                for expected in [StatusCode::CREATED, StatusCode::OK] {
+                    write(&server, true, MISORDERED_P1)
+                        .await
+                        .assert_status(expected);
+                }
+            } else {
+                let outcome: Value = response.json();
+                assert_eq!(order_issues(&outcome).len(), 1, "{order}: {outcome:#}");
+            }
+
+            let outcome = validate(&server, "application/fhir+xml", MISORDERED.to_string()).await;
+            let issues = order_issues(&outcome);
+            match severity {
+                Some(severity) => {
+                    let paths: Vec<&str> = issues.iter().map(|i| i.2.as_str()).collect();
+                    assert_eq!(
+                        paths,
+                        ["Patient.name[0]", "Patient.name[0].family"],
+                        "{order}: {outcome:#}"
+                    );
+                    assert!(
+                        issues.iter().all(|i| i.0 == severity && i.1 == "invalid"),
+                        "{order}: {outcome:#}"
+                    );
+                }
+                None => assert!(issues.is_empty(), "{order}: {outcome:#}"),
+            }
+        }
+    }
+
+    /// `warning` under `log` stores the write too (nothing changes there).
+    #[tokio::test]
+    async fn xml_element_order_warning_under_log() {
+        let server = server_with("log", "warning").await;
+        write(&server, false, MISORDERED_P1)
+            .await
+            .assert_status(StatusCode::CREATED);
     }
 
     /// R5: the official test case `list-wrong-order`, read with the R5
