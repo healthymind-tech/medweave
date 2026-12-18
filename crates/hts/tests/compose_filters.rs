@@ -141,10 +141,19 @@ async fn in_filter_with_multiple_values_is_a_union() {
     // `property=concept` selects the listed codes.
     let codes = expand_inline(
         &app,
-        json!([{"property": "concept", "op": "in", "value": "B, A1,nope"}]),
+        json!([{"property": "concept", "op": "in", "value": "B, A1"}]),
     )
     .await;
     assert_eq!(codes, ["A1", "B"]);
+    // A list naming a code the code system does not have is a broken filter:
+    // it matches nothing, and the expansion says why (tx ecosystem
+    // `sct/expand-in-invalid`), rather than quietly dropping the bad code.
+    let codes = expand_inline(
+        &app,
+        json!([{"property": "concept", "op": "in", "value": "B, A1,nope"}]),
+    )
+    .await;
+    assert!(codes.is_empty(), "{codes:?}");
 
     assert!(
         validate_inline(

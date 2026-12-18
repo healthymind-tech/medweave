@@ -866,15 +866,19 @@ async fn inline_whole_system_value_set_too_large_to_expand_still_validates() {
     let (_, body) = post("/ValueSet/$validate-code", validate(minus_arm, "arm")).await;
     assert_eq!(result(&body), Some(false), "{body}");
 
-    // A filtered include cannot be judged without an expansion.
+    // A filtered include is judged by an expansion narrowed to the code.
     let filtered = serde_json::json!({"include": [{"system": bundles::ANATOMY_CS_URL,
         "filter": [{"property": "concept", "op": "is-a", "value": "body"}]}]});
-    let (status, body) = post("/ValueSet/$validate-code", validate(filtered, "arm")).await;
-    assert_eq!(
-        status,
-        axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-        "{body}"
-    );
+    let (status, body) = post(
+        "/ValueSet/$validate-code",
+        validate(filtered.clone(), "arm"),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    assert_eq!(result(&body), Some(true), "{body}");
+    let (status, body) = post("/ValueSet/$validate-code", validate(filtered, "tail")).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    assert_eq!(result(&body), Some(false), "{body}");
 }
 
 // ── valueCoding / valueCodeableConcept inputs ─────────────────────────────────

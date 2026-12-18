@@ -421,7 +421,11 @@ async fn compose_filter_edge_cases() {
         f(json!([{"property": "colour", "op": "is-a", "value": "A1"}]))
     )
     .await);
-    assert_eq!(isa_on_property.unwrap().0, Vec::<String>::new());
+    assert!(
+        isa_on_property
+            .unwrap_err()
+            .contains("is not understood or supported")
+    );
     let regex = same_on_all!(bs, |b| sorted(
         expand(
             b,
@@ -844,9 +848,8 @@ async fn overlapping_includes() {
         .await
     )
     });
-    // Both backends currently repeat a code two includes select (a shared
-    // defect, recorded here so a change on either side is noticed).
-    assert_eq!(props.unwrap().0, ["A1", "A1", "A2"]);
+    // A code two includes select is in the expansion once.
+    assert_eq!(props.unwrap().0, ["A1", "A2"]);
     let hier = same_on_all!(bs, |b| {
         sorted(
         expand(
@@ -906,7 +909,7 @@ async fn contains_versions() {
 }
 
 /// A stored ValueSet whose includes overlap: the request that computes the
-/// expansion gets the computed list (duplicates, compose order); later
+/// expansion gets the computed list (compose order); later
 /// requests with other paging are read from the persistent expansion cache
 /// (one row per code, code order) — on both backends.
 #[tokio::test(flavor = "multi_thread")]
@@ -941,13 +944,8 @@ async fn stored_expansion_first_and_cached_shape() {
     assert_eq!(
         first,
         Ok((
-            vec![
-                "child1".into(),
-                "child2".into(),
-                "grand1".into(),
-                "grand1".into()
-            ],
-            Some(4)
+            vec!["child1".into(), "child2".into(), "grand1".into()],
+            Some(3)
         ))
     );
     let later = same_on_all!(bs, |b| expand(b, req(Some(10), Some(1))).await);

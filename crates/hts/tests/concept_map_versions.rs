@@ -139,12 +139,16 @@ async fn translate_uses_the_default_version_unless_one_is_named() {
         .await,
         ["OLD"]
     );
-    let (status, _) = app
+    let (st, unknown) = app
         .get_fhir(&format!(
             "/ConceptMap/$translate?url={url}&conceptMapVersion=3&{code}"
         ))
         .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(st, StatusCode::OK, "{unknown}");
+    assert!(
+        unknown.to_string().contains("TRANSLATE_CONCEPTMAP_UNKNOWN"),
+        "an unknown map is no translation, with an issue: {unknown}"
+    );
     // Instance-level: the id names the version.
     for (id, want) in [("map", "NEW"), ("map-1.9", "OLD")] {
         let (status, body) = app

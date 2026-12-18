@@ -1245,7 +1245,8 @@ async fn a_bare_subtype_is_not_a_media_type() {
         false,
         "{body}"
     );
-    assert_eq!(tx_codes(&body), ["invalid-code"]);
+    // The unknown code, and (information) why it is not a media type.
+    assert_eq!(tx_codes(&body), ["invalid-code", "invalid-code"]);
     let (_, body) = app
         .get_fhir("/CodeSystem/$validate-code?url=urn:ietf:bcp:13&code=application/json")
         .await;

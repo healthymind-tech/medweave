@@ -480,12 +480,12 @@ async fn ecl_expansion_includes_display_names() {
 
 // ── unrecognised filter property/op ───────────────────────────────────────────
 
-/// A filter with an unrecognised `property`/`op` must yield an empty expansion,
-/// NOT all concepts in the code system.  Silently expanding to all concepts
-/// would violate the ValueSet author's intent.
+/// A filter with an unrecognised `property`/`op` is refused: neither all
+/// concepts of the code system nor an empty expansion is what the ValueSet's
+/// author meant, and both look like an answer.
 #[cfg(feature = "sqlite")]
 #[tokio::test(flavor = "multi_thread")]
-async fn ecl_unrecognized_filter_yields_empty_expansion() {
+async fn ecl_unrecognized_filter_is_refused() {
     let app = TestApp::new().await;
     app.import_bundle_ok(bundles::ecl_bundle()).await;
 
@@ -513,14 +513,6 @@ async fn ecl_unrecognized_filter_yields_empty_expansion() {
 
     let req = TestApp::params(&[("url", "valueUri", "http://hts.test/vs/ecl-unknown-filter")]);
     let (status, body) = app.post_fhir("/ValueSet/$expand", req).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-
-    let contains = body["expansion"]["contains"]
-        .as_array()
-        .map(|a| a.len())
-        .unwrap_or(0);
-    assert_eq!(
-        contains, 0,
-        "unrecognised filter must produce an empty expansion, not all concepts"
-    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["issue"][0]["code"], "not-supported", "{body}");
 }

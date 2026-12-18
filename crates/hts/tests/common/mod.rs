@@ -296,6 +296,11 @@ impl TestApp {
         panic!("no backend: build with `sqlite`, or set HTS_TEST_BACKEND=postgres")
     }
 
+    /// The app itself, for tests that build their own requests.
+    pub fn router(&self) -> &Router {
+        &self.router
+    }
+
     /// Like [`Self::new`] but wired the way `hts run` wires production: with a
     /// persistence resource store and the HTS re-index path, so the REST CRUD
     /// endpoints (`POST`/`PUT`/`DELETE /CodeSystem/{id}` …) are live.
@@ -332,7 +337,7 @@ impl TestApp {
     /// A PostgreSQL-backed app on a fresh database, wired like
     /// `run_server_postgres` (resource store + importer) when `crud` is set.
     #[cfg(feature = "postgres")]
-    async fn new_pg(crud: bool) -> Self {
+    pub async fn new_pg(crud: bool) -> Self {
         let slot = pg_test_slot().await;
         let url = fresh_pg_database().await;
         let (backend, resource_store) = pg_test_backends(&url).await;
