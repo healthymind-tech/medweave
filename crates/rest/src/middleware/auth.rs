@@ -20,6 +20,7 @@ use axum::{
 use helios_audit::{AuditAction, AuditEventBuilder, AuditSink, ExclusionFilter};
 
 use crate::audit::AttributeToPrincipal;
+use crate::error::ForbiddenReason;
 use helios_auth::{
     AccessScope, AuthConfig, AuthError, AuthProvider, FhirOperation, Principal, SmartPermissions,
     SmartScopePolicy,
@@ -648,7 +649,9 @@ pub async fn authz_middleware(
 /// The body of [`authz_middleware`] for a given state (see [`authenticate`]).
 pub async fn authorize(auth_state: &AuthMiddlewareState, request: Request, next: Next) -> Response {
     match authorize_request(auth_state, request).await {
-        Ok((request, shared_types)) => run_authorized(request, shared_types, next).await,
+        Ok((request, shared_types)) => {
+            run_authorized(auth_state, request, shared_types, next).await
+        }
         Err(response) => response,
     }
 }
@@ -754,6 +757,10 @@ pub async fn authorize_request(
                         .build();
                     auth_state.audit_sink.record(event).await;
                     request.extensions_mut().insert(scope);
+                    request.extensions_mut().insert(ScopeGranted {
+                        resource_type,
+                        operation,
+                    });
                 }
                 Err(err) => {
                     warn!(
@@ -803,18 +810,89 @@ pub async fn authorize_request(
     Ok((request, shared_types))
 }
 
+/// The scope grant [`authorize_request`] recorded for a request, kept in its
+/// extensions until [`run_authorized`] has the response.
+#[derive(Debug, Clone)]
+struct ScopeGranted {
+    resource_type: String,
+    operation: FhirOperation,
+}
+
 /// Runs `next` with the request [`authorize_request`] admitted, inside the
 /// patient shared-types scope it returned.
+///
+/// A request granted there can still be refused by its handler, on a scope
+/// check of its own (a conditional write without `search`, a payload or
+/// target outside the launch patient's compartment). When the response to a
+/// granted request is a `403`, a denial event (outcome `8`) is recorded after
+/// the grant, with the handler's reason (upstream #3290), so the trail does
+/// not end on "Granted".
 pub(crate) async fn run_authorized(
-    request: Request,
+    auth_state: &AuthMiddlewareState,
+    mut request: Request,
     shared_types: Option<Vec<String>>,
     next: Next,
 ) -> Response {
-    match shared_types {
+    let granted = request
+        .extensions_mut()
+        .remove::<ScopeGranted>()
+        .zip(request.extensions().get::<Principal>().cloned());
+    let response = match shared_types {
         Some(types) => {
             crate::patient_compartment::with_request_shared_types(types, next.run(request)).await
         }
         None => next.run(request).await,
+    };
+    if let Some((granted, principal)) = granted
+        && response.status() == StatusCode::FORBIDDEN
+    {
+        let outcome_desc = handler_denial_desc(
+            granted.operation,
+            &granted.resource_type,
+            response
+                .extensions()
+                .get::<ForbiddenReason>()
+                .map(|reason| reason.0.as_str()),
+        );
+        warn!(
+            sub = %principal.subject(),
+            resource_type = %granted.resource_type,
+            operation = %granted.operation,
+            "Authorization denied by the handler after the scope grant"
+        );
+        let event = AuditEventBuilder::new(&auth_state.audit_source_observer)
+            .action(AuditAction::Execute)
+            .outcome("8")
+            .outcome_desc(outcome_desc)
+            .principal(&principal)
+            .resource(&granted.resource_type, "")
+            .build();
+        auth_state.audit_sink.record(event).await;
+    }
+    response
+}
+
+/// The most characters of a handler's refusal an audit event records. The
+/// text can quote values the request supplied.
+const HANDLER_DENIAL_REASON_MAX_CHARS: usize = 512;
+
+/// The outcome description of the denial recorded when a handler answers
+/// `403` to a request this layer granted: the operation and type the grant
+/// named, then the handler's reason when the response carries one.
+fn handler_denial_desc(
+    operation: FhirOperation,
+    resource_type: &str,
+    reason: Option<&str>,
+) -> String {
+    match reason {
+        Some(reason) => {
+            let reason: String = reason
+                .chars()
+                .take(HANDLER_DENIAL_REASON_MAX_CHARS)
+                .collect();
+            format!("Forbidden: {operation} on {resource_type}: {reason}")
+        }
+        None => format!("Forbidden: {operation} on {resource_type}"),
     }
 }
 
@@ -1402,6 +1480,24 @@ pub(crate) fn forbidden_response(message: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handler_denial_desc_names_the_grant_and_caps_the_reason() {
+        assert_eq!(
+            handler_denial_desc(FhirOperation::Read, "Patient", None),
+            "Forbidden: read on Patient"
+        );
+        assert_eq!(
+            handler_denial_desc(FhirOperation::Create, "Patient", Some("needs search")),
+            "Forbidden: create on Patient: needs search"
+        );
+        let long = "é".repeat(HANDLER_DENIAL_REASON_MAX_CHARS + 100);
+        let desc = handler_denial_desc(FhirOperation::Update, "Observation", Some(&long));
+        let reason = desc
+            .strip_prefix("Forbidden: update on Observation: ")
+            .unwrap();
+        assert_eq!(reason.chars().count(), HANDLER_DENIAL_REASON_MAX_CHARS);
+    }
 
     fn with_scopes(scopes: &str) -> Principal {
         Principal {
