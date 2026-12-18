@@ -66,6 +66,7 @@
 //! | `HFS_VALIDATION_LOG_FILE_QUEUE` | 10000 | Findings queued for the writer before new ones are dropped |
 //! | `HFS_VALIDATION_STORED_PROFILES` | true | Maintain per-tenant profile registries from stored StructureDefinitions |
 //! | `HFS_VALIDATION_IG_GLOBAL` | true | Hold every resource to the `ImplementationGuide.global` profiles of the stored ImplementationGuides |
+//! | `HFS_VALIDATION_XML_ELEMENT_ORDER` | error | XML bodies with child elements out of the order the definitions give: error (the HL7 validator; `enforce` refuses the write), warning (accepted under `enforce`, reported by `$validate` and the logs), or off (not reported at all) |
 //!
 //! # Example
 //!
@@ -977,6 +978,13 @@ pub struct ValidationConfig {
     /// the HL7 validator's Type_Specific_Checks_DT_URL_Resolve), `warning`
     /// or `off`.
     pub hl7_urls: String,
+    /// An XML body's child elements out of the order their definitions give
+    /// (`HFS_VALIDATION_XML_ELEMENT_ORDER`): `error` (default, the HL7
+    /// validator's Validation_VAL_Profile_OutOfOrder; under `enforce` the
+    /// write is refused), `warning` (the write is accepted and the issue
+    /// reported, for a sender that is being fixed) or `off` (not reported
+    /// anywhere: the order problem is hidden). JSON has no element order.
+    pub xml_element_order: String,
     /// An invariant whose expression evaluates to an empty collection
     /// (`HFS_VALIDATION_EMPTY_INVARIANT`): `pass` (FHIRPath boolean
     /// coercion; the HFS default) or `fail` (the HL7 Java validator's
@@ -1012,6 +1020,7 @@ impl Default for ValidationConfig {
             signature_trust: "any".to_string(),
             signature_untrusted: "warning".to_string(),
             hl7_urls: "error".to_string(),
+            xml_element_order: "error".to_string(),
             empty_invariant: "pass".to_string(),
         }
     }
@@ -1112,6 +1121,10 @@ impl ValidationConfig {
                 .string("HFS_VALIDATION_HL7_URLS")
                 .map(|s| s.to_lowercase())
                 .unwrap_or(d.hl7_urls),
+            xml_element_order: env
+                .string("HFS_VALIDATION_XML_ELEMENT_ORDER")
+                .map(|s| s.to_lowercase())
+                .unwrap_or(d.xml_element_order),
             empty_invariant: env
                 .string("HFS_VALIDATION_EMPTY_INVARIANT")
                 .map(|s| s.to_lowercase())
@@ -1198,6 +1211,11 @@ impl ValidationConfig {
             (
                 "HFS_VALIDATION_HL7_URLS",
                 &self.hl7_urls,
+                &["error", "warning", "off"][..],
+            ),
+            (
+                "HFS_VALIDATION_XML_ELEMENT_ORDER",
+                &self.xml_element_order,
                 &["error", "warning", "off"][..],
             ),
             (
@@ -4593,6 +4611,30 @@ mod tests {
         assert_eq!(
             config.validation.terminology_timeout_ms,
             ValidationConfig::default().terminology_timeout_ms
+        );
+    }
+
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER`: `error` by default (as the HL7
+    /// validator), `warning` or `off` when set (any case), anything else
+    /// refused at startup.
+    #[test]
+    fn xml_element_order_setting() {
+        assert_eq!(ValidationConfig::default().xml_element_order, "error");
+        for (raw, read) in [("warning", "warning"), ("OFF", "off"), ("Error", "error")] {
+            let mut env = EnvSettings::from_pairs([("HFS_VALIDATION_XML_ELEMENT_ORDER", raw)]);
+            let config = ValidationConfig::read_env(&mut env);
+            assert_eq!(config.xml_element_order, read);
+            assert!(config.validate().is_ok(), "{raw}");
+        }
+        let config = ValidationConfig {
+            xml_element_order: "ignore".into(),
+            ..Default::default()
+        };
+        let errors = config.validate().expect_err("invalid value");
+        assert!(
+            errors.iter().any(|e| e
+                == "HFS_VALIDATION_XML_ELEMENT_ORDER 'ignore' invalid (expected error|warning|off)"),
+            "{errors:?}"
         );
     }
 

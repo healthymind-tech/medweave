@@ -69,6 +69,7 @@ async fn pooled(
         .map(|(resource_type, resource)| PendingWrite {
             resource_type: resource_type.clone(),
             resource,
+            parse_issues: Vec::new(),
         })
         .collect();
     service

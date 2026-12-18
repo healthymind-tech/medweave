@@ -1124,3 +1124,326 @@ mod lossless_parsing {
         }
     }
 }
+
+// =============================================================================
+// Element order (XML only)
+// =============================================================================
+
+mod element_order {
+    use super::*;
+    use helios_rest::config::ValidationConfig;
+
+    const MISORDERED: &str = r#"<Patient xmlns="http://hl7.org/fhir">
+  <gender value="male"/>
+  <name><given value="J"/><family value="Doe"/></name>
+</Patient>"#;
+
+    async fn validate(server: &TestServer, content_type: &'static str, body: String) -> Value {
+        let response = server
+            .post("/Patient/$validate")
+            .add_header(X_TENANT_ID, HeaderValue::from_static("test-tenant"))
+            .add_header(CONTENT_TYPE, HeaderValue::from_static(content_type))
+            .add_header(ACCEPT, HeaderValue::from_static("application/fhir+json"))
+            .bytes(Bytes::from(body))
+            .await;
+        response.assert_status_ok();
+        response.json()
+    }
+
+    /// `(severity, code, expression, text)` of the out-of-order issues.
+    fn order_issues(outcome: &Value) -> Vec<(String, String, String, String)> {
+        outcome["issue"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| {
+                i["details"]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("is out of order"))
+            })
+            .map(|i| {
+                let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
+                (
+                    s(&i["severity"]),
+                    s(&i["code"]),
+                    s(&i["expression"][0]),
+                    s(&i["details"]["text"]),
+                )
+            })
+            .collect()
+    }
+
+    /// The HL7 validator's issues for the same document: one per misplaced
+    /// child, error, `invalid`, naming the definition that orders it.
+    #[tokio::test]
+    async fn validate_reports_xml_elements_out_of_order() {
+        let (server, _backend) = create_test_server().await;
+        let outcome = validate(&server, "application/fhir+xml", MISORDERED.to_string()).await;
+        assert_eq!(
+            order_issues(&outcome),
+            [
+                (
+                    "error".into(),
+                    "invalid".into(),
+                    "Patient.name[0]".into(),
+                    "As specified by profile http://hl7.org/fhir/StructureDefinition/Patient|4.0.1, \
+                     Element 'name' is out of order (found after gender)"
+                        .into()
+                ),
+                (
+                    "error".into(),
+                    "invalid".into(),
+                    "Patient.name[0].family".into(),
+                    "As specified by profile http://hl7.org/fhir/StructureDefinition/HumanName|4.0.1, \
+                     Element 'family' is out of order (found after given)"
+                        .into()
+                ),
+            ],
+            "{outcome:#}"
+        );
+        // The same content as JSON: JSON has no element order.
+        let json =
+            r#"{"resourceType":"Patient","gender":"male","name":[{"given":["J"],"family":"Doe"}]}"#;
+        let outcome = validate(&server, "application/fhir+json", json.to_string()).await;
+        assert!(order_issues(&outcome).is_empty(), "{outcome:#}");
+    }
+
+    /// Wrapped in the operation's `Parameters`, the issues are the
+    /// resource's, with paths rooted at it.
+    #[tokio::test]
+    async fn validate_roots_wrapped_resource_issues_at_the_resource() {
+        let (server, _backend) = create_test_server().await;
+        let body = format!(
+            r#"<Parameters xmlns="http://hl7.org/fhir"><parameter><name value="resource"/><resource>{}</resource></parameter></Parameters>"#,
+            MISORDERED.replace(r#" xmlns="http://hl7.org/fhir""#, "")
+        );
+        let outcome = validate(&server, "application/fhir+xml", body).await;
+        let paths: Vec<String> = order_issues(&outcome)
+            .into_iter()
+            .map(|(_, _, path, _)| path)
+            .collect();
+        assert_eq!(
+            paths,
+            ["Patient.name[0]", "Patient.name[0].family"],
+            "{outcome:#}"
+        );
+    }
+
+    /// Real-world XML in the canonical order: the spec's own examples
+    /// report no order issue.
+    #[tokio::test]
+    async fn spec_examples_in_xml_have_no_order_issue() {
+        let (server, _backend) = create_test_server().await;
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fhir/tests/data/xml/R4");
+        if !dir.is_dir() {
+            return; // corpus not checked out
+        }
+        let mut validated = 0;
+        for name in [
+            "patient-example(example).xml",
+            "patient-example-f201-roel(f201).xml",
+            "observation-example-bloodpressure(blood-pressure).xml",
+            "bundle-transaction(bundle-transaction).xml",
+            "medicationrequest0301(medrx0301).xml",
+        ] {
+            let xml = std::fs::read_to_string(dir.join(name)).unwrap();
+            let resource_type = xml
+                .split('<')
+                .find_map(|t| {
+                    let tag = t.split([' ', '>', '/']).next()?;
+                    (tag.starts_with(|c: char| c.is_ascii_uppercase())).then(|| tag.to_string())
+                })
+                .unwrap();
+            let response = server
+                .post(&format!("/{resource_type}/$validate"))
+                .add_header(X_TENANT_ID, HeaderValue::from_static("test-tenant"))
+                .add_header(
+                    CONTENT_TYPE,
+                    HeaderValue::from_static("application/fhir+xml"),
+                )
+                .add_header(ACCEPT, HeaderValue::from_static("application/fhir+json"))
+                .bytes(Bytes::from(xml))
+                .await;
+            response.assert_status_ok();
+            let outcome: Value = response.json();
+            assert!(order_issues(&outcome).is_empty(), "{name}: {outcome:#}");
+            validated += 1;
+        }
+        assert_eq!(validated, 5);
+    }
+
+    async fn server_in(mode: &str) -> TestServer {
+        server_with(mode, "error").await
+    }
+
+    /// A server with `HFS_VALIDATION_MODE=mode` and
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER=order`.
+    async fn server_with(mode: &str, order: &str) -> TestServer {
+        let backend = SqliteBackend::with_config(":memory:", SqliteBackendConfig::default())
+            .expect("Failed to create SQLite backend");
+        backend.init_schema().expect("Failed to init schema");
+        let config = ServerConfig {
+            multitenancy: MultitenancyConfig {
+                routing_mode: TenantRoutingMode::HeaderOnly,
+                ..Default::default()
+            },
+            base_url: "http://localhost:8080".to_string(),
+            default_tenant: "test-tenant".to_string(),
+            validation: ValidationConfig {
+                mode: mode.to_string(),
+                xml_element_order: order.to_string(),
+                ..Default::default()
+            },
+            ..ServerConfig::for_testing()
+        };
+        let state = helios_rest::AppState::new(Arc::new(backend), config);
+        TestServer::new(helios_rest::routing::fhir_routes::create_routes(state))
+            .expect("Failed to create test server")
+    }
+
+    const MISORDERED_P1: &str = r#"<Patient xmlns="http://hl7.org/fhir"><id value="p1"/><gender value="male"/><active value="true"/></Patient>"#;
+
+    async fn write(server: &TestServer, put: bool, xml: &'static str) -> axum_test::TestResponse {
+        let request = if put {
+            server.put("/Patient/p1")
+        } else {
+            server.post("/Patient")
+        };
+        request
+            .add_header(X_TENANT_ID, HeaderValue::from_static("test-tenant"))
+            .add_header(
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/fhir+xml"),
+            )
+            .add_header(ACCEPT, HeaderValue::from_static("application/fhir+json"))
+            .bytes(Bytes::from(xml))
+            .await
+    }
+
+    /// Under `enforce` an XML body with children out of order is refused
+    /// like any other error, with the issue in the outcome; in order it is
+    /// stored. `log` and `off` store both.
+    #[tokio::test]
+    async fn enforce_refuses_xml_writes_out_of_order() {
+        const ORDERED_P1: &str = r#"<Patient xmlns="http://hl7.org/fhir"><id value="p1"/><active value="true"/><gender value="male"/></Patient>"#;
+        let server = server_in("enforce").await;
+        for put in [false, true] {
+            let response = write(&server, put, MISORDERED_P1).await;
+            response.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+            let outcome: Value = response.json();
+            assert_eq!(
+                order_issues(&outcome)
+                    .into_iter()
+                    .map(|(_, _, path, _)| path)
+                    .collect::<Vec<_>>(),
+                ["Patient.active"],
+                "{outcome:#}"
+            );
+            let response = write(&server, put, ORDERED_P1).await;
+            assert!(response.status_code().is_success(), "{}", response.text());
+        }
+        for mode in ["log", "off"] {
+            let server = server_in(mode).await;
+            write(&server, false, MISORDERED_P1)
+                .await
+                .assert_status(StatusCode::CREATED);
+        }
+    }
+
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER` under `enforce`: `error` refuses a
+    /// misordered XML write (422) and `$validate` reports errors; `warning`
+    /// stores it and `$validate` reports the same issues as warnings; `off`
+    /// stores it and reports nothing.
+    #[tokio::test]
+    async fn xml_element_order_setting_under_enforce() {
+        for (order, status, severity) in [
+            ("error", StatusCode::UNPROCESSABLE_ENTITY, Some("error")),
+            ("warning", StatusCode::CREATED, Some("warning")),
+            ("off", StatusCode::CREATED, None),
+        ] {
+            let server = server_with("enforce", order).await;
+            let response = write(&server, false, MISORDERED_P1).await;
+            response.assert_status(status);
+            if status == StatusCode::CREATED {
+                // Stored as sent, order aside.
+                let stored: Value = response.json();
+                assert_eq!(stored["gender"], "male", "{order}: {stored:#}");
+                assert_eq!(stored["active"], true, "{order}: {stored:#}");
+                // An update goes the same way: created by PUT, then a new
+                // version.
+                for expected in [StatusCode::CREATED, StatusCode::OK] {
+                    write(&server, true, MISORDERED_P1)
+                        .await
+                        .assert_status(expected);
+                }
+            } else {
+                let outcome: Value = response.json();
+                assert_eq!(order_issues(&outcome).len(), 1, "{order}: {outcome:#}");
+            }
+
+            let outcome = validate(&server, "application/fhir+xml", MISORDERED.to_string()).await;
+            let issues = order_issues(&outcome);
+            match severity {
+                Some(severity) => {
+                    let paths: Vec<&str> = issues.iter().map(|i| i.2.as_str()).collect();
+                    assert_eq!(
+                        paths,
+                        ["Patient.name[0]", "Patient.name[0].family"],
+                        "{order}: {outcome:#}"
+                    );
+                    assert!(
+                        issues.iter().all(|i| i.0 == severity && i.1 == "invalid"),
+                        "{order}: {outcome:#}"
+                    );
+                }
+                None => assert!(issues.is_empty(), "{order}: {outcome:#}"),
+            }
+        }
+    }
+
+    /// `warning` under `log` stores the write too (nothing changes there).
+    #[tokio::test]
+    async fn xml_element_order_warning_under_log() {
+        let server = server_with("log", "warning").await;
+        write(&server, false, MISORDERED_P1)
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
+
+    /// R5: the official test case `list-wrong-order`, read with the R5
+    /// definitions the media type names.
+    #[cfg(feature = "R5")]
+    #[tokio::test]
+    async fn r5_list_wrong_order() {
+        let (server, _backend) = create_test_server().await;
+        let xml = r#"<List xmlns="http://hl7.org/fhir">
+  <id value="val1"/>
+  <mode value="changes"/>
+  <status value="current"/>
+</List>"#;
+        let response = server
+            .post("/List/$validate")
+            .add_header(X_TENANT_ID, HeaderValue::from_static("test-tenant"))
+            .add_header(
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/fhir+xml; fhirVersion=5.0"),
+            )
+            .add_header(ACCEPT, HeaderValue::from_static("application/fhir+json"))
+            .bytes(Bytes::from(xml))
+            .await;
+        response.assert_status_ok();
+        let outcome: Value = response.json();
+        assert_eq!(
+            order_issues(&outcome),
+            [(
+                "error".into(),
+                "invalid".into(),
+                "List.status".into(),
+                "As specified by profile http://hl7.org/fhir/StructureDefinition/List|5.0.0, \
+                 Element 'status' is out of order (found after mode)"
+                    .into()
+            )],
+            "{outcome:#}"
+        );
+    }
+}

@@ -19,7 +19,7 @@ pub mod search_query_builder;
 mod tenant;
 mod user;
 
-pub use fhir_resource::FhirResource;
+pub use fhir_resource::{DefaultFhirVersion, FhirResource};
 pub use fhir_version::FhirVersionExtractor;
 pub use pagination::Pagination;
 pub use peer::PeerIp;

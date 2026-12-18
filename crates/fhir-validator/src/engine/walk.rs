@@ -2174,11 +2174,16 @@ fn check_extension_context(ctx: &mut WalkCtx<'_>, set: &SchemaSet, items: &[Valu
                 .rsplit_once('.')
                 .map_or(at.as_str(), |(p, _)| p)
                 .to_string();
+            // `%extension` is the extension itself: the parent's
+            // `extension[index]` (through `%context`, as `$this` may move).
+            let element = at.rsplit_once('.').map_or(at.as_str(), |(_, k)| k);
             for expr in &invariants {
+                let expression =
+                    expr.replace("%extension", &format!("%context.{element}[{index}]"));
                 ctx.deferred.push(Deferred::Constraint {
                     path: parent_path.clone(),
                     id: format!("ext-context-invariant:{url}"),
-                    expression: (*expr).to_string(),
+                    expression,
                     human: Some(format!(
                         "The extension {url} is not allowed to be used at this point (based on context invariant '{expr}')"
                     )),
@@ -2592,6 +2597,24 @@ fn handle_sidecar<'a>(
         (true, false) => ctx.error(ErrorKind::NotArray, errors::msg_not_array(key)),
         (false, true) => ctx.error(ErrorKind::NotSingular, errors::msg_not_singular(key)),
         _ => {}
+    }
+    // JSON arrays are never empty, the `_foo` sidecar of a primitive array
+    // included; reported on the property (`foo`), once, as the HL7
+    // validator does (an empty `foo` array already drew it).
+    if value.as_array().is_some_and(Vec::is_empty)
+        && !base_value
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+    {
+        ctx.path.pop();
+        ctx.path.push_key(base_key);
+        ctx.error(
+            ErrorKind::EmptyObject,
+            "Array cannot be empty - the property should not be present if it has no values"
+                .to_string(),
+        );
+        ctx.path.pop();
+        ctx.path.push_key(key);
     }
 
     // ele-1 on a primitive carried only by its sidecar: an id alone is no

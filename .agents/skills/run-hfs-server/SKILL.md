@@ -350,6 +350,7 @@ StructureDefinitions (per tenant) become validatable profiles on write.
 | `HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS` | `3000` | Per-check terminology timeout |
 | `HFS_VALIDATION_TERMINOLOGY_FAIL` | `open` | Terminology outage posture: `open` (warn) or `closed` (error) |
 | `HFS_VALIDATION_STORED_PROFILES` | `true` | Maintain per-tenant profile registries from stored StructureDefinitions |
+| `HFS_VALIDATION_XML_ELEMENT_ORDER` | `error` | XML bodies whose child elements are out of the order the FHIR definitions give (the HL7 validator's `Validation_VAL_Profile_OutOfOrder`; JSON has no element order): `error` (under `enforce` the write is refused with 422), `warning` (the write is accepted under `enforce`; `$validate`, `log` mode and the findings file report it as a warning, for a sender that is being fixed), or `off` (not reported anywhere, which hides the problem; prefer `warning`). Server-wide, not per endpoint |
 
 Note: tenant profile registries are in-memory and populated by
 StructureDefinition writes since process start (no startup warm-load yet).

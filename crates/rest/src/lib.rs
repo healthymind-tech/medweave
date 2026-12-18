@@ -183,6 +183,7 @@ pub mod validation_cache;
 pub mod validation_findings;
 pub mod validation_log;
 mod validation_pool;
+pub mod validation_questionnaires;
 pub mod validation_scan;
 
 /// Test-only support helpers shared across the crate's unit tests.
@@ -787,6 +788,25 @@ where
     // (the registries are in-memory; without this every restart forgot
     // every uploaded profile until it was re-written).
     validation::register_shared(&state.validation_shared());
+    // QuestionnaireResponses are checked against the stored Questionnaires.
+    state
+        .validation_shared()
+        .use_questionnaires(Arc::new(validation_questionnaires::FromStorage(
+            Arc::clone(&storage_arc),
+        )));
+    // CapabilityStatement search parameters are held to the tenant's
+    // SearchParameters (core + custom).
+    {
+        let storage = Arc::clone(&storage_arc);
+        state
+            .validation_shared()
+            .use_search_parameters(Arc::new(move |tenant: &str| {
+                storage.search_param_registry(&helios_persistence::tenant::TenantContext::new(
+                    helios_persistence::tenant::TenantId::new(tenant),
+                    helios_persistence::tenant::TenantPermissions::full_access(),
+                ))
+            }));
+    }
     spawn_profile_rehydration(state.validation_shared(), Arc::clone(&storage_arc), &config);
 
     // Persistence-layer operations. Absent capabilities leave the handler to
@@ -1537,6 +1557,11 @@ where
     // > 2 MiB with 413 "length limit exceeded" before the handler is called.
     // Mirrors the pattern already used in `crates/sof/src/server.rs`.
     let router = router.layer(DefaultBodyLimit::max(config.max_body_size));
+
+    // The release a body without a `fhirVersion` parameter is read as.
+    let router = router.layer(axum::Extension(crate::extractors::DefaultFhirVersion(
+        config.default_fhir_version,
+    )));
 
     // Apply remaining middleware
     router.layer(service_builder)

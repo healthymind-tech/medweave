@@ -627,3 +627,47 @@ fn unknown_nested_resource_types_are_reported_once() {
         "Contained resource does not appear to be a FHIR resource (unknown name 'SubscriptionStatus')"
     );
 }
+
+/// A canonical is absolute or a `#fragment` (official validator 7.0.10:
+/// "Canonical URLs must be absolute URLs if they are not fragment
+/// references"); a `urn:uuid:` is a valid lower-case UUID.
+#[tokio::test]
+async fn canonicals_are_absolute_and_uuids_lowercase() {
+    let measure =
+        |library: &str| json!({"resourceType": "Measure", "status": "draft", "library": [library]});
+    for ok in [
+        "http://example.org/Library/x",
+        "http://example.org/Library/x|1.0",
+        "urn:uuid:8f3b1bd2-3e0a-4e3c-9d0b-2f4d1c9b7a0c",
+        "mailto:a@b.c",
+    ] {
+        let issues = validate(&measure(ok), None, false).await;
+        let found = of_kind(&issues, ErrorKind::PrimitiveValue);
+        assert!(found.is_empty(), "{ok}: {found:?}");
+    }
+    for bad in ["Library/x", "Library/x|1.0", "x", "/Library/x"] {
+        let issues = validate(&measure(bad), None, false).await;
+        let found = of_kind(&issues, ErrorKind::PrimitiveValue);
+        assert_eq!(
+            found,
+            [(
+                Severity::Error,
+                format!(
+                    "Canonical URLs must be absolute URLs if they are not fragment references ({bad})"
+                )
+            )],
+            "{bad}"
+        );
+    }
+    let issues = validate(
+        &measure("urn:uuid:8F3B1BD2-3E0A-4E3C-9D0B-2F4D1C9B7A0C"),
+        None,
+        false,
+    )
+    .await;
+    let found = of_kind(&issues, ErrorKind::PrimitiveValue);
+    assert!(
+        found.len() == 1 && found[0].1.starts_with("UUIDs must be valid and lowercase"),
+        "{found:?}"
+    );
+}

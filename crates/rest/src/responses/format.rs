@@ -142,25 +142,28 @@ fn value_to_xml(value: &Value) -> Result<String, String> {
     }
 }
 
-/// Converts an XML string to a `serde_json::Value` by deserializing through
-/// the typed FHIR Resource enum.
+/// Converts an XML string to a `serde_json::Value` with the lossless,
+/// schema-driven converter of `version`'s core definitions: the typed model
+/// would silently drop unknown elements and attributes and reject values it
+/// cannot hold, so neither validation nor storage would see what the client
+/// sent (the JSON path keeps everything too). The version decides which
+/// elements repeat (an R5 `Composition.subject` is an array, R4's is not).
 #[cfg(feature = "xml")]
-pub fn xml_to_value(xml: &str) -> Result<Value, String> {
-    // Default to R4 for incoming XML (the specific version can be overridden).
-    // Lossless, schema-driven conversion: the typed model would silently drop
-    // unknown elements and attributes and reject values it cannot hold, so
-    // neither validation nor storage would see what the client sent (the
-    // JSON path keeps everything too).
-    #[cfg(feature = "R4")]
-    {
-        let registry = helios_fhir_validator::packs::core_registry(helios_fhir::FhirVersion::R4);
-        helios_fhir_validator::xml::xml_to_json(xml, registry.as_ref())
-            .map_err(|e| format!("Failed to parse XML: {e}"))
-    }
-    #[cfg(not(feature = "R4"))]
-    {
-        Err("R4 feature not enabled for XML parsing".to_string())
-    }
+pub fn xml_to_value(xml: &str, version: helios_fhir::FhirVersion) -> Result<Value, String> {
+    read_xml_body(xml, version).map(|read| read.resource)
+}
+
+/// [`xml_to_value`], also returning the problems only the XML form can have
+/// (children out of the order the definitions give), for validation to
+/// report: see [`helios_fhir_validator::xml::read_xml`].
+#[cfg(feature = "xml")]
+pub fn read_xml_body(
+    xml: &str,
+    version: helios_fhir::FhirVersion,
+) -> Result<helios_fhir_validator::xml::XmlResource, String> {
+    let registry = helios_fhir_validator::packs::core_registry(version);
+    helios_fhir_validator::xml::read_xml(xml, registry.as_ref())
+        .map_err(|e| format!("Failed to parse XML: {e}"))
 }
 
 /// Detects the FHIR version from resource content.

@@ -82,6 +82,38 @@ fn constraint_evaluator(budget_ms: u64) -> FhirPathConstraintEvaluator {
 /// StructureDefinitions.
 type TenantProfileMap = DashMap<(String, FhirVersion), Arc<RwLock<SchemaRegistry>>>;
 
+/// A tenant's SearchParameter registry (see
+/// [`ValidationService::use_search_parameters`]).
+pub type SearchParameterLookup = dyn Fn(&str) -> Arc<parking_lot::RwLock<helios_persistence::search::SearchParameterRegistry>>
+    + Send
+    + Sync;
+
+/// The tenant whose registry answers when a request names none.
+pub(crate) const DEFAULT_LOOKUP_TENANT: &str = "default";
+
+/// [`helios_fhir_validator::SearchParameterSource`] over one tenant's
+/// registry. A core parameter is reported as `url|<FHIR version>`, as the
+/// HL7 validator names it.
+struct TenantSearchParameters {
+    registry: Arc<parking_lot::RwLock<helios_persistence::search::SearchParameterRegistry>>,
+    version: FhirVersion,
+}
+
+impl helios_fhir_validator::SearchParameterSource for TenantSearchParameters {
+    fn search_parameter(&self, canonical: &str) -> Option<(String, String)> {
+        let (url, pinned) = split_canonical(canonical);
+        let definition = self.registry.read().get_by_url(url)?;
+        let reported = match pinned {
+            Some(v) => format!("{url}|{v}"),
+            None if url.starts_with("http://hl7.org/fhir/SearchParameter/") => {
+                format!("{url}|{}", self.version.full_version())
+            }
+            None => url.to_string(),
+        };
+        Some((definition.param_type.to_string(), reported))
+    }
+}
+
 /// Per-tenant, per-version `ImplementationGuide.global` declarations of the
 /// stored ImplementationGuides, keyed by the IG's logical id:
 /// `(resource type, profile canonical)` pairs.
@@ -223,9 +255,21 @@ pub struct ValidationService {
     /// `Bundle.signature` verification (`HFS_VALIDATION_SIGNATURES`);
     /// `None` = off.
     signatures: Option<helios_fhir_validator::SignatureOptions>,
+    /// The stored Questionnaires, which a QuestionnaireResponse is checked
+    /// against. Set once the server's storage is known; until then (and
+    /// without it) responses are not checked against their Questionnaire.
+    questionnaires:
+        std::sync::OnceLock<Arc<dyn crate::validation_questionnaires::StoredQuestionnaires>>,
+    /// The tenant's SearchParameter registry (core + custom), which a
+    /// CapabilityStatement's `searchParam.type` is held to. Set once the
+    /// server's storage is known.
+    search_parameters: std::sync::OnceLock<Arc<SearchParameterLookup>>,
     /// Severity of an unresolvable HL7-namespace uri
     /// (`HFS_VALIDATION_HL7_URLS`); `None` = off.
     hl7_urls: Option<Severity>,
+    /// Severity of an XML child element out of order
+    /// (`HFS_VALIDATION_XML_ELEMENT_ORDER`); `None` = not reported.
+    xml_element_order: Option<Severity>,
     /// Rate-limited log of the issues a write is not rejected for
     /// (`HFS_VALIDATION_LOG_*`, see [`crate::validation_log`]).
     issue_log: ValidationLog,
@@ -238,7 +282,17 @@ pub struct PendingWrite<'a> {
     pub resource_type: String,
     /// The body; cleaned in place.
     pub resource: &'a mut Value,
+    /// What reading the body found that its JSON form no longer shows (an
+    /// XML body's children out of order, see
+    /// [`crate::extractors::FhirResource`]): reported with the validator's
+    /// issues, so under `enforce` an error among them rejects the write.
+    /// Empty for JSON bodies.
+    pub parse_issues: Vec<ValidationError>,
 }
+
+/// One item of a validation chunk: `(position, resource type, resource,
+/// parse issues)`.
+type ChunkItem = (usize, String, Value, Vec<ValidationError>);
 
 /// What a pool thread hands back for one chunk of a Bundle.
 struct ValidatedChunk {
@@ -347,7 +401,10 @@ impl Default for ValidationService {
             terminology_timeout: Duration::from_millis(3000),
             endpoint_terminology: DashMap::new(),
             signatures: Some(helios_fhir_validator::SignatureOptions::default()),
+            questionnaires: Default::default(),
+            search_parameters: Default::default(),
             hl7_urls: Some(Severity::Error),
+            xml_element_order: Some(Severity::Error),
             issue_log: ValidationLog::default(),
         }
     }
@@ -455,7 +512,14 @@ impl ValidationService {
             terminology_timeout: Duration::from_millis(config.terminology_timeout_ms),
             endpoint_terminology: DashMap::new(),
             signatures,
+            questionnaires: Default::default(),
+            search_parameters: Default::default(),
             hl7_urls: match config.hl7_urls.as_str() {
+                "off" => None,
+                "warning" => Some(Severity::Warning),
+                _ => Some(Severity::Error),
+            },
+            xml_element_order: match config.xml_element_order.as_str() {
                 "off" => None,
                 "warning" => Some(Severity::Warning),
                 _ => Some(Severity::Error),
@@ -793,6 +857,21 @@ impl ValidationService {
             global_profiles: self.global_profiles_for(tenant, version),
             hl7_urls: self.hl7_urls,
         };
+        let questionnaires =
+            self.questionnaires
+                .get()
+                .map(|store| crate::validation_questionnaires::ForTenant {
+                    store: Arc::clone(store),
+                    tenant,
+                    version,
+                });
+        let search_parameters = self
+            .search_parameters
+            .get()
+            .map(|lookup| TenantSearchParameters {
+                registry: lookup(tenant.unwrap_or(crate::validation::DEFAULT_LOOKUP_TENANT)),
+                version,
+            });
         let handlers = EffectHandlers {
             constraints: self
                 .constraint_evaluator
@@ -811,6 +890,12 @@ impl ValidationService {
             resource_rules: true,
             best_practice: self.best_practice,
             signatures: self.signatures.as_ref(),
+            questionnaires: questionnaires
+                .as_ref()
+                .map(|q| q as &dyn helios_fhir_validator::QuestionnaireSource),
+            search_parameters: search_parameters
+                .as_ref()
+                .map(|s| s as &dyn helios_fhir_validator::SearchParameterSource),
         };
         let validation = validator.validate(resource, version, &opts, &handlers);
         if runs_off_the_async_workers(resource) {
@@ -823,6 +908,39 @@ impl ValidationService {
         } else {
             validation.await
         }
+    }
+
+    /// Hold CapabilityStatement search parameters to the SearchParameters
+    /// `lookup` finds for a tenant from now on. Only the first call counts.
+    pub fn use_search_parameters(&self, lookup: Arc<SearchParameterLookup>) {
+        let _ = self.search_parameters.set(lookup);
+    }
+
+    /// The issues of reading an XML body ([`PendingWrite::parse_issues`],
+    /// [`crate::extractors::FhirResource`]) as this server reports them:
+    /// children out of order ([`ErrorKind::ElementOrder`]) at the
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER` severity (`error` by default, as
+    /// the HL7 validator; `warning` lets a misordered sender's writes through
+    /// under `enforce` while it is fixed), or dropped when it is `off`.
+    pub fn xml_parse_issues(&self, issues: Vec<ValidationError>) -> Vec<ValidationError> {
+        issues
+            .into_iter()
+            .filter_map(|issue| match issue.kind {
+                ErrorKind::ElementOrder => self
+                    .xml_element_order
+                    .map(|severity| issue.with_severity(severity)),
+                _ => Some(issue),
+            })
+            .collect()
+    }
+
+    /// Check QuestionnaireResponses against the Questionnaires in `store`
+    /// from now on. Only the first call counts.
+    pub fn use_questionnaires(
+        &self,
+        store: Arc<dyn crate::validation_questionnaires::StoredQuestionnaires>,
+    ) {
+        let _ = self.questionnaires.set(store);
     }
 
     /// The one entry point for a client-supplied resource body on a REST
@@ -848,7 +966,7 @@ impl ValidationService {
     ) -> Result<(), RestError> {
         let mut log = IssueBatch::default();
         let result = self
-            .prepare_write_collect(tenant, version, resource_type, resource, &mut log)
+            .prepare_write_collect(tenant, version, resource_type, resource, &[], &mut log)
             .await;
         self.issue_log.record(log);
         result
@@ -857,12 +975,14 @@ impl ValidationService {
     /// [`Self::prepare_write`] for the request handlers: the same checks with
     /// the same outcome, run on the validation thread pool
     /// ([`crate::validation_pool`]) instead of the request's async task.
+    /// `parse_issues` are those of [`PendingWrite::parse_issues`].
     pub async fn prepare_write_offloaded(
         self: &Arc<Self>,
         tenant: &str,
         version: FhirVersion,
         resource_type: &str,
         resource: &mut Value,
+        parse_issues: Vec<ValidationError>,
     ) -> Result<(), RestError> {
         self.prepare_writes(
             tenant,
@@ -870,6 +990,7 @@ impl ValidationService {
             vec![PendingWrite {
                 resource_type: resource_type.to_string(),
                 resource,
+                parse_issues,
             }],
         )
         .await
@@ -919,6 +1040,7 @@ impl ValidationService {
                         version,
                         &write.resource_type,
                         write.resource,
+                        &write.parse_issues,
                         cleaned,
                         &mut log,
                     )
@@ -938,7 +1060,7 @@ impl ValidationService {
         let chunk_size = crate::validation_pool::chunk_size(writes.len());
         let mut jobs = Vec::with_capacity(writes.len().div_ceil(chunk_size));
         for (chunk_index, chunk) in writes.chunks_mut(chunk_size).enumerate() {
-            let items: Vec<(usize, String, Value)> = chunk
+            let items: Vec<ChunkItem> = chunk
                 .iter_mut()
                 .enumerate()
                 .map(|(offset, write)| {
@@ -946,6 +1068,7 @@ impl ValidationService {
                         chunk_index * chunk_size + offset,
                         std::mem::take(&mut write.resource_type),
                         std::mem::take(write.resource),
+                        std::mem::take(&mut write.parse_issues),
                     )
                 })
                 .collect();
@@ -1007,14 +1130,14 @@ impl ValidationService {
         &self,
         tenant: &str,
         version: FhirVersion,
-        items: Vec<(usize, String, Value)>,
+        items: Vec<ChunkItem>,
         cleaned: bool,
         first_failed: Option<&std::sync::atomic::AtomicUsize>,
     ) -> ValidatedChunk {
         use std::sync::atomic::Ordering;
         let mut log = IssueBatch::default();
         let mut done = Vec::with_capacity(items.len());
-        for (position, resource_type, mut resource) in items {
+        for (position, resource_type, mut resource, parse_issues) in items {
             let checked = if first_failed.is_some_and(|f| position > f.load(Ordering::Acquire)) {
                 // An earlier entry already rejected the Bundle.
                 Ok(())
@@ -1025,6 +1148,7 @@ impl ValidationService {
                         version,
                         &resource_type,
                         &mut resource,
+                        &parse_issues,
                         cleaned,
                         &mut log,
                     )
@@ -1080,6 +1204,7 @@ impl ValidationService {
                         version,
                         &write.resource_type,
                         write.resource,
+                        &write.parse_issues,
                         cleaned,
                         &mut log,
                     )
@@ -1094,7 +1219,7 @@ impl ValidationService {
         let chunk_size = crate::validation_pool::chunk_size(count);
         let mut jobs = Vec::with_capacity(count.div_ceil(chunk_size));
         for (chunk_index, chunk) in writes.chunks_mut(chunk_size).enumerate() {
-            let items: Vec<(usize, String, Value)> = chunk
+            let items: Vec<ChunkItem> = chunk
                 .iter_mut()
                 .enumerate()
                 .map(|(offset, write)| {
@@ -1102,6 +1227,7 @@ impl ValidationService {
                         chunk_index * chunk_size + offset,
                         std::mem::take(&mut write.resource_type),
                         std::mem::take(write.resource),
+                        std::mem::take(&mut write.parse_issues),
                     )
                 })
                 .collect();
@@ -1154,23 +1280,25 @@ impl ValidationService {
 
     /// One resource of [`Self::prepare_writes`]: [`Self::prepare_write`]'s
     /// steps, minus the cleanup when the caller already did it.
+    #[allow(clippy::too_many_arguments)]
     async fn validate_pending(
         &self,
         tenant: &str,
         version: FhirVersion,
         resource_type: &str,
         resource: &mut Value,
+        parse_issues: &[ValidationError],
         cleaned: bool,
         log: &mut IssueBatch,
     ) -> Result<(), RestError> {
         if !cleaned {
             return self
-                .prepare_write_collect(tenant, version, resource_type, resource, log)
+                .prepare_write_collect(tenant, version, resource_type, resource, parse_issues, log)
                 .await;
         }
         let started = std::time::Instant::now();
         let result = self
-            .check_write_collect(tenant, version, resource_type, resource, log)
+            .check_write_collect(tenant, version, resource_type, resource, parse_issues, log)
             .await;
         debug!(
             target: "helios_fhir_validator::timing",
@@ -1190,12 +1318,13 @@ impl ValidationService {
         version: FhirVersion,
         resource_type: &str,
         resource: &mut Value,
+        parse_issues: &[ValidationError],
         log: &mut IssueBatch,
     ) -> Result<(), RestError> {
         let started = std::time::Instant::now();
         let result = if self.effective_mode() == ValidationMode::Enforce {
             let checked = self
-                .check_write_collect(tenant, version, resource_type, resource, log)
+                .check_write_collect(tenant, version, resource_type, resource, parse_issues, log)
                 .await;
             if checked.is_ok() {
                 drop_empty_elements(resource);
@@ -1203,7 +1332,7 @@ impl ValidationService {
             checked
         } else {
             drop_empty_elements(resource);
-            self.check_write_collect(tenant, version, resource_type, resource, log)
+            self.check_write_collect(tenant, version, resource_type, resource, parse_issues, log)
                 .await
         };
         debug!(
@@ -1236,19 +1365,21 @@ impl ValidationService {
     ) -> Result<(), RestError> {
         let mut log = IssueBatch::default();
         let result = self
-            .check_write_collect(tenant, version, resource_type, resource, &mut log)
+            .check_write_collect(tenant, version, resource_type, resource, &[], &mut log)
             .await;
         self.issue_log.record(log);
         result
     }
 
-    /// [`Self::check_write`], with the issues to log added to `log`.
+    /// [`Self::check_write`], with the issues to log added to `log`;
+    /// `parse_issues` ([`PendingWrite::parse_issues`]) come first.
     async fn check_write_collect(
         &self,
         tenant: &str,
         version: FhirVersion,
         resource_type: &str,
         resource: &Value,
+        parse_issues: &[ValidationError],
         log: &mut IssueBatch,
     ) -> Result<(), RestError> {
         // FHIR server manager: the endpoint's mode and required profiles.
@@ -1273,9 +1404,17 @@ impl ValidationService {
         } else {
             None
         };
-        let issues = self
+        let validated = self
             .validate_resource(version, resource, required, Some(tenant))
             .await;
+        let issues = if parse_issues.is_empty() {
+            validated
+        } else {
+            self.xml_parse_issues(parse_issues.to_vec())
+                .into_iter()
+                .chain(validated)
+                .collect()
+        };
         if issues.is_empty() {
             return Ok(());
         }
@@ -3406,6 +3545,9 @@ pub fn to_outcome_issue(error: &ValidationError) -> Issue {
         | ErrorKind::ResourceRule
         | ErrorKind::Signature
         | ErrorKind::UrlUnresolved => IssueType::Invalid,
+        // An XML child element out of order (HL7 validator
+        // Validation_VAL_Profile_OutOfOrder: `invalid`).
+        ErrorKind::ElementOrder => IssueType::Invalid,
         ErrorKind::UnknownSchema | ErrorKind::UnknownProfile => IssueType::NotSupported,
         // Everything structural: unknown-element, shape, cardinality,
         // slicing, choices, wrong container type.
@@ -4037,5 +4179,70 @@ mod remote_terminology_redaction_tests {
             .expect_err("the server answers 503");
         assert_redacted(err.message(), &addr.to_string());
         assert!(err.message().contains("503"), "{}", err.message());
+    }
+}
+
+#[cfg(test)]
+mod xml_element_order_tests {
+    use super::*;
+
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER` sets the severity of the XML
+    /// reader's out-of-order issues (`off` drops them) and touches no other
+    /// issue.
+    #[test]
+    fn the_setting_decides_the_severity_of_order_issues() {
+        let issues = || {
+            vec![
+                ValidationError::new(
+                    ErrorKind::ElementOrder,
+                    "Patient.name.0".into(),
+                    "Element 'name' is out of order (found after gender)".into(),
+                ),
+                ValidationError::new(
+                    ErrorKind::PrimitiveValue,
+                    "Patient.birthDate".into(),
+                    "not a date".into(),
+                ),
+            ]
+        };
+        let severities = |order: &str| {
+            let config = ValidationConfig {
+                xml_element_order: order.into(),
+                terminology: "off".into(),
+                ..Default::default()
+            };
+            ValidationService::from_config(&config, None, FhirVersion::R4)
+                .xml_parse_issues(issues())
+                .into_iter()
+                .map(|i| (i.kind, i.severity))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            severities("error"),
+            [
+                (ErrorKind::ElementOrder, Severity::Error),
+                (ErrorKind::PrimitiveValue, Severity::Error)
+            ]
+        );
+        assert_eq!(
+            severities("warning"),
+            [
+                (ErrorKind::ElementOrder, Severity::Warning),
+                (ErrorKind::PrimitiveValue, Severity::Error)
+            ]
+        );
+        assert_eq!(
+            severities("off"),
+            [(ErrorKind::PrimitiveValue, Severity::Error)]
+        );
+        // The service's own default is the HL7 validator's: an error.
+        assert_eq!(
+            ValidationService::default()
+                .xml_parse_issues(issues())
+                .into_iter()
+                .map(|i| i.severity)
+                .collect::<Vec<_>>(),
+            [Severity::Error, Severity::Error]
+        );
     }
 }

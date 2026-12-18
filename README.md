@@ -768,6 +768,7 @@ as deprecated. Import pacing knobs are in
 | `HFS_VALIDATION_TERMINOLOGY` | `embedded` | Required-binding checks offline (core value sets, `embedded`), by the terminology server (`remote`) or `off` |
 | `HFS_VALIDATION_STORED_PROFILES` | `true` | Validate against StructureDefinitions stored on the server |
 | `HFS_VALIDATION_LOG_FILE` | — | Append every finding, including `enforce` rejections, to this NDJSON file (rotated at `_MAX_MB` 50 × `_MAX_FILES` 10; no resource content) |
+| `HFS_VALIDATION_XML_ELEMENT_ORDER` | `error` | XML child elements out of the order the FHIR definitions give: `error` (as the HL7 validator; `enforce` refuses the write with `422`), `warning` (accepted, reported by `$validate` and the logs: lets a misordered XML sender through while it is fixed) or `off` (not reported at all, hides the problem) |
 | `HFS_VALIDATION_SCAN_ENABLED` / `HFS_VALIDATION_SCAN_WORKERS` | `true` / `1` | Validation-scan workers on this instance ([validation-scan.md](docs/ops/validation-scan.md)) |
 
 ### Audit and observability

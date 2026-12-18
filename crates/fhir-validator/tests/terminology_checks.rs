@@ -179,10 +179,10 @@ async fn one_terminology_call_per_resource() {
         c
     };
     let bundle = json!({"resourceType": "Bundle", "type": "collection", "entry": [
-        {"fullUrl": "urn:uuid:1", "resource": {"resourceType": "Observation", "status": "final",
+        {"fullUrl": "urn:uuid:00000000-0000-4000-8000-310000000000", "resource": {"resourceType": "Observation", "status": "final",
             "code": {"coding": [loinc("2339-0", Some("Glucose"))]},
             "subject": {"reference": "Patient/p"}, "performer": [{"reference": "Practitioner/x"}]}},
-        {"fullUrl": "urn:uuid:2", "resource": {"resourceType": "Observation", "status": "final",
+        {"fullUrl": "urn:uuid:00000000-0000-4000-8000-320000000000", "resource": {"resourceType": "Observation", "status": "final",
             "code": {"coding": [loinc("718-7", None)]},
             "interpretation": [{"coding": [{
                 "system": "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation",
@@ -583,4 +583,243 @@ async fn capability_statement_format_short_forms() {
         !of_kind(&issues, ErrorKind::TerminologyBinding).is_empty(),
         "{issues:#?}"
     );
+}
+
+/// A Quantity's coded unit is checked against its code system like a
+/// Coding's code; a unit system the service does not know is not reported.
+#[tokio::test]
+async fn quantity_units_are_checked() {
+    struct Units;
+    #[async_trait::async_trait]
+    impl TerminologyProvider for Units {
+        async fn validate_code(&self, _: &str, _: &CodedValue) -> Result<bool, TerminologyError> {
+            Ok(true)
+        }
+        async fn check(&self, checks: &[TxCheck<'_>]) -> Vec<Result<TxVerdict, TerminologyError>> {
+            checks
+                .iter()
+                .map(|c| match c {
+                    TxCheck::Coding(q) if q["system"] == "http://unitsofmeasure.org" => {
+                        Ok(if q["code"] == "mg" {
+                            TxVerdict::valid()
+                        } else {
+                            TxVerdict {
+                                unknown_code: Some(format!(
+                                    "Unknown code '{}' in the CodeSystem 'http://unitsofmeasure.org'",
+                                    q["code"].as_str().unwrap()
+                                )),
+                                ..TxVerdict::valid()
+                            }
+                        })
+                    }
+                    TxCheck::Coding(_) => Err(TerminologyError::unknown_code_system("unknown")),
+                    _ => Ok(TxVerdict::valid()),
+                })
+                .collect()
+        }
+    }
+    let handlers = EffectHandlers {
+        terminology: Some(&Units),
+        ..Default::default()
+    };
+    let med = |unit: Value| {
+        json!({"resourceType": "Medication", "ingredient": [{"itemCodeableConcept": {"text": "x"},
+            "strength": {"numerator": unit, "denominator": {"value": 1, "system": "http://example.org/forms", "code": "tab"}}}]})
+    };
+    let issues = run(
+        &med(json!({"value": 5, "system": "http://unitsofmeasure.org", "code": "mg"})),
+        &handlers,
+    )
+    .await;
+    assert!(issues.is_empty(), "{issues:#?}");
+    let issues = run(
+        &med(json!({"value": 5, "system": "http://unitsofmeasure.org", "code": "tbl"})),
+        &handlers,
+    )
+    .await;
+    assert_eq!(issues.len(), 1, "{issues:#?}");
+    assert_eq!(
+        issues[0].path,
+        "Medication.ingredient.0.strength.numerator.code"
+    );
+    assert!(issues[0].message.contains("Unknown code 'tbl'"));
+}
+
+/// Which unknown code-system URLs are errors, as the official validator
+/// 7.0.10 decides it (probed against the jar).
+#[test]
+fn which_code_systems_must_resolve() {
+    use helios_fhir_validator::terminology::must_resolve;
+    for url in [
+        "http://hl7.org/fhir/x-unknown",
+        "http://hl7.org/fhir/v2/0203",
+        "http://hl7.org/fhir",
+        "http://hl7.org/fhirpath/x",
+        "http://hl7.org/fhir/us/core/CodeSystem/x",
+        "http://terminology.hl7.org/CodeSystem/x-unknown",
+        "http://terminology.hl7.org/CodeSystem",
+        "http://terminology.hl7.org/ValueSet/x",
+        "http://terminology.hl7.org/NamingSystem/x",
+    ] {
+        assert!(must_resolve(url), "{url}");
+    }
+    for url in [
+        "http://hl7.org/financial-taskinputtype",
+        "http://hl7.org/x/y",
+        "http://www.hl7.org/fhir/x",
+        "https://hl7.org/fhir/x",
+        "http://example.hl7.org/x",
+        "http://fhir.org/guides/x",
+        "http://build.fhir.org/codesystem-usage-context-type",
+        "http://terminology.hl7.org/x",
+        "http://terminology.hl7.org/CodeSystemX/y",
+        "http://terminology.hl7.org.evil/x",
+        "http://hl7.org/fhir/sid/icd-10-cm",
+    ] {
+        assert!(!must_resolve(url), "{url}");
+    }
+}
+
+/// The codes a ValueSet lists in `compose` must exist in their code system
+/// (official validator: "Unknown code 'LA10608-0' in the CodeSystem
+/// 'http://loinc.org'"); their displays and unknown systems are not judged.
+#[tokio::test]
+async fn codes_listed_in_a_value_set_must_exist() {
+    struct Loinc;
+    #[async_trait::async_trait]
+    impl TerminologyProvider for Loinc {
+        async fn validate_code(&self, _: &str, _: &CodedValue) -> Result<bool, TerminologyError> {
+            Ok(true)
+        }
+        async fn check(&self, checks: &[TxCheck<'_>]) -> Vec<Result<TxVerdict, TerminologyError>> {
+            checks
+                .iter()
+                .map(|c| match c {
+                    TxCheck::Coding(q) if q["system"] == "http://loinc.org" => {
+                        Ok(if q["code"] == "8867-4" {
+                            TxVerdict::valid()
+                        } else {
+                            TxVerdict {
+                                unknown_code: Some(format!(
+                                    "Unknown code '{}' in the CodeSystem 'http://loinc.org'",
+                                    q["code"].as_str().unwrap()
+                                )),
+                                ..TxVerdict::valid()
+                            }
+                        })
+                    }
+                    TxCheck::Coding(_) => Err(TerminologyError::unknown_code_system("unknown")),
+                    _ => Ok(TxVerdict::valid()),
+                })
+                .collect()
+        }
+    }
+    let handlers = EffectHandlers {
+        terminology: Some(&Loinc),
+        ..Default::default()
+    };
+    let value_set = json!({"resourceType": "ValueSet", "status": "draft", "compose": {
+        "include": [
+            {"system": "http://loinc.org", "concept": [
+                {"code": "8867-4", "display": "whatever"}, {"code": "LA10608-0"}]},
+            {"system": "http://example.org/local", "concept": [{"code": "x"}]}
+        ],
+        "exclude": [{"system": "http://loinc.org", "concept": [{"code": "9999-9"}]}]
+    }});
+    let issues = run(&value_set, &handlers).await;
+    let paths: Vec<&str> = issues.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "ValueSet.compose.include.0.concept.1",
+            "ValueSet.compose.exclude.0.concept.0"
+        ],
+        "{issues:#?}"
+    );
+    assert!(issues.iter().all(|e| e.severity == Severity::Error));
+    assert!(
+        issues[0].message.starts_with(
+            "The code 'LA10608-0' is not valid in the system http://loinc.org (Unknown code"
+        ),
+        "{}",
+        issues[0].message
+    );
+}
+
+/// `cm` (official test case) and the R4 `ConceptMap-sc-*` examples: a
+/// ConceptMap's source code must be defined by the group's source code
+/// system ("The source code 'X' is not valid in the code system S|v"), and
+/// one it defines must be in the map's source value set ("... not valid in
+/// the value set V"); target codes likewise. A code system the service does
+/// not know, or an unknown value set, says nothing.
+#[tokio::test]
+async fn concept_map_codes_must_be_in_their_code_system_and_value_set() {
+    const CS: &str = "http://example.org/CodeSystem/org-type";
+    const VS: &str = "http://example.org/ValueSet/org-type-subset";
+    struct Tx;
+    #[async_trait::async_trait]
+    impl TerminologyProvider for Tx {
+        async fn validate_code(&self, _: &str, _: &CodedValue) -> Result<bool, TerminologyError> {
+            Ok(true)
+        }
+        async fn check(&self, checks: &[TxCheck<'_>]) -> Vec<Result<TxVerdict, TerminologyError>> {
+            checks
+                .iter()
+                .map(|c| match c {
+                    TxCheck::Coding(q) if q["system"] == CS => {
+                        let code = q["code"].as_str().unwrap();
+                        Ok(if ["med", "pharm", "vac"].contains(&code) {
+                            TxVerdict::valid()
+                        } else {
+                            TxVerdict {
+                                unknown_code: Some(format!(
+                                    "Unknown code '{code}' in the CodeSystem '{CS}' version '0.1.0'"
+                                )),
+                                ..TxVerdict::valid()
+                            }
+                        })
+                    }
+                    TxCheck::Coding(_) => Err(TerminologyError::unknown_code_system("unknown")),
+                    TxCheck::InValueSet(vs, CodedValue::Code(code)) if *vs == VS => {
+                        Ok(TxVerdict::member(["pharm", "vac"].contains(&code.as_str())))
+                    }
+                    TxCheck::InValueSet(vs, _) if vs.contains("example.org") => {
+                        Err(TerminologyError::unknown_value_set("unknown"))
+                    }
+                    TxCheck::InValueSet(..) => Ok(TxVerdict::member(true)),
+                })
+                .collect()
+        }
+    }
+    let handlers = EffectHandlers {
+        terminology: Some(&Tx),
+        ..Default::default()
+    };
+    let map = json!({"resourceType": "ConceptMap", "status": "draft",
+    "sourceCanonical": VS, "targetCanonical": "http://example.org/ValueSet/unknown",
+    "group": [{"source": CS, "target": "http://snomed.info/sct", "element": [
+        {"code": "med", "target": [{"code": "264358009", "equivalence": "equivalent"}]},
+        {"code": "pharm", "target": [{"code": "264372000", "equivalence": "equivalent"}]},
+        {"code": "bogus", "target": [{"code": "med", "equivalence": "equivalent"}]}
+    ]}]});
+    let issues = run(&map, &handlers).await;
+    let found: Vec<(&str, &str)> = issues
+        .iter()
+        .map(|e| (e.path.as_str(), e.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "ConceptMap.group.0.element.2.code",
+                "The source code 'bogus' is not valid in the code system http://example.org/CodeSystem/org-type|0.1.0"
+            ),
+            (
+                "ConceptMap.group.0.element.0.code",
+                "The source code 'med' is not valid in the value set http://example.org/ValueSet/org-type-subset"
+            ),
+        ],
+        "{issues:#?}"
+    );
+    assert!(issues.iter().all(|e| e.severity == Severity::Error));
 }

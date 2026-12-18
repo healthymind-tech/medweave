@@ -373,6 +373,7 @@ StructureDefinitions (per tenant) become validatable profiles on write.
 | `HFS_VALIDATION_LOG_FILE_MAX_FILES` | `10` | Findings files kept, the current one included |
 | `HFS_VALIDATION_LOG_FILE_QUEUE` | `10000` | Findings queued for the file writer before new ones are dropped |
 | `HFS_VALIDATION_SHADOW_CORE` | `false` | Let a stored StructureDefinition with a core canonical (`http://hl7.org/fhir/StructureDefinition/…`) override the embedded definition. Off, so importing `hl7.fhir.r4.core` cannot replace the base types |
+| `HFS_VALIDATION_XML_ELEMENT_ORDER` | `error` | XML bodies whose child elements are out of the order the FHIR definitions give (the HL7 validator's `Validation_VAL_Profile_OutOfOrder`; JSON has no element order): `error` (under `enforce` the write is refused with 422), `warning` (the write is accepted under `enforce`; `$validate`, `log` mode and the findings file report it as a warning, for a sender that is being fixed), or `off` (not reported anywhere, which hides the problem; prefer `warning`). Server-wide, not per endpoint |
 
 Note: stored profiles (`derivation: constraint`, extensions) are registered
 by canonical URL only — never by `name` — so an extension such as
