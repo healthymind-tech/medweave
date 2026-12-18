@@ -663,7 +663,10 @@ pub mod pg {
 
     async fn has_tables(client: &Client) -> Result<bool, HtsError> {
         let row = client
-            .query_one("SELECT to_regclass('ndc_properties') IS NOT NULL", &[])
+            .query_one(
+                "SELECT to_regclass(format('%I.%I', current_schema(), 'ndc_properties')) IS NOT NULL",
+                &[],
+            )
             .await
             .map_err(err)?;
         Ok(row.get::<_, bool>(0))
