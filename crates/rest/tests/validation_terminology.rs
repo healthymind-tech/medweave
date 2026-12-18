@@ -1,5 +1,5 @@
 //! Required-binding validation against a terminology server
-//! (`HFS_VALIDATION_TERMINOLOGY=remote|remote-only`, `HFS_VALIDATION_TERMINOLOGY_FAIL`).
+//! (`HFS_VALIDATION_TERMINOLOGY=remote|remote-only|auto`, `HFS_VALIDATION_TERMINOLOGY_FAIL`).
 //!
 //! A mock HTS answers `POST /ValueSet/$validate-code`, records every request
 //! body, knows a configurable set of value sets and answers `404` +
@@ -1152,4 +1152,79 @@ async fn a_timed_out_batch_is_reported_not_refired() {
         assert!(e.to_string().contains("timed out"), "{e}");
     }
     assert_eq!(*singles.lock().unwrap(), 0);
+}
+
+/// `auto` (the default) with a terminology server: remote checking — a
+/// binding the core value sets cannot judge goes to the server and its
+/// verdict is reported; core bindings stay local.
+#[tokio::test]
+async fn auto_mode_uses_the_terminology_server_when_one_is_configured() {
+    assert_eq!(ValidationConfig::default().terminology, "auto");
+    let (ts_url, requests) = start_mock_hts(&[(IG_VS, &["M", "S"])]).await;
+    let server = hfs(&ts_url, "auto", "open");
+    upload_profile(&server).await;
+
+    let outcome = validate(&server, &patient("man", "X"), true).await;
+    let issues = binding_issues(&outcome);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.0 == "error" && i.1 == "Patient.gender"),
+        "{outcome:#}"
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.0 == "error" && i.1 == "Patient.maritalStatus"),
+        "the server's verdict on the IG binding is reported: {outcome:#}"
+    );
+    let reqs = requests.lock().unwrap();
+    assert_eq!(reqs.len(), 1, "only the IG binding is asked: {reqs:#?}");
+    assert_eq!(param(&reqs[0], "url").unwrap()["valueUri"], IG_VS);
+}
+
+/// `auto` without any terminology service: the embedded core value sets
+/// still judge core bindings, an IG binding is left alone, and startup does
+/// not require a server (unlike an explicit `remote`).
+#[tokio::test]
+async fn auto_mode_without_a_terminology_server_checks_core_value_sets() {
+    let (_unused_ts, requests) = start_mock_hts(&[(IG_VS, &["M", "S"])]).await;
+    let backend = SqliteBackend::in_memory().expect("sqlite");
+    backend.init_schema().expect("schema");
+    let config = ServerConfig {
+        terminology_server: None,
+        validation: ValidationConfig {
+            extensible_bindings: "off".to_string(),
+            ..Default::default()
+        },
+        request_timeout: 60,
+        ..ServerConfig::for_testing()
+    };
+    assert_eq!(config.validation.terminology, "auto");
+    if let Err(errors) = config.validate() {
+        assert!(
+            errors
+                .iter()
+                .all(|e| !e.contains("HFS_VALIDATION_TERMINOLOGY")),
+            "{errors:?}"
+        );
+    }
+    let server = TestServer::new(create_app_with_config(backend, config)).expect("server");
+    upload_profile(&server).await;
+
+    let outcome = validate(&server, &patient("man", "X"), true).await;
+    let issues = binding_issues(&outcome);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.0 == "error" && i.1 == "Patient.gender"),
+        "{outcome:#}"
+    );
+    assert!(
+        !issues
+            .iter()
+            .any(|i| i.0 == "error" && i.1 == "Patient.maritalStatus"),
+        "no service judges the IG binding: {outcome:#}"
+    );
+    assert!(requests.lock().unwrap().is_empty());
 }

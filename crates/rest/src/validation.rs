@@ -215,6 +215,8 @@ pub struct ValidationService {
     /// `HFS_TERMINOLOGY_SERVER`, kept for endpoints that override the
     /// terminology mode but inherit the server (FHIR server manager).
     env_terminology_server: Option<String>,
+    /// The `HFS_VALIDATION_TERMINOLOGY` mode in effect (`auto` resolved).
+    env_terminology_mode: &'static str,
     /// `HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS`.
     terminology_timeout: Duration,
     /// Terminology providers of endpoints that override validation or bind
@@ -344,6 +346,7 @@ impl Default for ValidationService {
             cache_dirty: tokio::sync::Notify::new(),
             binding_pins: Default::default(),
             env_terminology_server: None,
+            env_terminology_mode: "off",
             terminology_timeout: Duration::from_millis(3000),
             endpoint_terminology: DashMap::new(),
             signatures: Some(helios_fhir_validator::SignatureOptions::default()),
@@ -383,7 +386,17 @@ impl ValidationService {
         // `HFS_VALIDATION_TERMINOLOGY=remote` keeps its meaning ("core first,
         // then the terminology service") whether the service is embedded or
         // a remote `HFS_TERMINOLOGY_SERVER` (design §4.3).
-        let terminology: Option<Arc<dyn TerminologyProvider>> = match config.terminology.as_str() {
+        // `auto` (the default): the terminology service when there is one —
+        // LOINC, SNOMED CT and UCUM codes are only checked there — else the
+        // offline core value sets.
+        let terminology_mode = match config.terminology.as_str() {
+            "auto" if Self::service_available(terminology_server) => "remote",
+            "auto" | "embedded" => "embedded",
+            "remote" => "remote",
+            "remote-only" => "remote-only",
+            _ => "off",
+        };
+        let terminology: Option<Arc<dyn TerminologyProvider>> = match terminology_mode {
             "remote" | "remote-only" if !Self::service_available(terminology_server) => None,
             mode => build_terminology_provider(
                 mode,
@@ -452,6 +465,7 @@ impl ValidationService {
             cache_dirty: tokio::sync::Notify::new(),
             binding_pins: Default::default(),
             env_terminology_server: terminology_server.map(str::to_string),
+            env_terminology_mode: terminology_mode,
             terminology_timeout: Duration::from_millis(config.terminology_timeout_ms),
             endpoint_terminology: DashMap::new(),
             signatures,
@@ -701,15 +715,12 @@ impl ValidationService {
         server.is_some() || crate::terminology::server_terminology().is_some()
     }
 
-    /// The environment terminology mode, reconstructed from the provider the
-    /// service was built with (used when an endpoint binds only a server).
+    /// The environment terminology mode (`auto` resolved; `off` when no
+    /// provider was built), used when an endpoint binds only a server.
     fn terminology_mode_name(&self) -> &'static str {
         match &self.terminology {
             None => "off",
-            Some(_) if !Self::service_available(self.env_terminology_server.as_deref()) => {
-                "embedded"
-            }
-            Some(_) => "remote",
+            Some(_) => self.env_terminology_mode,
         }
     }
 
