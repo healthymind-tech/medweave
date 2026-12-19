@@ -3840,7 +3840,9 @@ pub(crate) mod tests {
             assert!(!require(&mut unchanged, Some(&previous), FhirVersion::R4));
         }
 
-        #[cfg(any(feature = "R4B", feature = "R5", feature = "R6"))]
+        // Native (R5-shaped) channels: R5 or R6. R4B's Subscription has R4's
+        // shape in this fork (`non_r4_test_version`).
+        #[cfg(any(feature = "R5", feature = "R6"))]
         #[test]
         fn a_native_channel_change_is_requested() {
             let previous = json!({
@@ -3885,7 +3887,7 @@ pub(crate) mod tests {
 
         /// A backport-shaped document written under a native version reads no
         /// channel under that version, but rehydration reads it as R4.
-        #[cfg(all(feature = "R4", any(feature = "R4B", feature = "R5", feature = "R6")))]
+        #[cfg(all(feature = "R4", any(feature = "R5", feature = "R6")))]
         #[test]
         fn the_channel_is_compared_as_rehydration_reads_it() {
             let previous = with_status(r4_subscription_json(), "active");
