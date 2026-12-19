@@ -198,11 +198,9 @@ async fn r4_core_invariants_over_the_spec_examples() {
         FhirVersion::R4,
         "R4",
         &[],
-        &[
-            ("dom-3", NotEvaluable::DefectiveAsPublished),
-            ("txt-1", NotEvaluable::Never),
-            ("txt-2", NotEvaluable::Never),
-        ],
+        // txt-1 / txt-2 are decided natively (#66) and dom-3 evaluates
+        // through `ofType()`: every R4 core invariant evaluates.
+        &[],
     )
     .await;
 }
@@ -216,12 +214,7 @@ async fn r4b_core_invariants_over_the_spec_examples() {
         // Over the size limit, and one of the few examples sdf-24 raises an
         // error on: a StructureDefinition with a CodeableReference element.
         &["careplan.profile.json"],
-        &[
-            ("dom-3", NotEvaluable::DefectiveAsPublished),
-            ("sdf-24", NotEvaluable::DefectiveAsPublished),
-            ("txt-1", NotEvaluable::Never),
-            ("txt-2", NotEvaluable::Never),
-        ],
+        &[("sdf-24", NotEvaluable::DefectiveAsPublished)],
     )
     .await;
 }
@@ -233,11 +226,7 @@ async fn r5_core_invariants_over_the_spec_examples() {
         FhirVersion::R5,
         "R5",
         &[],
-        &[
-            ("eld-11", NotEvaluable::Never),
-            ("txt-1", NotEvaluable::Never),
-            ("txt-2", NotEvaluable::Never),
-        ],
+        &[("eld-11", NotEvaluable::Never)],
     )
     .await;
 }

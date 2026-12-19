@@ -924,11 +924,24 @@ fn effective_expression<'a>(id: &str, expression: &'a str) -> Cow<'a, str> {
     if id == "que-7" && expression.contains("answer is Boolean") {
         return Cow::Owned(expression.replace("answer is Boolean", "answer is boolean"));
     }
+    // R4 and R4B publish tim-9 as `(when in ('C' | …)).not()`, but `when`
+    // repeats and `in` takes a single item, so a Timing with an offset and
+    // two `when` values (`["ACM", "AC"]`) raised an error and was refused.
+    // R5 publishes the rule as intended ("not C, CM, CD, CV"), item by item.
+    if id == "tim-9" && expression.contains(TIM_9_PUBLISHED) {
+        return Cow::Owned(expression.replace(TIM_9_PUBLISHED, TIM_9_R5));
+    }
     if expression.contains(".as(") {
         return Cow::Owned(expression.replace(".as(", ".ofType("));
     }
     Cow::Borrowed(expression)
 }
+
+/// The R4/R4B tim-9 term that applies `in` to the repeating `when`.
+const TIM_9_PUBLISHED: &str = "((when in ('C' | 'CM' | 'CD' | 'CV')).not())";
+
+/// The same term as R5 publishes it.
+const TIM_9_R5: &str = "when.select($this in ('C' | 'CM' | 'CD' | 'CV')).allFalse()";
 
 /// Build the combined focus+invariant expression — the former evaluation
 /// plumbing, kept as the reference [`evaluate_at`] is tested against from a dotted validator
@@ -1063,7 +1076,7 @@ mod session_tests {
     use super::FhirPathConstraintEvaluator;
     use crate::effects::{ConstraintEvaluator, ConstraintOutcome, DeferredConstraint};
     use helios_fhir::FhirVersion;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn constraint<'a>(path: &'a str, expression: &'a str) -> DeferredConstraint<'a> {
         DeferredConstraint {
@@ -1297,6 +1310,41 @@ mod session_tests {
         cache.insert("true", ast);
         assert_eq!(cache.entries.len(), 1);
         assert_eq!(cache.bytes, "true".len());
+    }
+
+    /// R4's tim-9 judges every `when` of a Timing with an offset (as R5
+    /// publishes it) instead of failing on the repeated element.
+    #[test]
+    fn r4_tim_9_judges_each_when() {
+        let evaluator = FhirPathConstraintEvaluator::new();
+        let tim9 =
+            "offset.empty() or (when.exists() and ((when in ('C' | 'CM' | 'CD' | 'CV')).not()))";
+        let plan = |when: Value| {
+            json!({
+                "resourceType": "CarePlan", "status": "active", "intent": "plan",
+                "subject": {"reference": "Patient/p"},
+                "activity": [{"detail": {"status": "scheduled",
+                    "scheduledTiming": {"repeat": {"offset": 1, "when": when}}}}]
+            })
+        };
+        let at = "CarePlan.activity.0.detail.scheduledTiming.repeat";
+        let judge = |resource: &Value| {
+            let c = DeferredConstraint {
+                path: at,
+                id: "tim-9",
+                expression: tim9,
+                own_resource: false,
+            };
+            evaluator
+                .evaluate_all(resource, FhirVersion::R4, &[c])
+                .remove(0)
+        };
+        let out = judge(&plan(json!(["ACM", "AC"])));
+        assert!(matches!(out, ConstraintOutcome::Passed), "{out:?}");
+        let out = judge(&plan(json!(["AC", "CM"])));
+        assert!(matches!(out, ConstraintOutcome::Failed), "{out:?}");
+        let out = judge(&plan(json!(["C"])));
+        assert!(matches!(out, ConstraintOutcome::Failed), "{out:?}");
     }
 
     /// #3329: an error the resource's data causes is an evaluation failure;
@@ -1551,6 +1599,12 @@ mod tests {
             "htmlChecks()"
         );
         assert_eq!(effective_expression("txt-2", "other()"), "other()");
+        // R4/R4B tim-9 reads as R5 publishes it; R5's own text is unchanged.
+        let r4 =
+            "offset.empty() or (when.exists() and ((when in ('C' | 'CM' | 'CD' | 'CV')).not()))";
+        let r5 = "offset.empty() or (when.exists() and when.select($this in ('C' | 'CM' | 'CD' | 'CV')).allFalse())";
+        assert_eq!(effective_expression("tim-9", r4), r5);
+        assert_eq!(effective_expression("tim-9", r5), r5);
     }
 
     #[test]
