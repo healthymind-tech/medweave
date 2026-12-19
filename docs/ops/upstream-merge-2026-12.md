@@ -9,7 +9,7 @@ PR-ready branch per stage, each based on the previous one:
 | 1 | `v0.2.10` | `hm/upstream-v0.2.10` |
 | 2 | `v0.2.11` | `hm/upstream-v0.2.11` |
 | 3 | `v0.2.12` | `hm/upstream-v0.2.12` |
-| 4 | `upstream/main` `ea2988ba3` (2026-12-08) | `hm/upstream-main` |
+| 4 | `upstream/main` `ea2988ba3` (2026-12-08) | `hm/upstream-main`, finished on `hm/upstream-stage4-finish` |
 
 Method as in [upstream-rebase.md](upstream-rebase.md) §6: `git merge --no-ff`
 with the conflict resolutions in the merge commit, fix-ups as separate
@@ -487,7 +487,8 @@ first-parent, 147 of them `fix(`), almost all security hardening. **127
 conflicted paths**. Merge `13406e6fa`; build fixes `d7282fe26`; upstream
 suites adapted `a7a67bb7a` / `13b29dab9`; stage 3's `sof_views` schema pin
 merged in (`092c8ee2a`). Finished on `hm/upstream-stage4-finish`: the
-pending ports below, upstream #3762 and this section.
+pending ports below, upstream #3762, main's PRs #66–#68 merged in
+(`9ff74e902`, below), the owner decisions of 2026-12-19 and this section.
 
 ### Conflicts by area and decisions
 
@@ -596,10 +597,8 @@ port later". Each is now wired into the fork's structures, with tests:
     bound to no tenant (notice `auth-tenant-claim-refused`), and a
     tenant-bound token is refused the tenant and bulk-import admin pages.
 
-  Not ported (owner decision needed): the `__Host-` prefix for the console's
-  own cookies (`hfs_console`, `hfs_csrf`). They are already `HttpOnly`,
-  `SameSite=Strict` and duplicate-refusing, but renaming them signs every
-  console user out once at the upgrade.
+  The `__Host-` prefix for the console's own cookies (`hfs_console`,
+  `hfs_csrf`) was left for the owner and is adopted (owner decisions below).
 
 - **#3291 failed-authentication flood** (found by the stage-4 suites, not
   in the original list): every failed authentication wrote a warn line and
@@ -675,11 +674,10 @@ failed on the merged branch. Besides the ports above:
   manifest origin), a terminology fixture without `resourceType` (#3481),
   a unit-test flake on the shared HTTP pool, and `hfs/tests/shutdown_signal`
   (its `Host: x` probe is answered `421` by the #3342 allow-list).
-- **Ignored pending a decision (3):** `history_scopes` ×2 and
+- `history_scopes` ×2 and
   `system_level_operation_scopes::system_history_needs_an_all_resource_search_grant`
-  — upstream #3428 authorizes type and system history with the *search*
-  permission; the fork still uses read for direct requests (a Bundle entry
-  already follows #3428, so the two disagree).
+  (upstream #3428) were ignored pending a decision; #3428 is adopted (owner
+  decisions below) and they run again.
 
 From the merge itself:
 Bulk-submit suites (jwe, jwe_inflate, jwks, oauth) take the upstream
@@ -691,6 +689,169 @@ not adopted); `stored_profile_lifecycle.rs` removed (#3294/#3315 not
 adopted). On `hm/upstream-stage4-finish`: the #3367 transport tests run
 again, `terminology_integration` asserts the #3466 outcome instead of the
 fork's silent drop, the web-login unit tests use the `__Host-` names.
+
+### Main's PRs #66–#68 merged in (`9ff74e902`)
+`main` moved while stage 4 was finished: #66 (validator HL7 conformance,
+XML element order), #67 (remote terminology validation, `auto` default)
+and #68 (HTS tx-suite conformance, ~10k lines in `crates/hts`). `main`
+(`e3f2796a4`) is merged into `hm/upstream-stage4-finish` with a merge
+commit, as the earlier stages were brought together, so no upstream merge
+commit is rewritten. 14 files conflicted, 13 of them in `crates/hts`. Both
+sides' behaviour is kept; where they truly overlapped one version remains:
+
+- **Abandoned SQLite requests vs main's in-place reads.** Stage 4 runs a
+  request's SQLite work through `request_blocking` (upstream #3310: a
+  request abandoned at its timeout interrupts its statements and fills no
+  shared cache). #68 moved reads to `blocking`, which runs them in place
+  (`block_in_place`) on the server runtime to save the blocking-pool round
+  trip. A read run in place cannot be cancelled — the request's future
+  cannot be dropped while it blocks — so every read stage 4 had scoped keeps
+  `request_blocking` (security over the saved hop); reads stage 4 left on
+  plain `spawn_blocking` take #68's `blocking`. Each pooled connection gets
+  both #68's prepared-statement cache size and the request-scope progress
+  handler.
+- **`$expand` negative cache (#2787).** Both sides had keyed it by every
+  version pin and the date and kept the miss's message (stage 4 in
+  `d9ebdc52a`, #68 rebuilt from the same fix). One copy of the key remains;
+  both sides' tests run.
+- **`too-costly` wording.** #68 words a size refusal as tx.fhir.org does
+  (the `url|version` label, the code count of a whole code system); stage 4
+  keeps every other `too-costly` reason (the #3300 compose term budget, the
+  hierarchy depth bound, an abandoned request). Combined: #68's wording for
+  size refusals only (`HtsError::is_expansion_size_refusal`, which now also
+  counts a stored expansion's cap).
+- **ECL chains on PostgreSQL.** Both walked chains in a loop; #68's shared
+  `ecl::or_operands` / `and_operands` (also used by SQLite) stay, stage 4's
+  copies in `pg_evaluator` are removed, its unit tests kept.
+- **PostgreSQL `regex` filter.** Stage 4 streams the rows and matches the
+  `display` target (upstream); #68 matches a LOINC Part's display and orders
+  code matches. Both, in the streamed form.
+- Smaller: the compose term budget and #68's `refuse_incomplete` both run;
+  `$translate` checks the scalar limit (#3284) once before #68's per-coding
+  split; the hierarchical expansion's system lookup is version-aware (stage
+  4) with #68's cached statement; `rest` installs both #68's default-version
+  extension and the #3366 panic catcher; the validator's #66
+  QuestionnaireResponse code maps #3329's `EvaluationError` to its `String`
+  error.
+
+- **Invariant evaluation errors (#3329 vs #66).** Stage 4 reports an
+  evaluation error the resource's data can cause at the invariant's own
+  severity (main had reported every one as a warning). On the HL7 validator
+  cases that turned R4/R4B `tim-9` into a new error on a valid CarePlan:
+  the published expression applies `in` to the repeating `Timing.when`.
+  R4/R4B `tim-9` is now evaluated as R5 publishes it (each `when` judged),
+  next to the existing `que-7` / `que-12` corrections, so the stricter
+  classification stays and the case is clean again.
+
+- **`display` regex filters** (found by the PostgreSQL HTS suite). #68
+  checks every filter property before evaluating it and refused `display
+  regex` outside SNOMED CT (where it rewrites it to a description filter),
+  so upstream's PostgreSQL display regex (#3317) answered "not understood
+  or supported". `display regex` is now a known filter on both backends,
+  matched against the concept's display as a whole; SQLite gained the
+  same target (it had treated `display` as a property name).
+- **The compose term budget vs #68's longest-ECL test.** Two maximal ECL
+  chains in one include are over upstream's compose budget of hierarchy
+  terms (#3300); the test now checks that refusal and runs the two-filter
+  case with half-length chains.
+- **Schema packs** (found by the validator suite, from the stage-4 merge
+  itself): it took upstream's converter fix for discriminators through
+  repeating elements (#3402) but kept the fork's packs, so the vital-signs
+  slice patterns stayed object-shaped and the editor seeded an
+  object-valued `coding` when adding the VSCat slice (invalid JSON). The
+  R4/R4B/R5 packs are regenerated with the merged converter (only the 11
+  vital-signs profiles change: their VSCat / BP component patterns become
+  arrays), as stages 2 and 3 did. The fork's general pattern matcher
+  keeps reaching into repeating elements, which its binding-slice and
+  profile-value discriminators rely on.
+
+The PR #68 tx-suite result survives the merge (Verification below).
+
+### Owner decisions (2026-12-19)
+1. **`HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS` stays fail-closed**
+   (upstream #3327): unset, every email Subscription is refused. Made
+   visible:
+   - a write (create, update, patch, Bundle entry) of an email Subscription
+     that would deliver (`requested`/`active`) to a domain not listed is
+     refused with `422` before it is stored, the message naming the setting
+     ("… is refused: HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS is not
+     set, so this server sends email notifications to no domain", or "… is
+     not one this server may send to (…)"). One written `off`, `error` or
+     `entered-in-error` is not judged, so a refused Subscription can still
+     be switched off;
+   - a stored one the engine refuses (written before the upgrade, a domain
+     taken off the list) is logged at `error` level with the remedy, and a
+     stored `requested`/`active` status is written back as `error`, so a
+     client reading it sees that nothing is delivered. After listing the
+     domain the Subscription is re-requested (written with status
+     `requested`);
+   - the startup warning that the setting names no domain was already there;
+   - go-live checklist: the variable must be set if email notifications are
+     used.
+2. **Upstream #3428 adopted**: type history (`GET [type]/_history`) needs
+   `search` on the type, system history (`GET /_history`) `search` on every
+   type (`system/*.s`), as SMART App Launch 2.2 assigns them; instance
+   history and vread keep `read`. Direct requests now agree with Bundle
+   entries, which already followed #3428. The granular-scope layer refuses
+   type history when the type's *search* grant is constrained. The console's
+   own roles carry `*.rs` and are unaffected.
+3. **`__Host-` console cookies, where they work.** When the console's
+   cookies are `Secure` (`HFS_ADMIN_COOKIE_SECURE=true`, or `auto` on an
+   HTTPS request or with an `https://` `HFS_BASE_URL`) they are
+   `__Host-hfs_console` / `__Host-hfs_csrf`; otherwise (plain HTTP: local
+   development, an internal HTTP deployment) the old names, since a browser
+   drops a `__Host-` cookie that is not `Secure`. Same scheme as upstream's
+   web login (`__Host-hfs_session` only when `Secure`). A request is signed
+   in by `__Host-hfs_console` whenever it carries one (only this host can
+   have set it, over HTTPS), by `hfs_console` only when it would itself get
+   plain cookies — on HTTPS the plain name is not read, since a sibling host
+   could plant it. A `Secure` sign-in clears the plain-named cookies;
+   sign-out clears both. The console's self-calls forward the session under
+   the name it came with; `csrf.js` reads `__Host-hfs_csrf` first. The
+   pending-OIDC cookie `hfs_console_login` keeps its name (`Path=/ui`, which
+   `__Host-` does not allow; it lives ten minutes).
+
+### Upgrade notes (stage 4)
+For the operator of a running MedWeave, before starting the new images:
+
+- **Host allow-list** (`HFS_ALLOWED_HOSTS`, `HTS_ALLOWED_HOSTS`, upstream
+  #3342). A request whose `Host` is not allowed is answered `421
+  Misdirected Request`. Unset, the check applies only to a server bound to
+  a loopback address (allowing loopback names and the `HFS_BASE_URL` host);
+  on any other bind (the containers bind `0.0.0.0`) nothing is checked. A
+  server bound to loopback behind a proxy that passes the public `Host`
+  (for example `fhir.hospital.example`) answers `421` to every request until
+  that name is listed: set `HFS_ALLOWED_HOSTS=fhir.hospital.example` (comma
+  separated, every public name and any internal name callers use) on `hfs`,
+  and `HTS_ALLOWED_HOSTS` likewise on a standalone `hts`. Check after the
+  upgrade: `curl -H 'Host: <public name>' http://<bind>:<port>/metadata`
+  must not be `421`.
+- **Email Subscriptions**: if any are used, set
+  `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS` (the recipient domains,
+  comma separated; `*` admits any, which lets anyone who may write a
+  Subscription have the server mail any address) **before** starting the
+  new `hfs`. Otherwise existing email Subscriptions are refused at startup,
+  stored as `error`, and must be re-requested after the setting is fixed.
+  New ones are refused with `422`.
+- **History needs `search`** (#3428): a client that syncs through
+  `GET [type]/_history` or `GET /_history` with a token holding only `.r`
+  (`*.r`) now gets `403`; widen its grant to `.rs` (`*.rs`) at the IdP or
+  in the built-in IdP's client. Instance history and vread are unchanged.
+- **One-time console sign-out**: on HTTPS the console cookie is now
+  `__Host-hfs_console`; the old `hfs_console` cookie is not read, so every
+  console user signs in once more after the upgrade (no error; the sign-in
+  page, then the old cookies are cleared). Plain-HTTP consoles keep their
+  sessions. Behind a TLS-terminating proxy set
+  `HFS_ADMIN_COOKIE_SECURE=true` (the go-live checklist already requires
+  it), so every request agrees that the cookies are `Secure`. The HFS_AUTH
+  web login (`__Host-hfs_session`) signs its users out once too.
+- **Framing**: the HTS console now refuses framing like the HFS console; a
+  deployment that embeds `/ui/hts` in another page lists that page's origin
+  in `HTS_UI_FRAME_ANCESTORS` (and `HFS_UI_FRAME_ANCESTORS` for `/ui`).
+- **Reindex** the types with decimal search values (#3762) from the Jobs
+  page after the upgrade.
+- The rest of "Behaviour changes" and "Environment" below; no HFS schema
+  change.
 
 ### The 16 HTS failures
 HTS suites of the merge that had never run against the fork (the same 16
@@ -768,6 +929,13 @@ since the PostgreSQL evaluator was written (production included).
   users sign in once more (the console's own sign-in is unchanged). A
   callback failing on the server side is `502` without detail.
 - Audit: a handler's 403 after a scope grant leaves an extra outcome-8 event.
+- Auth (#3428): type history needs `search` on the type and system history
+  `search` on every type; a `.r`-only token gets `403` there.
+- Console: on HTTPS the console cookies are `__Host-hfs_console` /
+  `__Host-hfs_csrf`; console users sign in once more after the upgrade.
+- Subscriptions: an email Subscription to a domain not in
+  `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS` is refused with `422` at
+  write; a stored one is marked `error`.
 - HTS console: refuses framing by default (`X-Frame-Options: DENY`,
   `frame-ancestors 'none'`); a deployment that embeds it sets
   `HTS_UI_FRAME_ANCESTORS`.
@@ -806,8 +974,9 @@ bulk-submit / `$nl-search` budgets (`HFS_EXPORT_*`, `HFS_BULK_SUBMIT_*`,
 `HFS_NL_SEARCH_GLOBAL_DAILY_LIMIT`).
 
 **Needs a setting if used:** `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS`
-— unset, *every email Subscription is refused* (upstream #3327). A
-deployment with email channels must list its domains (or `*`).
+— unset, *every email Subscription is refused* (upstream #3327; owner
+decision 2026-12-19 keeps it). A deployment with email channels must list
+its domains (or `*`) before the upgrade (Upgrade notes above).
 
 Parsed and validated but without effect (the fork's cluster engine,
 #3341/#3345 not adopted): `HFS_SUBSCRIPTION_DISPATCH_CONCURRENCY_PER_TENANT`,
@@ -819,7 +988,54 @@ ConceptMap authority-rank backfill (ledger marker
 `#migration:native-concept-map-authority-rank-3158`). After the upgrade:
 the #3762 reindex above.
 
-### Verification
+### Verification after merging main (2026-12-19)
+Local, on `hm/upstream-stage4-finish` with main and the owner decisions
+(toolchain 1.100.0, the CI selections; host load 9–30 from other work):
+
+- `cargo fmt` (every touched crate); clippy `-D warnings` with the CI
+  allow-list: production features (hfs + hts), hts with `postgres,R4,R4B,R5`,
+  rest, persistence with every backend, and the touched service crates
+  (admin-auth, subscriptions, ui, auth) with all targets: clean. (An
+  R4-only build of the validator's `hl7_test_cases` test has one
+  `unused_mut` from main's #66; no CI job builds that combination.)
+- rest + hfs (189 targets): 3,514 passed, 0 failed, 3 ignored (upstream's
+  own; the three #3428 tests run again).
+- services + web UI with endpoints, sync and terminology (103 targets):
+  2,881 passed, 0 failed.
+- validator (`fhirpath,xml`): 391 passed, 0 failed, 7 ignored, after the
+  pack regeneration and the tim-9 fix above (before: 3 failures, all from
+  the stage-4 merge); the core-invariant corpus sweeps also pass with
+  `R4B,R5`.
+- persistence, SQLite (38 targets): 2,935 passed, 0 failed, 6 ignored.
+- persistence, PostgreSQL 16 (the PG suites plus endpoints `pg_console`
+  and sync `postgres_sync`, against the shared test server): 3,505 passed,
+  45 failed, 9 ignored at load ~25–30, every failure a connection or
+  container start-up timeout. 43 pass when run again alone; the other 2
+  failed again only because that server's shared `postgres` database kept
+  state from earlier runs (a fixed-name database a crashed run left,
+  completed exports from other runs counted by a server-wide query) and
+  pass on a fresh throwaway server.
+- hts, SQLite (`--lib --bins --tests`): 1,647 passed, 0 failed, 2 ignored.
+- hts, PostgreSQL (`--features postgres`, 4 test threads): 2,684 passed,
+  2 failed — the `display` regex and longest-ECL interactions above, both
+  fixed; their targets then 112 passed, 0 failed.
+  `HTS_TEST_BACKEND=postgres` (`ecl_compose_budget`, `value_set_ops`,
+  `code_system_ops`, `element_name_writes`, `admin_api`): 169 passed,
+  0 failed. (A first run lost 65 tests when the shared test server ran
+  out of `/dev/shm` and restarted in recovery; nothing in the code.)
+- HL7 terminology test suite (hts built from this tree, port 4208, a fresh
+  copy of the comparison database): 93 of 2,022 failed, as on main;
+  against `prc-final` 1,926 → 1,926 passing of 2,019 common, **0 broken**,
+  0 fixed. Run again after the `display` regex change: the same.
+- HL7 validator cases (`hfs` from this tree, strict / default; both bad /
+  miss / over-report, no packages): R4 309/52/29 and 271/90/10 (main
+  308/53/29 and 270/91/10: one miss fixed, `ips-nz-document`); R5
+  162/61/45 and 120/103/11 (unchanged). No new over-report. Before the
+  tim-9 fix R4 had one (`care-plan`).
+- Flaky: `pool_timeout_is_transient` (SQLite) timed the pool's first open;
+  fixed (`3c9ea33ad`). No other test failed twice except as stated.
+
+### Verification (before main was merged in)
 Local, on `hm/upstream-stage4-finish` (toolchain 1.100.0, the CI
 selections of `.github/scripts/hm-test-args.py`):
 
@@ -876,7 +1092,10 @@ selections of `.github/scripts/hm-test-args.py`):
 **Not run yet.** The production-data rehearsal (2026-12-10 dumps, as
 in stages 1–3) and the release bench against stage 3 are still to do: the
 build host was shared at load 20–36 throughout, which would make a bench
-meaningless and a rehearsal start-up time unrepresentative. Expected from
+meaningless and a rehearsal start-up time unrepresentative. On
+2026-12-19, after main was merged in, the host stayed at load 9–14 from
+other users' work (a VM, model training) even with no test running, so
+the release bench against main was again not run. Expected from
 the code: no HFS schema change (57, 18 hm migrations), one HTS ledger
 backfill (#3158), and the #3762 reindex of number/quantity types as an
 optional follow-up.
