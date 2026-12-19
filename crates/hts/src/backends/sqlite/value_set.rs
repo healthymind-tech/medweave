@@ -1179,8 +1179,20 @@ impl ValueSetOperations for SqliteTerminologyBackend {
                                         // touching the pool.
                                         // bg_index_pending prevents duplicate threads when
                                         // many VUs hit the same uncached URL concurrently.
+                                        // An in-memory database (`cache=shared`) locks whole
+                                        // tables, and fails another connection's read or
+                                        // write of a locked table at once ("database table
+                                        // is locked"; busy_timeout does not cover
+                                        // shared-cache locks). A background fill would fail
+                                        // the requests that follow this one. The database is
+                                        // small: fill it here instead.
+                                        let in_memory = conn.path().is_none_or(str::is_empty);
+                                        if in_memory {
+                                            let _ = ensure_implicit_cache(&conn, url, None);
+                                        }
                                         let url_owned = url.to_string();
-                                        let should_spawn = bg_index_pending
+                                        let should_spawn = !in_memory
+                                            && bg_index_pending
                                             .lock()
                                             .map(|mut p| {
                                                 if p.contains(&url_owned) {
