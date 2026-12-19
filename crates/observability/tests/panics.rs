@@ -82,28 +82,39 @@ impl Write for Captured {
 }
 
 impl Captured {
-    fn panic_lines(&self) -> Vec<String> {
+    /// The panic lines logged for requests naming `tenant`.
+    fn panic_lines(&self, tenant: &str) -> Vec<String> {
+        let marker = format!("tenant={tenant}");
         String::from_utf8(self.0.lock().unwrap().clone())
             .unwrap()
             .lines()
-            .filter(|line| line.contains("request handler panicked"))
+            .filter(|line| line.contains("request handler panicked") && line.contains(&marker))
             .map(str::to_string)
             .collect()
     }
 }
 
-/// Routes this thread's `ERROR` events into the returned buffer for as long as
-/// the guard lives. The tests run on a current-thread runtime, so the
-/// middleware logs on this thread.
-fn capture_errors() -> (Captured, tracing::subscriber::DefaultGuard) {
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::ERROR)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    (captured, tracing::subscriber::set_default(subscriber))
+/// Every `ERROR` event of this test binary, collected by one process-wide
+/// subscriber. A per-thread subscriber (`set_default`) raced with the other
+/// tests' threads over tracing's shared callsite interest, and missed the
+/// event in about one run of six; each test now reads only the lines of its
+/// own tenant.
+fn capture_errors() -> Captured {
+    static CAPTURED: std::sync::OnceLock<Captured> = std::sync::OnceLock::new();
+    CAPTURED
+        .get_or_init(|| {
+            let captured = Captured::default();
+            let writer = captured.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::ERROR)
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .finish();
+            tracing::subscriber::set_global_default(subscriber)
+                .expect("the only global subscriber of this test binary");
+            captured
+        })
+        .clone()
 }
 
 #[tokio::test]
@@ -138,12 +149,12 @@ fn the_fixed_outcome_is_an_operation_outcome_without_detail() {
 
 #[tokio::test]
 async fn the_panic_is_logged_once_with_method_path_and_header_tenant() {
-    let (captured, _guard) = capture_errors();
+    let captured = capture_errors();
 
     let (status, _, _) = call(app(), "/boom?secret=query", Some("acme")).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 
-    let lines = captured.panic_lines();
+    let lines = captured.panic_lines("acme");
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("method=GET"), "{lines:?}");
     assert!(lines[0].contains("path=/boom "), "{lines:?}");
@@ -153,15 +164,15 @@ async fn the_panic_is_logged_once_with_method_path_and_header_tenant() {
 
 #[tokio::test]
 async fn a_resolved_tenant_takes_precedence_over_the_header() {
-    let (captured, _guard) = capture_errors();
+    let captured = capture_errors();
     let app = routes().layer(axum::middleware::from_fn(resolved_tenant));
 
-    let (status, _, _) = call(app, "/boom", Some("acme")).await;
+    let (status, _, _) = call(app, "/boom", Some("header-only")).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 
-    let lines = captured.panic_lines();
+    let lines = captured.panic_lines("resolved");
     assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains("tenant=resolved"), "{lines:?}");
+    assert!(captured.panic_lines("header-only").is_empty(), "{lines:?}");
 }
 
 #[tokio::test]
