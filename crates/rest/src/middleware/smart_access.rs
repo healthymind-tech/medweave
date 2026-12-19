@@ -468,7 +468,10 @@ where
                 || (reach(&scopes, ty, SmartPermissions::READ) == Reach::Denied
                     && granular(ty, SmartPermissions::SEARCH).is_some())
         }
-        Route::TypeHistory { ty } => granular(ty, SmartPermissions::READ).is_some(),
+        // Type history is authorized with the search permission (#2980,
+        // upstream #3428), so it is the search grant whose constraint it
+        // cannot apply.
+        Route::TypeHistory { ty } => granular(ty, SmartPermissions::SEARCH).is_some(),
         Route::Compartment { target, .. } if target != "*" => {
             granular(target, SmartPermissions::SEARCH).is_some()
         }

@@ -991,9 +991,16 @@ pub async fn authorize_request(
     // System-level reads that span every type (`/_history`,
     // SQL-on-FHIR, natural-language search, `/$meta`) need a token that reads
     // every type; per-type classification below returns `None` for them.
-    if let Some(what) = system_wide_read(&path, auth_state.tenant_url_routing)
-        && !principal.scopes.reads_everything()
+    if let Some((what, permission)) = system_wide_read(&path, auth_state.tenant_url_routing)
+        && !principal.scopes.grants_on_every_type(permission)
     {
+        // System history is a search (#2980, upstream #3428); the others
+        // read every type.
+        let (letter, verb) = if permission == SmartPermissions::SEARCH {
+            ("s", "lists")
+        } else {
+            ("r", "reads")
+        };
         warn!(sub = %principal.subject(), path = %path, "System-wide read denied");
         let event = AuditEventBuilder::new(&auth_state.audit_source_observer)
             .action(AuditAction::Execute)
@@ -1005,7 +1012,7 @@ pub async fn authorize_request(
             .build();
         auth_state.audit_sink.record(event).await;
         return Err(forbidden_response(&format!(
-            "{what} needs a system/*.r or user/*.r scope (it reads every resource type)"
+            "{what} needs a system/*.{letter} or user/*.{letter} scope (it {verb} every resource type)"
         )));
     }
 
@@ -1470,8 +1477,13 @@ fn routed_path(path: &str, tenant_url_routing: bool) -> String {
 }
 
 /// The system-level endpoints that read across every resource type, by the
-/// (tenant-stripped) path; `None` for anything else.
-fn system_wide_read(path: &str, tenant_url_routing: bool) -> Option<&'static str> {
+/// (tenant-stripped) path, with the permission they need on every type:
+/// search for system history (SMART App Launch 2.2, #2980, upstream #3428),
+/// read for the others. `None` for anything else.
+fn system_wide_read(
+    path: &str,
+    tenant_url_routing: bool,
+) -> Option<(&'static str, SmartPermissions)> {
     let stripped;
     let path = if tenant_url_routing {
         match extract_tenant_from_path(path, &FhirVersion::default_enabled()) {
@@ -1486,10 +1498,12 @@ fn system_wide_read(path: &str, tenant_url_routing: bool) -> Option<&'static str
     };
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     match segments.as_slice() {
-        ["_history", ..] => Some("system history"),
-        ["$sql-run"] | ["$sql-export"] => Some("SQL-on-FHIR across the server"),
-        ["$nl-search"] => Some("natural-language search"),
-        ["$meta"] => Some("system-level $meta"),
+        ["_history", ..] => Some(("system history", SmartPermissions::SEARCH)),
+        ["$sql-run"] | ["$sql-export"] => {
+            Some(("SQL-on-FHIR across the server", SmartPermissions::READ))
+        }
+        ["$nl-search"] => Some(("natural-language search", SmartPermissions::READ)),
+        ["$meta"] => Some(("system-level $meta", SmartPermissions::READ)),
         _ => None,
     }
 }
@@ -1540,8 +1554,10 @@ fn shaped_operation<'a>(segments: &[&'a str], method: &str) -> Option<&'a str> {
 
 /// Extract the FHIR resource type and operation from a request path and method.
 ///
-/// Returns `None` for system-level operations (batch, history) where
-/// per-resource-type authorization doesn't apply.
+/// Returns `None` for system-level operations (batch, `$`-operations) where
+/// per-resource-type authorization doesn't apply. Type and system history are
+/// a `Search` (system history on the all-resource type `*`); instance history
+/// and vread are a `Read`.
 fn extract_operation(path: &str, method: &str) -> Option<(String, FhirOperation)> {
     // Split path segments, filtering empty
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
@@ -1564,12 +1580,14 @@ fn extract_operation(path: &str, method: &str) -> Option<(String, FhirOperation)
         return None;
     }
 
-    // System history spans every resource type, so it is a Read on the
-    // all-resource type `*`: only a wildcard-type scope (`user/*.r`,
-    // `system/*.r`) grants it, and a `patient/` wildcard is refused by
-    // `patient_compartment_path_check` because the handler cannot confine it.
+    // System history spans every resource type, so it is a Search on the
+    // all-resource type `*` (SMART App Launch 2.2 puts system and type history
+    // under `s`, #2980, upstream #3428): only a wildcard-type scope
+    // (`user/*.s`, `system/*.s`) grants it, and a `patient/` wildcard is
+    // refused by `patient_compartment_path_check` because the handler cannot
+    // confine it.
     if first == "_history" && segments.len() == 1 {
-        return Some(("*".to_string(), FhirOperation::Read));
+        return Some(("*".to_string(), FhirOperation::Search));
     }
 
     // Other system-level paths. The ones that read or change data authorize
@@ -1665,11 +1683,12 @@ fn extract_operation(path: &str, method: &str) -> Option<(String, FhirOperation)
             if segments.len() == 1 {
                 // GET /Patient → search
                 FhirOperation::Search
-            } else if segments.len() >= 2 && segments.get(1).is_some_and(|s| s.starts_with('_')) {
-                // GET /Patient/_history → read (history)
-                FhirOperation::Read
+            } else if segments.len() == 2 && segments[1] == "_history" {
+                // GET /Patient/_history → type history, a search (#2980,
+                // upstream #3428)
+                FhirOperation::Search
             } else {
-                // GET /Patient/123 → read
+                // GET /Patient/123, /Patient/123/_history[/vid] → read
                 FhirOperation::Read
             }
         }
@@ -2108,7 +2127,15 @@ mod tests {
 
     #[test]
     fn system_wide_reads_are_recognised() {
-        assert!(system_wide_read("/_history", false).is_some());
+        assert_eq!(
+            system_wide_read("/_history", false).map(|(_, p)| p),
+            Some(SmartPermissions::SEARCH),
+            "system history is a search on every type (#3428)"
+        );
+        assert_eq!(
+            system_wide_read("/$sql-run", false).map(|(_, p)| p),
+            Some(SmartPermissions::READ)
+        );
         // `$export` narrows to the types the token reads in its handler
         // (upstream #2695, adopted 2026-12-03), so it is not refused here.
         assert!(system_wide_read("/$export", false).is_none());
@@ -2177,12 +2204,12 @@ mod tests {
     fn test_extract_operation_system_history() {
         assert_eq!(
             extract_operation("/_history", "GET"),
-            Some(("*".to_string(), FhirOperation::Read)),
-            "system history spans every type, so only an all-resource read grant may reach it"
+            Some(("*".to_string(), FhirOperation::Search)),
+            "system history spans every type, so only an all-resource search grant may reach it"
         );
         assert_eq!(
             extract_operation_for_routing("/acme/_history", "GET", true),
-            Some(("*".to_string(), FhirOperation::Read))
+            Some(("*".to_string(), FhirOperation::Search))
         );
     }
 
@@ -2449,20 +2476,24 @@ mod tests {
     fn test_url_routing_system_paths() {
         // `metadata` and `_history` are reserved first segments (never stripped as
         // tenants), so they fall through to raw classification: `metadata` is
-        // unclassified, system history is a Read on every resource type.
+        // unclassified, system history is a Search on every resource type.
         assert!(extract_operation_for_routing("/metadata", "GET", true).is_none());
         assert_eq!(
             extract_operation_for_routing("/_history", "GET", true),
-            Some(("*".to_string(), FhirOperation::Read))
+            Some(("*".to_string(), FhirOperation::Search))
         );
     }
 
     #[test]
     fn test_url_routing_tenant_system_history() {
-        // GET /{tenant}/_history strips to /_history → a Read on every resource type.
+        // GET /{tenant}/_history strips to /_history → a Search on every resource type.
         assert_eq!(
             extract_operation_for_routing("/acme/_history", "GET", true),
-            Some(("*".to_string(), FhirOperation::Read))
+            Some(("*".to_string(), FhirOperation::Search))
+        );
+        assert_eq!(
+            extract_operation_for_routing("/acme/Patient/_history", "GET", true),
+            Some(("Patient".to_string(), FhirOperation::Search))
         );
     }
 
@@ -2499,11 +2530,26 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_operation_type_history_is_read() {
-        // GET /Patient/_history — 2 segments, second starts with '_' → Read (history).
-        let (rt, op) = extract_operation("/Patient/_history", "GET").unwrap();
-        assert_eq!(rt, "Patient");
-        assert_eq!(op, FhirOperation::Read);
+    fn test_extract_operation_type_history_is_search() {
+        // SMART App Launch 2.2: type history is under `s`, instance history and
+        // vread under `r` (#2980, upstream #3428).
+        for method in ["GET", "HEAD"] {
+            assert_eq!(
+                extract_operation("/Patient/_history", method),
+                Some(("Patient".to_string(), FhirOperation::Search)),
+                "{method}"
+            );
+            assert_eq!(
+                extract_operation("/Patient/p1/_history", method),
+                Some(("Patient".to_string(), FhirOperation::Read)),
+                "{method}"
+            );
+            assert_eq!(
+                extract_operation("/Patient/p1/_history/2", method),
+                Some(("Patient".to_string(), FhirOperation::Read)),
+                "{method}"
+            );
+        }
     }
 
     #[test]

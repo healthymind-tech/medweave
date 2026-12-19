@@ -148,7 +148,6 @@ fn entry_status(body: &Value) -> u16 {
 }
 
 #[tokio::test]
-#[ignore = "pending owner decision: upstream #3428 (type/system history need the search permission) changes what existing tokens may do; the fork still authorizes direct history with read"]
 async fn direct_history_requests_need_read_on_the_instance_and_search_on_the_type() {
     let server = seeded().await;
     for (token, _, expected) in CASES {
@@ -236,7 +235,6 @@ async fn transaction_history_entries_are_judged_like_the_direct_requests() {
 }
 
 #[tokio::test]
-#[ignore = "pending owner decision: upstream #3428 (type/system history need the search permission) changes what existing tokens may do; the fork still authorizes direct history with read"]
 async fn a_read_only_grant_does_not_list_the_type_through_its_history() {
     let server = seeded().await;
     // The search is refused...

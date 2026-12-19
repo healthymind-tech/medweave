@@ -133,7 +133,6 @@ async fn sql_export(token: &str) -> (StatusCode, String) {
 }
 
 #[tokio::test]
-#[ignore = "pending owner decision: upstream #3428 (type/system history need the search permission) changes what existing tokens may do; the fork still authorizes direct history with read"]
 async fn system_history_needs_an_all_resource_search_grant() {
     assert_eq!(system_history(WILDCARD_TOKEN).await, StatusCode::OK);
     assert_eq!(system_history(WILDCARD_SEARCH_TOKEN).await, StatusCode::OK);

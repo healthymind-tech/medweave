@@ -154,10 +154,17 @@ impl ScopeSet {
     /// Whether this token reads every resource type without restriction: a
     /// `system/*` or `user/*` scope with read, and no constraints.
     pub fn reads_everything(&self) -> bool {
+        self.grants_on_every_type(SmartPermissions::READ)
+    }
+
+    /// Whether this token holds `permission` on every resource type without
+    /// restriction: a `system/*` or `user/*` scope carrying it, with no
+    /// constraints.
+    pub fn grants_on_every_type(&self, permission: SmartPermissions) -> bool {
         self.scopes.iter().any(|s| {
             s.context != ScopeContext::Patient
                 && matches!(s.resource_type, ResourceTypeSpec::Wildcard)
-                && s.permissions.contains(SmartPermissions::READ)
+                && s.permissions.contains(permission)
                 && s.constraints.is_empty()
         })
     }
