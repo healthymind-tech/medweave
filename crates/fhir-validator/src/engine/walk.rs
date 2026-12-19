@@ -3774,7 +3774,11 @@ mod tests {
             &json!({"coding": [{"extension": [{"url": "u"}]}]}),
             &json!({"coding": [{"extension": {"url": "u"}}]}),
         ));
-        // The general pattern keyword keeps strict shapes.
-        assert!(!is_partial_match(&item, &pattern));
+        // Upstream keeps the general matcher strict on shapes; the fork's
+        // reaches into a repeating element too (its own fix for the same
+        // VSCat case, which the binding-slice precondition and the
+        // profile-value discriminators rely on), with the same-item rule.
+        assert!(is_partial_match(&item, &pattern));
+        assert!(!is_partial_match(&split, &pattern));
     }
 }
