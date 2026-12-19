@@ -3261,15 +3261,39 @@ fn the_longest_ecl_chains_evaluate_on_postgres() {
                     let max = helios_hts::ecl::parser::MAX_FOCUS_CONCEPTS;
                     let or = vec!["<< limb"; max].join(" OR ");
                     let and = vec!["<< body"; max].join(" AND ");
+                    // Two constraints share the compose budget of hierarchy
+                    // terms (upstream #3300), so each is half as long.
+                    let half = max / 2;
+                    let half_or = vec!["<< limb"; half].join(" OR ");
+                    let half_and = vec!["<< body"; half].join(" AND ");
                     let constraint = |ecl: &str| {
                         serde_json::json!({"property": "constraint", "op": "=", "value": ecl})
                     };
+                    // Two longest chains together are over that budget.
+                    let over = backend
+                        .expand(
+                            &ctx(),
+                            ExpandRequest {
+                                value_set: Some(serde_json::json!({
+                                    "resourceType": "ValueSet", "status": "active",
+                                    "compose": {"include": [{"system": cs, "filter": [
+                                        constraint(&or), constraint(&and)
+                                    ]}]}
+                                })),
+                                ..Default::default()
+                            },
+                        )
+                        .await;
+                    assert!(
+                        matches!(over, Err(HtsError::TooCostly(_))),
+                        "{over:?}"
+                    );
                     let mut out = Vec::new();
                     for filters in [
                         serde_json::json!([constraint(&or)]),
                         serde_json::json!([constraint(&and)]),
                         // The second constraint tests the first one's codes.
-                        serde_json::json!([constraint(&or), constraint(&and)]),
+                        serde_json::json!([constraint(&half_or), constraint(&half_and)]),
                     ] {
                         out.push(
                             compose_ops_expand(
