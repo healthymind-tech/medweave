@@ -2519,8 +2519,15 @@ mod tests {
         );
 
         backend.release(1);
-        eventually(|| observer.failures.load(Ordering::Relaxed) == 1).await;
-        assert_eq!(manager.backend_status("search").unwrap().total_errors, 1);
+        // The task records the failure, then updates the backend status: wait
+        // for both, the request that would have read them is gone.
+        eventually(|| {
+            observer.failures.load(Ordering::Relaxed) == 1
+                && manager
+                    .backend_status("search")
+                    .is_some_and(|s| s.total_errors == 1)
+        })
+        .await;
     }
 
     /// The same for a batch of creates.
@@ -2551,8 +2558,13 @@ mod tests {
         let _ = request.await;
 
         backend.release(100);
-        eventually(|| observer.failures.load(Ordering::Relaxed) == 3).await;
-        assert_eq!(manager.backend_status("search").unwrap().total_errors, 3);
+        eventually(|| {
+            observer.failures.load(Ordering::Relaxed) == 3
+                && manager
+                    .backend_status("search")
+                    .is_some_and(|s| s.total_errors == 3)
+        })
+        .await;
     }
 
     /// A secondary that panics in a synchronous batch is recorded, for every
