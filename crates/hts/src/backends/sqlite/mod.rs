@@ -20,6 +20,54 @@ mod explore;
 pub(crate) mod fhir_ids;
 mod value_set;
 
+/// Compiled statements kept per connection. rusqlite's default of 16 is fewer
+/// than one `$validate-code` uses.
+const PREPARED_STATEMENTS_PER_CONNECTION: usize = 256;
+
+/// [`rusqlite::Connection::query_row`] over a statement that stays compiled.
+/// Compiling the precedence-ordered queries costs more than running them.
+pub(crate) trait QueryRowCached {
+    fn query_row_cached<T, P, F>(&self, sql: &str, params: P, f: F) -> rusqlite::Result<T>
+    where
+        P: rusqlite::Params,
+        F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>;
+}
+
+impl QueryRowCached for rusqlite::Connection {
+    fn query_row_cached<T, P, F>(&self, sql: &str, params: P, f: F) -> rusqlite::Result<T>
+    where
+        P: rusqlite::Params,
+        F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    {
+        self.prepare_cached(sql)?.query_row(params, f)
+    }
+}
+
+/// Run a database read that blocks.
+///
+/// On the server's runtime it runs on the current thread, which tokio first
+/// relieves of its other tasks: one operation makes several short reads, and
+/// handing each to the blocking pool and back cost more than the read. On a
+/// single-threaded runtime (tests) it goes to the blocking pool. A panic is
+/// returned as an error in both cases.
+pub(crate) async fn blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    if Handle::current().runtime_flavor() == RuntimeFlavor::MultiThread {
+        tokio::task::block_in_place(|| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+                .map_err(|_| "a database read panicked".to_owned())
+        })
+    } else {
+        tokio::task::spawn_blocking(f)
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
 /// See `value_set::record_dependencies` (used by the schema migrations).
 pub(crate) fn record_value_set_dependencies(
     conn: &rusqlite::Connection,
@@ -555,6 +603,11 @@ pub struct SqliteTerminologyBackend {
     /// i.e. parses every supplement's full JSON (megabytes for a translation
     /// supplement of ICD-10) on every uncached `$lookup` / `$expand`.
     pub(crate) supplements_cache: Arc<RwLock<HashMap<String, Vec<crate::traits::SupplementInfo>>>>,
+    /// Stored resources the operations work on.
+    pub(crate) resource_memo: Arc<crate::backends::resource_memo::ResourceMemo>,
+    /// Expansions of stored value sets, as `value_set_expansions` holds them.
+    pub(crate) stored_expansions: Arc<RwLock<crate::backends::expansion_cache::StoredExpansions>>,
+    pub(crate) expansion_loads: Arc<crate::backends::expansion_cache::LoadLocks>,
 }
 
 impl SqliteTerminologyBackend {
@@ -594,20 +647,31 @@ impl SqliteTerminologyBackend {
         // PRAGMAs tuned for the benchmark sequence (EX01-03 populate large
         // implicit-cache rows that thrash the page cache; EX04/EX07/EX08 then
         // suffer from cold reads and WAL traversal).
-        //   cache_size=-200000        — 200 MB per connection (was 32 MB)
+        //   cache_size=-48000         — 48 MB per connection; 200 MB took 12 GB with 64
         //   mmap_size=2 GiB           — read paths bypass syscalls (was 256 MB)
         //   wal_autocheckpoint=5000   — let WAL grow before checkpoint, reducing
         //                               reader/writer contention during bg writes
         let manager = SqliteConnectionManager::file(db_path).with_init(|conn| {
+            // The bundled SQLite is built with STAT4, under which a statement
+            // is compiled again each time a parameter it filters on is bound.
+            // On a database with statistics that was most of the CPU time of a
+            // point lookup, and it serialized the readers on SQLite's memory
+            // mutex. With this setting a plan does not depend on the values.
+            conn.set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG,
+                true,
+            )?;
             conn.execute_batch(
                 "PRAGMA foreign_keys=ON;
-                 PRAGMA cache_size=-200000;
+                 PRAGMA cache_size=-48000;
                  PRAGMA temp_store=MEMORY;
                  PRAGMA busy_timeout=30000;
                  PRAGMA synchronous=NORMAL;
                  PRAGMA mmap_size=2147483648;
                  PRAGMA wal_autocheckpoint=5000;",
-            )
+            )?;
+            conn.set_prepared_statement_cache_capacity(PREPARED_STATEMENTS_PER_CONNECTION);
+            Ok(())
         });
 
         // Create and WAL-initialize the database file with a single connection
@@ -720,6 +784,7 @@ impl SqliteTerminologyBackend {
                 ))
             })?;
             schema::migrate_p25_data2(&conn)?;
+            schema::migrate_expansion_rules(&conn)?;
             schema::migrate_concept_closure(&conn).map_err(|e| {
                 HtsError::StorageError(format!("Failed to apply concept closure migration: {e}"))
             })?;
@@ -796,6 +861,9 @@ impl SqliteTerminologyBackend {
             cs_version_for_url_cache: Arc::new(RwLock::new(HashMap::new())),
             cs_exists_cache: Arc::new(RwLock::new(HashMap::new())),
             supplements_cache: Arc::new(RwLock::new(HashMap::new())),
+            stored_expansions: Default::default(),
+            expansion_loads: Default::default(),
+            resource_memo: Default::default(),
         })
     }
 
@@ -959,6 +1027,7 @@ impl SqliteTerminologyBackend {
                 ))
             })?;
             schema::migrate_p25_data2(&conn)?;
+            schema::migrate_expansion_rules(&conn)?;
             schema::migrate_concept_closure(&conn).map_err(|e| {
                 HtsError::StorageError(format!("Failed to apply concept closure migration: {e}"))
             })?;
@@ -989,6 +1058,9 @@ impl SqliteTerminologyBackend {
             cs_version_for_url_cache: Arc::new(RwLock::new(HashMap::new())),
             cs_exists_cache: Arc::new(RwLock::new(HashMap::new())),
             supplements_cache: Arc::new(RwLock::new(HashMap::new())),
+            stored_expansions: Default::default(),
+            expansion_loads: Default::default(),
+            resource_memo: Default::default(),
         })
     }
 
@@ -1217,6 +1289,10 @@ impl TerminologyCaches for SqliteTerminologyBackend {
             cs_version_for_url_cache,
             cs_exists_cache,
             supplements_cache,
+            stored_expansions,
+            resource_memo,
+            // Locks, no content.
+            expansion_loads: _,
         } = self;
 
         // Clear one `RwLock`-guarded map, ignoring a poisoned lock: a poisoned
@@ -1246,7 +1322,9 @@ impl TerminologyCaches for SqliteTerminologyBackend {
             cs_version_for_url_cache,
             cs_exists_cache,
             supplements_cache,
+            stored_expansions,
         );
+        resource_memo.clear();
 
         // Process-global caches shared by every backend instance in this
         // process. `import_code_system` / `delete_code_system` already drop
@@ -1391,6 +1469,27 @@ impl BundleImportBackend for SqliteTerminologyBackend {
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
             crate::snomed::store::write_sqlite(&mut conn, &url, version.as_deref(), &data)
+        })
+        .await
+        .map_err(|e| HtsError::Internal(format!("Blocking task error: {e}")))??;
+        self.invalidate_caches();
+        Ok(written)
+    }
+
+    async fn import_ndc_tables(
+        &self,
+        _ctx: &TenantContext,
+        url: &str,
+        version: Option<&str>,
+        data: crate::ndc::NdcTables,
+    ) -> Result<u64, HtsError> {
+        let pool = self.pool.clone();
+        let (url, version) = (url.to_string(), version.map(str::to_string));
+        let written = tokio::task::spawn_blocking(move || -> Result<u64, HtsError> {
+            let mut conn = pool
+                .get()
+                .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
+            crate::ndc::store::sqlite::write(&mut conn, &url, version.as_deref(), &data)
         })
         .await
         .map_err(|e| HtsError::Internal(format!("Blocking task error: {e}")))??;

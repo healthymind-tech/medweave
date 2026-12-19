@@ -33,6 +33,8 @@
 //!   HAPI's loader reports, instead of 176 668);
 //! * each answer list with answers becomes a ValueSet
 //!   `http://loinc.org/vs/<LL…>` enumerating its answers in sequence order;
+//! * each answer carries a `LIST` property per list it is in, so the compose
+//!   filter `LIST = LL…` selects the answers of a list;
 //! * `LoincAnswerListLink.csv` gives each linked term an `answer-list`
 //!   property.
 //!
@@ -42,6 +44,7 @@
 //! property codes as in the official LOINC `CodeSystem` resource), each LOINC
 //! term carries
 //!
+//! * `inactive = true` when its `STATUS` is DEPRECATED or DISCOURAGED;
 //! * the `string` properties of `Loinc.csv` listed in
 //!   [`LOINC_STRING_PROPERTIES`] (`STATUS`, `CLASSTYPE`, `ORDER_OBS`, …);
 //! * one `Coding` property per row of `LoincPartLink_Primary.csv` and
@@ -100,23 +103,51 @@ struct LoincConcept {
     status: String,
     /// Non-empty [`LOINC_STRING_PROPERTIES`] values, in that order.
     props: Vec<(&'static str, String)>,
-    /// The term's SHORTNAME when it differs from `display`. tx.fhir.org
-    /// accepts it as a valid display (DisplayName and CONSUMER_NAME it does
-    /// not: 'Physical findings Narrative' for 29545-1 is wrong), so it
-    /// becomes an `en-US` designation.
-    alternates: Vec<String>,
+    /// The term's `en-US` names: `LONG_COMMON_NAME` and `SHORTNAME`, each
+    /// a designation whose use is the column (as LOINC's FHIR CodeSystem and
+    /// tx.fhir.org give them).
+    alternates: Vec<OwnedDesignation>,
+    /// The row of `Loinc.csv` (the order the release lists the terms in).
+    row: usize,
 }
 
-/// The `en-US` designations for a concept's alternate English names.
-fn english_designations(alternates: &[String]) -> Vec<OwnedDesignation> {
-    alternates
-        .iter()
-        .map(|value| OwnedDesignation {
-            language: "en-US".to_string(),
-            value: value.clone(),
-        })
-        .collect()
+/// An `en-US` designation of a LOINC concept, `use` the column it comes from.
+fn english(use_code: &'static str, value: &str) -> OwnedDesignation {
+    OwnedDesignation {
+        language: "en-US".to_string(),
+        use_code: Some(use_code),
+        value: value.to_string(),
+    }
 }
+
+/// The axis columns of a linguistic-variant file, named as the term's
+/// properties linking it to its parts are: a translated column value is a
+/// `PartName` of that part in the file's language.
+const VARIANT_AXES: [&str; 7] = [
+    "COMPONENT",
+    "PROPERTY",
+    "TIME_ASPCT",
+    "SYSTEM",
+    "SCALE_TYP",
+    "METHOD_TYP",
+    "CLASS",
+];
+
+/// The order concepts are stored in, which is the order an expansion lists
+/// codes in (tx.fhir.org's: by kind, then as the release lists them): the
+/// terms as `Loinc.csv` lists them, the parts as `Part.csv` does and then the
+/// codes only the hierarchy has, the answer lists and then the answers as
+/// `AnswerList.csv` first names them.
+type Rank = (u8, usize);
+
+const RANK_TERM: u8 = 0;
+const RANK_PART: u8 = 1;
+const RANK_LIST: u8 = 2;
+const RANK_ANSWER: u8 = 3;
+/// After every `Part.csv` row: the parts only the hierarchy names.
+const HIERARCHY_ONLY: usize = 10_000_000;
+/// The answers of a list as `AnswerList.csv` orders them, after its row.
+const ANSWERS_PER_LIST: usize = 10_000;
 
 /// `Loinc.csv` columns stored as `string` properties, under the same codes
 /// the official LOINC FHIR CodeSystem uses.
@@ -140,6 +171,18 @@ const SKIPPED_PART_LINK_PROPERTIES: &[&str] = &["search"];
 /// One stored property of a LOINC term: (code, FHIR value key, value).
 type OwnedProperty = (std::sync::Arc<str>, &'static str, String);
 
+/// Whether a LOINC `STATUS` makes the term inactive. Both are terms not to be
+/// used for new data; tx.fhir.org reports both as inactive too.
+fn is_inactive_status(status: &str) -> bool {
+    matches!(status, "DEPRECATED" | "DISCOURAGED")
+}
+
+/// `inactive = true`, which `activeOnly`, `$validate-code` and the compose
+/// filter `inactive` read.
+fn inactive_property() -> OwnedProperty {
+    ("inactive".into(), "valueBoolean", "true".into())
+}
+
 /// Merged concept map: code → (display, optional definition, optional parent).
 type ConceptEntries = HashMap<String, MergedConcept>;
 
@@ -148,6 +191,10 @@ struct MergedConcept {
     display: String,
     definition: Option<String>,
     parent: Option<String>,
+    /// Further parents (the hierarchy lists a code under several).
+    more_parents: Vec<String>,
+    /// Where the concept is stored ([`Rank`]).
+    rank: Option<Rank>,
     /// Translated display names from LOINC linguistic-variant files. Owned so
     /// the borrowed [`BuilderDesignation`] slice can be assembled per batch.
     designations: Vec<OwnedDesignation>,
@@ -160,17 +207,21 @@ struct MergedConcept {
 /// One answer list from `AnswerList.csv`.
 #[derive(Debug, Default)]
 struct AnswerList {
+    /// The row of `AnswerList.csv` that first names the list.
+    row: usize,
     name: String,
     oid: Option<String>,
     /// `(sequence, LA code, display)`, sorted by sequence.
     answers: Vec<(u32, String, String)>,
 }
 
-/// One translated display name, owned by its [`MergedConcept`].
-#[derive(Debug, Clone)]
+/// One designation, owned by its [`MergedConcept`].
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct OwnedDesignation {
     /// BCP-47 language tag, e.g. `fr-FR`, `de-DE`, `zh-CN`.
     language: String,
+    /// `http://loinc.org#<use>` ([`LOINC_DESIGNATION_USES`]).
+    use_code: Option<&'static str>,
     value: String,
 }
 
@@ -247,8 +298,8 @@ pub async fn import_loinc_csv(
 
         // Linguistic variants (language translations). The index file maps a
         // numeric variant id → ISO language/country; per-language files carry
-        // the translated LONG_COMMON_NAME keyed by LOINC_NUM. Each parsed file
-        // yields (loinc_code, language_tag, translated_display) tuples.
+        // the translated names keyed by LOINC_NUM (read below, once the
+        // terms' part links are known).
         let lv_index = match &paths.lv_index {
             Some(idx_path) => {
                 let mut zip = open_zip(&path_owned)?;
@@ -289,53 +340,32 @@ pub async fn import_loinc_csv(
         // the filter.
         let retained = languages.resolve_retained(variant_langs.iter().map(|(_, _, l)| l.as_str()));
 
-        // code → (language → translated display). Last writer wins per language.
-        let mut translations: HashMap<String, HashMap<String, String>> = HashMap::new();
-        for (variant_path, filename, language) in &variant_langs {
-            if !crate::language::lang_matches("en", language) && !retained.contains(language) {
-                tracing::info!(
-                    file = %filename,
-                    language = %language,
-                    "skipping LOINC linguistic variant excluded by language filter"
-                );
-                continue;
-            }
-            let mut zip = open_zip(&path_owned)?;
-            let entry = match zip.by_name(variant_path.as_str()) {
-                Ok(e) => e,
-                Err(e) => {
-                    parse_errors.push(format!("Cannot open {variant_path}: {e} — skipped"));
-                    continue;
-                }
-            };
-            let rows = parse_linguistic_variant(entry, filename, &mut parse_errors)?;
-            for (code, value) in rows {
-                translations
-                    .entry(code)
-                    .or_default()
-                    .insert(language.clone(), value);
-            }
-        }
-
-        // Build parent map from the edges (child → parent).
-        let mut parent_of: HashMap<String, String> = HashMap::new();
+        // Parents of each code, in the order the hierarchy lists them.
+        let mut parents_of: HashMap<String, Vec<String>> = HashMap::new();
         for (child, parent) in &edges {
-            // A code may appear under multiple parents; keep the first edge
-            // seen to match the old behaviour where the `concept_hierarchy`
-            // table stored only one incoming edge per child/parent pair.
-            parent_of
-                .entry(child.clone())
-                .or_insert_with(|| parent.clone());
+            let list = parents_of.entry(child.clone()).or_default();
+            if !list.contains(parent) {
+                list.push(parent.clone());
+            }
         }
+        let parents = |code: &str| -> (Option<String>, Vec<String>) {
+            match parents_of.get(code) {
+                Some(list) if !list.is_empty() => (Some(list[0].clone()), list[1..].to_vec()),
+                _ => (None, Vec::new()),
+            }
+        };
 
         let mut all_concepts: ConceptEntries = HashMap::new();
-        for (code, display) in &hierarchy_concepts {
+        for (row, (code, display)) in hierarchy_concepts.iter().enumerate() {
+            let (parent, more_parents) = parents(code);
             all_concepts.insert(
                 code.clone(),
                 MergedConcept {
                     display: display.clone(),
                     definition: None,
-                    parent: parent_of.get(code).cloned(),
+                    parent,
+                    more_parents,
+                    rank: Some((RANK_PART, HIERARCHY_ONLY + row)),
                     ..Default::default()
                 },
             );
@@ -348,7 +378,7 @@ pub async fn import_loinc_csv(
             } else {
                 None
             };
-            let properties = if with_properties {
+            let mut properties: Vec<OwnedProperty> = if with_properties {
                 concept
                     .props
                     .iter()
@@ -357,14 +387,20 @@ pub async fn import_loinc_csv(
             } else {
                 Vec::new()
             };
+            if is_inactive_status(&concept.status) {
+                properties.push(inactive_property());
+            }
+            let (parent, more_parents) = parents(code);
             all_concepts.insert(
                 code.clone(),
                 MergedConcept {
                     display: concept.display.clone(),
                     definition,
-                    parent: parent_of.get(code).cloned(),
+                    parent,
+                    more_parents,
+                    rank: Some((RANK_TERM, concept.row)),
                     properties,
-                    designations: english_designations(&concept.alternates),
+                    designations: concept.alternates.clone(),
                     ..Default::default()
                 },
             );
@@ -399,30 +435,86 @@ pub async fn import_loinc_csv(
         }
         let property_count = all_concepts.values().map(|c| c.properties.len()).sum();
 
-        // Attach translated display names as designations on the concepts that
-        // exist in this CodeSystem. Translations for unknown codes are recorded
-        // as parse errors rather than creating orphan concepts.
+        // The consumer-friendly names (`ConsumerName.csv`, en-US).
         let mut designation_count: usize = 0;
         let mut per_language: HashMap<String, usize> = HashMap::new();
-        for (code, langs) in translations {
-            let Some(concept) = all_concepts.get_mut(&code) else {
-                parse_errors.push(format!(
-                    "Linguistic variant for unknown LOINC code '{code}' — skipped"
-                ));
-                continue;
-            };
-            // Sort by language for deterministic designation ordering.
-            let mut langs: Vec<(String, String)> = langs.into_iter().collect();
-            langs.sort_by(|a, b| a.0.cmp(&b.0));
-            for (language, value) in langs {
-                *per_language.entry(language.clone()).or_default() += 1;
-                designation_count += 1;
-                concept
-                    .designations
-                    .push(OwnedDesignation { language, value });
+        if let Some(name) = &paths.consumer_names {
+            let bytes = read_entry(&path_owned, name)?;
+            for (code, value) in parse_consumer_names(bytes.as_slice(), &mut parse_errors)? {
+                if let Some(concept) = all_concepts.get_mut(&code) {
+                    concept.designations.push(english("ConsumerName", &value));
+                }
             }
         }
 
+        // The translated names: LONG_COMMON_NAME, SHORTNAME and
+        // LinguisticVariantDisplayName of a term in the file's language, and
+        // each translated axis column as a PartName of the term's part for
+        // that axis. Translations for unknown codes are recorded as parse
+        // errors rather than creating orphan concepts.
+        let mut part_names_seen: HashSet<(String, String, String)> = HashSet::new();
+        for (variant_path, filename, language) in &variant_langs {
+            if !crate::language::lang_matches("en", language) && !retained.contains(language) {
+                tracing::info!(
+                    file = %filename,
+                    language = %language,
+                    "skipping LOINC linguistic variant excluded by language filter"
+                );
+                continue;
+            }
+            let mut zip = open_zip(&path_owned)?;
+            let entry = match zip.by_name(variant_path.as_str()) {
+                Ok(e) => e,
+                Err(e) => {
+                    parse_errors.push(format!("Cannot open {variant_path}: {e} — skipped"));
+                    continue;
+                }
+            };
+            for row in parse_linguistic_variant(entry, filename, &mut parse_errors)? {
+                let Some(concept) = all_concepts.get_mut(&row.code) else {
+                    parse_errors.push(format!(
+                        "Linguistic variant for unknown LOINC code '{}' — skipped",
+                        row.code
+                    ));
+                    continue;
+                };
+                for (use_code, value) in row.names {
+                    *per_language.entry(language.clone()).or_default() += 1;
+                    designation_count += 1;
+                    concept.designations.push(OwnedDesignation {
+                        language: language.clone(),
+                        use_code: Some(use_code),
+                        value,
+                    });
+                }
+                // The term's part for each translated axis.
+                let parts: Vec<(String, String)> = row
+                    .axes
+                    .into_iter()
+                    .filter_map(|(axis, value)| {
+                        concept
+                            .properties
+                            .iter()
+                            .find(|(p, k, _)| &**p == axis && *k == "valueCoding")
+                            .map(|(_, _, part)| (part.clone(), value))
+                    })
+                    .collect();
+                for (part, value) in parts {
+                    if !part_names_seen.insert((part.clone(), language.clone(), value.clone())) {
+                        continue;
+                    }
+                    if let Some(p) = all_concepts.get_mut(&part) {
+                        *per_language.entry(language.clone()).or_default() += 1;
+                        designation_count += 1;
+                        p.designations.push(OwnedDesignation {
+                            language: language.clone(),
+                            use_code: Some("PartName"),
+                            value,
+                        });
+                    }
+                }
+            }
+        }
         let mut designations_by_language: Vec<(String, usize)> = per_language.into_iter().collect();
         designations_by_language.sort_by(|a, b| a.0.cmp(&b.0));
 
@@ -503,7 +595,12 @@ pub async fn import_loinc_csv(
 
     // Collect concepts into a stable order so chunks across retries are
     // deterministic.
-    let concept_list: Vec<(&String, &MergedConcept)> = parsed.concepts.iter().collect();
+    // In [`Rank`] order: the stored order is the order expansions list codes in.
+    let mut concept_list: Vec<(&String, &MergedConcept)> = parsed.concepts.iter().collect();
+    concept_list.sort_by(|a, b| {
+        let last = (u8::MAX, 0);
+        (a.1.rank.unwrap_or(last), a.0).cmp(&(b.1.rank.unwrap_or(last), b.0))
+    });
     let num_batches = concept_list.len().div_ceil(batch_size).max(1);
 
     for (i, chunk) in concept_list.chunks(batch_size).enumerate() {
@@ -517,8 +614,8 @@ pub async fn import_loinc_csv(
                     .iter()
                     .map(|d| BuilderDesignation {
                         language: Some(d.language.as_str()),
-                        use_system: None,
-                        use_code: None,
+                        use_system: d.use_code.map(|_| LOINC_URL),
+                        use_code: d.use_code,
                         value: d.value.as_str(),
                     })
                     .collect()
@@ -529,13 +626,18 @@ pub async fn import_loinc_csv(
             .iter()
             .map(|(_, entry)| {
                 entry
-                    .answer_lists
+                    .more_parents
                     .iter()
-                    .map(|ll| BuilderProperty {
+                    .map(|p| BuilderProperty {
+                        code: "parent",
+                        value_key: "valueCode",
+                        value: p.as_str(),
+                    })
+                    .chain(entry.answer_lists.iter().map(|ll| BuilderProperty {
                         code: "answer-list",
                         value_key: "valueCode",
                         value: ll.as_str(),
-                    })
+                    }))
                     .chain(
                         entry
                             .properties
@@ -649,6 +751,14 @@ pub async fn backfill_loinc_properties(
             let mut codes: Vec<&String> = table.keys().collect();
             codes.sort();
             for code in codes {
+                if is_inactive_status(&table[code].status) {
+                    rows.push(PropertyRow {
+                        code: code.clone(),
+                        property: "inactive".into(),
+                        value_type: "boolean".into(),
+                        value: "true".into(),
+                    });
+                }
                 for (p, v) in &table[code].props {
                     rows.push(PropertyRow {
                         code: code.clone(),
@@ -661,11 +771,16 @@ pub async fn backfill_loinc_properties(
             let mut designations = Vec::new();
             for code in table.keys() {
                 for alternate in &table[code].alternates {
-                    designations.push((
-                        code.clone(),
-                        PART_NAME_LANGUAGE.to_string(),
-                        alternate.clone(),
-                    ));
+                    // the short name, when it is no spelling of the display
+                    if alternate.use_code == Some("SHORTNAME")
+                        && !alternate.value.eq_ignore_ascii_case(&table[code].display)
+                    {
+                        designations.push((
+                            code.clone(),
+                            PART_NAME_LANGUAGE.to_string(),
+                            alternate.value.clone(),
+                        ));
+                    }
                 }
             }
             let mut seen: HashSet<(String, String, String)> = HashSet::new();
@@ -709,6 +824,22 @@ pub async fn backfill_loinc_properties(
                             value,
                         ));
                     }
+                }
+            }
+            if let Some(name) = paths
+                .answer_lists
+                .as_ref()
+                .filter(|_| parts_and_answers_enabled())
+            {
+                let lists =
+                    parse_answer_lists(read_entry(&path_owned, name)?.as_slice(), &mut errors)?;
+                for (ll, list) in lists {
+                    rows.extend(list.answers.into_iter().map(|(_, la, _)| PropertyRow {
+                        code: la,
+                        property: "LIST".into(),
+                        value_type: "code".into(),
+                        value: ll.clone(),
+                    }));
                 }
             }
             Ok((paths.release_version, rows, designations, errors))
@@ -822,22 +953,40 @@ fn load_parts_and_answers(
         (!status.is_empty() && status != "ACTIVE").then(|| format!("STATUS:{status}"))
     };
 
+    // A part's display is its PartName (`Doc`, `CHEM`, `Bld`), as LOINC's
+    // FHIR CodeSystem and tx.fhir.org give it, also for the parts the
+    // hierarchy names by a longer text; its PartDisplayName is a designation
+    // (use DisplayName).
     let mut extra_parts = 0;
     if let Some(name) = &paths.parts {
-        for part in parse_parts(open(name)?.as_slice(), errors)? {
+        for (row, part) in parse_parts(open(name)?.as_slice(), errors)?
+            .into_iter()
+            .enumerate()
+        {
             let concept = match concepts.entry(part.code) {
                 std::collections::hash_map::Entry::Vacant(slot) => {
                     extra_parts += 1;
                     slot.insert(MergedConcept {
-                        display: part.display.clone(),
                         definition: status_definition(&part.status),
+                        properties: is_inactive_status(&part.status)
+                            .then(inactive_property)
+                            .into_iter()
+                            .collect(),
                         ..Default::default()
                     })
                 }
                 std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
             };
-            for value in [part.name, part.display] {
-                add_part_name(concept, value);
+            concept.display = if part.name.is_empty() {
+                part.display.clone()
+            } else {
+                part.name.clone()
+            };
+            concept.rank = Some((RANK_PART, row));
+            if !part.display.is_empty() {
+                concept
+                    .designations
+                    .push(english("DisplayName", &part.display));
             }
         }
     }
@@ -847,19 +996,30 @@ fn load_parts_and_answers(
     if let Some(name) = &paths.answer_lists {
         lists = parse_answer_lists(open(name)?.as_slice(), errors)?;
         for (ll, list) in &lists {
-            concepts.entry(ll.clone()).or_insert_with(|| MergedConcept {
-                display: list.name.clone(),
-                ..Default::default()
-            });
-            for (_, la, display) in &list.answers {
-                if let std::collections::hash_map::Entry::Vacant(slot) = concepts.entry(la.clone())
-                {
-                    slot.insert(MergedConcept {
-                        display: display.clone(),
-                        ..Default::default()
-                    });
+            concepts
+                .entry(ll.clone())
+                .or_insert_with(|| MergedConcept {
+                    display: list.name.clone(),
+                    ..Default::default()
+                })
+                .rank = Some((RANK_LIST, list.row));
+            for (i, (_, la, display)) in list.answers.iter().enumerate() {
+                let rank = (RANK_ANSWER, list.row * ANSWERS_PER_LIST + i);
+                let answer = concepts.entry(la.clone()).or_insert_with(|| {
                     answers += 1;
+                    MergedConcept {
+                        display: display.clone(),
+                        rank: Some(rank),
+                        ..Default::default()
+                    }
+                });
+                // where the file first names it
+                if answer.rank.is_some_and(|r| r.0 == RANK_ANSWER && r > rank) {
+                    answer.rank = Some(rank);
                 }
+                answer
+                    .properties
+                    .push(("LIST".into(), "valueCode", ll.clone()));
             }
         }
     }
@@ -878,28 +1038,9 @@ fn load_parts_and_answers(
     Ok((extra_parts, lists, answers))
 }
 
-/// Language of the part-name and short-name designations (LOINC is
-/// published in en-US).
+/// Language of the part-name and short-name designations the backfill adds
+/// (LOINC is published in en-US).
 const PART_NAME_LANGUAGE: &str = "en-US";
-
-/// Adds `value` as an English designation of a part unless it is empty or
-/// already the display or a designation (case-insensitively: display checks
-/// ignore case anyway).
-fn add_part_name(concept: &mut MergedConcept, value: String) {
-    if value.is_empty()
-        || concept.display.eq_ignore_ascii_case(&value)
-        || concept
-            .designations
-            .iter()
-            .any(|d| d.value.eq_ignore_ascii_case(&value))
-    {
-        return;
-    }
-    concept.designations.push(OwnedDesignation {
-        language: PART_NAME_LANGUAGE.to_string(),
-        value,
-    });
-}
 
 /// `HTS_LOINC_PROPERTIES` (default on): store the `Loinc.csv` string
 /// properties and the part links.
@@ -955,9 +1096,11 @@ fn answer_list_bundle(lists: &[(&String, &AnswerList)], version: Option<&str>) -
                 "resourceType": "ValueSet",
                 "id": ll,
                 "url": format!("{}/{ll}", crate::implicit_vs::LOINC_VS_URL),
-                "name": format!("LOINC_Answer_List_{}", ll.replace('-', "_")),
-                "title": list.name,
+                // named as tx.fhir.org names it; the list's name is its
+                // code's display
+                "name": format!("LOINCAnswerList{}", ll.replace('-', "_")),
                 "status": "active",
+                "experimental": false,
                 "compose": {"include": [{
                     "system": LOINC_URL,
                     "concept": list.answers.iter()
@@ -1013,6 +1156,8 @@ struct LoincArchivePaths {
     /// `LoincPartLink_Primary.csv` / `LoincPartLink_Supplementary.csv`
     /// (`LoincPartLink.csv` before 2.67), sorted.
     part_links: Vec<String>,
+    /// `AccessoryFiles/ConsumerName/ConsumerName.csv`, if present.
+    consumer_names: Option<String>,
 }
 
 /// Extract LOINC release version from a ZIP entry path such as
@@ -1047,6 +1192,7 @@ fn find_loinc_paths(path: &Path) -> Result<LoincArchivePaths, HtsError> {
     let mut answer_lists: Option<String> = None;
     let mut answer_list_links: Option<String> = None;
     let mut part_links: Vec<String> = Vec::new();
+    let mut consumer_names: Option<String> = None;
     // `PanelsAndForms/` carries copies of the answer files; `AnswerFile/` wins.
     let prefer_answer_file = |slot: &mut Option<String>, name: &str| {
         if slot.is_none() || name.to_lowercase().contains("answerfile/") {
@@ -1091,6 +1237,8 @@ fn find_loinc_paths(path: &Path) -> Result<LoincArchivePaths, HtsError> {
                 hierarchy_path = Some(name);
             } else if filename == "part.csv" {
                 parts = Some(name);
+            } else if filename == "consumername.csv" {
+                consumer_names = Some(name);
             } else if filename.starts_with("loincpartlink") {
                 part_links.push(name);
             } else if filename == "answerlist.csv" {
@@ -1138,6 +1286,7 @@ fn find_loinc_paths(path: &Path) -> Result<LoincArchivePaths, HtsError> {
         answer_lists,
         answer_list_links,
         part_links,
+        consumer_names,
     })
 }
 
@@ -1247,48 +1396,48 @@ fn format_lang_tag(lang: &str, country: &str) -> String {
     }
 }
 
-/// LOINC axis columns, in fully-specified-name order. Used to synthesize a
-/// translated display when a linguistic-variant file leaves the combined-name
-/// columns empty (e.g. the es-ES and it-IT translations only populate the
-/// individual axes).
-const LOINC_AXIS_COLUMNS: [&str; 6] = [
-    "COMPONENT",
-    "PROPERTY",
-    "TIME_ASPCT",
-    "SYSTEM",
-    "SCALE_TYP",
-    "METHOD_TYP",
-];
+/// One row of a `*LinguisticVariant.csv`: the term's translated names
+/// (`use`, value) and its translated axis columns (axis, value).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VariantRow {
+    code: String,
+    names: Vec<(&'static str, String)>,
+    axes: Vec<(&'static str, String)>,
+}
 
-/// Parse one `*LinguisticVariant.csv` into `(loinc_code, translated_display)`
-/// rows. The translated display prefers `LONG_COMMON_NAME`, then `SHORTNAME`,
-/// then `LinguisticVariantDisplayName`. When none of those combined-name
-/// columns carry text (as in the es-ES and it-IT variants, which translate only
-/// the individual axes), the display is synthesized as a LOINC fully-specified
-/// name — the populated `COMPONENT:PROPERTY:TIME_ASPCT:SYSTEM:SCALE_TYP:METHOD_TYP`
-/// axes joined with `:`. Rows without a code or any translated text are skipped.
+/// Parse one `*LinguisticVariant.csv`: per term, its non-empty
+/// `LONG_COMMON_NAME`, `SHORTNAME` and `LinguisticVariantDisplayName`, and
+/// the non-empty axis columns ([`VARIANT_AXES`]). A row whose columns are
+/// all empty is left out. (Nothing is composed from the axes: a translation
+/// that gives only the axes has no translated name.)
 fn parse_linguistic_variant(
     reader: impl std::io::Read,
     filename: &str,
     errors: &mut Vec<String>,
-) -> Result<Vec<(String, String)>, HtsError> {
+) -> Result<Vec<VariantRow>, HtsError> {
+    const NAMES: [&str; 3] = [
+        "LONG_COMMON_NAME",
+        "SHORTNAME",
+        "LinguisticVariantDisplayName",
+    ];
     let mut rdr = csv::ReaderBuilder::new().flexible(true).from_reader(reader);
 
     let headers = rdr
         .headers()
-        .map_err(|e| HtsError::InvalidRequest(format!("Cannot read {filename} headers: {e}")))?;
-    let headers = headers.clone();
+        .map_err(|e| HtsError::InvalidRequest(format!("Cannot read {filename} headers: {e}")))?
+        .clone();
 
     let code_idx = find_col(&headers, "LOINC_NUM")?;
-    let long_idx = find_col(&headers, "LONG_COMMON_NAME").ok();
-    let short_idx = find_col(&headers, "SHORTNAME").ok();
-    let display_idx = find_col(&headers, "LinguisticVariantDisplayName").ok();
-    let axis_idxs: Vec<usize> = LOINC_AXIS_COLUMNS
+    let name_idxs: Vec<(&'static str, usize)> = NAMES
         .iter()
-        .filter_map(|c| find_col(&headers, c).ok())
+        .filter_map(|c| find_col(&headers, c).ok().map(|i| (*c, i)))
+        .collect();
+    let axis_idxs: Vec<(&'static str, usize)> = VARIANT_AXES
+        .iter()
+        .filter_map(|c| find_col(&headers, c).ok().map(|i| (*c, i)))
         .collect();
 
-    if long_idx.is_none() && short_idx.is_none() && display_idx.is_none() && axis_idxs.is_empty() {
+    if name_idxs.is_empty() && axis_idxs.is_empty() {
         errors.push(format!(
             "{filename}: no LONG_COMMON_NAME/SHORTNAME/LinguisticVariantDisplayName or axis \
              columns — no translations imported"
@@ -1296,7 +1445,7 @@ fn parse_linguistic_variant(
         return Ok(Vec::new());
     }
 
-    let mut rows: Vec<(String, String)> = Vec::new();
+    let mut rows: Vec<VariantRow> = Vec::new();
     for result in rdr.records() {
         let record = result
             .map_err(|e| HtsError::InvalidRequest(format!("{filename} record error: {e}")))?;
@@ -1305,39 +1454,57 @@ fn parse_linguistic_variant(
         if code.is_empty() {
             continue;
         }
-        let pick = |idx: Option<usize>| {
-            idx.and_then(|i| record.get(i))
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+        let pick = |cols: &[(&'static str, usize)]| -> Vec<(&'static str, String)> {
+            cols.iter()
+                .filter_map(|(c, i)| {
+                    record
+                        .get(*i)
+                        .map(str::trim)
+                        .filter(|v| v.chars().any(char::is_alphanumeric))
+                        .map(|v| (*c, v.to_string()))
+                })
+                .collect()
         };
-        let value: String = match pick(long_idx)
-            .or_else(|| pick(short_idx))
-            .or_else(|| pick(display_idx))
-        {
-            Some(v) => v.to_string(),
-            // No combined name — synthesize the LOINC fully-specified name from
-            // the translated axis columns (e.g. es-ES, it-IT). Trailing empty
-            // axes are dropped so a partly-populated row doesn't render dangling
-            // `:` separators; interior gaps are kept to preserve axis position.
-            None => {
-                let mut axes: Vec<&str> = axis_idxs
-                    .iter()
-                    .map(|&i| record.get(i).unwrap_or("").trim())
-                    .collect();
-                while axes.last().is_some_and(|s| s.is_empty()) {
-                    axes.pop();
-                }
-                axes.join(":")
-            }
-        };
-        // A synthesized FSN of only empty axes collapses to ":::::" — treat
-        // anything without an alphanumeric character as no translation.
-        if !value.chars().any(|c| c.is_alphanumeric()) {
+        let names = pick(&name_idxs);
+        let axes = pick(&axis_idxs);
+        if names.is_empty() && axes.is_empty() {
             continue;
         }
-        rows.push((code, value));
+        rows.push(VariantRow { code, names, axes });
     }
     Ok(rows)
+}
+
+/// `ConsumerName.csv`: (LOINC code, consumer name).
+fn parse_consumer_names(
+    reader: impl std::io::Read,
+    errors: &mut Vec<String>,
+) -> Result<Vec<(String, String)>, HtsError> {
+    let mut rdr = csv::ReaderBuilder::new().flexible(true).from_reader(reader);
+    let headers = rdr
+        .headers()
+        .map_err(|e| {
+            HtsError::InvalidRequest(format!("Cannot read ConsumerName.csv headers: {e}"))
+        })?
+        .clone();
+    let (Ok(code_idx), Ok(name_idx)) = (
+        find_col(&headers, "LoincNumber"),
+        find_col(&headers, "ConsumerName"),
+    ) else {
+        errors.push("ConsumerName.csv: no LoincNumber/ConsumerName columns — skipped".into());
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for result in rdr.records() {
+        let record = result
+            .map_err(|e| HtsError::InvalidRequest(format!("ConsumerName.csv record error: {e}")))?;
+        let code = record.get(code_idx).unwrap_or("").trim();
+        let name = record.get(name_idx).unwrap_or("").trim();
+        if !code.is_empty() && !name.is_empty() {
+            out.push((code.to_string(), name.to_string()));
+        }
+    }
+    Ok(out)
 }
 
 /// Render a `" (fr-FR: 3, de-DE: 2)"`-style suffix for import logging, or an
@@ -1382,6 +1549,7 @@ fn parse_loinc_table(
         .or_else(|_| find_col(&headers, "ShortName"))
         .ok();
     let status_idx = find_col(&headers, "STATUS").ok();
+    let notice_idx = find_col(&headers, "EXTERNAL_COPYRIGHT_NOTICE").ok();
     let prop_idxs: Vec<(&'static str, usize)> = LOINC_STRING_PROPERTIES
         .iter()
         .filter_map(|p| find_col(&headers, p).ok().map(|i| (*p, i)))
@@ -1422,21 +1590,32 @@ fn parse_loinc_table(
             .unwrap_or("ACTIVE")
             .to_string();
 
-        let props = prop_idxs
+        let mut props: Vec<(&'static str, String)> = prop_idxs
             .iter()
             .filter_map(|(p, i)| {
                 let v = record.get(*i).map(str::trim).unwrap_or("");
                 (!v.is_empty()).then(|| (*p, v.to_string()))
             })
             .collect();
+        // The `copyright` filter of the official LOINC CodeSystem.
+        if let Some(i) = notice_idx {
+            let third_party = record.get(i).is_some_and(|v| !v.trim().is_empty());
+            let holder = if third_party { "3rdParty" } else { "LOINC" };
+            props.push(("copyright", holder.to_string()));
+        }
 
-        let alternates: Vec<String> = short_idx
-            .and_then(|i| record.get(i))
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(&display))
-            .map(str::to_string)
-            .into_iter()
-            .collect();
+        let column = |idx: Option<usize>| {
+            idx.and_then(|i| record.get(i))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
+        let alternates: Vec<OwnedDesignation> = [
+            ("LONG_COMMON_NAME", column(long_idx)),
+            ("SHORTNAME", column(short_idx)),
+        ]
+        .into_iter()
+        .filter_map(|(use_code, v)| v.map(|v| english(use_code, v)))
+        .collect();
 
         concepts.insert(
             code,
@@ -1445,6 +1624,7 @@ fn parse_loinc_table(
                 status,
                 props,
                 alternates,
+                row: record_no,
             },
         );
     }
@@ -1452,7 +1632,9 @@ fn parse_loinc_table(
     Ok(concepts)
 }
 
-type HierarchyResult = (HashMap<String, String>, Vec<(String, String)>);
+/// The hierarchy's codes with their texts, in the order it first names them,
+/// and its (child, parent) edges.
+type HierarchyResult = (Vec<(String, String)>, Vec<(String, String)>);
 
 fn parse_hierarchy(
     reader: impl std::io::Read,
@@ -1469,7 +1651,19 @@ fn parse_hierarchy(
     let parent_idx = find_col(&headers, "IMMEDIATE_PARENT")?;
     let text_idx = find_col(&headers, "CODE_TEXT").ok();
 
-    let mut concepts: HashMap<String, String> = HashMap::new();
+    let mut concepts: Vec<(String, String)> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut note = |code: &str, text: &str| match index.get(code) {
+        Some(&i) => {
+            if concepts[i].1.is_empty() {
+                concepts[i].1 = text.to_string();
+            }
+        }
+        None => {
+            index.insert(code.to_string(), concepts.len());
+            concepts.push((code.to_string(), text.to_string()));
+        }
+    };
     let mut edges: Vec<(String, String)> = Vec::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
     let mut record_no: usize = 0;
@@ -1493,11 +1687,11 @@ fn parse_hierarchy(
             .trim()
             .to_string();
 
-        concepts.entry(code.clone()).or_insert(text);
+        note(&code, &text);
 
         let parent = record.get(parent_idx).unwrap_or("").trim().to_string();
         if !parent.is_empty() {
-            concepts.entry(parent.clone()).or_default();
+            note(&parent, "");
             let edge = (code, parent);
             if seen.insert(edge.clone()) {
                 edges.push(edge);
@@ -1505,6 +1699,7 @@ fn parse_hierarchy(
         }
     }
 
+    drop(note);
     Ok((concepts, edges))
 }
 
@@ -1660,7 +1855,10 @@ fn parse_answer_lists(
             ));
             continue;
         }
-        let list = lists.entry(ll).or_default();
+        let list = lists.entry(ll).or_insert_with(|| AnswerList {
+            row: n,
+            ..Default::default()
+        });
         if list.name.is_empty() {
             list.name = field(&record, name_idx);
         }
@@ -1770,6 +1968,11 @@ LOINC_NUM,COMPONENT,PROPERTY,TIME_ASPCT,SYSTEM,SCALE_TYP,METHOD_TYP,CLASS,SHORTN
 2160-0,Creatinina,MCnc,Punto temporal,Suero o Plasma,Cuant,,,,,,\r\n\
 718-7,Hemoglobina,MCnc,Punto temporal,Sangre,Cuant,,,,,,\r\n";
 
+    const LV_ES_CSV: &str = "\
+LOINC_NUM,COMPONENT,LONG_COMMON_NAME\r\n\
+2160-0,Creatinina,Creatinina [Masa/volumen] en Suero o Plasma\r\n\
+718-7,Hemoglobina,Hemoglobina [Masa/volumen] en Sangre\r\n";
+
     const LV_FR_CSV: &str = "\
 LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
 2160-0,Créatinine,Créatinine [Masse/volume] dans le sérum ou le plasma,Créat SerPl\r\n\
@@ -1852,7 +2055,7 @@ LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
                     .unwrap();
                 zip.write_all(LV_DE_CSV.as_bytes()).unwrap();
             }
-            // Spanish variants (axes-synthesized, 2 rows each): es-AR, es-ES, es-MX.
+            // Spanish variants (LONG_COMMON_NAME, 2 rows each): es-AR, es-ES, es-MX.
             for fname in [
                 "esAR92LinguisticVariant.csv",
                 "esES91LinguisticVariant.csv",
@@ -1860,7 +2063,7 @@ LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
             ] {
                 zip.start_file(format!("AccessoryFiles/LinguisticVariants/{fname}"), opts)
                     .unwrap();
-                zip.write_all(LV_ES_AXES_CSV.as_bytes()).unwrap();
+                zip.write_all(LV_ES_CSV.as_bytes()).unwrap();
             }
 
             zip.finish().unwrap();
@@ -1881,15 +2084,24 @@ LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
     fn count_translations(backend: &SqliteTerminologyBackend) -> i64 {
         let conn = backend.pool().get().unwrap();
         conn.query_row(
-            "SELECT COUNT(*) FROM concept_designations WHERE language IS NOT 'en-US'",
+            "SELECT COUNT(*) FROM concept_designations WHERE language IS NOT 'en-US'
+               AND (use_code IS NULL OR use_code = 'LONG_COMMON_NAME')",
             [],
             |row| row.get(0),
         )
         .unwrap_or(0)
     }
 
+    /// The `en-US` short names (the backfill writes them without a use).
     fn count_english_alternates(backend: &SqliteTerminologyBackend) -> i64 {
-        count_rows(backend, "concept_designations") - count_translations(backend)
+        let conn = backend.pool().get().unwrap();
+        conn.query_row(
+            "SELECT COUNT(*) FROM concept_designations WHERE language = 'en-US'
+               AND (use_code IS NULL OR use_code = 'SHORTNAME')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0)
     }
 
     // ── Parser unit tests ─────────────────────────────────────────────────────
@@ -1929,13 +2141,18 @@ LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
         let concepts = parse_loinc_table(csv.as_bytes(), &mut errors).unwrap();
         let calcium = &concepts["17861-6"];
         assert_eq!(calcium.display, "Calcium [Mass/volume] in Serum or Plasma");
-        assert_eq!(calcium.alternates, vec!["Calcium SerPl-mCnc".to_string()]);
-        assert!(
-            concepts["1-8"].alternates.is_empty(),
-            "a short name equal to the display is dropped"
+        assert_eq!(
+            calcium.alternates,
+            vec![
+                english(
+                    "LONG_COMMON_NAME",
+                    "Calcium [Mass/volume] in Serum or Plasma"
+                ),
+                english("SHORTNAME", "Calcium SerPl-mCnc"),
+            ],
+            "each name is a designation, used as the column it comes from"
         );
-        let designations = english_designations(&calcium.alternates);
-        assert!(designations.iter().all(|d| d.language == "en-US"));
+        assert_eq!(concepts["1-8"].alternates.len(), 2);
     }
 
     #[test]
@@ -1960,8 +2177,61 @@ LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
         let mut errors = Vec::new();
         let (concepts, edges) = parse_hierarchy(HIERARCHY_CSV.as_bytes(), &mut errors).unwrap();
         assert_eq!(concepts.len(), 5);
-        assert_eq!(concepts["LP7786-3"], "Laboratory");
+        let text = |code: &str| {
+            concepts
+                .iter()
+                .find(|(c, _)| c == code)
+                .map(|(_, t)| t.as_str())
+        };
+        assert_eq!(text("LP7786-3"), Some("Laboratory"));
         assert_eq!(edges.len(), 4);
+    }
+
+    /// A code the hierarchy lists under several parents keeps them all.
+    #[tokio::test]
+    async fn import_keeps_every_parent_of_a_code() {
+        const TWO_PARENTS: &str = "\
+PATH_TO_ROOT,SEQUENCE,IMMEDIATE_PARENT,CODE,CODE_TEXT\r\n\
+LP7786-3,1,,LP7786-3,Laboratory\r\n\
+LP7786-3.LP29693-6,1,LP7786-3,LP29693-6,Chemistry\r\n\
+LP7786-3.LP10156-0,2,LP7786-3,LP10156-0,Hematology\r\n\
+LP7786-3.LP29693-6.2160-0,1,LP29693-6,2160-0,Creatinine\r\n\
+LP7786-3.LP10156-0.2160-0,1,LP10156-0,2160-0,Creatinine\r\n";
+        let tmp = NamedTempFile::with_suffix(".zip").unwrap();
+        {
+            let mut zip = zip::ZipWriter::new(tmp.reopen().unwrap());
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("LoincTable.csv", opts).unwrap();
+            zip.write_all(LOINC_TABLE_CSV.as_bytes()).unwrap();
+            zip.start_file("MultiAxialHierarchy.csv", opts).unwrap();
+            zip.write_all(TWO_PARENTS.as_bytes()).unwrap();
+            zip.finish().unwrap();
+        }
+        let backend = SqliteTerminologyBackend::in_memory().unwrap();
+        let ctx = TenantContext::system();
+        import_loinc_csv(
+            &backend,
+            &ctx,
+            tmp.path(),
+            500,
+            false,
+            &LanguageFilter::default(),
+        )
+        .await
+        .unwrap();
+        let conn = backend.pool().get().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT parent_code FROM concept_hierarchy WHERE child_code = '2160-0'
+                 ORDER BY parent_code",
+            )
+            .unwrap();
+        let parents: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(parents, ["LP10156-0", "LP29693-6"]);
     }
 
     #[test]
@@ -2002,6 +2272,17 @@ LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
             )
             .ok();
         assert_eq!(definition.as_deref(), Some("STATUS:DEPRECATED"));
+        let inactive: Vec<String> = conn
+            .prepare(
+                "SELECT c.code FROM concept_properties p JOIN concepts c ON c.id = p.concept_id
+                  WHERE p.property = 'inactive' AND p.value = 'true'",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(inactive, ["99999-9"]);
     }
 
     #[tokio::test]
@@ -2133,6 +2414,37 @@ LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
         assert_eq!((stats.concepts, stats.value_sets), (11, 1));
         assert_eq!(count_rows(&backend, "concepts"), 11);
 
+        // Stored (and so expanded) by kind, then as the release lists them:
+        // Loinc.csv's terms, Part.csv's parts, the parts only the hierarchy
+        // has, AnswerList.csv's lists, then their answers.
+        {
+            let conn = backend.pool().get().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT code FROM concepts ORDER BY id")
+                .unwrap();
+            let order: Vec<String> = stmt
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(
+                order,
+                [
+                    "2160-0",
+                    "718-7",
+                    "99999-9",
+                    "LP29693-6",
+                    "LP999-1",
+                    "LP7786-3",
+                    "LP10156-0",
+                    "LL1-1",
+                    "LL2-2",
+                    "LA33-6",
+                    "LA32-8"
+                ]
+            );
+        }
+
         let lookup = |code: &str| LookupRequest {
             system: "http://loinc.org".into(),
             code: code.into(),
@@ -2140,9 +2452,18 @@ LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
         };
         let part = backend.lookup(&ctx, lookup("LP999-1")).await.unwrap();
         assert_eq!(part.display.as_deref(), Some("Oldthing"));
-        // The hierarchy's display stays for a part it already has.
+        // A part's display is its PartName, also for a part the hierarchy
+        // names by a longer text; its PartDisplayName is a designation.
         let chem = backend.lookup(&ctx, lookup("LP29693-6")).await.unwrap();
-        assert_eq!(chem.display.as_deref(), Some("Chemistry"));
+        assert_eq!(chem.display.as_deref(), Some("Chem"));
+        assert!(
+            chem.designations
+                .iter()
+                .any(|d| d.value == "Chemistry (part file)"
+                    && d.use_code.as_deref() == Some("DisplayName")),
+            "{:?}",
+            chem.designations
+        );
         let term = backend.lookup(&ctx, lookup("2160-0")).await.unwrap();
         assert!(
             term.properties
@@ -2360,19 +2681,26 @@ LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
         )
         .unwrap();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].0, "2160-0");
+        assert_eq!(rows[0].code, "2160-0");
         assert_eq!(
-            rows[0].1,
-            "Créatinine [Masse/volume] dans le sérum ou le plasma"
+            rows[0].names,
+            vec![
+                (
+                    "LONG_COMMON_NAME",
+                    "Créatinine [Masse/volume] dans le sérum ou le plasma".to_string()
+                ),
+                ("SHORTNAME", "Créat SerPl".to_string()),
+            ]
         );
+        assert_eq!(rows[0].axes, vec![("COMPONENT", "Créatinine".to_string())]);
         assert!(errors.is_empty());
     }
 
     #[test]
-    fn parse_linguistic_variant_synthesizes_display_from_axes() {
-        // es-ES / it-IT only populate the axis columns; the display must be the
-        // fully-specified name built from the populated axes (regression: these
-        // variants used to import zero designations).
+    fn parse_linguistic_variant_keeps_axes_without_composing_a_name() {
+        // es-ES / it-IT only populate the axis columns: no name is composed
+        // from them (LOINC gives none); each translated axis becomes a
+        // PartName of the term's part for that axis.
         let mut errors = Vec::new();
         let rows = parse_linguistic_variant(
             LV_ES_AXES_CSV.as_bytes(),
@@ -2381,11 +2709,17 @@ LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
         )
         .unwrap();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].0, "2160-0");
-        // Trailing empty axis (METHOD_TYP) is dropped — no dangling separator.
+        assert_eq!(rows[0].code, "2160-0");
+        assert!(rows[0].names.is_empty());
         assert_eq!(
-            rows[0].1,
-            "Creatinina:MCnc:Punto temporal:Suero o Plasma:Cuant"
+            rows[0].axes,
+            vec![
+                ("COMPONENT", "Creatinina".to_string()),
+                ("PROPERTY", "MCnc".to_string()),
+                ("TIME_ASPCT", "Punto temporal".to_string()),
+                ("SYSTEM", "Suero o Plasma".to_string()),
+                ("SCALE_TYP", "Cuant".to_string()),
+            ]
         );
         assert!(errors.is_empty());
     }
@@ -2526,7 +2860,8 @@ LOINC_NUM,COMPONENT,LONG_COMMON_NAME,SHORTNAME\r\n\
         let conn = backend.pool().get().unwrap();
         let count = |lang: &str| -> i64 {
             conn.query_row(
-                "SELECT COUNT(*) FROM concept_designations WHERE language = ?1",
+                "SELECT COUNT(*) FROM concept_designations WHERE language = ?1
+                   AND use_code = 'LONG_COMMON_NAME'",
                 [lang],
                 |r| r.get(0),
             )

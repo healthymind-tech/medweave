@@ -17,7 +17,7 @@ use crate::types::{
     ValidateCodeResponse,
 };
 
-use super::value_set::cs_property_local_codes;
+use super::value_set::{cs_abstract_property_codes, cs_property_local_codes};
 use super::{
     PG_LOOKUP_RESPONSE_CACHE_MAX, PG_SUBSUMES_RESPONSE_CACHE_MAX, PostgresTerminologyBackend,
     ResolvedMetaCache, error_chain,
@@ -75,8 +75,45 @@ fn lookup_cache_key(req: &LookupRequest) -> Option<String> {
     ))
 }
 
+impl PostgresTerminologyBackend {
+    /// Storage id of the SNOMED CT edition `url` (and `version`) names.
+    async fn snomed_system_id(
+        &self,
+        client: &super::PgClient,
+        url: &str,
+        version: Option<&str>,
+    ) -> Result<Option<String>, HtsError> {
+        let key = (url.to_owned(), version.map(str::to_owned));
+        let map = &self.meta.snomed_system_id;
+        if let Some(hit) = map.read().ok().and_then(|g| g.get(&key).cloned()) {
+            return Ok(hit);
+        }
+        let id = crate::snomed::store::system_id_pg(client, url, version).await?;
+        if let Ok(mut w) = map.write() {
+            crate::backends::bounded_cache_insert(&mut *w, key, id.clone(), 1_000);
+        }
+        Ok(id)
+    }
+}
+
 #[async_trait]
 impl CodeSystemOperations for PostgresTerminologyBackend {
+    async fn find_stored(
+        &self,
+        ctx: &TenantContext,
+        query: ResourceSearchQuery,
+    ) -> Result<Vec<serde_json::Value>, HtsError> {
+        let generation = match self.meta.resources.get("CodeSystem", &query) {
+            Ok(hit) => return Ok(hit),
+            Err(generation) => generation,
+        };
+        let found = self.search(ctx, query.clone()).await?;
+        self.meta
+            .resources
+            .insert(generation, "CodeSystem", &query, &found);
+        Ok(found)
+    }
+
     async fn snomed_model(
         &self,
         _ctx: &TenantContext,
@@ -88,7 +125,7 @@ impl CodeSystemOperations for PostgresTerminologyBackend {
             .get()
             .await
             .map_err(|e| HtsError::StorageError(format!("Pool error: {}", error_chain(&e))))?;
-        match crate::snomed::store::system_id_pg(&client, url, version).await? {
+        match self.snomed_system_id(&client, url, version).await? {
             Some(id) => crate::snomed::store::load_pg(&client, &id).await,
             None => Ok(None),
         }
@@ -106,15 +143,28 @@ impl CodeSystemOperations for PostgresTerminologyBackend {
             .get()
             .await
             .map_err(|e| HtsError::StorageError(format!("Pool error: {}", error_chain(&e))))?;
-        match crate::snomed::store::system_id_pg(&client, url, version).await? {
+        match self.snomed_system_id(&client, url, version).await? {
             Some(id) => crate::snomed::store::concepts_pg(&client, &id, codes).await,
             None => Ok(std::collections::HashMap::new()),
         }
     }
 
-    async fn lookup(
+    async fn ndc_query(
         &self,
         _ctx: &TenantContext,
+        q: crate::ndc::NdcQuery,
+    ) -> Result<crate::ndc::NdcAnswer, HtsError> {
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| HtsError::StorageError(format!("Pool error: {}", error_chain(&e))))?;
+        crate::ndc::store::pg::query(&client, &q).await
+    }
+
+    async fn lookup(
+        &self,
+        ctx: &TenantContext,
         req: LookupRequest,
     ) -> Result<LookupResponse, HtsError> {
         if req.expression.is_some() {
@@ -136,6 +186,10 @@ impl CodeSystemOperations for PostgresTerminologyBackend {
             }
         }
 
+        let own_language = match req.display_language {
+            Some(_) => self.code_system_language(ctx, &req.system).await?,
+            None => None,
+        };
         let client = self
             .pool
             .get()
@@ -237,8 +291,9 @@ impl CodeSystemOperations for PostgresTerminologyBackend {
         // then a stored dialect of the requested tag (`de` → `de-CH`), then
         // truncations of the requested tag (`de-DE` → `de`).
         let display = if let Some(lang) = req.display_language.as_deref() {
-            crate::language::best_lang_match_index(
+            crate::language::translation_index(
                 lang,
+                own_language.as_deref(),
                 all_designations.iter().map(|d| d.language.as_deref()),
             )
             .map(|idx| all_designations[idx].value.clone())
@@ -313,7 +368,7 @@ impl CodeSystemOperations for PostgresTerminologyBackend {
             Ok((id, _, version)) => (id, version),
             Err(HtsError::NotFound(_)) => {
                 let text = format!(
-                    "A definition for CodeSystem {system} could not be found, so the code cannot be validated"
+                    "A definition for CodeSystem '{system}' could not be found, so the code cannot be validated"
                 );
                 return Ok(ValidateCodeResponse {
                     result: false,
@@ -615,7 +670,8 @@ impl CodeSystemOperations for PostgresTerminologyBackend {
             .cq_opt(&sql, &[&url])
             .await
             .map_err(|e| HtsError::StorageError(error_chain(&e)))?;
-        let lang = row.and_then(|r| r.get::<_, Option<String>>(0));
+        let lang =
+            crate::language::own_language(url, row.and_then(|r| r.get::<_, Option<String>>(0)));
         if let Ok(mut w) = self.meta.cs_language.write() {
             crate::backends::bounded_cache_insert(
                 &mut *w,
@@ -633,6 +689,21 @@ impl CodeSystemOperations for PostgresTerminologyBackend {
         req: &crate::explore::ExploreRequest,
     ) -> Result<serde_json::Value, HtsError> {
         self.explore_impl(req).await
+    }
+
+    async fn stored_spelling(
+        &self,
+        _ctx: &TenantContext,
+        url: &str,
+        version: Option<&str>,
+        code: &str,
+    ) -> Result<Option<String>, HtsError> {
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| HtsError::StorageError(format!("Pool error: {}", error_chain(&e))))?;
+        super::value_set::stored_spelling(&client, &self.meta, url, version, code).await
     }
 
     async fn code_system_is_hierarchical(
@@ -805,26 +876,28 @@ impl CodeSystemOperations for PostgresTerminologyBackend {
         // → local-code mapping when available; always fall back to the
         // canonical name so a CS that never declares property[] still
         // reports correctly. Mirrors sqlite/code_system.rs:980-1012.
-        let abstract_codes =
-            cs_property_local_codes(&client, &self.meta, system_url, "notSelectable").await;
+        let abstract_codes = cs_abstract_property_codes(&client, &self.meta, system_url).await;
         let inactive_codes =
             cs_property_local_codes(&client, &self.meta, system_url, "inactive").await;
 
+        // By system id and property name only, so that PostgreSQL has two
+        // tables to plan; the values are checked below.
+        let ids = self.system_ids_for_url(&client, system_url).await?;
+        let mut names: Vec<&str> = abstract_codes
+            .iter()
+            .chain(&inactive_codes)
+            .map(String::as_str)
+            .collect();
+        names.push("status");
         let rows = client
             .cq(
                 "SELECT c.code, cp.property, cp.value
-                 FROM concept_properties cp
-                 JOIN concepts c ON c.id = cp.concept_id
-                 JOIN code_systems s ON s.id = c.system_id
-                 WHERE s.url = $1
-                   AND c.code = ANY($2)
-                   AND (
-                       (cp.property = ANY($3) AND cp.value = 'true')
-                    OR (cp.property = ANY($4) AND cp.value = 'true')
-                    OR (cp.property = 'status'
-                        AND cp.value IN ('retired', 'inactive'))
-                   )",
-                &[&system_url, &codes, &abstract_codes, &inactive_codes],
+                 FROM concepts c
+                 JOIN concept_properties cp ON cp.concept_id = c.id
+                 WHERE c.system_id = ANY($1::text[])
+                   AND c.code = ANY($2::text[])
+                   AND cp.property = ANY($3::text[])",
+                &[&ids, &codes, &names],
             )
             .await
             .map_err(|e| HtsError::StorageError(error_chain(&e)))?;
@@ -834,6 +907,15 @@ impl CodeSystemOperations for PostgresTerminologyBackend {
         for row in rows {
             let code: String = row.get(0);
             let property: String = row.get(1);
+            let value: Option<String> = row.get(2);
+            let set = match (property.as_str(), value.as_deref()) {
+                (p, Some("true")) => abstract_codes.iter().chain(&inactive_codes).any(|c| c == p),
+                ("status", Some("retired" | "inactive")) => true,
+                _ => false,
+            };
+            if !set {
+                continue;
+            }
             // `deprecated` is intentionally excluded: per the FHIR
             // concept-properties IG, deprecated codes are discouraged but
             // still active (act-class expansion fixtures rely on this —
@@ -1653,7 +1735,10 @@ impl PostgresTerminologyBackend {
         // Mirrors the SQLite twin: bare or `|version`-qualified target match,
         // one row per supplement URL in precedence order.
         let sql = format!(
-            "SELECT url, version FROM code_systems \
+            "SELECT url, version, resource_json->>'supplements', \
+                    (resource_json->'extension')::text, \
+                    (resource_json->>'caseSensitive')::boolean \
+             FROM code_systems \
              WHERE content = 'supplement' \
                AND ((resource_json->>'supplements') = $1 \
                     OR (resource_json->>'supplements') LIKE $1 || '|%') \
@@ -1668,19 +1753,30 @@ impl PostgresTerminologyBackend {
         for r in rows {
             let url: String = r.get(0);
             let version: Option<String> = r.get(1);
+            let supplements: Option<String> = r.get(2);
+            let extension: Option<String> = r.get(3);
+            let case_sensitive: Option<bool> = r.get(4);
             if out
                 .iter()
                 .any(|s| s.supplement_canonical.split('|').next() == Some(url.as_str()))
             {
                 continue;
             }
-            out.push(SupplementInfo {
-                target_url: system_url.to_owned(),
-                supplement_canonical: match version {
-                    Some(v) => format!("{url}|{v}"),
-                    None => url,
-                },
-            });
+            out.push(
+                SupplementInfo {
+                    target_url: system_url.to_owned(),
+                    supplement_canonical: match version {
+                        Some(v) => format!("{url}|{v}"),
+                        None => url,
+                    },
+                    ..Default::default()
+                }
+                .with_meta(
+                    supplements.as_deref(),
+                    extension.as_deref(),
+                    case_sensitive,
+                ),
+            );
         }
         Ok(out)
     }
@@ -1836,7 +1932,9 @@ impl PostgresTerminologyBackend {
             .map_err(|e| HtsError::StorageError(format!("Pool error: {}", error_chain(&e))))?;
 
         let sql = format!(
-            "SELECT content, version, resource_json->>'supplements' \
+            "SELECT content, version, resource_json->>'supplements', \
+                    (resource_json->'extension')::text, \
+                    (resource_json->>'caseSensitive')::boolean \
              FROM code_systems \
              WHERE url = $1 \
              ORDER BY {} LIMIT 1",
@@ -1853,16 +1951,39 @@ impl PostgresTerminologyBackend {
         }
         let version: Option<String> = r.get(1);
         let target: Option<String> = r.get(2);
-        let Some(target_url) = target else {
+        let extension: Option<String> = r.get(3);
+        let case_sensitive: Option<bool> = r.get(4);
+        let Some(target) = target else {
             return Ok(None);
         };
+        // A supplement of `url|version` does not apply to a code system that
+        // is only stored at other versions.
+        let target_url = crate::tx_resources::bare(&target).to_owned();
+        if let Some((_, pinned)) = target.split_once('|') {
+            let applies: bool = client
+                .cq_one(
+                    "SELECT EXISTS(SELECT 1 FROM code_systems WHERE url = $1 AND version = $2)
+                         OR NOT EXISTS(SELECT 1 FROM code_systems WHERE url = $1)",
+                    &[&target_url, &pinned],
+                )
+                .await
+                .map_err(|e| HtsError::StorageError(error_chain(&e)))?
+                .get(0);
+            if !applies {
+                return Ok(None);
+            }
+        }
         let supplement_canonical = match version {
             Some(v) => format!("{supplement_url}|{v}"),
             None => supplement_url.to_owned(),
         };
-        Ok(Some(SupplementInfo {
-            target_url,
-            supplement_canonical,
-        }))
+        Ok(Some(
+            SupplementInfo {
+                target_url,
+                supplement_canonical,
+                ..Default::default()
+            }
+            .with_meta(Some(&target), extension.as_deref(), case_sensitive),
+        ))
     }
 }

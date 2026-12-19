@@ -37,8 +37,8 @@ use super::params::{
 /// forms for reverse translation) — but this handler only ever read the scalar pair, so
 /// a spec-legal `coding` request was rejected as "Missing required parameter". See #287.
 ///
-/// A CodeableConcept may carry several codings; the first is used, matching how
-/// `$validate-code` treats the same input.
+/// A CodeableConcept may carry several codings; [`process_translate`] tries them
+/// one at a time, so here it has at most one.
 fn coding_pair(params: &[Value], coding_name: &str, cc_name: &str) -> Option<(String, String)> {
     if let Some((system, code, _display)) = extract_coding(params, coding_name) {
         return Some((system, code));
@@ -76,6 +76,115 @@ pub(crate) async fn process_translate<B: TerminologyBackend>(
     state: &AppState<B>,
     params: Vec<Value>,
 ) -> Result<Value, HtsError> {
+    const CONCEPTS: [&str; 3] = [
+        "codeableConcept",
+        "sourceCodeableConcept",
+        "targetCodeableConcept",
+    ];
+    // Each coding of a CodeableConcept is translated and the answers are
+    // combined (as tx.fhir.org does): every translation found; the messages
+    // and issues of the codings that translated, or of all when none did.
+    let codings = params.iter().enumerate().find_map(|(i, p)| {
+        let name = p.get("name")?.as_str()?;
+        let codings = p["valueCodeableConcept"]["coding"].as_array()?;
+        (CONCEPTS.contains(&name) && codings.len() > 1).then(|| (i, codings.clone()))
+    });
+    let Some((index, codings)) = codings else {
+        return translate_one(state, params).await;
+    };
+    let mut answers = Vec::with_capacity(codings.len());
+    for coding in codings {
+        let mut params = params.clone();
+        params[index]["valueCodeableConcept"]["coding"] = json!([coding]);
+        answers.push(translate_one(state, params).await?);
+    }
+    Ok(combine_answers(answers))
+}
+
+/// One answer from the answers for each coding of a CodeableConcept.
+fn combine_answers(mut answers: Vec<Value>) -> Value {
+    if answers.len() == 1 {
+        return answers.remove(0);
+    }
+    let translated_of = |a: &Value| {
+        a["parameter"].as_array().is_some_and(|ps| {
+            ps.iter()
+                .any(|p| p["name"] == "result" && p["valueBoolean"] == true)
+        })
+    };
+    let translated = answers.iter().any(translated_of);
+    let mut parameter: Vec<Value> = Vec::new();
+    let mut messages: Vec<String> = Vec::new();
+    let mut issues: Vec<Value> = Vec::new();
+    for a in &answers {
+        let counts = !translated || translated_of(a);
+        for p in a["parameter"].as_array().into_iter().flatten() {
+            match p["name"].as_str() {
+                Some("result") => {}
+                Some("message") => {
+                    if let Some(m) = p["valueString"].as_str()
+                        && counts
+                        && !messages.iter().any(|x| x == m)
+                    {
+                        messages.push(m.to_string());
+                    }
+                }
+                Some("issues") => {
+                    if !translated {
+                        for i in p["resource"]["issue"].as_array().into_iter().flatten() {
+                            if !issues
+                                .iter()
+                                .any(|x| x["details"]["text"] == i["details"]["text"])
+                            {
+                                issues.push(i.clone());
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    if !parameter.contains(p) {
+                        parameter.push(p.clone());
+                    }
+                }
+            }
+        }
+    }
+    if !messages.is_empty() {
+        parameter.push(json!({"name": "message", "valueString": messages.join("; ")}));
+    }
+    if !issues.is_empty() {
+        parameter.push(json!({"name": "issues",
+            "resource": {"resourceType": "OperationOutcome", "issue": issues}}));
+    }
+    parameter.push(json!({"name": "result", "valueBoolean": translated}));
+    json!({"resourceType": "Parameters", "parameter": parameter})
+}
+
+/// An issue saying why a ConceptMap gave no translation (tx.fhir.org
+/// `TRANSLATE_CONCEPTMAP_*`).
+fn map_issue(message_id: &str, code: &str, tx_code: &str, text: String) -> Value {
+    json!({
+        "extension": [{
+            "url": "http://hl7.org/fhir/StructureDefinition/operationoutcome-message-id",
+            "valueString": message_id,
+        }],
+        "severity": "error",
+        "code": code,
+        "details": {
+            "coding": [{"system": "http://hl7.org/fhir/tools/CodeSystem/tx-issue-type", "code": tx_code}],
+            "text": text,
+        },
+    })
+}
+
+async fn translate_one<B: TerminologyBackend>(
+    state: &AppState<B>,
+    params: Vec<Value>,
+) -> Result<Value, HtsError> {
+    // The concept maps a SNOMED CT edition implies by its content.
+    if let Some(answer) = crate::snomed::translate::implicit(state, &params).await? {
+        return Ok(answer);
+    }
     // Canonical `X|V` spellings: the ConceptMap `url` promotes its version to
     // `conceptMapVersion`, the source `system` to `version`. The ValueSet /
     // target-system canonicals have no companion version parameter in the
@@ -84,7 +193,14 @@ pub(crate) async fn process_translate<B: TerminologyBackend>(
     normalize_canonical_params(&mut params, "url", Some("conceptMapVersion"))?;
     normalize_canonical_params(&mut params, "system", Some("version"))?;
     normalize_canonical_params(&mut params, "sourceSystem", Some("version"))?;
-    for name in ["source", "target", "targetSystem", "targetsystem"] {
+    for name in [
+        "source",
+        "sourceScope",
+        "target",
+        "targetScope",
+        "targetSystem",
+        "targetsystem",
+    ] {
         normalize_canonical_params(&mut params, name, None)?;
     }
     // R4 names: `code`, `system`. R5 names: `sourceCode`, `sourceSystem`,
@@ -186,9 +302,29 @@ pub(crate) async fn process_translate<B: TerminologyBackend>(
         )
         .await?;
         if hits.is_empty() {
-            return Err(HtsError::NotFound(format!(
-                "ConceptMap not found: {url}|{want}"
-            )));
+            return Ok(unknown_map_response(&format!("{url}|{want}"), &req));
+        }
+    }
+    // A map named by `url` that is not known: no translation, and an issue
+    // saying why. The request is well formed, so this is not an error.
+    if let (Some(url), None, false) = (
+        req.url.as_deref(),
+        find_str_param(&params, "conceptMapVersion"),
+        url_from_request,
+    ) {
+        let known = !ConceptMapOperations::search(
+            state.backend(),
+            &ctx,
+            crate::types::ResourceSearchQuery {
+                url: Some(url.to_string()),
+                count: Some(1),
+                ..Default::default()
+            },
+        )
+        .await?
+        .is_empty();
+        if !known {
+            return Ok(unknown_map_response(url, &req));
         }
     }
 
@@ -342,6 +478,35 @@ pub(crate) async fn process_translate<B: TerminologyBackend>(
         }
     });
 
+    // Only translations from and into the value sets the caller asked for.
+    let source_scope = find_str_param(&params, "sourceScope").or(source_vs.clone());
+    let target_scope = find_str_param(&params, "targetScope").or(target_vs.clone());
+    // (map, concept) of the translations the target scope left out.
+    let mut dropped_by_target: Vec<(String, String)> = Vec::new();
+    for (scope, on_source) in [(source_scope, true), (target_scope.clone(), false)] {
+        let Some(scope) = scope else { continue };
+        let mut kept = Vec::with_capacity(matches.len());
+        for m in matches {
+            let concept = if on_source {
+                Some(&m.source_concept)
+            } else {
+                m.concept.as_ref()
+            };
+            let named =
+                concept.and_then(|c| Some((str_field(c, &["system"])?, str_field(c, &["code"])?)));
+            let inside = match named {
+                Some((system, code)) => in_value_set(state, &ctx, bare(&scope), system, code).await,
+                None => true,
+            };
+            if inside {
+                kept.push(m);
+            } else if !on_source && let Some((system, code)) = named {
+                dropped_by_target.push((m.origin.clone(), format!("{system}#{code}")));
+            }
+        }
+        matches = kept;
+    }
+
     // ── Build FHIR Parameters response ─────────────────────────────────────
     let mut parameter: Vec<Value> = Vec::with_capacity(matches.len() + 2);
     let result = matches
@@ -350,8 +515,152 @@ pub(crate) async fn process_translate<B: TerminologyBackend>(
     for m in &matches {
         parameter.push(json!({"name": "match", "part": match_parts(m)}));
     }
+    // A target the map states that is not a code of its (known) code system
+    // is still reported as the map has it, with an `error` for it.
+    for m in &matches {
+        let Some(concept) = m.concept.as_ref() else {
+            continue;
+        };
+        let (Some(system), Some(code)) = (
+            str_field(concept, &["system"]),
+            str_field(concept, &["code"]),
+        ) else {
+            continue;
+        };
+        let version = str_field(concept, &["version"]);
+        if !super::include_checks::code_exists(state, &ctx, system, version, code).await {
+            let cs = canonical(system, version);
+            parameter.push(json!({"name": "error",
+                "valueString": format!("The target code '{code}' is not valid in the code system {cs}")}));
+        }
+    }
     parameter.push(json!({"name": "result", "valueBoolean": result}));
-    if matches.is_empty() {
+    // Why each map gave no translation (forward translations only).
+    if !result && !is_reverse {
+        let code = format!(
+            "{}#{lookup_code}",
+            lookup_system.as_deref().unwrap_or_default()
+        );
+        let mut issues: Vec<Value> = Vec::new();
+        for (u, v) in &candidates {
+            let Some(map) = load_concept_map(state, &ctx, &tx_maps, u, v.as_deref())
+                .await
+                .filter(|m| m.get("group").is_some())
+            else {
+                continue;
+            };
+            let name = canonical(u, str_field(&map, &["version"]).or(v.as_deref()));
+            if !map_in_scope(state, &ctx, &map, &query).await {
+                if let Some(scope) = str_field(
+                    &map,
+                    &[
+                        "sourceScopeUri",
+                        "sourceScopeCanonical",
+                        "sourceUri",
+                        "sourceCanonical",
+                    ],
+                ) {
+                    issues.push(map_issue(
+                        "TRANSLATE_CONCEPTMAP_SOURCE_SCOPE",
+                        "business-rule",
+                        "not-in-vs",
+                        format!(
+                            "The ConceptMap {name} doesn't apply: {code} is not in its source scope {scope}"
+                        ),
+                    ));
+                }
+                continue;
+            }
+            let has_group = map["group"].as_array().is_some_and(|gs| {
+                gs.iter().any(|g| {
+                    lookup_system
+                        .as_deref()
+                        .is_none_or(|s| str_field(g, &["source"]).map(bare) == Some(s))
+                        && other_system
+                            .as_deref()
+                            .is_none_or(|t| str_field(g, &["target"]).map(bare) == Some(t))
+                })
+            });
+            let mut left: Vec<&str> = dropped_by_target
+                .iter()
+                .filter(|(origin, _)| *origin == name)
+                .map(|(_, c)| c.as_str())
+                .collect();
+            left.dedup();
+            if !has_group {
+                let to = other_system
+                    .clone()
+                    .or_else(|| target_scope.clone())
+                    .unwrap_or_else(|| "(any)".to_string());
+                let from = lookup_system.as_deref().unwrap_or_default();
+                issues.push(map_issue(
+                    "TRANSLATE_CONCEPTMAP_NO_GROUP",
+                    "business-rule",
+                    "code-rule",
+                    format!("The ConceptMap {name} has no group that maps from {from} to {to}"),
+                ));
+            } else if !left.is_empty() {
+                issues.push(map_issue(
+                    "TRANSLATE_CONCEPTMAP_TARGET_SCOPE",
+                    "business-rule",
+                    "not-in-vs",
+                    format!(
+                        "The ConceptMap {name} maps {code} to {}, which is not in the target scope {}",
+                        left.join(", "),
+                        target_scope.as_deref().unwrap_or_default()
+                    ),
+                ));
+            } else {
+                issues.push(map_issue(
+                    "TRANSLATE_CONCEPTMAP_NO_MAPPING",
+                    "business-rule",
+                    "code-rule",
+                    format!("The ConceptMap {name} has no mapping for {code}"),
+                ));
+            }
+        }
+        if !issues.is_empty() {
+            parameter.insert(
+                0,
+                json!({"name": "issues",
+                       "resource": {"resourceType": "OperationOutcome", "issue": issues}}),
+            );
+        }
+    }
+    // A reverse translation no map could make at all (no map has a group
+    // from the far system to the named one): tx.fhir.org's message.
+    let mut no_reverse_map = false;
+    if matches.is_empty() && is_reverse && url.is_none() {
+        no_reverse_map = true;
+        for (u, v) in &candidates {
+            if let Some(map) = load_concept_map(state, &ctx, &tx_maps, u, v.as_deref()).await {
+                let any = map["group"].as_array().is_some_and(|gs| {
+                    gs.iter().any(|g| {
+                        lookup_system
+                            .as_deref()
+                            .is_none_or(|s| str_field(g, &["target"]).map(bare) == Some(s))
+                            && other_system
+                                .as_deref()
+                                .is_none_or(|t| str_field(g, &["source"]).map(bare) == Some(t))
+                    })
+                });
+                if any {
+                    no_reverse_map = false;
+                    break;
+                }
+            }
+        }
+    }
+    if matches.is_empty() && no_reverse_map {
+        parameter.push(json!({
+            "name": "message",
+            "valueString": format!(
+                "No ConceptMap is available to translate from '{}' to '{}'",
+                other_system.as_deref().unwrap_or("(unspecified)"),
+                lookup_system.as_deref().unwrap_or("(unspecified)")
+            ),
+        }));
+    } else if matches.is_empty() {
         let sys = lookup_system.as_deref().unwrap_or("(no system)");
         let to = other_system
             .as_deref()
@@ -370,6 +679,24 @@ pub(crate) async fn process_translate<B: TerminologyBackend>(
         "resourceType": "Parameters",
         "parameter": parameter
     }))
+}
+
+/// The answer for a ConceptMap named by `url` that is not known.
+fn unknown_map_response(name: &str, req: &TranslateRequest) -> Value {
+    let concept = match req.target_code.as_deref() {
+        Some(code) => format!(
+            "{}#{code}",
+            req.target_system.as_deref().unwrap_or_default()
+        ),
+        None => format!("{}#{}", req.system.as_deref().unwrap_or_default(), req.code),
+    };
+    let text = format!("The ConceptMap {name} is not known, so it can't translate {concept}");
+    json!({"resourceType": "Parameters", "parameter": [
+        {"name": "issues", "resource": {"resourceType": "OperationOutcome", "issue": [
+            map_issue("TRANSLATE_CONCEPTMAP_UNKNOWN", "not-found", "not-found", text.clone())]}},
+        {"name": "message", "valueString": text},
+        {"name": "result", "valueBoolean": false},
+    ]})
 }
 
 // ── ConceptMap evaluation ─────────────────────────────────────────────────────
@@ -624,12 +951,23 @@ async fn map_in_scope<B: TerminologyBackend>(
         return true;
     };
     let scope = bare(scope);
-    // A scope value set this server does not have cannot be checked.
-    let known = crate::traits::ValueSetOperations::search(
+    in_value_set(state, ctx, scope, system, q.code).await
+}
+
+/// Whether the value set has the code. One this server does not have cannot
+/// be checked, and rules nothing out.
+async fn in_value_set<B: TerminologyBackend>(
+    state: &AppState<B>,
+    ctx: &TenantContext,
+    value_set: &str,
+    system: &str,
+    code: &str,
+) -> bool {
+    let known = crate::traits::ValueSetOperations::find_stored(
         state.backend(),
         ctx,
         crate::types::ResourceSearchQuery {
-            url: Some(scope.to_string()),
+            url: Some(value_set.to_string()),
             count: Some(1),
             ..Default::default()
         },
@@ -641,10 +979,10 @@ async fn map_in_scope<B: TerminologyBackend>(
         return true;
     }
     let req = crate::types::ValidateCodeRequest {
-        url: Some(scope.to_string()),
+        url: Some(value_set.to_string()),
         value_set_version: None,
         system: Some(system.to_string()),
-        code: q.code.to_string(),
+        code: code.to_string(),
         version: None,
         display: None,
         date: None,

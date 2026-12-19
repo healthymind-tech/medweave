@@ -3655,6 +3655,7 @@ dependencies = [
  "helios-terminology",
  "http-body-util",
  "libc",
+ "mimalloc",
  "octofhir-ucum",
  "r2d2",
  "r2d2_sqlite",

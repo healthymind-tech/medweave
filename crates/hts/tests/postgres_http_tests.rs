@@ -313,10 +313,14 @@ async fn crud_delete_also_removes_translate_data() {
     let del = app.delete_fhir(&format!("/ConceptMap/{id}")).await;
     assert_eq!(del, StatusCode::NO_CONTENT);
 
-    // Translate after delete → 404: the named map is gone (same contract as
-    // SQLite, where an unknown `url` is "not loaded", not "no match").
-    let (status, body) = app.post_fhir("/ConceptMap/$translate", tx).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    // Translate after delete: the named map is gone, so no translation and
+    // an issue saying the map is not known (same contract as SQLite).
+    let (st, body) = app.post_fhir("/ConceptMap/$translate", tx).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(
+        body.to_string().contains("TRANSLATE_CONCEPTMAP_UNKNOWN"),
+        "an unknown map is no translation, with an issue: {body}"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1561,7 +1565,8 @@ mod vcl {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         assert_eq!(body["resourceType"], "OperationOutcome", "{body}");
         assert!(
-            issue_text(&body).contains("Cyclic reference"),
+            issue_text(&body).contains("Cyclic reference")
+                || issue_text(&body).contains("Found a circularity"),
             "{}",
             issue_text(&body)
         );

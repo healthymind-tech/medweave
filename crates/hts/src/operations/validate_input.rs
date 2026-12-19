@@ -131,7 +131,7 @@ fn not_in_vs_info(code: &str, vs_label: &str, expression: String) -> ValidationI
         severity: "information".into(),
         fhir_code: "code-invalid".into(),
         tx_code: "this-code-not-in-vs".into(),
-        text: format!("The provided code '#{code}' was not found in the value set '{vs_label}'"),
+        text: format!("The provided code '#{code}' is not in the value set '{vs_label}'"),
         expression: Some(expression),
         location: None,
         message_id: Some("None_of_the_provided_codes_are_in_the_value_set_one".into()),
@@ -356,4 +356,97 @@ pub(super) fn merge_issues(response: &mut Value, issues: Vec<ValidationIssue>) {
             .and_then(Value::as_str)
             .cmp(&b.get("name").and_then(Value::as_str))
     });
+}
+
+/// `versionNeeded = true` on a code system means a version must be given
+/// whenever it is referenced. That is a property of the coding itself: a
+/// version pinned by the value set or by request parameters is specific to
+/// that call and does not travel with the coding, so it makes no difference.
+/// One warning (`CODESYSTEM_VERSION_NEEDED`) per versionless coding of such a
+/// code system (tx.fhir.org wording).
+pub(super) async fn version_needed_issues<B: TerminologyBackend>(
+    state: &AppState<B>,
+    params: &[Value],
+    vs_mode: bool,
+) -> Vec<ValidationIssue> {
+    use crate::traits::CodeSystemOperations;
+    // (system, version, path of the version element)
+    let mut codings: Vec<(String, Option<String>, String)> = Vec::new();
+    if let Some(code) = find_str_param(params, "code")
+        && !code.is_empty()
+    {
+        let system = if vs_mode {
+            find_str_param(params, "system")
+        } else {
+            find_str_param(params, "url").or_else(|| find_str_param(params, "system"))
+        };
+        if let Some(system) = system {
+            let version = find_str_param(params, "version").or_else(|| {
+                vs_mode
+                    .then(|| find_str_param(params, "systemVersion"))
+                    .flatten()
+            });
+            codings.push((system, version, "version".into()));
+        }
+    }
+    if let Some(c) = raw_coding(params)
+        && non_empty(&c, "code").is_some()
+        && let Some(system) = non_empty(&c, "system")
+    {
+        codings.push((
+            system.to_owned(),
+            non_empty(&c, "version").map(str::to_owned),
+            "Coding.version".into(),
+        ));
+    }
+    if let Some(cc) = find_codeable_concept_param(params) {
+        for (i, c) in cc
+            .get("coding")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if non_empty(c, "code").is_some()
+                && let Some(system) = non_empty(c, "system")
+            {
+                codings.push((
+                    system.to_owned(),
+                    non_empty(c, "version").map(str::to_owned),
+                    format!("CodeableConcept.coding[{i}].version"),
+                ));
+            }
+        }
+    }
+    let mut issues = Vec::new();
+    let ctx = helios_persistence::tenant::TenantContext::system();
+    for (system, version, path) in codings {
+        if version.is_some() {
+            continue;
+        }
+        let query = crate::types::ResourceSearchQuery {
+            url: Some(system.clone()),
+            ..Default::default()
+        };
+        let needed = CodeSystemOperations::find_stored(state.backend(), &ctx, query)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|cs| cs.get("versionNeeded").and_then(Value::as_bool) == Some(true));
+        if needed {
+            issues.push(ValidationIssue {
+                severity: "warning".into(),
+                fhir_code: "business-rule".into(),
+                tx_code: "invalid-data".into(),
+                text: format!(
+                    "The code system '{system}' says that a version must be specified when it \
+                     is referenced (versionNeeded = true), but this coding has no version"
+                ),
+                expression: Some(path.clone()),
+                location: Some(path),
+                message_id: Some("CODESYSTEM_VERSION_NEEDED".into()),
+            });
+        }
+    }
+    issues
 }

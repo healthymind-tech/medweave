@@ -171,22 +171,24 @@ pub async fn import_snomed_rf2(
     let languages = languages.clone();
     let parsed = tokio::task::spawn_blocking(move || -> Result<SnomedParseResult, HtsError> {
         let Rf2Paths {
-            concept: concept_path,
+            concepts: concept_paths,
             descriptions: desc_paths,
-            relationship: rel_path,
+            relationships: rel_paths,
             association_refsets: assoc_refset_paths,
             language_refsets: lang_refset_paths,
             simple_refsets: simple_refset_paths,
-            module_dependency,
+            module_dependencies,
             concrete_values,
             mrcm_domain,
             mrcm_range,
+            other_refsets,
+            identifiers,
         } = find_rf2_paths(&path_owned, &languages)?;
 
         tracing::info!(
-            concept_file = %concept_path,
+            concept_files = ?concept_paths,
             description_files = desc_paths.len(),
-            relationship_file = %rel_path,
+            relationship_files = ?rel_paths,
             assoc_refset_files = assoc_refset_paths.len(),
             lang_refset_files = lang_refset_paths.len(),
             simple_refset_files = simple_refset_paths.len(),
@@ -196,12 +198,28 @@ pub async fn import_snomed_rf2(
         let mut parse_errors: Vec<String> = Vec::new();
         let mut modules: HashMap<String, u64> = HashMap::new();
 
+        // An edition can carry its extension's content in files of its own next
+        // to the International ones; every file is read, an extension's state
+        // of a concept winning over the International one (`extensions_last`).
         let (active_concepts, inactive_concepts) = {
-            let mut zip = open_zip(&path_owned)?;
-            let entry = zip
-                .by_name(&concept_path)
-                .map_err(|e| HtsError::InvalidRequest(format!("Cannot open concept file: {e}")))?;
-            parse_concepts(BufReader::new(entry), &mut parse_errors, &mut modules)
+            let mut active: HashSet<String> = HashSet::new();
+            let mut inactive: HashSet<String> = HashSet::new();
+            for concept_path in &concept_paths {
+                let mut zip = open_zip(&path_owned)?;
+                let entry = zip.by_name(concept_path).map_err(|e| {
+                    HtsError::InvalidRequest(format!("Cannot open concept file: {e}"))
+                })?;
+                let (a, i) = parse_concepts(BufReader::new(entry), &mut parse_errors, &mut modules);
+                for id in &a {
+                    inactive.remove(id);
+                }
+                for id in &i {
+                    active.remove(id);
+                }
+                active.extend(a);
+                inactive.extend(i);
+            }
+            (active, inactive)
         };
         // Inactive concepts are imported too (marked inactive) so a retired
         // code is reported as inactive rather than unknown; they take part in
@@ -240,11 +258,25 @@ pub async fn import_snomed_rf2(
         };
 
         let (is_a_edges, role_relationships) = {
-            let mut zip = open_zip(&path_owned)?;
-            let entry = zip.by_name(&rel_path).map_err(|e| {
-                HtsError::InvalidRequest(format!("Cannot open relationship file: {e}"))
-            })?;
-            parse_relationships(BufReader::new(entry), &active_concepts, &mut parse_errors)
+            let mut edges: Vec<(String, String)> = Vec::new();
+            let mut roles: RoleProps = HashMap::new();
+            for rel_path in &rel_paths {
+                let mut zip = open_zip(&path_owned)?;
+                let entry = zip.by_name(rel_path).map_err(|e| {
+                    HtsError::InvalidRequest(format!("Cannot open relationship file: {e}"))
+                })?;
+                let (e, r) =
+                    parse_relationships(BufReader::new(entry), &active_concepts, &mut parse_errors);
+                edges.extend(e);
+                for (source, props) in r {
+                    roles.entry(source).or_default().extend(props);
+                }
+            }
+            if rel_paths.len() > 1 {
+                let mut seen: HashSet<(String, String)> = HashSet::with_capacity(edges.len());
+                edges.retain(|e| seen.insert(e.clone()));
+            }
+            (edges, roles)
         };
 
         let association_refsets = {
@@ -274,23 +306,64 @@ pub async fn import_snomed_rf2(
             active_members(latest)
         };
 
-        let edition_module = match module_dependency.as_deref() {
-            Some(md_path) => {
+        let edition_module = {
+            let mut dependencies = ModuleDependencies::default();
+            for md_path in &module_dependencies {
                 let mut zip = open_zip(&path_owned)?;
                 let entry = zip.by_name(md_path).map_err(|e| {
                     HtsError::InvalidRequest(format!("Cannot open module dependency file: {e}"))
                 })?;
-                edition_module_from_dependencies(BufReader::new(entry))
+                dependencies.read(BufReader::new(entry));
             }
-            None => None,
+            dependencies.edition_module()
         };
+        // Descriptions, member rows and alternate identifiers for the
+        // constraints that look at them (`crate::snomed::extras`).
+        let mut components = crate::snomed::rf2_components::Rf2Components::default();
+        {
+            let read = |p: &str| -> Result<Vec<u8>, HtsError> {
+                let mut zip = open_zip(&path_owned)?;
+                let mut entry = zip.by_name(p).map_err(|e| {
+                    HtsError::InvalidRequest(format!("Cannot open RF2 file {p}: {e}"))
+                })?;
+                let mut buf = Vec::new();
+                std::io::Read::read_to_end(&mut entry, &mut buf)
+                    .map_err(|e| HtsError::InvalidRequest(format!("Cannot read {p}: {e}")))?;
+                Ok(buf)
+            };
+            for p in &desc_paths {
+                components.read_descriptions(read(p)?.as_slice());
+            }
+            for p in &lang_refset_paths {
+                components.read_language(read(p)?.as_slice());
+            }
+            for p in simple_refset_paths
+                .iter()
+                .chain(&assoc_refset_paths)
+                .chain(&mrcm_domain)
+                .chain(&mrcm_range)
+                .chain(&other_refsets)
+            {
+                components.read_members(p, read(p)?.as_slice());
+            }
+            for p in &identifiers {
+                components.read_identifiers(read(p)?.as_slice());
+            }
+        }
+        let mut refset_members = refset_members;
+        refset_members.extend(components.concept_members(&known_concepts));
+        refset_members.sort();
+        refset_members.dedup();
         let model = {
             let open = |_: &str| open_zip(&path_owned);
-            let mut zip = open(&concept_path)?;
-            let entry = zip
-                .by_name(&concept_path)
-                .map_err(|e| HtsError::InvalidRequest(format!("Cannot open concept file: {e}")))?;
-            let metas = parse_concept_meta(BufReader::new(entry));
+            let mut metas = HashMap::new();
+            for concept_path in &concept_paths {
+                let mut zip = open(concept_path)?;
+                let entry = zip.by_name(concept_path).map_err(|e| {
+                    HtsError::InvalidRequest(format!("Cannot open concept file: {e}"))
+                })?;
+                metas.extend(parse_concept_meta(BufReader::new(entry)));
+            }
             let mut terms: HashMap<String, (String, bool, String, String)> = HashMap::new();
             for desc_path in &desc_paths {
                 let mut zip = open(desc_path)?;
@@ -299,13 +372,19 @@ pub async fn import_snomed_rf2(
                 })?;
                 parse_description_terms(BufReader::new(entry), &mut terms);
             }
-            let mut zip = open(&rel_path)?;
-            let entry = zip.by_name(&rel_path).map_err(|e| {
-                HtsError::InvalidRequest(format!("Cannot open relationship file: {e}"))
-            })?;
-            let mut relationships =
-                parse_model_relationships(BufReader::new(entry), &active_concepts, false);
-            if let Some(cv) = concrete_values.as_deref() {
+            let mut relationships = Vec::new();
+            for rel_path in &rel_paths {
+                let mut zip = open(rel_path)?;
+                let entry = zip.by_name(rel_path).map_err(|e| {
+                    HtsError::InvalidRequest(format!("Cannot open relationship file: {e}"))
+                })?;
+                relationships.extend(parse_model_relationships(
+                    BufReader::new(entry),
+                    &active_concepts,
+                    false,
+                ));
+            }
+            for cv in &concrete_values {
                 let mut zip = open(cv)?;
                 let entry = zip.by_name(cv).map_err(|e| {
                     HtsError::InvalidRequest(format!("Cannot open concrete values file: {e}"))
@@ -326,12 +405,16 @@ pub async fn import_snomed_rf2(
                     mrcm.extend(parse_mrcm(BufReader::new(entry), kind));
                 }
             }
-            build_model_import(metas, terms, relationships, mrcm)
+            let mut model = build_model_import(metas, terms, relationships, mrcm);
+            model.components = components.into_components(&known_concepts);
+            model
         };
+        // The extension's file (read last) names and dates the edition.
+        let edition_path = concept_paths.last().map(String::as_str).unwrap_or("");
         let release_version =
-            extract_release_date(&concept_path).map(|date| match &edition_module {
+            extract_release_date(edition_path).map(|date| match &edition_module {
                 Some(module) => edition_uri(module, &date),
-                None => edition_version(&concept_path, &modules, date),
+                None => edition_version(edition_path, &modules, date),
             });
 
         Ok(SnomedParseResult {
@@ -746,6 +829,7 @@ fn build_model_import(
         concepts,
         relationships,
         mrcm,
+        components: Vec::new(),
     }
 }
 
@@ -774,14 +858,16 @@ fn prefer_snapshot(paths: Vec<String>) -> Vec<String> {
     }
 }
 
-/// Pick a single file from candidate paths, preferring Snapshot variants and
-/// sorting for determinism. Production RF2 ZIPs ship `Full/` and `Snapshot/`
-/// side by side; the Full variant must not be parsed by the snapshot-oriented
-/// single-pass parsers.
-fn pick_single(paths: Vec<String>) -> Option<String> {
+/// The files of one kind an import reads: the Snapshot variants, the
+/// International ones (`…_INT_<date>.txt`) first and an extension's after
+/// them, so an extension's restatement of a component wins.
+fn extensions_last(paths: Vec<String>) -> Vec<String> {
     let mut paths = prefer_snapshot(paths);
-    paths.sort();
-    paths.into_iter().next()
+    paths.sort_by_key(|p| {
+        let international = file_name_of(p).to_lowercase().contains("_int_");
+        (!international, p.clone())
+    });
+    paths
 }
 
 /// `true` when descriptions in RF2 language `tag` should be imported under
@@ -836,20 +922,26 @@ fn retain_languages(paths: Vec<String>, filter: &LanguageFilter) -> Vec<String> 
 
 /// The RF2 files an import reads from a distribution ZIP.
 struct Rf2Paths {
-    concept: String,
+    /// Every Concept file, the International ones first.
+    concepts: Vec<String>,
     descriptions: Vec<String>,
-    relationship: String,
+    relationships: Vec<String>,
     association_refsets: Vec<String>,
     language_refsets: Vec<String>,
     /// `der2_Refset_Simple*` files: Simple reference set membership.
     simple_refsets: Vec<String>,
-    /// The Module Dependency reference set (names the edition's module).
-    module_dependency: Option<String>,
+    /// The Module Dependency reference sets (name the edition's module).
+    module_dependencies: Vec<String>,
     /// Concrete-valued relationships (`sct2_RelationshipConcreteValues_…`).
-    concrete_values: Option<String>,
+    concrete_values: Vec<String>,
     /// MRCM attribute domain and range reference sets.
     mrcm_domain: Vec<String>,
     mrcm_range: Vec<String>,
+    /// Every other reference set whose members are components (map
+    /// reference sets, …): their member rows are kept for ECL.
+    other_refsets: Vec<String>,
+    /// Alternate identifiers (`sct2_Identifier_…`).
+    identifiers: Vec<String>,
 }
 
 fn find_rf2_paths(path: &Path, languages: &LanguageFilter) -> Result<Rf2Paths, HtsError> {
@@ -865,6 +957,8 @@ fn find_rf2_paths(path: &Path, languages: &LanguageFilter) -> Result<Rf2Paths, H
     let mut concrete_paths: Vec<String> = Vec::new();
     let mut mrcm_domain_paths: Vec<String> = Vec::new();
     let mut mrcm_range_paths: Vec<String> = Vec::new();
+    let mut other_refset_paths: Vec<String> = Vec::new();
+    let mut identifier_paths: Vec<String> = Vec::new();
 
     for i in 0..zip.len() {
         let entry = zip
@@ -894,11 +988,15 @@ fn find_rf2_paths(path: &Path, languages: &LanguageFilter) -> Result<Rf2Paths, H
                 // `der2_Refset_SimpleSnapshot_…`; not `…SimpleMap…`, whose
                 // file name carries an `sRefset` pattern prefix.
                 simple_refset_paths.push(name);
+            } else if file_name_of(&lower).starts_with("der2_") {
+                other_refset_paths.push(name);
             }
             continue;
         }
 
-        if lower.contains("relationshipconcretevalues") {
+        if file_name_of(&lower).starts_with("sct2_identifier_") {
+            identifier_paths.push(name);
+        } else if lower.contains("relationshipconcretevalues") {
             concrete_paths.push(name);
         } else if lower.contains("concept_") {
             concept_paths.push(name);
@@ -928,27 +1026,31 @@ fn find_rf2_paths(path: &Path, languages: &LanguageFilter) -> Result<Rf2Paths, H
         ));
     }
 
+    if concept_paths.is_empty() {
+        return Err(HtsError::InvalidRequest(
+            "No Concept RF2 file found. Expected a file containing 'Concept_' in its path.".into(),
+        ));
+    }
+    if rel_paths.is_empty() {
+        return Err(HtsError::InvalidRequest(
+            "No Relationship RF2 file found. Expected a file containing 'Relationship_' in its path."
+                .into(),
+        ));
+    }
+
     Ok(Rf2Paths {
-        concept: pick_single(concept_paths).ok_or_else(|| {
-            HtsError::InvalidRequest(
-                "No Concept RF2 file found. Expected a file containing 'Concept_' in its path."
-                    .into(),
-            )
-        })?,
+        concepts: extensions_last(concept_paths),
         descriptions: desc_paths,
-        relationship: pick_single(rel_paths).ok_or_else(|| {
-            HtsError::InvalidRequest(
-                "No Relationship RF2 file found. Expected a file containing 'Relationship_' in its path."
-                    .into(),
-            )
-        })?,
+        relationships: extensions_last(rel_paths),
         association_refsets: assoc_refset_paths,
         language_refsets: lang_refset_paths,
         simple_refsets: simple_refset_paths,
-        module_dependency: pick_single(prefer_snapshot(module_dependency_paths)),
-        concrete_values: pick_single(prefer_snapshot(concrete_paths)),
+        module_dependencies: extensions_last(module_dependency_paths),
+        concrete_values: extensions_last(concrete_paths),
         mrcm_domain: prefer_snapshot(mrcm_domain_paths),
         mrcm_range: prefer_snapshot(mrcm_range_paths),
+        other_refsets: extensions_last(other_refset_paths),
+        identifiers: extensions_last(identifier_paths),
     })
 }
 
@@ -1494,38 +1596,51 @@ fn edition_version(concept_path: &str, modules: &HashMap<String, u64>, date: Str
     }
 }
 
-/// The edition module a Module Dependency reference set describes: the
-/// module that depends on others and nothing depends on, the International
-/// modules aside (the International release's own top modules, 449080006
-/// etc., are not editions). `None` for the International
-/// edition, or when the refset does not single one out.
-fn edition_module_from_dependencies(reader: impl BufRead) -> Option<String> {
-    let mut sources: HashSet<String> = HashSet::new();
-    let mut targets: HashSet<String> = HashSet::new();
-    for (n, line) in reader.lines().enumerate() {
-        let Ok(line) = line else { continue };
-        if n == 0 {
-            continue;
-        }
-        let parts: Vec<&str> = line.split('\t').collect();
-        // id effectiveTime active moduleId refsetId referencedComponentId …
-        if parts.len() < 6 || parts[2].trim() != "1" {
-            continue;
-        }
-        let (source, target) = (parts[3].trim(), parts[5].trim());
-        sources.insert(source.to_string());
-        // A module may list itself; that is not a dependency on it.
-        if source != target {
-            targets.insert(target.to_string());
+/// The modules the Module Dependency reference sets of a distribution name,
+/// each with the modules it depends on.
+#[derive(Default)]
+struct ModuleDependencies {
+    sources: HashSet<String>,
+    targets: HashSet<String>,
+}
+
+impl ModuleDependencies {
+    fn read(&mut self, reader: impl BufRead) {
+        for (n, line) in reader.lines().enumerate() {
+            let Ok(line) = line else { continue };
+            if n == 0 {
+                continue;
+            }
+            let parts: Vec<&str> = line.split('\t').collect();
+            // id effectiveTime active moduleId refsetId referencedComponentId …
+            if parts.len() < 6 || parts[2].trim() != "1" {
+                continue;
+            }
+            let (source, target) = (parts[3].trim(), parts[5].trim());
+            self.sources.insert(source.to_string());
+            // A module may list itself; that is not a dependency on it.
+            if source != target {
+                self.targets.insert(target.to_string());
+            }
         }
     }
-    let mut tops: Vec<String> = sources
-        .into_iter()
-        // An extension module is a long-form SCTID (partition 10): the
-        // International modules (900000000000207008, 449080006, …) are not.
-        .filter(|m| !targets.contains(m) && m.len() > 10 && m.as_bytes()[m.len() - 3] == b'1')
-        .collect();
-    (tops.len() == 1).then(|| tops.remove(0))
+
+    /// The edition module: the one that depends on others and nothing depends
+    /// on, the International modules aside (the International release's own top
+    /// modules, 449080006 etc., are not editions). `None` for the
+    /// International edition, or when no single module stands out.
+    fn edition_module(self) -> Option<String> {
+        let mut tops: Vec<String> = self
+            .sources
+            .into_iter()
+            // An extension module is a long-form SCTID (partition 10): the
+            // International modules (900000000000207008, 449080006, …) are not.
+            .filter(|m| {
+                !self.targets.contains(m) && m.len() > 10 && m.as_bytes()[m.len() - 3] == b'1'
+            })
+            .collect();
+        (tops.len() == 1).then(|| tops.remove(0))
+    }
 }
 
 /// The edition URI of a release of `module`. Editions in the SNOMED test
@@ -1756,7 +1871,12 @@ a\t20250801\t1\t449080006\t900000000000534007\t900000000000012004\n\
 b\t20250801\t1\t900000000000207008\t900000000000534007\t900000000000012004\n\
 c\t20250909\t1\t31000003106\t900000000000534007\t449080006\n\
 d\t20250909\t1\t31000003106\t900000000000534007\t31000003106\n";
-        let module = edition_module_from_dependencies(md.as_bytes());
+        let edition_module = |text: &str| {
+            let mut dependencies = super::ModuleDependencies::default();
+            dependencies.read(text.as_bytes());
+            dependencies.edition_module()
+        };
+        let module = edition_module(md);
         assert_eq!(module.as_deref(), Some("31000003106"));
         assert_eq!(
             edition_uri("31000003106", "20250909"),
@@ -1768,7 +1888,7 @@ d\t20250909\t1\t31000003106\t900000000000534007\t31000003106\n";
         );
         // The International release alone names no edition.
         let int: String = md.lines().take(3).map(|l| format!("{l}\n")).collect();
-        assert_eq!(edition_module_from_dependencies(int.as_bytes()), None);
+        assert_eq!(edition_module(&int), None);
     }
 
     #[test]
@@ -2021,6 +2141,66 @@ BADLINE\r\n";
         assert_eq!(count_rows(&backend, "code_systems"), 0);
         assert_eq!(count_rows(&backend, "concepts"), 0);
         assert_eq!(count_rows(&backend, "concept_hierarchy"), 0);
+    }
+
+    /// An edition that ships its extension in files of its own next to the
+    /// International ones: both are read, and the extension's state of an
+    /// International concept wins.
+    #[tokio::test]
+    async fn import_snomed_rf2_reads_the_extension_files_too() {
+        const EXTENSION_CONCEPTS: &str = "\
+id\teffectiveTime\tactive\tmoduleId\tdefinitionStatusId\r\n\
+555001\t20240601\t1\t11000181102\t900000000000074008\r\n\
+789012001\t20240601\t0\t11000181102\t900000000000074008\r\n";
+        const EXTENSION_RELATIONSHIPS: &str = "\
+id\teffectiveTime\tactive\tmoduleId\tsourceId\tdestinationId\trelationshipGroup\ttypeId\tcharacteristicTypeId\tmodifierId\r\n\
+9001\t20240601\t1\t11000181102\t555001\t123456001\t0\t116680003\t900000000000011006\t900000000000451002\r\n";
+        let zip_file = make_test_rf2_zip();
+        {
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(zip_file.path())
+                .unwrap();
+            let mut zip = zip::ZipWriter::new_append(file).unwrap();
+            let opts = zip::write::SimpleFileOptions::default();
+            for (kind, rows) in [
+                ("Concept", EXTENSION_CONCEPTS),
+                ("Relationship", EXTENSION_RELATIONSHIPS),
+            ] {
+                let name =
+                    format!("Snapshot/Terminology/sct2_{kind}_Snapshot_EE1000181_20240601.txt");
+                zip.start_file(name, opts).unwrap();
+                zip.write_all(rows.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        let backend = SqliteTerminologyBackend::in_memory().unwrap();
+        let ctx = TenantContext::system();
+        let stats = import_snomed_rf2(
+            &backend,
+            &ctx,
+            zip_file.path(),
+            500,
+            false,
+            &LanguageFilter::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(stats.concepts, 4);
+        let conn = backend.pool().get().unwrap();
+        let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(
+            count("SELECT COUNT(*) FROM concept_hierarchy WHERE child_code = '555001'"),
+            1
+        );
+        assert_eq!(
+            count(
+                "SELECT COUNT(*) FROM concept_properties p JOIN concepts c ON c.id = p.concept_id
+                 WHERE c.code = '789012001' AND p.property = 'inactive' AND p.value = 'true'"
+            ),
+            1
+        );
     }
 
     #[tokio::test]
@@ -2468,9 +2648,9 @@ m2\t20240101\t0\t900000000000207008\t723264001\t789012001\r\n";
         );
     }
 
-    /// The Simple refset file is imported into `refset_members` (the
-    /// SimpleMap file next to it is not), a re-import replaces the rows, and
-    /// ECL `^` reads them.
+    /// The Simple refset file is imported into `refset_members` (and so is
+    /// the SimpleMap file next to it: ECL `^` works on any reference set of
+    /// concepts), a re-import replaces the rows, and ECL `^` reads them.
     #[tokio::test]
     async fn import_snomed_rf2_writes_simple_refset_members() {
         let backend = SqliteTerminologyBackend::in_memory().unwrap();
@@ -2498,7 +2678,7 @@ m2\t20240101\t0\t900000000000207008\t723264001\t789012001\r\n";
             .await
             .expect("import should succeed");
         }
-        assert_eq!(count_rows(&backend, "refset_members"), 1);
+        assert_eq!(count_rows(&backend, "refset_members"), 2);
 
         let conn = backend.pool().get().unwrap();
         let members = crate::ecl::parse_and_evaluate(&conn, "snomed-ct|20240101", "^ 723264001")

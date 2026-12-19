@@ -9,6 +9,7 @@
 //! ancestor-descendant pairs within the input set. Returns a FHIR ConceptMap
 //! (as `serde_json::Value`) representing those subsumption relationships.
 
+use crate::backends::sqlite::QueryRowCached as _;
 use async_trait::async_trait;
 use helios_persistence::tenant::TenantContext;
 use rusqlite::{Connection, OptionalExtension};
@@ -36,7 +37,7 @@ impl ConceptMapOperations for SqliteTerminologyBackend {
     ) -> Result<Vec<(String, Option<String>)>, HtsError> {
         let pool = self.pool().clone();
         let system = system.to_owned();
-        tokio::task::spawn_blocking(move || {
+        super::blocking(move || {
             let conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -79,7 +80,7 @@ impl ConceptMapOperations for SqliteTerminologyBackend {
     ) -> Result<TranslateResponse, HtsError> {
         let pool = self.pool().clone();
 
-        tokio::task::spawn_blocking(move || {
+        super::blocking(move || {
             let conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -96,7 +97,7 @@ impl ConceptMapOperations for SqliteTerminologyBackend {
     ) -> Result<ClosureResponse, HtsError> {
         let pool = self.pool().clone();
 
-        tokio::task::spawn_blocking(move || {
+        super::blocking(move || {
             let conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -138,7 +139,7 @@ impl ConceptMapOperations for SqliteTerminologyBackend {
         // `_summary=true`: metadata only, as for CodeSystem / ValueSet.
         let summary = query.summary.as_deref() == Some("true");
 
-        tokio::task::spawn_blocking(move || {
+        super::blocking(move || {
             let mut conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -218,7 +219,7 @@ fn translate_sync(
     // Using EXISTS short-circuits on the first matching row (faster than COUNT(*)).
     if let Some(url) = req.url.as_deref() {
         let exists: bool = conn
-            .query_row(
+            .query_row_cached(
                 "SELECT EXISTS(SELECT 1 FROM concept_maps WHERE url = ?1)",
                 [url],
                 |row| row.get(0),
@@ -474,7 +475,7 @@ fn closure_sync(conn: &Connection, req: &ClosureRequest) -> Result<ClosureRespon
             crate::backends::cs_precedence_order_by("code_systems")
         );
         let system_id_opt: Option<String> = conn
-            .query_row(&sql, rusqlite::params![system_url], |row| row.get(0))
+            .query_row_cached(&sql, rusqlite::params![system_url], |row| row.get(0))
             .optional()
             .map_err(|e| HtsError::StorageError(format!("DB error: {e}")))?;
 

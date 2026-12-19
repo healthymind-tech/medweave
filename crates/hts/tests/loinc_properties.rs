@@ -196,6 +196,13 @@ fn filter(property: &str, op: &str, value: &str) -> Value {
 }
 
 async fn expand_inline(b: &Backend, includes: Vec<Value>) -> Vec<String> {
+    try_expand_inline(b, includes).await.expect("expand")
+}
+
+async fn try_expand_inline(
+    b: &Backend,
+    includes: Vec<Value>,
+) -> Result<Vec<String>, helios_hts::error::HtsError> {
     let vs = json!({
         "resourceType": "ValueSet",
         "status": "active",
@@ -209,14 +216,13 @@ async fn expand_inline(b: &Backend, includes: Vec<Value>) -> Vec<String> {
                 ..Default::default()
             },
         )
-        .await
-        .expect("expand")
+        .await?
         .contains
         .into_iter()
         .map(|c| c.code)
         .collect();
     codes.sort();
-    codes
+    Ok(codes)
 }
 
 async fn validates(b: &Backend, url: &str, code: &str) -> bool {
@@ -385,7 +391,8 @@ async fn assert_properties(name: &str, b: &Backend, app: &Router) {
         "{name}: links into other systems are not LOINC parts"
     );
 
-    // Part names are designations: `Bld` is a valid display of LP7057-5.
+    // A part's display is its PartName (`Bld`), its PartDisplayName
+    // (`Blood`) a designation: both are valid displays of LP7057-5.
     let designations = b
         .concept_designations(&ctx(), "http://loinc.org", &["LP7057-5".to_string()])
         .await
@@ -394,7 +401,7 @@ async fn assert_properties(name: &str, b: &Backend, app: &Router) {
         .get("LP7057-5")
         .map(|d| d.iter().map(|d| d.value.as_str()).collect())
         .unwrap_or_default();
-    assert!(values.contains(&"Bld"), "{name}: {values:?}");
+    assert!(values.contains(&"Blood"), "{name}: {values:?}");
     for display in ["Bld", "Blood"] {
         let out = get_json(
             app,
@@ -419,7 +426,8 @@ async fn assert_properties(name: &str, b: &Backend, app: &Router) {
         Some(false),
         "{name}: a wrong display is still wrong: {wrong}"
     );
-    // $lookup renders the part links as Codings of LOINC.
+    // $lookup renders a part link as the part's code (LOINC's CodeSystem
+    // defines the part properties as codes).
     let lookup = get_json(
         app,
         "/CodeSystem/$lookup?system=http://loinc.org&code=34133-9",
@@ -431,11 +439,13 @@ async fn assert_properties(name: &str, b: &Backend, app: &Router) {
         .iter()
         .find(|p| p["name"] == "property" && p["part"][0]["valueCode"] == "SCALE_TYP")
         .unwrap_or_else(|| panic!("{name}: {lookup}"));
-    assert_eq!(
-        scale["part"][1]["valueCoding"],
-        json!({"system": "http://loinc.org", "code": "LP32888-7"}),
-        "{name}"
-    );
+    let value = scale["part"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "value")
+        .unwrap_or_else(|| panic!("{name}: {scale}"));
+    assert_eq!(value["valueCode"], json!("LP32888-7"), "{name}");
 }
 
 #[tokio::test]
@@ -482,12 +492,12 @@ async fn backfill_adds_properties_to_an_existing_import_idempotently() {
         import_without_properties(&b, &full).await;
         let before = property_count(&b, "34133-9").await;
         assert!(
-            expand_inline(
+            try_expand_inline(
                 &b,
                 vec![include(vec![filter("SCALE_TYP", "=", "LP32888-7")])]
             )
             .await
-            .is_empty(),
+            .is_err(),
             "{name}: no properties before the backfill"
         );
         // Dry run writes nothing.
@@ -590,6 +600,23 @@ async fn designation_values(b: &Backend, code: &str) -> Vec<String> {
     values
 }
 
+/// The designations of `code` the backfill writes: those without a use, and
+/// the short names.
+async fn short_name_values(b: &Backend, code: &str) -> Vec<String> {
+    let mut values: Vec<String> = b
+        .concept_designations(&ctx(), "http://loinc.org", &[code.to_string()])
+        .await
+        .unwrap()
+        .remove(code)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| d.use_code.is_none() || d.use_code.as_deref() == Some("SHORTNAME"))
+        .map(|d| d.value)
+        .collect();
+    values.sort();
+    values
+}
+
 /// A database imported and property-backfilled before SHORTNAME was read
 /// (production: LOINC 2.80 imported, then backfilled once) gets the short
 /// names from a rerun of the backfill, once however often it runs.
@@ -603,14 +630,14 @@ async fn backfill_adds_short_names_to_an_earlier_import_once() {
         backfill_loinc_properties(&*b, &ctx(), legacy.path(), 1000, false)
             .await
             .unwrap();
-        assert!(designation_values(&b, "718-7").await.is_empty(), "{name}");
-        let bld_before = designation_values(&b, "LP7057-5").await;
+        assert!(short_name_values(&b, "718-7").await.is_empty(), "{name}");
+        let bld_before = short_name_values(&b, "LP7057-5").await;
         // Dry run writes nothing.
         backfill_loinc_properties(&*b, &ctx(), current.path(), 1000, true)
             .await
             .unwrap();
         assert!(
-            designation_values(&b, "718-7").await.is_empty(),
+            short_name_values(&b, "718-7").await.is_empty(),
             "{name}: dry run"
         );
         let before = property_count(&b, "718-7").await;
@@ -620,21 +647,22 @@ async fn backfill_adds_short_names_to_an_earlier_import_once() {
                 .unwrap();
             assert!(stats.errors.is_empty(), "{name}: {:?}", stats.errors);
             assert_eq!(
-                designation_values(&b, "718-7").await,
+                short_name_values(&b, "718-7").await,
                 vec!["Hgb Bld-mCnc".to_string()],
                 "{name}: one short-name designation"
             );
         }
         assert!(
-            designation_values(&b, "29545-1").await.is_empty(),
+            short_name_values(&b, "29545-1").await.is_empty(),
             "{name}: a short name equal to the display is not a designation"
         );
         assert_eq!(
-            designation_values(&b, "LP7057-5").await,
+            short_name_values(&b, "LP7057-5").await,
             bld_before,
             "{name}"
         );
-        assert_eq!(bld_before, vec!["Bld".to_string()], "{name}");
+        // `Bld` is the part's display; `Blood` its DisplayName designation.
+        assert!(bld_before.is_empty(), "{name}: {bld_before:?}");
         assert_eq!(property_count(&b, "718-7").await, before, "{name}");
         let checked = get_json(
             &app,
@@ -649,34 +677,39 @@ async fn backfill_adds_short_names_to_an_earlier_import_once() {
     }
 }
 
-/// A fresh import stores the short names (and part names) itself.
+/// A fresh import stores the names (each used as its column: the long
+/// common name and the short name of a term, the display name of a part)
+/// itself.
 #[tokio::test]
 async fn import_stores_short_names_as_designations() {
     let _serial = SERIAL.lock().await;
     let file = zip_with_short_names();
+    let hgb = vec![
+        "Hemoglobin [Mass/volume] in Blood".to_string(),
+        "Hgb Bld-mCnc".to_string(),
+    ];
     for (name, b, _app, _dir) in backends().await {
         import(&b, &file).await;
+        assert_eq!(designation_values(&b, "718-7").await, hgb, "{name}");
         assert_eq!(
-            designation_values(&b, "718-7").await,
-            vec!["Hgb Bld-mCnc".to_string()],
+            designation_values(&b, "29545-1").await,
+            vec![
+                "Physical findings Narrative".to_string(),
+                "physical findings narrative".to_string()
+            ],
             "{name}"
         );
-        assert!(designation_values(&b, "29545-1").await.is_empty(), "{name}");
         assert_eq!(
             designation_values(&b, "LP7057-5").await,
-            vec!["Bld".to_string()],
+            vec!["Blood".to_string()],
             "{name}"
         );
-        // Without properties the displays stay.
+        // Without properties the names stay.
         import_without_properties(&b, &file).await;
-        assert_eq!(
-            designation_values(&b, "718-7").await,
-            vec!["Hgb Bld-mCnc".to_string()],
-            "{name}"
-        );
+        assert_eq!(designation_values(&b, "718-7").await, hgb, "{name}");
         assert_eq!(
             designation_values(&b, "LP7057-5").await,
-            vec!["Bld".to_string()],
+            vec!["Blood".to_string()],
             "{name}"
         );
     }

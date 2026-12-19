@@ -41,16 +41,19 @@
 /// else against `$state`.
 macro_rules! dispatch_tx {
     ($state:expr, $params:expr, $f:path) => {{
-        #[cfg(feature = "sqlite")]
-        {
-            match $crate::tx_overlay::overlay_for(&$state, &$params).await {
+        match $crate::request_guard::check_supplied(&$params) {
+            Err(e) => Err(e),
+            #[cfg(feature = "sqlite")]
+            Ok(()) => match $crate::tx_overlay::overlay_for(&$state, &$params).await {
                 Some(overlay) => $f(&*overlay, $params).await,
-                None => $f(&$state, $params).await,
-            }
-        }
-        #[cfg(not(feature = "sqlite"))]
-        {
-            $f(&$state, $params).await
+                // The supplements the request supplies still apply.
+                None => {
+                    let supplied = $params.clone();
+                    $crate::supplements::with_supplied(&supplied, $f(&$state, $params)).await
+                }
+            },
+            #[cfg(not(feature = "sqlite"))]
+            Ok(()) => $f(&$state, $params).await,
         }
     }};
 }
@@ -59,6 +62,7 @@ pub mod admin;
 pub mod audit;
 pub mod backends;
 pub(crate) mod bcp13;
+pub(crate) mod bcp47;
 pub mod bootstrap;
 pub mod config;
 mod cross_origin;
@@ -66,22 +70,30 @@ pub mod ecl;
 pub mod embedded;
 pub mod error;
 pub mod explore;
+pub(crate) mod extension_codes;
 pub(crate) mod implicit_vs;
 pub mod import;
 pub(crate) mod language;
 pub mod loinc_filters;
+pub(crate) mod loinc_shape;
 #[cfg(all(feature = "sqlite", feature = "postgres"))]
 pub mod migrate;
 pub(crate) mod mimetypes;
+pub mod ndc;
 pub mod operations;
+pub(crate) mod request_guard;
 pub(crate) mod resource_ids;
 pub mod server;
 pub mod snomed;
 pub mod state;
+pub(crate) mod stored_expansion;
 pub mod string_search;
+pub(crate) mod supplements;
 pub mod traits;
 #[cfg(feature = "sqlite")]
 pub mod tx_overlay;
+pub(crate) mod tx_resources;
+pub(crate) mod tx_supplements;
 pub mod types;
 pub(crate) mod ucum;
 pub(crate) mod ucum_validate;

@@ -1,4 +1,4 @@
-//! Handler for `POST /ValueSet/$batch-validate-code`.
+//! Handlers for `POST /ValueSet/$batch-validate-code` and its CodeSystem twin.
 //!
 //! The `$batch-validate-code` operation, used by the HL7 FHIR Tx Ecosystem
 //! conformance suite, accepts an input Parameters resource that bundles:
@@ -45,7 +45,7 @@ use super::format::{fhir_respond, negotiate_format};
 use super::params::{
     extract_codeable_concept, extract_coding_full, extract_parameter_array, find_str_param,
 };
-use super::validate_code::process_vs_validate_code;
+use super::validate_code::{process_validate_code, process_vs_validate_code};
 
 /// Per-validation Parameters keys that, when present at the batch level, are
 /// forwarded into each delegated `$validate-code` call. Per-validation params
@@ -223,6 +223,70 @@ pub(crate) async fn process_vs_batch_validate<B: TerminologyBackend>(
         "resourceType": "Parameters",
         "parameter": output_validations
     }))
+}
+
+/// Process a `CodeSystem/$batch-validate-code` request body: each `validation`
+/// is a `CodeSystem/$validate-code` request that inherits the batch's
+/// parameters, `url` (the CodeSystem) among them.
+pub(crate) async fn process_cs_batch_validate<B: TerminologyBackend>(
+    state: &AppState<B>,
+    params: Vec<Value>,
+) -> Result<Value, HtsError> {
+    let named = |p: &Value, name: &str| p.get("name").and_then(|v| v.as_str()) == Some(name);
+    let mut output = Vec::new();
+    for v in params.iter().filter(|p| named(p, "validation")) {
+        let own: Vec<Value> = v
+            .get("resource")
+            .and_then(|r| r.get("parameter"))
+            .and_then(|p| p.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let resource = if has_validatable_input(&own) {
+            let mut delegated = build_delegated_params(&params, &own, None);
+            // A Coding names its own system; a bare code is in the batch's.
+            let names_system = find_str_param(&own, "url").is_some()
+                || find_str_param(&own, "system").is_some()
+                || find_str_param(&own, "code").is_none();
+            if !names_system {
+                delegated.extend(
+                    params
+                        .iter()
+                        .filter(|p| named(p, "url") || named(p, "version"))
+                        .cloned(),
+                );
+            }
+            match process_validate_code(state, delegated).await {
+                Ok(value) => value,
+                Err(err) => err.to_operation_outcome(),
+            }
+        } else {
+            // As tx.fhir.org's CodeSystem/$validate-code words it.
+            HtsError::InvalidRequest(
+                "Unable to find code to validate (looked for coding | codeableConcept | code \
+                 in parameters)"
+                    .into(),
+            )
+            .to_operation_outcome()
+        };
+        output.push(json!({"name": "validation", "resource": resource}));
+    }
+    Ok(json!({"resourceType": "Parameters", "parameter": output}))
+}
+
+/// `POST /CodeSystem/$batch-validate-code`
+pub async fn cs_batch_validate_handler<B: TerminologyBackend>(
+    State(state): State<AppState<B>>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Response, HtsError> {
+    let accept = headers.get(header::ACCEPT).and_then(|v| v.to_str().ok());
+    let format = negotiate_format(raw.as_deref(), accept);
+    let params = extract_parameter_array(&body)?;
+    Ok(fhir_respond(
+        dispatch_tx!(state, params, process_cs_batch_validate)?,
+        format,
+    ))
 }
 
 /// `POST /ValueSet/$batch-validate-code`

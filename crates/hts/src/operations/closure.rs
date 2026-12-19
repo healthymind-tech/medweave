@@ -173,6 +173,12 @@ pub(crate) async fn process_closure<B: TerminologyBackend>(
     };
 
     let mut tables = state.closure_tables.lock().await;
+    // `dispose`: the client no longer wants the table; it goes, and the
+    // answer is an empty map at version 0.
+    if find_str_param(&params, "dispose").as_deref() == Some("true") {
+        tables.remove(&name);
+        return Ok(closure_concept_map(&name, 0, &[]));
+    }
     if reset || !tables.contains_key(&name) {
         let mut table = ClosureTable::default();
         #[cfg(feature = "sqlite")]

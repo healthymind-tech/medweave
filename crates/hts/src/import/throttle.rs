@@ -255,6 +255,17 @@ impl BundleImportBackend for ThrottledBackend {
             .await
     }
 
+    async fn import_ndc_tables(
+        &self,
+        ctx: &TenantContext,
+        url: &str,
+        version: Option<&str>,
+        data: crate::ndc::NdcTables,
+    ) -> Result<u64, HtsError> {
+        self.timed(self.inner.import_ndc_tables(ctx, url, version, data))
+            .await
+    }
+
     async fn write_concept_properties(
         &self,
         ctx: &TenantContext,

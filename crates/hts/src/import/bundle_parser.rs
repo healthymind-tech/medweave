@@ -540,6 +540,12 @@ pub const P25_DATA_MIGRATION_MARKER: &str = "#migration:cdcrec-hierarchy-ucum-en
 pub const P25_DATA2_MIGRATION_MARKER: &str =
     "#migration:advisory-versions-vs-dependencies-p25data2";
 
+/// Marker of the evaluation rules the cached expansions were computed with.
+/// Cached rows are answers: a release that changes what an expansion contains
+/// has to give this a new value, or an upgraded server keeps serving the old
+/// ones until somebody re-imports the terminology.
+pub const EXPANSION_RULES_MARKER: &str = "#migration:expansion-rules-2026-12";
+
 /// URLs whose cached expansions the p25-data migration clears.
 pub const P25_DATA_SYSTEMS: [&str; 2] = [CDCREC_URL, "http://unitsofmeasure.org"];
 
@@ -826,7 +832,7 @@ fn parse_value_set(vs: &Value) -> Option<ParsedValueSet> {
 /// the stored expansion already names its members, and pinning e.g. a SNOMED
 /// US edition or LOINC 2.72 would make the ValueSet unexpandable on a server
 /// that loaded other editions. `None` when there is no expansion to use.
-fn compose_from_expansion(vs: &Value) -> Option<Value> {
+pub(crate) fn compose_from_expansion(vs: &Value) -> Option<Value> {
     fn collect(contains: &[Value], includes: &mut Vec<(String, Vec<Value>)>) {
         for c in contains {
             if let (Some(system), Some(code)) = (c["system"].as_str(), c["code"].as_str()) {
@@ -852,7 +858,7 @@ fn compose_from_expansion(vs: &Value) -> Option<Value> {
     if includes.is_empty() {
         return None;
     }
-    Some(serde_json::json!({
+    let mut compose = serde_json::json!({
         "include": includes
             .into_iter()
             .map(|(system, concept)| {
@@ -866,7 +872,9 @@ fn compose_from_expansion(vs: &Value) -> Option<Value> {
                 })
             })
             .collect::<Vec<_>>()
-    }))
+    });
+    crate::stored_expansion::mark_incomplete(vs, &mut compose);
+    Some(compose)
 }
 
 // ── ConceptMap parsing ────────────────────────────────────────────────────────

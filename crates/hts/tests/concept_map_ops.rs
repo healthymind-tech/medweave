@@ -163,7 +163,7 @@ async fn translate_r6_leg_returns_snomed_code() {
 
 #[cfg(feature = "sqlite")]
 #[tokio::test(flavor = "multi_thread")]
-async fn translate_unknown_concept_map_returns_404() {
+async fn translate_unknown_concept_map_is_no_translation_with_an_issue() {
     let app = TestApp::new().await;
     app.import_bundle_ok(bundles::r4_bundle()).await;
 
@@ -172,9 +172,17 @@ async fn translate_unknown_concept_map_returns_404() {
         ("system", "valueUri", bundles::ANATOMY_CS_URL),
         ("code", "valueCode", "arm"),
     ]);
-    let (status, _body) = app.post_fhir("/ConceptMap/$translate", req).await;
+    let (st, body) = app.post_fhir("/ConceptMap/$translate", req).await;
 
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(
+        body.to_string().contains("TRANSLATE_CONCEPTMAP_UNKNOWN"),
+        "an unknown map is no translation, with an issue: {body}"
+    );
+    assert!(
+        body.to_string().contains(r#""valueBoolean":false"#),
+        "{body}"
+    );
 }
 
 // ── GET /ConceptMap (search) ──────────────────────────────────────────────────

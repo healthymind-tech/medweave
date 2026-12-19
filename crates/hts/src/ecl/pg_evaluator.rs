@@ -17,7 +17,11 @@
 //! closure build is still pending), the hierarchy operators fall back to a
 //! recursive CTE over `concept_hierarchy`, as the SQLite evaluator does.
 //!
-//! `AND` / `OR` / `MINUS` are evaluated as set operations in Rust.
+//! `AND` / `OR` / `MINUS` are evaluated as set operations in Rust. A chain of
+//! one operator (`a OR b OR …`, which the parser builds left-deep) is walked
+//! in a loop ([`super::or_operands`]), not by recursion: each level of a boxed
+//! async recursion is a nested `poll` frame, and a few hundred of them
+//! overflowed the stack and aborted the process.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -63,21 +67,28 @@ pub fn filter_codes<'a>(
             return Ok(HashSet::new());
         }
         match expr {
-            EclExpr::And(l, r) => {
-                let left: Vec<String> = filter_codes(client, system_id, l, candidates)
-                    .await?
-                    .into_iter()
-                    .collect();
-                filter_codes(client, system_id, r, &left).await
+            EclExpr::And(..) => {
+                // Each operand narrows what the previous ones kept.
+                let mut kept: Vec<String> = candidates.to_vec();
+                for operand in super::and_operands(expr) {
+                    kept = filter_codes(client, system_id, operand, &kept)
+                        .await?
+                        .into_iter()
+                        .collect();
+                }
+                Ok(kept.into_iter().collect())
             }
-            EclExpr::Or(l, r) => {
-                let mut out = filter_codes(client, system_id, l, candidates).await?;
-                let rest: Vec<String> = candidates
-                    .iter()
-                    .filter(|c| !out.contains(*c))
-                    .cloned()
-                    .collect();
-                out.extend(filter_codes(client, system_id, r, &rest).await?);
+            EclExpr::Or(..) => {
+                // Each operand is asked only about what none before selected.
+                let mut out: HashSet<String> = HashSet::new();
+                for operand in super::or_operands(expr) {
+                    let rest: Vec<String> = candidates
+                        .iter()
+                        .filter(|c| !out.contains(*c))
+                        .cloned()
+                        .collect();
+                    out.extend(filter_codes(client, system_id, operand, &rest).await?);
+                }
                 Ok(out)
             }
             EclExpr::Minus(l, r) => {
@@ -154,17 +165,24 @@ fn eval_to_map<'a>(client: &'a Client, system_id: &'a str, expr: &'a EclExpr) ->
             EclExpr::Focus { op, concept } => {
                 eval_focus(client, system_id, op.as_ref(), concept).await
             }
-            EclExpr::And(left, right) => {
-                let l = eval_to_map(client, system_id, left).await?;
-                let r = eval_to_map(client, system_id, right).await?;
-                Ok(l.into_iter()
-                    .filter(|(code, _)| r.contains_key(code.as_str()))
-                    .collect())
+            EclExpr::And(..) => {
+                // The first operand's concepts that every later one selects.
+                let mut operands = super::and_operands(expr).into_iter();
+                let first = operands.next().expect("a chain has an operand");
+                let mut l = eval_to_map(client, system_id, first).await?;
+                for operand in operands {
+                    let r = eval_to_map(client, system_id, operand).await?;
+                    l.retain(|code, _| r.contains_key(code.as_str()));
+                }
+                Ok(l)
             }
-            EclExpr::Or(left, right) => {
-                let mut l = eval_to_map(client, system_id, left).await?;
-                for (code, concept) in eval_to_map(client, system_id, right).await? {
-                    l.entry(code).or_insert(concept);
+            EclExpr::Or(..) => {
+                // An earlier operand's entry for a code is kept.
+                let mut l = Map::new();
+                for operand in super::or_operands(expr) {
+                    for (code, concept) in eval_to_map(client, system_id, operand).await? {
+                        l.entry(code).or_insert(concept);
+                    }
                 }
                 Ok(l)
             }

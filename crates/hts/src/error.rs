@@ -236,6 +236,23 @@ impl HtsError {
         if let Some(expr) = expression {
             issue["expression"] = json!([expr]);
         }
+        if let HtsError::NotFound(msg) = self {
+            let id = if msg.starts_with("Unable to find included value set '") {
+                Some("VS_EXP_IMPORT_UNK_PINNED")
+            } else if msg.starts_with("The System URI could not be determined for the code '")
+                && msg.ends_with("it includes could not be found")
+            {
+                Some("UNABLE_TO_INFER_CODESYSTEM_UNKNOWN_SYSTEM")
+            } else {
+                None
+            };
+            if let Some(id) = id {
+                issue["extension"] = json!([{
+                    "url": "http://hl7.org/fhir/StructureDefinition/operationoutcome-message-id",
+                    "valueString": id,
+                }]);
+            }
+        }
         json!({"resourceType": "OperationOutcome", "issue": [issue]})
     }
 }

@@ -1,0 +1,517 @@
+{
+ "name": "stored-expansion",
+ "mode": "general",
+ "description": "Stored expansions: a value set that has an expansion of its own (ValueSet.expansion) - here, sent in the request - is used only when its compose can't be (there isn't one, or a code system it includes isn't available), and then as an expansion made with the parameters it records (expansion.parameter; one that isn't there was the default). The request's count, offset, filter, activeOnly, excludeNotForUI and excludeNested are applied to it; the rest must match what it was made with - the display language (the value set's language, or the default, en, when it doesn't say), designations, properties, the code system versions it was made from (a version parameter for a code system it has nothing from doesn't apply), the supplements used - and one that is only part of an expansion, or was made with a filter, isn't the value set. When it can't answer the request, the request is refused (4xx): a stored expansion made some other way is not the answer. The same goes for a value set with a stored expansion that is imported, and for $validate-code, where only what decides membership must match (displays are checked against the code system)",
+ "tests": [
+  {
+   "name": "stored-expansion-expand-none",
+   "description": "Nothing asked: all of the stored expansion, with its hierarchy",
+   "operation": "expand",
+   "request": "stored-expansion/expand-none-request.json",
+   "response": "stored-expansion/expand-none-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-count",
+   "description": "count=1: the first code, and the total",
+   "operation": "expand",
+   "request": "stored-expansion/expand-count-request.json",
+   "response": "stored-expansion/expand-count-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-count-zero",
+   "description": "count=0: just the total",
+   "operation": "expand",
+   "request": "stored-expansion/expand-count-zero-request.json",
+   "response": "stored-expansion/expand-count-zero-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-offset-count",
+   "description": "offset=1, count=2: the second and third codes",
+   "operation": "expand",
+   "request": "stored-expansion/expand-offset-count-request.json",
+   "response": "stored-expansion/expand-offset-count-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-offset-past",
+   "description": "offset past the end: no codes, and the total",
+   "operation": "expand",
+   "request": "stored-expansion/expand-offset-past-request.json",
+   "response": "stored-expansion/expand-offset-past-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-filter",
+   "description": "filter=beta: the code whose display has it",
+   "operation": "expand",
+   "request": "stored-expansion/expand-filter-request.json",
+   "response": "stored-expansion/expand-filter-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-filter-parent",
+   "description": "filter=gamma: both codes whose displays have it",
+   "operation": "expand",
+   "request": "stored-expansion/expand-filter-parent-request.json",
+   "response": "stored-expansion/expand-filter-parent-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-filter-none",
+   "description": "filter=omega: no codes",
+   "operation": "expand",
+   "request": "stored-expansion/expand-filter-none-request.json",
+   "response": "stored-expansion/expand-filter-none-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-filter-count",
+   "description": "filter=gamma, count=1",
+   "operation": "expand",
+   "request": "stored-expansion/expand-filter-count-request.json",
+   "response": "stored-expansion/expand-filter-count-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-activeonly",
+   "description": "activeOnly: the inactive code left out",
+   "operation": "expand",
+   "request": "stored-expansion/expand-activeonly-request.json",
+   "response": "stored-expansion/expand-activeonly-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-activeonly-false",
+   "description": "activeOnly=false: all of it",
+   "operation": "expand",
+   "request": "stored-expansion/expand-activeonly-false-request.json",
+   "response": "stored-expansion/expand-activeonly-false-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-notforui",
+   "description": "excludeNotForUI: the abstract code left out, and the code under it moved up",
+   "operation": "expand",
+   "request": "stored-expansion/expand-notforui-request.json",
+   "response": "stored-expansion/expand-notforui-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-nested",
+   "description": "excludeNested: flat",
+   "operation": "expand",
+   "request": "stored-expansion/expand-nested-request.json",
+   "response": "stored-expansion/expand-nested-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-activeonly-notforui",
+   "description": "activeOnly and excludeNotForUI together",
+   "operation": "expand",
+   "request": "stored-expansion/expand-activeonly-notforui-request.json",
+   "response": "stored-expansion/expand-activeonly-notforui-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-lang-en",
+   "description": "displayLanguage=en: the default language, so it matches",
+   "operation": "expand",
+   "request": "stored-expansion/expand-lang-en-request.json",
+   "response": "stored-expansion/expand-lang-en-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-lang-en-us",
+   "description": "displayLanguage=en-US: the default language, so it matches",
+   "operation": "expand",
+   "request": "stored-expansion/expand-lang-en-us-request.json",
+   "response": "stored-expansion/expand-lang-en-us-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-lang-vs",
+   "description": "displayLanguage=de, and the value set's language is de: it matches",
+   "operation": "expand",
+   "request": "stored-expansion/expand-lang-vs-request.json",
+   "response": "stored-expansion/expand-lang-vs-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-lang-made",
+   "description": "displayLanguage=fr, and the expansion was made with displayLanguage=fr: it matches",
+   "operation": "expand",
+   "request": "stored-expansion/expand-lang-made-request.json",
+   "response": "stored-expansion/expand-lang-made-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-made-activeonly",
+   "description": "Made with activeOnly, and activeOnly is asked for",
+   "operation": "expand",
+   "request": "stored-expansion/expand-made-activeonly-request.json",
+   "response": "stored-expansion/expand-made-activeonly-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-made-filter",
+   "description": "Made with filter=gamma, and the same filter is asked for",
+   "operation": "expand",
+   "request": "stored-expansion/expand-made-filter-request.json",
+   "response": "stored-expansion/expand-made-filter-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-property",
+   "description": "A property the stored expansion declares",
+   "operation": "expand",
+   "request": "stored-expansion/expand-property-request.json",
+   "response": "stored-expansion/expand-property-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-designations",
+   "description": "includeDesignations, and the expansion was made with them",
+   "operation": "expand",
+   "request": "stored-expansion/expand-designations-request.json",
+   "response": "stored-expansion/expand-designations-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-force-version",
+   "description": "force-system-version for the version it was made from",
+   "operation": "expand",
+   "request": "stored-expansion/expand-force-version-request.json",
+   "response": "stored-expansion/expand-force-version-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-check-version",
+   "description": "check-system-version for the version it was made from",
+   "operation": "expand",
+   "request": "stored-expansion/expand-check-version-request.json",
+   "response": "stored-expansion/expand-check-version-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-supplement",
+   "description": "useSupplement, and the expansion was made with it",
+   "operation": "expand",
+   "request": "stored-expansion/expand-supplement-request.json",
+   "response": "stored-expansion/expand-supplement-response.json"
+  },
+  {
+   "name": "stored-expansion-expand-version-other-system",
+   "description": "system-version for a code system the stored expansion has nothing from (SNOMED CT): it doesn't apply",
+   "operation": "expand",
+   "request": "stored-expansion/expand-version-other-system-request.json",
+   "response": "stored-expansion/expand-version-other-system-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-lang",
+   "description": "displayLanguage=de: the stored expansion is in the default language (en)",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-lang-request.json",
+   "response": "stored-expansion/refuse-lang-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-lang-made",
+   "description": "displayLanguage=en, and the expansion was made with displayLanguage=fr",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-lang-made-request.json",
+   "response": "stored-expansion/refuse-lang-made-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-lang-vs",
+   "description": "displayLanguage=en, and the value set's language is de",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-lang-vs-request.json",
+   "response": "stored-expansion/refuse-lang-vs-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-made-activeonly",
+   "description": "Made with activeOnly: no inactive codes for a request that wants them",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-made-activeonly-request.json",
+   "response": "stored-expansion/refuse-made-activeonly-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-made-notforui",
+   "description": "Made with excludeNotForUI: no abstract codes for a request that wants them",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-made-notforui-request.json",
+   "response": "stored-expansion/refuse-made-notforui-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-made-postcoord",
+   "description": "Made with excludePostCoordinated, for a request that wants post-coordinated codes",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-made-postcoord-request.json",
+   "response": "stored-expansion/refuse-made-postcoord-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-partial-total",
+   "description": "Only part of an expansion: fewer codes than the total",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-partial-total-request.json",
+   "response": "stored-expansion/refuse-partial-total-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-partial-offset",
+   "description": "Only part of an expansion: a page at an offset",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-partial-offset-request.json",
+   "response": "stored-expansion/refuse-partial-offset-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-partial-count",
+   "description": "Only part of an expansion: no total, and it has as many codes as the count it was made with",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-partial-count-request.json",
+   "response": "stored-expansion/refuse-partial-count-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-made-filter",
+   "description": "Made with a filter, for a request with none",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-made-filter-request.json",
+   "response": "stored-expansion/refuse-made-filter-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-made-filter-other",
+   "description": "Made with one filter, for a request with another",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-made-filter-other-request.json",
+   "response": "stored-expansion/refuse-made-filter-other-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-property",
+   "description": "A property the stored expansion doesn't have",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-property-request.json",
+   "response": "stored-expansion/refuse-property-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-property-all",
+   "description": "property=*: all properties, which it can't be said to have",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-property-all-request.json",
+   "response": "stored-expansion/refuse-property-all-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-designations",
+   "description": "includeDesignations, and the expansion was made without them",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-designations-request.json",
+   "response": "stored-expansion/refuse-designations-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-designation",
+   "description": "A designation the expansion wasn't made with",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-designation-request.json",
+   "response": "stored-expansion/refuse-designation-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-force-version",
+   "description": "force-system-version for another version",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-force-version-request.json",
+   "response": "stored-expansion/refuse-force-version-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-check-version",
+   "description": "check-system-version for another version",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-check-version-request.json",
+   "response": "stored-expansion/refuse-check-version-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-system-version",
+   "description": "system-version for another version",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-system-version-request.json",
+   "response": "stored-expansion/refuse-system-version-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-version-unrecorded",
+   "description": "force-system-version, and the expansion records no version",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-version-unrecorded-request.json",
+   "response": "stored-expansion/refuse-version-unrecorded-response.json"
+  },
+  {
+   "name": "stored-expansion-system-version-pinned",
+   "description": "system-version for another version, and the value set's compose fixes the version (its code system isn't available): system-version is a default, so it doesn't apply",
+   "operation": "expand",
+   "request": "stored-expansion/system-version-pinned-request.json",
+   "response": "stored-expansion/system-version-pinned-response.json"
+  },
+  {
+   "name": "stored-expansion-sct-edition",
+   "description": "system-version naming a SNOMED CT edition, and the expansion was made from a version of that edition: it matches",
+   "operation": "expand",
+   "request": "stored-expansion/sct-edition-request.json",
+   "response": "stored-expansion/sct-edition-response.json"
+  },
+  {
+   "name": "stored-expansion-sct-edition-other",
+   "description": "system-version naming another SNOMED CT edition",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/sct-edition-other-request.json",
+   "response": "stored-expansion/sct-edition-other-response.json"
+  },
+  {
+   "name": "stored-expansion-refuse-supplement",
+   "description": "useSupplement, and the expansion wasn't made with it",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/refuse-supplement-request.json",
+   "response": "stored-expansion/refuse-supplement-response.json"
+  },
+  {
+   "name": "stored-expansion-compose-available",
+   "description": "With a compose whose code system is available: the compose is expanded, not the stored expansion (made with activeOnly)",
+   "operation": "expand",
+   "request": "stored-expansion/compose-available-request.json",
+   "response": "stored-expansion/compose-available-response.json"
+  },
+  {
+   "name": "stored-expansion-compose-unavailable",
+   "description": "With a compose whose code system isn't available: the stored expansion, with what's asked applied",
+   "operation": "expand",
+   "request": "stored-expansion/compose-unavailable-request.json",
+   "response": "stored-expansion/compose-unavailable-response.json"
+  },
+  {
+   "name": "stored-expansion-compose-unavailable-refuse",
+   "description": "With a compose whose code system isn't available, and a stored expansion that doesn't match",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/compose-unavailable-refuse-request.json",
+   "response": "stored-expansion/compose-unavailable-refuse-response.json"
+  },
+  {
+   "name": "stored-expansion-import-unavailable",
+   "description": "With a compose that imports a value set that isn't available: the stored expansion, with what's asked applied",
+   "operation": "expand",
+   "request": "stored-expansion/import-unavailable-request.json",
+   "response": "stored-expansion/import-unavailable-response.json"
+  },
+  {
+   "name": "stored-expansion-validate-import-unavailable",
+   "description": "With a compose that imports a value set that isn't available: a code in the stored expansion is in the value set",
+   "operation": "validate-code",
+   "request": "stored-expansion/validate-import-unavailable-request.json",
+   "response": "stored-expansion/validate-import-unavailable-response.json"
+  },
+  {
+   "name": "stored-expansion-import",
+   "description": "An import of a value set with a stored expansion",
+   "operation": "expand",
+   "request": "stored-expansion/import-request.json",
+   "response": "stored-expansion/import-response.json"
+  },
+  {
+   "name": "stored-expansion-import-activeonly",
+   "description": "An import, with activeOnly: applied to the import",
+   "operation": "expand",
+   "request": "stored-expansion/import-activeonly-request.json",
+   "response": "stored-expansion/import-activeonly-response.json"
+  },
+  {
+   "name": "stored-expansion-import-filter",
+   "description": "An import, with a filter: applied to the import",
+   "operation": "expand",
+   "request": "stored-expansion/import-filter-request.json",
+   "response": "stored-expansion/import-filter-response.json"
+  },
+  {
+   "name": "stored-expansion-import-count",
+   "description": "An import, with count",
+   "operation": "expand",
+   "request": "stored-expansion/import-count-request.json",
+   "response": "stored-expansion/import-count-response.json"
+  },
+  {
+   "name": "stored-expansion-import-refuse-lang",
+   "description": "An import, with a display language the stored expansion isn't in",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/import-refuse-lang-request.json",
+   "response": "stored-expansion/import-refuse-lang-response.json"
+  },
+  {
+   "name": "stored-expansion-import-refuse-partial",
+   "description": "An import of only part of an expansion",
+   "operation": "expand",
+   "http-code": "4xx",
+   "request": "stored-expansion/import-refuse-partial-request.json",
+   "response": "stored-expansion/import-refuse-partial-response.json"
+  },
+  {
+   "name": "stored-expansion-validate-member",
+   "description": "A code in the stored expansion",
+   "operation": "validate-code",
+   "request": "stored-expansion/validate-member-request.json",
+   "response": "stored-expansion/validate-member-response.json"
+  },
+  {
+   "name": "stored-expansion-validate-not-member",
+   "description": "A code in the code system, but not in the stored expansion",
+   "operation": "validate-code",
+   "request": "stored-expansion/validate-not-member-request.json",
+   "response": "stored-expansion/validate-not-member-response.json"
+  },
+  {
+   "name": "stored-expansion-validate-inactive",
+   "description": "An inactive code in the stored expansion",
+   "operation": "validate-code",
+   "request": "stored-expansion/validate-inactive-request.json",
+   "response": "stored-expansion/validate-inactive-response.json"
+  },
+  {
+   "name": "stored-expansion-validate-inactive-activeonly",
+   "description": "An inactive code, with activeOnly: not in the value set",
+   "operation": "validate-code",
+   "request": "stored-expansion/validate-inactive-activeonly-request.json",
+   "response": "stored-expansion/validate-inactive-activeonly-response.json"
+  },
+  {
+   "name": "stored-expansion-validate-lang",
+   "description": "displayLanguage=de: displays are checked against the code system, so it doesn't matter",
+   "operation": "validate-code",
+   "request": "stored-expansion/validate-lang-request.json",
+   "response": "stored-expansion/validate-lang-response.json"
+  },
+  {
+   "name": "stored-expansion-validate-version-other-system",
+   "description": "system-version for a code system the stored expansion has nothing from (SNOMED CT): it doesn't apply",
+   "operation": "validate-code",
+   "request": "stored-expansion/validate-version-other-system-request.json",
+   "response": "stored-expansion/validate-version-other-system-response.json"
+  },
+  {
+   "name": "stored-expansion-validate-refuse-partial",
+   "description": "Only part of an expansion",
+   "operation": "validate-code",
+   "http-code": "4xx",
+   "request": "stored-expansion/validate-refuse-partial-request.json",
+   "response": "stored-expansion/validate-refuse-partial-response.json"
+  },
+  {
+   "name": "stored-expansion-validate-refuse-made-activeonly",
+   "description": "Made with activeOnly, for a request that doesn't want it",
+   "operation": "validate-code",
+   "http-code": "4xx",
+   "request": "stored-expansion/validate-refuse-made-activeonly-request.json",
+   "response": "stored-expansion/validate-refuse-made-activeonly-response.json"
+  },
+  {
+   "name": "stored-expansion-validate-refuse-version",
+   "description": "force-system-version for another version",
+   "operation": "validate-code",
+   "http-code": "4xx",
+   "request": "stored-expansion/validate-refuse-version-request.json",
+   "response": "stored-expansion/validate-refuse-version-response.json"
+  }
+ ]
+}
