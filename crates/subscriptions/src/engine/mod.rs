@@ -942,13 +942,18 @@ impl SubscriptionEngine {
                     let retired = self.manager.deregister(tenant_id, subscription_id);
                     self.ws_manager
                         .remove_all_clients(tenant_id, subscription_id);
-                    warn!(
-                        tenant_id,
-                        subscription_id,
-                        error = %e,
-                        retired,
-                        "Failed to register subscription; previous registration retired"
-                    );
+                    if let crate::error::SubscriptionError::RecipientNotAllowed { message } = &e {
+                        self.refuse_email_recipient(tenant_id, subscription_id, resource, message)
+                            .await;
+                    } else {
+                        warn!(
+                            tenant_id,
+                            subscription_id,
+                            error = %e,
+                            retired,
+                            "Failed to register subscription; previous registration retired"
+                        );
+                    }
                     return None;
                 }
             };
@@ -1714,6 +1719,43 @@ impl SubscriptionEngine {
         self.write_status_back(tenant_id, subscription_id, new_status)
             .await;
         true
+    }
+
+    /// An email Subscription the operator's recipient domains refuse
+    /// (`HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS`, upstream #3327)
+    /// delivers nothing. The REST layer refuses such a write before it is
+    /// stored; this is the Subscription stored before (an upgrade, a domain
+    /// removed from the list) or written past the REST layer. It is logged as
+    /// an error naming the setting, and a stored `requested` or `active`
+    /// status becomes `error`, so a client reading the Subscription sees that
+    /// it is not delivering. Once the domain is listed, the Subscription is
+    /// re-requested (written with status `requested`) to deliver again.
+    async fn refuse_email_recipient(
+        &self,
+        tenant_id: &str,
+        subscription_id: &str,
+        resource: &serde_json::Value,
+        reason: &str,
+    ) {
+        error!(
+            tenant_id,
+            subscription_id,
+            reason,
+            "Email Subscription refused: it sends no notifications until \
+             HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS lists its recipient domain \
+             and it is re-requested"
+        );
+        let stored = resource
+            .get("status")
+            .and_then(|v| v.as_str())
+            .and_then(SubscriptionStatusCode::from_fhir_str);
+        if matches!(
+            stored,
+            Some(SubscriptionStatusCode::Requested | SubscriptionStatusCode::Active)
+        ) {
+            self.write_status_back(tenant_id, subscription_id, SubscriptionStatusCode::Error)
+                .await;
+        }
     }
 
     /// Writes a server-driven status transition into the stored `Subscription`.

@@ -72,6 +72,12 @@ where
     };
     if resource_type == "Subscription" {
         admit_subscription_count(engine.manager(), tenant.tenant_id(), resource)?;
+        admit_email_recipients(
+            engine.manager(),
+            fhir_version,
+            state.config().default_fhir_version,
+            resource,
+        )?;
     }
     let Some(principal) = principal else {
         return Ok(());
@@ -270,6 +276,31 @@ fn admit_subscription_count(
         .map_err(|error| crate::error::RestError::UnprocessableEntity {
             message: format!("the Subscription cannot be registered: {error}"),
         })
+}
+
+/// Refuses an email Subscription whose recipient or `Cc` domain the operator
+/// has not listed in `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS`
+/// (upstream #3327; unset, every email Subscription is refused), before it is
+/// stored, so the writer sees why. Judged under the request's version and the
+/// version the document's shape implies, as rehydration reads it.
+///
+/// The engine refuses it again when it registers the committed write.
+#[cfg(feature = "subscriptions")]
+fn admit_email_recipients(
+    manager: &helios_subscriptions::manager::SubscriptionManager,
+    fhir_version: FhirVersion,
+    default_version: FhirVersion,
+    resource: &Value,
+) -> RestResult<()> {
+    let inferred = helios_subscriptions::rehydrate::infer_fhir_version(resource, default_version);
+    for version in [fhir_version, inferred] {
+        manager
+            .check_email_recipients(resource, version)
+            .map_err(|error| crate::error::RestError::UnprocessableEntity {
+                message: format!("the Subscription cannot be registered: {error}"),
+            })?;
+    }
+    Ok(())
 }
 
 /// The resource types a topic names, each once: its triggers and its

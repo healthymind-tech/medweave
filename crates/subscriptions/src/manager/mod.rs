@@ -510,6 +510,54 @@ impl SubscriptionManager {
         self
     }
 
+    /// Refuses an email Subscription whose recipient or `Cc` the server may
+    /// not mail, as [`Self::register`] would, so that a write can be refused
+    /// before it is stored and the writer sees why (registration happens after
+    /// the write has answered). Only a Subscription that would deliver is
+    /// judged: one written as `off`, `error` or `entered-in-error` passes, so
+    /// a refused Subscription can still be switched off or kept on record.
+    /// Anything else register checks (topic, endpoint shape) is left to it.
+    ///
+    /// ## Errors
+    ///
+    /// [`SubscriptionError::RecipientNotAllowed`] or
+    /// [`SubscriptionError::InvalidEndpoint`], with the reason.
+    pub fn check_email_recipients(
+        &self,
+        resource: &serde_json::Value,
+        fhir_version: FhirVersion,
+    ) -> Result<(), SubscriptionError> {
+        if !self.supported_channels.iter().any(|c| c == "email") {
+            return Ok(());
+        }
+        let status = resource
+            .get("status")
+            .and_then(|v| v.as_str())
+            .and_then(SubscriptionStatusCode::from_fhir_str)
+            .unwrap_or(SubscriptionStatusCode::Requested);
+        if !matches!(
+            status,
+            SubscriptionStatusCode::Requested | SubscriptionStatusCode::Active
+        ) {
+            return Ok(());
+        }
+        let Ok(channel) = extract_channel_config(resource, fhir_version) else {
+            return Ok(());
+        };
+        if channel.channel_type != ChannelType::Email {
+            return Ok(());
+        }
+        let Some(endpoint) = channel.endpoint.as_deref() else {
+            return Ok(());
+        };
+        crate::channels::email::judge_recipient_domains(
+            endpoint,
+            &channel.headers,
+            &self.email_recipient_domains,
+        )
+        .map_err(recipient_refusal_error)
+    }
+
     /// Sets how many recent events are remembered per subscription (0 disables).
     pub fn with_event_history_size(mut self, size: usize) -> Self {
         self.event_history_size = size;
@@ -669,12 +717,12 @@ impl SubscriptionManager {
                     });
                 }
             }
-            crate::channels::email::check_recipient_domains(
+            crate::channels::email::judge_recipient_domains(
                 endpoint,
                 &channel.headers,
                 &self.email_recipient_domains,
             )
-            .map_err(|message| SubscriptionError::InvalidEndpoint { message })?;
+            .map_err(recipient_refusal_error)?;
             if !self.email_from_override_allowed
                 && crate::channels::email::has_from_override(&channel.headers)
             {
@@ -1237,6 +1285,17 @@ fn r4_shaped_subscription(version: FhirVersion) -> bool {
         FhirVersion::R4B => true,
         #[allow(unreachable_patterns)]
         _ => false,
+    }
+}
+
+/// The registration error for a refused email recipient: an address that
+/// cannot be judged is an invalid endpoint; a domain the operator did not list
+/// is [`SubscriptionError::RecipientNotAllowed`].
+fn recipient_refusal_error(refusal: crate::channels::email::RecipientRefusal) -> SubscriptionError {
+    use crate::channels::email::RecipientRefusal;
+    match refusal {
+        RecipientRefusal::Invalid(message) => SubscriptionError::InvalidEndpoint { message },
+        RecipientRefusal::NotAllowed(message) => SubscriptionError::RecipientNotAllowed { message },
     }
 }
 
@@ -2124,19 +2183,27 @@ pub(crate) mod tests {
     #[test]
     fn email_registration_refuses_a_recipient_outside_the_allowed_domains() {
         let manager = email_manager(&["hospital.example"]);
-        for endpoint in [
-            "mailto:anyone@elsewhere.example",
-            "mailto:nurse@sub.hospital.example",
-            "mailto:not-an-email-address",
+        for (endpoint, not_listed) in [
+            ("mailto:anyone@elsewhere.example", true),
+            ("mailto:nurse@sub.hospital.example", true),
+            // An address whose domain cannot be judged is an invalid endpoint.
+            ("mailto:not-an-email-address", false),
         ] {
             let resource = email_subscription_json(endpoint, None);
             let err = manager
                 .register("t1", "s1", &resource, FhirVersion::default())
                 .expect_err(endpoint);
-            assert!(
-                matches!(err, SubscriptionError::InvalidEndpoint { .. }),
-                "{endpoint}: {err}"
-            );
+            if not_listed {
+                assert!(
+                    matches!(err, SubscriptionError::RecipientNotAllowed { .. }),
+                    "{endpoint}: {err}"
+                );
+            } else {
+                assert!(
+                    matches!(err, SubscriptionError::InvalidEndpoint { .. }),
+                    "{endpoint}: {err}"
+                );
+            }
         }
         assert!(manager.get_subscription("t1", "s1").is_none());
     }
@@ -2152,10 +2219,10 @@ pub(crate) mod tests {
             .register("t1", "s1", &resource, FhirVersion::default())
             .expect_err("Cc outside the allowed domains");
         match err {
-            SubscriptionError::InvalidEndpoint { message } => {
+            SubscriptionError::RecipientNotAllowed { message } => {
                 assert!(message.contains("elsewhere.example"), "{message}")
             }
-            other => panic!("expected InvalidEndpoint, got {other}"),
+            other => panic!("expected RecipientNotAllowed, got {other}"),
         }
     }
 
@@ -2163,10 +2230,55 @@ pub(crate) mod tests {
     fn email_registration_refuses_every_recipient_when_no_domain_is_allowed() {
         let manager = email_manager(&[]);
         let resource = email_subscription_json("mailto:nurse@hospital.example", None);
+        match manager.register("t1", "s1", &resource, FhirVersion::default()) {
+            // The message says it is the unset setting that refuses.
+            Err(SubscriptionError::RecipientNotAllowed { message }) => assert!(
+                message.contains("HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS is not set"),
+                "{message}"
+            ),
+            other => panic!("expected RecipientNotAllowed, got {other:?}"),
+        }
+    }
+
+    /// The check the REST layer runs before storing a Subscription refuses
+    /// what registration would, but only for a Subscription that would
+    /// deliver: an `off` or `error` one can still be written (switched off,
+    /// kept on record).
+    #[test]
+    fn email_recipients_are_checked_before_the_write_for_a_delivering_subscription() {
+        let manager = email_manager(&["hospital.example"]);
+        let version = FhirVersion::default();
+        let outside = email_subscription_json("mailto:anyone@elsewhere.example", None);
         assert!(matches!(
-            manager.register("t1", "s1", &resource, FhirVersion::default()),
-            Err(SubscriptionError::InvalidEndpoint { .. })
+            manager.check_email_recipients(&outside, version),
+            Err(SubscriptionError::RecipientNotAllowed { .. })
         ));
+        for status in ["active", "requested"] {
+            let mut resource = outside.clone();
+            resource["status"] = json!(status);
+            assert!(
+                manager.check_email_recipients(&resource, version).is_err(),
+                "{status}"
+            );
+        }
+        for status in ["off", "error", "entered-in-error"] {
+            let mut resource = outside.clone();
+            resource["status"] = json!(status);
+            manager
+                .check_email_recipients(&resource, version)
+                .unwrap_or_else(|e| panic!("{status}: {e}"));
+        }
+        let inside = email_subscription_json("mailto:nurse@hospital.example", None);
+        manager
+            .check_email_recipients(&inside, version)
+            .expect("a listed domain passes");
+
+        // Without the email channel there is nothing to judge here.
+        let rest_hook_only =
+            SubscriptionManager::new(create_test_registry("t1"), vec!["rest-hook".to_string()]);
+        rest_hook_only
+            .check_email_recipients(&outside, version)
+            .expect("email is not a supported channel");
     }
 
     #[test]

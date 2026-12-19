@@ -371,6 +371,27 @@ fn parse_mailto(endpoint: &str) -> Result<Mailbox, String> {
         .map_err(|e| format!("invalid email recipient '{address}': {e}"))
 }
 
+/// Why an email Subscription's recipient is refused
+/// ([`judge_recipient_domains`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RecipientRefusal {
+    /// An address cannot be parsed, so its domain cannot be judged.
+    Invalid(String),
+    /// The domain of an address is not one the operator listed in
+    /// `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS`, or nothing is listed.
+    NotAllowed(String),
+}
+
+impl std::fmt::Display for RecipientRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RecipientRefusal::Invalid(message) | RecipientRefusal::NotAllowed(message) => {
+                f.write_str(message)
+            }
+        }
+    }
+}
+
 /// Checks every address an email Subscription would have the server mail,
 /// the `mailto:` endpoint and a `Cc` header, against the operator's
 /// recipient domains ([`SmtpSettings::allowed_recipient_domains`]).
@@ -382,35 +403,60 @@ pub(crate) fn check_recipient_domains(
     headers: &[String],
     allowed_domains: &[String],
 ) -> Result<(), String> {
+    judge_recipient_domains(endpoint, headers, allowed_domains).map_err(|r| r.to_string())
+}
+
+/// [`check_recipient_domains`], telling an address that cannot be judged
+/// from one the operator's list refuses.
+pub(crate) fn judge_recipient_domains(
+    endpoint: &str,
+    headers: &[String],
+    allowed_domains: &[String],
+) -> Result<(), RecipientRefusal> {
     if allowed_domains
         .iter()
         .any(|domain| domain.trim() == ANY_RECIPIENT_DOMAIN)
     {
         return Ok(());
     }
-    let to = parse_mailto(endpoint)?;
+    let to = parse_mailto(endpoint).map_err(RecipientRefusal::Invalid)?;
     require_allowed_domain(&to, allowed_domains)?;
     if let Some(cc) = HeaderOverrides::from_subscription(headers).cc {
         let cc = cc
             .parse::<Mailbox>()
-            .map_err(|e| format!("invalid Cc: address: {e}"))?;
+            .map_err(|e| RecipientRefusal::Invalid(format!("invalid Cc: address: {e}")))?;
         require_allowed_domain(&cc, allowed_domains)?;
     }
     Ok(())
 }
 
-fn require_allowed_domain(mailbox: &Mailbox, allowed_domains: &[String]) -> Result<(), String> {
+fn require_allowed_domain(
+    mailbox: &Mailbox,
+    allowed_domains: &[String],
+) -> Result<(), RecipientRefusal> {
     let domain = mailbox.email.domain();
+    if allowed_domains
+        .iter()
+        .all(|allowed| allowed.trim().is_empty())
+    {
+        // The fail-closed default (upstream #3327): say that it is the
+        // server's setting, not this recipient, that refuses.
+        return Err(RecipientRefusal::NotAllowed(format!(
+            "email recipient domain '{domain}' is refused: \
+             HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS is not set, so this server \
+             sends email notifications to no domain"
+        )));
+    }
     if allowed_domains
         .iter()
         .any(|allowed| allowed.trim().eq_ignore_ascii_case(domain))
     {
         return Ok(());
     }
-    Err(format!(
+    Err(RecipientRefusal::NotAllowed(format!(
         "email recipient domain '{domain}' is not one this server may send to \
          (HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS)"
-    ))
+    )))
 }
 
 fn render_subject(

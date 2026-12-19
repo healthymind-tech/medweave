@@ -21,6 +21,13 @@ pub enum SubscriptionError {
     #[error("invalid channel endpoint: {message}")]
     InvalidEndpoint { message: String },
 
+    /// An email Subscription names a recipient (or `Cc`) whose domain the
+    /// operator has not listed in
+    /// `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS` (upstream #3327;
+    /// unset, every domain is refused).
+    #[error("email recipient not allowed: {message}")]
+    RecipientNotAllowed { message: String },
+
     /// Notification delivery failed.
     #[error("delivery failed: {message}")]
     DeliveryFailed { message: String },

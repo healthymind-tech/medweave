@@ -649,7 +649,7 @@ async fn email_subscription_to_a_domain_outside_the_allowlist_is_never_registere
         .manager()
         .register(TENANT_ID, "sub-email-out", &sub, current_fhir_version())
         .expect_err("recipient outside the allowed domains should be rejected");
-    assert!(matches!(err, SubscriptionError::InvalidEndpoint { .. }));
+    assert!(matches!(err, SubscriptionError::RecipientNotAllowed { .. }));
 
     engine
         .on_resource_event(subscription_create_event("sub-email-out", sub))
@@ -677,7 +677,7 @@ async fn email_subscription_with_a_cc_outside_the_allowlist_is_rejected_at_regis
         .manager()
         .register(TENANT_ID, "sub-email-cc", &sub, current_fhir_version())
         .expect_err("Cc outside the allowed domains should be rejected");
-    assert!(matches!(err, SubscriptionError::InvalidEndpoint { .. }));
+    assert!(matches!(err, SubscriptionError::RecipientNotAllowed { .. }));
 }
 
 #[tokio::test]
@@ -695,7 +695,7 @@ async fn email_subscription_is_rejected_when_no_recipient_domain_is_configured()
         .manager()
         .register(TENANT_ID, "sub-email-none", &sub, current_fhir_version())
         .expect_err("no recipient domain is configured");
-    assert!(matches!(err, SubscriptionError::InvalidEndpoint { .. }));
+    assert!(matches!(err, SubscriptionError::RecipientNotAllowed { .. }));
 }
 
 #[tokio::test]
