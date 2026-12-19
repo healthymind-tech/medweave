@@ -1,0 +1,97 @@
+{
+ "stored-expansion/refuse-lang-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with displayLanguage = '(none: the default, en)', but this request has displayLanguage = 'de', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-lang-made-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with displayLanguage = 'fr', but this request has displayLanguage = 'en', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-lang-vs-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with displayLanguage = 'de', but this request has displayLanguage = 'en', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-made-activeonly-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with activeOnly = 'true', but this request has activeOnly = 'false', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-made-notforui-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with excludeNotForUI = 'true', but this request has excludeNotForUI = 'false', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-made-postcoord-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with excludePostCoordinated = 'true', but this request has excludePostCoordinated = 'false', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-partial-total-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion that is only part of its expansion (4 of 10 codes), so the stored expansion can't be used for this request"
+ },
+ "stored-expansion/refuse-partial-offset-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion that is only part of its expansion (offset 2), so the stored expansion can't be used for this request"
+ },
+ "stored-expansion/refuse-partial-count-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion that is only part of its expansion (4 codes, made with count 4), so the stored expansion can't be used for this request"
+ },
+ "stored-expansion/refuse-made-filter-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with filter = 'gamma', but this request has filter = '', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-made-filter-other-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with filter = 'gamma', but this request has filter = 'alpha', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-property-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion with no property 'inactive', which this request asks for, so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-property-all-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion with no property '*', which this request asks for, so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-designations-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with includeDesignations = 'false', but this request has includeDesignations = 'true', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-designation-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion with no designation 'urn:ietf:bcp:47|de', which this request asks for, so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-force-version-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with version 1.0.0 of http://hl7.org/fhir/test/CodeSystem/stored-expansion, but this request asks for version 2.0.0 (force-system-version), so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-check-version-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with version 1.0.0 of http://hl7.org/fhir/test/CodeSystem/stored-expansion, but this request asks for version 2.0.0 (check-system-version), so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-system-version-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with version 1.0.0 of http://hl7.org/fhir/test/CodeSystem/stored-expansion, but this request asks for version 2.0.0 (system-version), so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-version-unrecorded-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with version (none recorded) of http://hl7.org/fhir/test/CodeSystem/stored-expansion, but this request asks for version 1.0.0 (force-system-version), so the stored expansion can't be used for it"
+ },
+ "stored-expansion/refuse-supplement-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion with no supplement 'http://hl7.org/fhir/test/CodeSystem/stored-expansion-supplement', which this request asks for, so the stored expansion can't be used for it"
+ },
+ "stored-expansion/compose-unavailable-refuse-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with activeOnly = 'true', but this request has activeOnly = 'false', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/import-refuse-lang-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with displayLanguage = '(none: the default, en)', but this request has displayLanguage = 'de', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/import-refuse-partial-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion that is only part of its expansion (4 of 10 codes), so the stored expansion can't be used for this request"
+ },
+ "stored-expansion/validate-not-member-response.json": {
+  "1": "The provided code 'http://hl7.org/fhir/test/CodeSystem/stored-expansion#d' is not in the value set 'http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0'",
+  "2": "The provided code 'http://hl7.org/fhir/test/CodeSystem/stored-expansion#d' is not in the value set 'http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0'"
+ },
+ "stored-expansion/validate-inactive-response.json": {
+  "1": "The concept 'b' has a status of inactive and its use should be reviewed",
+  "2": "The concept 'b' has a status of inactive and its use should be reviewed"
+ },
+ "stored-expansion/validate-inactive-activeonly-response.json": {
+  "1": "The concept 'b' is valid but is not active",
+  "2": "The provided code 'http://hl7.org/fhir/test/CodeSystem/stored-expansion#b' is not in the value set 'http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0'",
+  "3": "The concept 'b' has a status of inactive and its use should be reviewed",
+  "4": "The concept 'b' has a status of inactive and its use should be reviewed; The concept 'b' is valid but is not active; The provided code 'http://hl7.org/fhir/test/CodeSystem/stored-expansion#b' is not in the value set 'http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0'"
+ },
+ "stored-expansion/validate-refuse-partial-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion that is only part of its expansion (4 of 10 codes), so the stored expansion can't be used for this request"
+ },
+ "stored-expansion/validate-refuse-made-activeonly-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with activeOnly = 'true', but this request has activeOnly = 'false', so the stored expansion can't be used for it"
+ },
+ "stored-expansion/validate-refuse-version-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion|1.0.0 has a stored expansion made with version 1.0.0 of http://hl7.org/fhir/test/CodeSystem/stored-expansion, but this request asks for version 2.0.0 (force-system-version), so the stored expansion can't be used for it"
+ },
+ "stored-expansion/sct-edition-other-response.json": {
+  "1": "The value set http://hl7.org/fhir/test/ValueSet/stored-expansion-sct|1.0.0 has a stored expansion made with version http://snomed.info/sct/32506021000036107/version/20261130 of http://snomed.info/sct, but this request asks for version http://snomed.info/sct/900000000000207008 (system-version), so the stored expansion can't be used for it"
+ }
+}

@@ -448,9 +448,9 @@ async fn snomed_lookup_details<B: TerminologyBackend>(
                 ]}));
             }
         }
-        if wanted("module") {
+        if wanted("module") || wanted("moduleId") {
             if let Some(m) = &module {
-                let mut parts = vec![json!({"name": "code", "valueCode": "module"})];
+                let mut parts = vec![json!({"name": "code", "valueCode": "moduleId"})];
                 if let Some(d) = &module_display {
                     parts.push(json!({"name": "description", "valueString": d}));
                 }
@@ -458,6 +458,13 @@ async fn snomed_lookup_details<B: TerminologyBackend>(
                 list.push(json!({"name": "property", "part": parts}));
             }
         }
+    }
+    if let Ok(Some(model)) = state
+        .backend()
+        .snomed_model(&ctx, SNOMED_URL, version.as_deref())
+        .await
+    {
+        crate::snomed::lookup::extend(&model, &code, &requested, list);
     }
     value
 }
@@ -469,12 +476,21 @@ async fn process_lookup_inner<B: TerminologyBackend>(
     let system = find_str_param(&params, "system")
         .ok_or_else(|| HtsError::InvalidRequest("Missing required parameter: system".into()))?;
 
-    let code = find_str_param(&params, "code")
+    let mut code = find_str_param(&params, "code")
         .ok_or_else(|| HtsError::InvalidRequest("Missing required parameter: code".into()))?;
 
     // UCUM: any well-formed unit expression, described from its atoms.
     if system == crate::ucum_validate::UCUM_URL {
         return ucum_lookup(state, &code).await;
+    }
+    // Language tags: described from the IANA subtag registry.
+    if system == crate::bcp47::SYSTEM {
+        return crate::bcp47::lookup(&code);
+    }
+
+    // NDC: answered from the NDC tables (see `crate::ndc`).
+    if let Some(result) = crate::ndc::ops::lookup(state, &params).await {
+        return result;
     }
 
     // `property` names what to return; `*` (or nothing) means everything.
@@ -514,9 +530,22 @@ async fn process_lookup_inner<B: TerminologyBackend>(
     let mut supplement_inputs: Vec<String> =
         crate::operations::params::collect_use_supplements(&params);
     let mut applied_supplements: Vec<SupplementInfo> = Vec::new();
+    // Supplements read from the request's `tx-resource`s (see
+    // `crate::tx_supplements`), not from the store.
+    let mut supplied_only: Vec<String> = Vec::new();
     for raw in &supplement_inputs {
         let bare = raw.split('|').next().unwrap_or(raw).to_string();
-        match state.backend().supplement_target(&ctx, &bare).await? {
+        let found = match crate::supplements::target_pinned(state.backend(), &ctx, raw).await? {
+            None if !state.is_tx_overlay => {
+                let info = crate::tx_supplements::target(&params, &bare);
+                if info.is_some() {
+                    supplied_only.push(bare.clone());
+                }
+                info
+            }
+            other => other,
+        };
+        match found {
             Some(info) if info.target_url == system => applied_supplements.push(info),
             _ => {
                 return Err(HtsError::NotFound(format!(
@@ -530,33 +559,122 @@ async fn process_lookup_inner<B: TerminologyBackend>(
     // translation supplement) unless the operator turned that off
     // (`HTS_AUTO_SUPPLEMENTS=false`). Explicitly named supplements keep
     // precedence; discovered ones are appended once.
-    if state.auto_supplements {
-        for info in state
-            .backend()
-            .supplements_for_system(&ctx, &system)
+    {
+        let cs_version = match req.version.clone() {
+            Some(v) => Some(v),
+            None => state
+                .backend()
+                .code_system_version_for_url(&ctx, &system)
+                .await
+                .unwrap_or_default(),
+        };
+        for info in crate::supplements::for_system(state.backend(), &ctx, &system)
             .await
             .unwrap_or_default()
         {
-            let bare = info
-                .supplement_canonical
-                .split('|')
-                .next()
-                .unwrap_or_default()
-                .to_string();
+            let bare = info.url().to_string();
             if supplement_inputs
                 .iter()
                 .any(|s| s.split('|').next() == Some(bare.as_str()))
-                || state.auto_supplements_skip.contains(&bare)
+                || !crate::supplements::applies_unreferenced(state, &info, cs_version.as_deref())
             {
                 continue;
             }
             supplement_inputs.push(info.supplement_canonical.clone());
             applied_supplements.push(info);
         }
+        if !state.is_tx_overlay {
+            // Reported ahead of the named ones (tx.fhir.org's order).
+            let mut at = 0;
+            for info in crate::tx_supplements::globals_for(&params, &system) {
+                let bare = crate::tx_resources::bare(&info.supplement_canonical).to_string();
+                if !supplement_inputs
+                    .iter()
+                    .any(|s| crate::tx_resources::bare(s) == bare)
+                {
+                    supplement_inputs.push(info.supplement_canonical.clone());
+                    supplied_only.push(bare);
+                    applied_supplements.insert(at, info);
+                    at += 1;
+                }
+            }
+        }
     }
 
     let display_language = find_str_param(&params, "displayLanguage");
-    let mut resp = state.backend().lookup(&ctx, req).await?;
+    // A code users define (see crate::extension_codes).
+    let mut ext_code: Option<crate::extension_codes::ExtCode> = None;
+    let mut resp = match state.backend().lookup(&ctx, req.clone()).await {
+        // Another case of a code of a case-insensitive CodeSystem.
+        Err(HtsError::NotFound(msg)) => {
+            match state
+                .backend()
+                .stored_spelling(&ctx, &system, req.version.as_deref(), &code)
+                .await?
+            {
+                Some(stored) => {
+                    code = stored.clone();
+                    let req = LookupRequest {
+                        code: stored,
+                        ..req
+                    };
+                    state.backend().lookup(&ctx, req).await?
+                }
+                None => match crate::extension_codes::resolve(
+                    state.backend(),
+                    &ctx,
+                    &system,
+                    req.version.as_deref(),
+                    &code,
+                    None,
+                    &applied_supplements,
+                )
+                .await
+                {
+                    Some(ext) => {
+                        let resp = crate::types::LookupResponse {
+                            name: ext.cs_name.clone().unwrap_or_else(|| system.clone()),
+                            version: ext.cs_version.clone(),
+                            display: Some(ext.display.clone()),
+                            definition: None,
+                            properties: vec![PropertyValue {
+                                code: "inactive".into(),
+                                value_type: "boolean".into(),
+                                value: "false".into(),
+                                description: None,
+                            }],
+                            designations: Vec::new(),
+                        };
+                        ext_code = Some(ext);
+                        resp
+                    }
+                    None => return Err(HtsError::NotFound(msg)),
+                },
+            }
+        }
+        other => other?,
+    };
+    if system == crate::extension_codes::ISO_3166
+        && resp.display.as_deref() == Some(crate::extension_codes::USER_ASSIGNED)
+        && let Some(ext) = crate::extension_codes::resolve(
+            state.backend(),
+            &ctx,
+            &system,
+            resp.version.as_deref(),
+            &code,
+            resp.display.as_deref(),
+            &applied_supplements,
+        )
+        .await
+    {
+        resp.display = Some(ext.display.clone());
+        ext_code = Some(ext);
+    }
+    // The display an extension-codes supplement gives is that supplement's
+    // designation, not the code system's own.
+    let display_from_supplement = ext_code
+        .as_ref()
+        .is_some_and(|e| e.source != crate::extension_codes::Source::Placeholder);
     // Did the base CodeSystem already satisfy `displayLanguage`? (The backend
     // keeps only matching designations when the parameter is set.) Decides
     // whether a supplement designation may take over `display` below.
@@ -584,7 +702,40 @@ async fn process_lookup_inner<B: TerminologyBackend>(
         .await
         .ok()
         .flatten();
-    if let (Some(lang), Some(disp)) = (cs_language.as_deref(), resp.display.clone()) {
+    // A designation that names no language is in the CodeSystem's.
+    if let Some(lang) = cs_language.as_deref() {
+        for d in resp.designations.iter_mut() {
+            if d.language.is_none() && d.source.is_none() {
+                d.language = Some(lang.to_string());
+            }
+        }
+    }
+    // When `display` was translated it is no term in that language: the
+    // code system's own display is.
+    let own_display = if base_lang_matched {
+        state
+            .backend()
+            .lookup(
+                &ctx,
+                LookupRequest {
+                    system: system.clone(),
+                    code: code.clone(),
+                    version: resp.version.clone(),
+                    display_language: None,
+                    expression: None,
+                    properties: Vec::new(),
+                    date: None,
+                    use_supplements: Vec::new(),
+                },
+            )
+            .await
+            .ok()
+            .and_then(|r| r.display)
+    } else {
+        resp.display.clone()
+    };
+    let own_display = own_display.filter(|_| !display_from_supplement);
+    if let (Some(lang), Some(disp)) = (cs_language.as_deref(), own_display) {
         let already = resp
             .designations
             .iter()
@@ -613,23 +764,31 @@ async fn process_lookup_inner<B: TerminologyBackend>(
         // Designations: tag with `source = "url|version"` (set by the
         // backend). Append AFTER base designations so the IG fixture order
         // (base first, supplement last) is preserved.
-        let supp_desigs = state
-            .backend()
-            .supplement_designations(&ctx, &bare_supp_urls, &codes)
-            .await
-            .unwrap_or_default();
+        crate::supplements::check_case_sensitivity(
+            state.backend(),
+            &ctx,
+            &system,
+            resp.version.as_deref(),
+            &applied_supplements,
+        )
+        .await?;
+        let mut supp_desigs = crate::supplements::designations(
+            state.backend(),
+            &ctx,
+            &system,
+            resp.version.as_deref(),
+            &bare_supp_urls,
+            &codes,
+        )
+        .await
+        .unwrap_or_default();
+        for (k, list) in crate::tx_supplements::designations(&params, &supplied_only, &codes) {
+            supp_desigs.entry(k).or_default().extend(list);
+        }
         if let Some(list) = supp_desigs.get(&code) {
             for d in list {
-                // `displayLanguage` filters supplement designations the same
-                // way the backend filters the base ones.
-                if let Some(lang) = display_language.as_deref()
-                    && !d
-                        .language
-                        .as_deref()
-                        .is_some_and(|l| crate::language::lang_matches(lang, l))
-                {
-                    continue;
-                }
+                // Every designation a supplement in scope gives (FHIRsmith:
+                // `displayLanguage` picks the display, it filters nothing).
                 resp.designations.push(DesignationValue {
                     language: d.language.clone(),
                     use_system: d.use_system.clone(),
@@ -663,25 +822,70 @@ async fn process_lookup_inner<B: TerminologyBackend>(
         } else {
             requested_props_raw
         };
-        let supp_props = state
-            .backend()
-            .supplement_property_values(&ctx, &bare_supp_urls, &codes, &prop_filter)
-            .await
-            .unwrap_or_default();
+        let supp_props = crate::supplements::property_values(
+            state.backend(),
+            &ctx,
+            &system,
+            resp.version.as_deref(),
+            &bare_supp_urls,
+            &codes,
+            &prop_filter,
+        )
+        .await
+        .unwrap_or_default();
         if let Some(list) = supp_props.get(&code) {
             for property in list {
                 resp.properties.push(PropertyValue {
                     code: property.code.clone(),
-                    // A whole stored Coding (upstream #2095) stays a Coding;
-                    // every other supplement value is reported as a string.
-                    value_type: if property.value_type == "Coding" {
-                        "Coding".into()
-                    } else {
-                        "string".into()
-                    },
+                    // Reported with the type the supplement gives it.
+                    value_type: property.value_type.clone(),
                     value: property.value.clone(),
                     description: None,
                 });
+            }
+        }
+        if let Some(list) =
+            crate::tx_supplements::property_values(&params, &supplied_only, &codes, &prop_filter)
+                .remove(&code)
+        {
+            resp.properties.extend(list);
+        }
+    }
+
+    // The display of a parent or child is in the requested language as well.
+    if let Some(lang) = display_language.as_deref() {
+        let related: Vec<String> = resp
+            .properties
+            .iter()
+            .filter(|p| matches!(p.code.as_str(), "parent" | "child"))
+            .map(|p| p.value.clone())
+            .collect();
+        if !related.is_empty() {
+            let backend = state.backend();
+            let mut named = backend
+                .concept_designations(&ctx, &system, &related)
+                .await?;
+            let supplements: Vec<String> = applied_supplements
+                .iter()
+                .map(|s| crate::tx_resources::bare(&s.supplement_canonical).to_owned())
+                .collect();
+            for (code, list) in backend
+                .supplement_designations(&ctx, &supplements, &related)
+                .await?
+            {
+                named.entry(code).or_default().extend(list);
+            }
+            for p in &mut resp.properties {
+                if matches!(p.code.as_str(), "parent" | "child")
+                    && let Some(list) = named.get(&p.value)
+                    && let Some(i) = crate::language::translation_index(
+                        lang,
+                        cs_language.as_deref(),
+                        list.iter().map(|d| d.language.as_deref()),
+                    )
+                {
+                    p.description = Some(list[i].value.clone());
+                }
             }
         }
     }
@@ -689,6 +893,10 @@ async fn process_lookup_inner<B: TerminologyBackend>(
     // ── Build FHIR Parameters response ─────────────────────────────────────────
     let mut parameter: Vec<Value> = vec![json!({"name": "name", "valueString": resp.name})];
 
+    let cs_label = match resp.version.as_deref() {
+        Some(v) => format!("{system}|{v}"),
+        None => system.to_string(),
+    };
     if let Some(ver) = resp.version {
         parameter.push(json!({"name": "version", "valueString": ver}));
     }
@@ -698,7 +906,11 @@ async fn process_lookup_inner<B: TerminologyBackend>(
     }
 
     // Top-level concept definition (free-form text from concepts.definition).
-    if let Some(def) = resp.definition {
+    // `definition` is a property too: only when asked for, if any were.
+    let definition_wanted = property_filter
+        .as_ref()
+        .is_none_or(|f| f.iter().any(|p| p == "definition"));
+    if let Some(def) = resp.definition.filter(|_| definition_wanted) {
         parameter.push(json!({"name": "definition", "valueString": def}));
     }
 
@@ -735,13 +947,24 @@ async fn process_lookup_inner<B: TerminologyBackend>(
             resp.designations.clear();
         }
     }
-    // A single requested display language the code system has nothing in.
-    if let Some(lang) = display_language.as_deref().filter(|l| {
-        !l.contains(',')
-            && l.split('-').next().is_some_and(|p| {
-                (2..=3).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphabetic())
-            })
-    }) {
+    // A single requested display language the code system has nothing in
+    // (only for an explicit displayLanguage: Accept-Language is a standing
+    // preference, not a request about this code).
+    let from_header = crate::operations::params::find_bool_param(
+        &params,
+        crate::operations::expand::DISPLAY_LANGUAGE_FROM_HEADER,
+    )
+    .unwrap_or(false);
+    if let Some(lang) = display_language
+        .as_deref()
+        .filter(|_| !from_header)
+        .filter(|l| {
+            !l.contains(',')
+                && l.split('-').next().is_some_and(|p| {
+                    (2..=3).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphabetic())
+                })
+        })
+    {
         let has_lang = base_lang_matched
             || cs_language
                 .as_deref()
@@ -755,12 +978,38 @@ async fn process_lookup_inner<B: TerminologyBackend>(
             parameter.push(json!({
                 "name": "warning",
                 "valueString": format!(
-                    "The code system {system} has no display or designation in the requested \
-                     language '{lang}'"
+                    "There is no display in the language '{lang}' for the code '{code}' in \
+                     {cs_label}, so the display is in the default language '{}'",
+                    cs_language.as_deref().unwrap_or("en")
                 ),
             }));
         }
     }
+
+    crate::loinc_shape::lookup_properties(&system, &mut resp.properties);
+    // A global extension-codes supplement nobody asked for is only reported
+    // as used when it described the code (a global language pack always is).
+    let contributed: Vec<String> = resp
+        .designations
+        .iter()
+        .filter_map(|d| d.source.as_deref())
+        .chain(ext_code.as_ref().and_then(|e| e.supplement.as_deref()))
+        .map(|s| crate::tx_resources::bare(s).to_owned())
+        .collect();
+    let stated_supplements: Vec<String> =
+        crate::operations::params::collect_use_supplements(&params)
+            .iter()
+            .map(|s| crate::tx_resources::bare(s).to_owned())
+            .collect();
+    applied_supplements.retain(|info| {
+        !info.global
+            || info.kind.as_deref() != Some("extension-codes")
+            || stated_supplements.iter().any(|s| s == info.url())
+            || contributed.iter().any(|s| s == info.url())
+    });
+    // Global supplements nobody asked for are reported first.
+    applied_supplements
+        .sort_by_key(|info| !info.global || stated_supplements.iter().any(|s| s == info.url()));
 
     for prop in resp.properties {
         // A Coding property is stored as the code of a concept of this
@@ -770,10 +1019,12 @@ async fn process_lookup_inner<B: TerminologyBackend>(
         } else {
             property_value_part(&prop.value_type, &prop.value)?
         };
-        let mut parts = vec![json!({"name": "code", "valueCode": prop.code}), value_part];
+        // code, description, value: the order the IG fixtures give them in
+        let mut parts = vec![json!({"name": "code", "valueCode": prop.code})];
         if let Some(desc) = prop.description {
             parts.push(json!({"name": "description", "valueString": desc}));
         }
+        parts.push(value_part);
         parameter.push(json!({"name": "property", "part": parts}));
     }
 

@@ -75,20 +75,28 @@ pub fn filter_codes(
         return Ok(HashSet::new());
     }
     match expr {
-        EclExpr::And(l, r) => {
-            let left: Vec<String> = filter_codes(conn, system_id, l, candidates)?
-                .into_iter()
-                .collect();
-            filter_codes(conn, system_id, r, &left)
+        // A chain is walked in a loop (`super::or_operands`).
+        EclExpr::And(..) => {
+            // Each operand narrows what the previous ones kept.
+            let mut kept: Vec<String> = candidates.to_vec();
+            for operand in super::and_operands(expr) {
+                kept = filter_codes(conn, system_id, operand, &kept)?
+                    .into_iter()
+                    .collect();
+            }
+            Ok(kept.into_iter().collect())
         }
-        EclExpr::Or(l, r) => {
-            let mut out = filter_codes(conn, system_id, l, candidates)?;
-            let rest: Vec<String> = candidates
-                .iter()
-                .filter(|c| !out.contains(*c))
-                .cloned()
-                .collect();
-            out.extend(filter_codes(conn, system_id, r, &rest)?);
+        EclExpr::Or(..) => {
+            // Each operand is asked only about what none before selected.
+            let mut out: HashSet<String> = HashSet::new();
+            for operand in super::or_operands(expr) {
+                let rest: Vec<String> = candidates
+                    .iter()
+                    .filter(|c| !out.contains(*c))
+                    .cloned()
+                    .collect();
+                out.extend(filter_codes(conn, system_id, operand, &rest)?);
+            }
             Ok(out)
         }
         EclExpr::Minus(l, r) => {
@@ -185,23 +193,28 @@ fn eval_to_map(
     match expr {
         EclExpr::Focus { op, concept } => eval_focus(conn, system_id, op.as_ref(), concept),
 
-        EclExpr::And(left, right) => {
-            let l = eval_to_map(conn, system_id, left)?;
-            let r = eval_to_map(conn, system_id, right)?;
-            // Intersection: keep codes present in both sides.
-            let result = l
-                .into_iter()
-                .filter(|(code, _)| r.contains_key(code.as_str()))
-                .collect();
-            Ok(result)
+        // A chain is walked in a loop (`super::or_operands`).
+        EclExpr::And(..) => {
+            // Intersection: the first operand's concepts that every later
+            // one selects.
+            let mut operands = super::and_operands(expr).into_iter();
+            let first = operands.next().expect("a chain has an operand");
+            let mut l = eval_to_map(conn, system_id, first)?;
+            for operand in operands {
+                let r = eval_to_map(conn, system_id, operand)?;
+                l.retain(|code, _| r.contains_key(code.as_str()));
+            }
+            Ok(l)
         }
 
-        EclExpr::Or(left, right) => {
-            let mut l = eval_to_map(conn, system_id, left)?;
-            let r = eval_to_map(conn, system_id, right)?;
-            // Union: right side fills gaps (left takes precedence for display).
-            for (code, concept) in r {
-                l.entry(code).or_insert(concept);
+        EclExpr::Or(..) => {
+            // Union: an earlier operand's entry for a code is kept (for its
+            // display).
+            let mut l = HashMap::new();
+            for operand in super::or_operands(expr) {
+                for (code, concept) in eval_to_map(conn, system_id, operand)? {
+                    l.entry(code).or_insert(concept);
+                }
             }
             Ok(l)
         }
@@ -1109,5 +1122,47 @@ mod tests {
         )
         .unwrap();
         check("closure");
+    }
+    /// The longest chains the parser accepts are evaluated in a loop, on a
+    /// 2 MiB stack (a blocking pool thread's), in full and against
+    /// candidates: one recursion per term would be as deep as the chain.
+    #[test]
+    fn the_longest_chains_evaluate_on_a_small_stack() {
+        let (backend, sys_id) = setup_db();
+        let max = parser::MAX_FOCUS_CONCEPTS;
+        let or = vec!["<< 101"; max].join(" OR ");
+        let and = vec!["<< 100"; max].join(" AND ");
+        let got = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || {
+                let conn = backend.pool().get().unwrap();
+                let candidates: Vec<String> =
+                    ["100", "101", "102", "105"].map(String::from).to_vec();
+                [&or, &and]
+                    .map(|e| {
+                        let expr = parser::parse(e).unwrap();
+                        let mut full: Vec<String> = evaluate(&conn, &sys_id, &expr)
+                            .unwrap()
+                            .into_iter()
+                            .map(|c| c.code)
+                            .collect();
+                        full.sort();
+                        let mut some: Vec<String> =
+                            filter_codes(&conn, &sys_id, &expr, &candidates)
+                                .unwrap()
+                                .into_iter()
+                                .collect();
+                        some.sort();
+                        (full, some)
+                    })
+                    .to_vec()
+            })
+            .unwrap()
+            .join()
+            .expect("no stack overflow");
+        assert_eq!(got[0].0, ["101", "102", "103"]);
+        assert_eq!(got[0].1, ["101", "102"]);
+        assert_eq!(got[1].0, ["100", "101", "102", "103", "104", "105"]);
+        assert_eq!(got[1].1, ["100", "101", "102", "105"]);
     }
 }

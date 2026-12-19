@@ -96,8 +96,8 @@ async fn validate_valid_patient_returns_all_clear() {
 
 /// A `code` bound `required` to `administrative-gender` must be one of the four
 /// FHIR codes. `masculino` is a Spanish *display* of `male`, not a code — the
-/// embedded core value sets (default `HFS_VALIDATION_TERMINOLOGY=embedded`,
-/// no terminology server) reject it.
+/// embedded core value sets (default `HFS_VALIDATION_TERMINOLOGY=auto`, which
+/// is embedded without a terminology server) reject it.
 #[tokio::test]
 async fn validate_rejects_a_code_outside_a_required_binding() {
     let (server, _backend) = create_test_server().await;

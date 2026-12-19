@@ -53,6 +53,40 @@ pub mod pg_evaluator;
 
 pub use parser::{ConceptOperator, EclExpr, FocusConcept};
 
+/// The operands of a left-deep chain of `OR`s (`a OR b OR c` parses as
+/// `Or(Or(a, b), c)`), in written order. An operand that is itself an `OR`
+/// in parentheses stays one operand; its depth is bounded by the parser's
+/// nesting limit.
+///
+/// The evaluators walk a chain with these in a loop: a chain is as deep as it
+/// is long (up to [`parser::MAX_FOCUS_CONCEPTS`] terms), and recursing once
+/// per term overflowed the stack and aborted the process — at a few hundred
+/// terms for PostgreSQL's boxed async recursion.
+pub(crate) fn or_operands(expr: &EclExpr) -> Vec<&EclExpr> {
+    let mut operands = Vec::new();
+    let mut current = expr;
+    while let EclExpr::Or(left, right) = current {
+        operands.push(right.as_ref());
+        current = left;
+    }
+    operands.push(current);
+    operands.reverse();
+    operands
+}
+
+/// The operands of a left-deep chain of `AND`s, as [`or_operands`].
+pub(crate) fn and_operands(expr: &EclExpr) -> Vec<&EclExpr> {
+    let mut operands = Vec::new();
+    let mut current = expr;
+    while let EclExpr::And(left, right) = current {
+        operands.push(right.as_ref());
+        current = left;
+    }
+    operands.push(current);
+    operands.reverse();
+    operands
+}
+
 /// A resolved concept from the database.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedConcept {
@@ -90,6 +124,36 @@ fn unknown_concept(ecl: &str, code: &str) -> crate::error::HtsError {
     ))
 }
 
+/// A reference set without concept members here, named by `concept in` (or
+/// `^`): its members are not concepts — a language reference set's are
+/// descriptions — so an empty answer would pass off "not concepts" as
+/// "nothing is in it".
+pub(crate) fn no_refset_members(refset: &str) -> crate::error::HtsError {
+    crate::error::HtsError::Coded(Box::new(crate::error::CodedIssue {
+        code: "invalid",
+        tx_code: "vs-invalid",
+        text: format!(
+            "The members of reference set {refset} aren't concepts (a language reference set's \
+             members are descriptions), so concept in can't be evaluated for it"
+        ),
+        expression: None,
+    }))
+}
+
+/// [`no_refset_members`] for `^ id` in an expression constraint.
+fn no_refset_members_ecl(ecl: &str, refset: &str) -> crate::error::HtsError {
+    crate::error::HtsError::Coded(Box::new(crate::error::CodedIssue {
+        code: "invalid",
+        tx_code: "vs-invalid",
+        text: format!(
+            "The SNOMED CT expression constraint '{ecl}' cannot be evaluated: the members of \
+             reference set {refset} aren't concepts (a language reference set's members are \
+             descriptions)"
+        ),
+        expression: None,
+    }))
+}
+
 fn model_results(
     model: &crate::snomed::SnomedModel,
     ecl: &str,
@@ -97,7 +161,19 @@ fn model_results(
 ) -> Result<Vec<ResolvedConcept>, crate::error::HtsError> {
     let set = crate::snomed::ecl::Evaluator::new(model)
         .eval(expr)
-        .map_err(|u| unknown_concept(ecl, &u.0))?;
+        .map_err(|u| match u {
+            crate::snomed::ecl::EvalError::Unknown(c) => unknown_concept(ecl, &c),
+            crate::snomed::ecl::EvalError::Invalid(why) => {
+                crate::error::HtsError::Coded(Box::new(crate::error::CodedIssue {
+                    code: "invalid",
+                    tx_code: "vs-invalid",
+                    text: format!(
+                        "The SNOMED CT expression constraint '{ecl}' cannot be evaluated: {why}"
+                    ),
+                    expression: None,
+                }))
+            }
+        })?;
     let mut out: Vec<ResolvedConcept> = set
         .iter()
         .map(|&i| ResolvedConcept {
@@ -123,6 +199,10 @@ pub async fn parse_and_evaluate_pg(
                 .ok_or_else(|| {
                     crate::error::HtsError::Internal("SNOMED CT model vanished".into())
                 })?;
+            if e.needs_extras() {
+                crate::snomed::store::ensure_extras_pg(client, system_id, &model).await?;
+                crate::snomed::store::ensure_descriptions_pg(client, system_id, &model).await?;
+            }
             model_results(&model, ecl, &e)
         }
         Some(SnomedPlan::Sql(expr)) => pg_evaluator::evaluate(client, system_id, &expr).await,
@@ -150,6 +230,11 @@ async fn snomed_plan_pg(
     if let Some(c) = missing.first() {
         return Err(unknown_concept(ecl, c));
     }
+    if let Some(r) =
+        crate::snomed::store::memberless_pg(client, system_id, &e.member_refsets()).await?
+    {
+        return Err(no_refset_members_ecl(ecl, &r));
+    }
     Ok(Some(match e.to_simple() {
         Some(s) => SnomedPlan::Sql(s),
         None => SnomedPlan::Model(e),
@@ -174,6 +259,10 @@ pub async fn filter_candidates_pg(
                 .ok_or_else(|| {
                     crate::error::HtsError::Internal("SNOMED CT model vanished".into())
                 })?;
+            if e.needs_extras() {
+                crate::snomed::store::ensure_extras_pg(client, system_id, &model).await?;
+                crate::snomed::store::ensure_descriptions_pg(client, system_id, &model).await?;
+            }
             let all = model_results(&model, ecl, &e)?;
             let want: std::collections::HashSet<&String> = candidates.iter().collect();
             Ok(all
@@ -219,6 +308,10 @@ pub fn parse_and_evaluate(
         Some(SnomedPlan::Model(e)) => {
             let model = crate::snomed::store::load_sqlite(conn, system_id)?
                 .ok_or_else(|| HtsError::Internal("SNOMED CT model vanished".into()))?;
+            if e.needs_extras() {
+                crate::snomed::store::ensure_extras_sqlite(conn, system_id, &model)?;
+                crate::snomed::store::ensure_descriptions_sqlite(conn, system_id, &model)?;
+            }
             model_results(&model, ecl, &e)
         }
         Some(SnomedPlan::Sql(expr)) => evaluator::evaluate(conn, system_id, &expr),
@@ -242,6 +335,10 @@ fn snomed_plan_sqlite(
     let missing = crate::snomed::store::missing_sqlite(conn, system_id, &e.concept_ids())?;
     if let Some(c) = missing.first() {
         return Err(unknown_concept(ecl, c));
+    }
+    if let Some(r) = crate::snomed::store::memberless_sqlite(conn, system_id, &e.member_refsets())?
+    {
+        return Err(no_refset_members_ecl(ecl, &r));
     }
     Ok(Some(match e.to_simple() {
         Some(s) => SnomedPlan::Sql(s),
@@ -365,6 +462,10 @@ pub fn filter_candidates(
         Some(SnomedPlan::Model(e)) => {
             let model = crate::snomed::store::load_sqlite(conn, system_id)?
                 .ok_or_else(|| HtsError::Internal("SNOMED CT model vanished".into()))?;
+            if e.needs_extras() {
+                crate::snomed::store::ensure_extras_sqlite(conn, system_id, &model)?;
+                crate::snomed::store::ensure_descriptions_sqlite(conn, system_id, &model)?;
+            }
             let all = model_results(&model, ecl, &e)?;
             let want: HashSet<&String> = candidates.iter().collect();
             Ok(all

@@ -765,9 +765,10 @@ as deprecated. Import pacing knobs are in
 | Variable | Default | Purpose |
 |---|---|---|
 | `HFS_VALIDATION_MODE` | `off` (built-in; the production compose sets `enforce`) | Validate on write: `off`, `log` or `enforce` (`422`). Endpoints override it. For data that predates validation, use `log`, run a validation scan, then `enforce` |
-| `HFS_VALIDATION_TERMINOLOGY` | `embedded` | Required-binding checks offline (core value sets, `embedded`), by the terminology server (`remote`) or `off` |
+| `HFS_VALIDATION_TERMINOLOGY` | `auto` | Required-binding checks: `embedded` (offline, the FHIR core value sets only: LOINC, SNOMED CT and UCUM codes are not checked), `remote` (core value sets first, then the terminology service, `HFS_TERMINOLOGY_SERVER` or the embedded HTS), `remote-only` or `off`. `auto` is `remote` when a terminology service is configured, else `embedded`; production deployments should set `remote` |
 | `HFS_VALIDATION_STORED_PROFILES` | `true` | Validate against StructureDefinitions stored on the server |
 | `HFS_VALIDATION_LOG_FILE` | — | Append every finding, including `enforce` rejections, to this NDJSON file (rotated at `_MAX_MB` 50 × `_MAX_FILES` 10; no resource content) |
+| `HFS_VALIDATION_XML_ELEMENT_ORDER` | `error` | XML child elements out of the order the FHIR definitions give: `error` (as the HL7 validator; `enforce` refuses the write with `422`), `warning` (accepted, reported by `$validate` and the logs: lets a misordered XML sender through while it is fixed) or `off` (not reported at all, hides the problem) |
 | `HFS_VALIDATION_SCAN_ENABLED` / `HFS_VALIDATION_SCAN_WORKERS` | `true` / `1` | Validation-scan workers on this instance ([validation-scan.md](docs/ops/validation-scan.md)) |
 
 ### Audit and observability

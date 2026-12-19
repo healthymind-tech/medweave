@@ -139,9 +139,9 @@ fn entry_bundle_sds() -> Vec<Value> {
 fn profile_discriminators_do_not_count_resources_of_another_type() {
     let r = resolver(&entry_bundle_sds());
     let bundle = json!({"resourceType": "Bundle", "type": "collection", "entry": [
-        {"fullUrl": "urn:uuid:1", "resource": {"resourceType": "Patient", "id": "p",
+        {"fullUrl": "urn:uuid:00000000-0000-4000-8000-310000000000", "resource": {"resourceType": "Patient", "id": "p",
             "name": [{"text": "A"}], "gender": "male", "birthDate": "1970-01-01"}},
-        {"fullUrl": "urn:uuid:2", "resource": {"resourceType": "Practitioner", "id": "d",
+        {"fullUrl": "urn:uuid:00000000-0000-4000-8000-320000000000", "resource": {"resourceType": "Practitioner", "id": "d",
             "name": [{"text": "B"}], "gender": "female"}}
     ]});
     let errors = validate(&r, &bundle, &[ENTRY_BUNDLE]);
@@ -463,8 +463,8 @@ fn resolve_discriminators_need_a_resolvable_conforming_target() {
     // Inside a Bundle, the target entry is found and judged.
     let bundle = |value: Value| {
         json!({"resourceType": "Bundle", "type": "collection", "entry": [
-            {"fullUrl": "urn:uuid:c", "resource": composition("urn:uuid:o")},
-            {"fullUrl": "urn:uuid:o", "resource": {"resourceType": "Observation", "id": "o",
+            {"fullUrl": "urn:uuid:00000000-0000-4000-8000-630000000000", "resource": composition("urn:uuid:00000000-0000-4000-8000-6f0000000000")},
+            {"fullUrl": "urn:uuid:00000000-0000-4000-8000-6f0000000000", "resource": {"resourceType": "Observation", "id": "o",
                 "status": "final", "code": {"text": "x"}, "value": value}}
         ]})
     };
@@ -552,15 +552,19 @@ fn document_bundles_follow_the_fullurl_reference_rules() {
     let r = resolver(&[]);
     let bundle = |subject: &str| {
         json!({"resourceType": "Bundle", "type": "document",
-            "identifier": {"system": "urn:ietf:rfc:3986", "value": "urn:uuid:b"},
+            "identifier": {"system": "urn:ietf:rfc:3986", "value": "urn:uuid:00000000-0000-4000-8000-620000000000"},
             "timestamp": "2024-01-01T00:00:00Z", "entry": [
-            {"fullUrl": "urn:uuid:c", "resource": {"resourceType": "Composition", "id": "c",
+            {"fullUrl": "urn:uuid:00000000-0000-4000-8000-630000000000", "resource": {"resourceType": "Composition", "id": "c",
                 "status": "final", "type": {"text": "doc"}, "date": "2024-01-01", "title": "t",
                 "subject": {"reference": subject}, "author": [{"reference": subject}]}},
-            {"fullUrl": "urn:uuid:p", "resource": {"resourceType": "Patient", "id": "p"}}
+            {"fullUrl": "urn:uuid:00000000-0000-4000-8000-700000000000", "resource": {"resourceType": "Patient", "id": "p"}}
         ]})
     };
-    let ok = validate(&r, &bundle("urn:uuid:p"), &[]);
+    let ok = validate(
+        &r,
+        &bundle("urn:uuid:00000000-0000-4000-8000-700000000000"),
+        &[],
+    );
     assert!(ok.iter().all(|e| e.severity != Severity::Error), "{ok:#?}");
 
     let bad = validate(&r, &bundle("Patient/p"), &[]);
@@ -568,7 +572,7 @@ fn document_bundles_follow_the_fullurl_reference_rules() {
     assert_eq!(unresolved.len(), 2, "{bad:#?}");
     assert!(unresolved[0].starts_with("Bundle.entry.0.resource.subject: Can't find 'Patient/p'"));
     let orphans = errors_of(&bad, ErrorKind::BundleEntryMismatch);
-    assert_eq!(orphans, vec!["Bundle.entry.1: Entry 'urn:uuid:p' isn't reachable by traversing links (forward or backward) from the Composition".to_string()]);
+    assert_eq!(orphans, vec!["Bundle.entry.1: Entry 'urn:uuid:00000000-0000-4000-8000-700000000000' isn't reachable by traversing links (forward or backward) from the Composition".to_string()]);
 }
 
 // ---------------------------------------------------------------------------

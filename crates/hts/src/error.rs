@@ -201,6 +201,7 @@ impl HtsError {
             HtsError::TooCostly(msg) => {
                 msg.contains("exceeds the server limit of")
                     || msg.contains("more than the limit of")
+                    || msg.contains("too many codes to produce")
             }
             _ => false,
         }
@@ -311,6 +312,23 @@ impl HtsError {
         if let Some(expr) = expression {
             issue["expression"] = json!([expr]);
         }
+        if let HtsError::NotFound(msg) = self {
+            let id = if msg.starts_with("Unable to find included value set '") {
+                Some("VS_EXP_IMPORT_UNK_PINNED")
+            } else if msg.starts_with("The System URI could not be determined for the code '")
+                && msg.ends_with("it includes could not be found")
+            {
+                Some("UNABLE_TO_INFER_CODESYSTEM_UNKNOWN_SYSTEM")
+            } else {
+                None
+            };
+            if let Some(id) = id {
+                issue["extension"] = json!([{
+                    "url": "http://hl7.org/fhir/StructureDefinition/operationoutcome-message-id",
+                    "valueString": id,
+                }]);
+            }
+        }
         json!({"resourceType": "OperationOutcome", "issue": [issue]})
     }
 }
@@ -400,6 +418,10 @@ mod outcome_tests {
             ),
             HtsError::TooCostly(
                 "The value set 'http://x/vs' has 20 codes, more than the limit of 10".into(),
+            ),
+            // A stored expansion's cap (`stored_expansion`).
+            HtsError::TooCostly(
+                "The value set expansion has too many codes to produce (>10)".into(),
             ),
         ] {
             assert!(size.is_expansion_size_refusal(), "{size}");

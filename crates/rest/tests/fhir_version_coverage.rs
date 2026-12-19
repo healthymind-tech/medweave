@@ -77,8 +77,8 @@ fn validator_core_packs_cover_every_enabled_fhir_version() {
 fn validation_service_builds_for_every_enabled_default_version() {
     let config = ValidationConfig::default();
     assert_eq!(
-        config.terminology, "embedded",
-        "the default must use the embedded terminology, which loads core_terminology(version)"
+        config.terminology, "auto",
+        "the default is auto: without a terminology service it uses the embedded terminology, which loads core_terminology(version)"
     );
     for &v in FhirVersion::enabled_versions() {
         let _ = ValidationService::from_config(&config, None, v);

@@ -64,67 +64,144 @@ impl MediaType {
     }
 }
 
-fn is_token(s: &str) -> bool {
-    !s.is_empty()
-        && s.chars().all(|c| {
-            c.is_ascii_alphanumeric()
-                || matches!(
-                    c,
-                    '!' | '#'
-                        | '$'
-                        | '&'
-                        | '-'
-                        | '^'
-                        | '_'
-                        | '.'
-                        | '+'
-                        | '%'
-                        | '*'
-                        | '\''
-                        | '`'
-                        | '|'
-                        | '~'
-                )
-        })
-}
-
 /// Parse a media type code; `None` when it is not well formed.
 pub fn parse(code: &str) -> Option<MediaType> {
-    let mut parts = code.split(';');
-    let essence = parts.next()?.trim();
-    let (ty, sub) = essence.split_once('/')?;
-    if !is_token(ty) || !is_token(sub) {
-        return None;
+    parse_detailed(code).ok().map(|(mt, _)| mt)
+}
+
+/// Parameters whose values are case-insensitive.
+const CASE_INSENSITIVE_VALUES: [&str; 3] = ["charset", "format", "delsp"];
+
+fn tchar(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(
+            c,
+            '!' | '#'
+                | '$'
+                | '%'
+                | '&'
+                | '\''
+                | '*'
+                | '+'
+                | '-'
+                | '.'
+                | '^'
+                | '_'
+                | '`'
+                | '|'
+                | '~'
+        )
+}
+
+fn qdtext(c: char) -> bool {
+    matches!(c, '\t' | ' ' | '!' | '\x23'..='\x5B' | '\x5D'..='\x7E') || (c as u32) >= 0x80
+}
+
+fn qpair(c: char) -> bool {
+    matches!(c, '\t' | ' ' | '\x21'..='\x7E') || (c as u32) >= 0x80
+}
+
+/// Parse a media type by the grammar of RFC 9110 section 8.3.1:
+/// `type "/" subtype *( OWS ";" OWS [ name "=" ( token / quoted-string ) ] )`,
+/// with no whitespace around `/` or `=`, quoted strings closed (a `;` in one
+/// is part of the value) and no trailing whitespace. On success, the media
+/// type and its normal form (type and subtype lower case, parameters sorted
+/// by name, case-insensitive values lower case); on failure, the 1-based
+/// character where it went wrong.
+pub fn parse_detailed(code: &str) -> Result<(MediaType, String), usize> {
+    let chars: Vec<char> = code.chars().collect();
+    let n = chars.len();
+    let mut i = 0usize;
+    let fail = |i: usize| i.min(n.saturating_sub(1)) + 1;
+    let token = |i: &mut usize| -> String {
+        let st = *i;
+        while *i < n && tchar(chars[*i]) {
+            *i += 1;
+        }
+        chars[st..*i].iter().collect()
+    };
+    let ty = token(&mut i);
+    if ty.is_empty() || chars.get(i) != Some(&'/') {
+        return Err(fail(i));
+    }
+    i += 1;
+    let sub = token(&mut i);
+    if sub.is_empty() {
+        return Err(fail(i));
     }
     let mut params = BTreeMap::new();
-    for p in parts {
-        let p = p.trim();
-        if p.is_empty() {
+    let mut raw: Vec<(String, String)> = Vec::new();
+    while i < n {
+        while i < n && matches!(chars[i], ' ' | '\t') {
+            i += 1;
+        }
+        if chars.get(i) != Some(&';') {
+            return Err(fail(i));
+        }
+        i += 1;
+        while i < n && matches!(chars[i], ' ' | '\t') {
+            i += 1;
+        }
+        if i == n || chars[i] == ';' {
+            if i == n && chars.last().is_some_and(|c| c.is_whitespace()) {
+                return Err(fail(i));
+            }
             continue;
         }
-        let (name, value) = p.split_once('=')?;
-        let name = name.trim().to_ascii_lowercase();
-        let mut value = value.trim();
-        if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
-            value = &value[1..value.len() - 1];
-        } else if !is_token(value) {
-            return None;
+        let name = token(&mut i).to_ascii_lowercase();
+        if name.is_empty() || chars.get(i) != Some(&'=') {
+            return Err(fail(i));
         }
-        if !is_token(&name) {
-            return None;
-        }
-        let value = if name == "charset" {
-            value.to_ascii_lowercase()
+        i += 1;
+        let (mut value, text) = if chars.get(i) == Some(&'"') {
+            let st = i;
+            i += 1;
+            let mut value = String::new();
+            while i < n && chars[i] != '"' {
+                if chars[i] == '\\' {
+                    i += 1;
+                    if i == n || !qpair(chars[i]) {
+                        return Err(fail(i));
+                    }
+                } else if !qdtext(chars[i]) {
+                    return Err(fail(i));
+                }
+                value.push(chars[i]);
+                i += 1;
+            }
+            if i == n {
+                return Err(fail(i));
+            }
+            i += 1;
+            (value, chars[st..i].iter().collect::<String>())
         } else {
-            value.to_string()
+            let value = token(&mut i);
+            if value.is_empty() {
+                return Err(fail(i));
+            }
+            (value.clone(), value)
         };
-        params.insert(name, value);
+        let insensitive = CASE_INSENSITIVE_VALUES.contains(&name.as_str());
+        if insensitive {
+            value = value.to_ascii_lowercase();
+        }
+        let text = if insensitive {
+            text.to_ascii_lowercase()
+        } else {
+            text
+        };
+        params.insert(name.clone(), value);
+        raw.push((name.clone(), format!("{name}={text}")));
     }
-    Some(MediaType {
+    raw.sort();
+    let mt = MediaType {
         ty: ty.to_ascii_lowercase(),
         sub: sub.to_ascii_lowercase(),
         params,
-    })
+    };
+    let mut normal = vec![mt.essence()];
+    normal.extend(raw.into_iter().map(|(_, t)| t));
+    Ok((mt, normal.join("; ")))
 }
 
 /// What HTS knows about parameter `name` of media type `mt`:
@@ -388,6 +465,19 @@ mod tests {
             Ok(Equivalent)
         );
         assert!(parse("not a mime type").is_none());
+    }
+
+    #[test]
+    fn rfc9110_grammar_with_error_position_and_normal_form() {
+        let (_, n) = parse_detailed("TEXT/Plain; z=\"a;b=c\"; Charset=UTF-8").unwrap();
+        assert_eq!(n, "text/plain; charset=utf-8; z=\"a;b=c\"");
+        assert_eq!(parse_detailed("text /plain"), Err(5));
+        assert_eq!(parse_detailed("text/plain; =v"), Err(13));
+        assert_eq!(parse_detailed("text/plain; foo"), Err(15));
+        assert!(parse_detailed("text/plain; foo=\"a").is_err());
+        assert!(parse_detailed("application/fhir+json; profile=http://example.org/X").is_err());
+        assert!(parse_detailed("text/plain;").is_ok());
+        assert!(parse_detailed("text/plain; ").is_err());
     }
 
     #[test]

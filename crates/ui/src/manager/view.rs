@@ -39,7 +39,23 @@ pub struct EnvDefaults {
 impl EnvDefaults {
     /// Reads the process environment.
     pub fn from_env() -> Self {
-        Self::from_lookup(|k| std::env::var(k).ok())
+        let mut env = Self::from_lookup(|k| std::env::var(k).ok());
+        // `auto` follows the terminology service the server actually runs
+        // (embedded by default when built in), as validation does.
+        if Self::terminology_auto(|k| std::env::var(k).ok())
+            && crate::editor::terminology_service().is_some()
+        {
+            env.validation_terminology = TerminologyValidation::Remote;
+        }
+        env
+    }
+
+    /// Whether `HFS_VALIDATION_TERMINOLOGY` is `auto` (or unset).
+    fn terminology_auto(get: impl Fn(&str) -> Option<String>) -> bool {
+        get("HFS_VALIDATION_TERMINOLOGY")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .is_none_or(|v| v == "auto")
     }
 
     /// Reads through `get` (tests).
@@ -67,7 +83,19 @@ impl EnvDefaults {
                 Some("off") => TerminologyValidation::Off,
                 Some("remote") => TerminologyValidation::Remote,
                 Some("remote-only") => TerminologyValidation::RemoteOnly,
-                _ => TerminologyValidation::Embedded,
+                Some("embedded") => TerminologyValidation::Embedded,
+                // `auto` (the default): remote when a terminology service
+                // is configured (`HFS_TERMINOLOGY=off` drops a named server).
+                _ => match get("HFS_TERMINOLOGY")
+                    .map(|v| v.to_ascii_lowercase())
+                    .as_deref()
+                {
+                    Some("embedded") | Some("remote") => TerminologyValidation::Remote,
+                    None if get("HFS_TERMINOLOGY_SERVER").is_some() => {
+                        TerminologyValidation::Remote
+                    }
+                    _ => TerminologyValidation::Embedded,
+                },
             },
             terminology_server: get("HFS_TERMINOLOGY_SERVER"),
             cors_origins: get("HFS_CORS_ORIGINS"),
@@ -709,6 +737,43 @@ mod tests {
         assert_eq!(env.validation_mode, ValidationMode::Log);
         assert_eq!(env.terminology_server.as_deref(), Some("http://hts:8090"));
         assert_eq!(EnvDefaults::from_lookup(|_| None).auth_mode, AuthMode::Off);
+    }
+
+    #[test]
+    fn auto_terminology_validation_follows_the_terminology_service() {
+        let mode = |vars: &[(&str, &str)]| {
+            let vars: Vec<(String, String)> = vars
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            EnvDefaults::from_lookup(|k| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()))
+                .validation_terminology
+        };
+        let server = ("HFS_TERMINOLOGY_SERVER", "http://hts:8090");
+        // Unset and `auto` alike: remote with a service, else embedded.
+        assert_eq!(mode(&[]), TerminologyValidation::Embedded);
+        assert_eq!(mode(&[server]), TerminologyValidation::Remote);
+        assert_eq!(
+            mode(&[("HFS_VALIDATION_TERMINOLOGY", "auto"), server]),
+            TerminologyValidation::Remote
+        );
+        assert_eq!(
+            mode(&[("HFS_TERMINOLOGY", "embedded")]),
+            TerminologyValidation::Remote
+        );
+        assert_eq!(
+            mode(&[("HFS_TERMINOLOGY", "off"), server]),
+            TerminologyValidation::Embedded
+        );
+        // An explicit setting keeps its meaning.
+        assert_eq!(
+            mode(&[("HFS_VALIDATION_TERMINOLOGY", "embedded"), server]),
+            TerminologyValidation::Embedded
+        );
+        assert_eq!(
+            mode(&[("HFS_VALIDATION_TERMINOLOGY", "remote")]),
+            TerminologyValidation::Remote
+        );
     }
 
     #[test]

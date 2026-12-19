@@ -166,6 +166,29 @@ pub(crate) async fn process_subsumes<B: TerminologyBackend>(
         }
     }
 
+    // Language tags: a grammar, judged without stored content.
+    if system == crate::bcp47::SYSTEM {
+        let side = if coding_form { "coding" } else { "code" };
+        let parse = |code: &str, which: &str| {
+            crate::bcp47::parse(code).map_err(|reason| {
+                HtsError::coded(
+                    "code-invalid",
+                    "invalid-code",
+                    format!(
+                        "Unknown code '{code}' in the CodeSystem '{}': {reason}",
+                        crate::bcp47::SYSTEM
+                    ),
+                    Some(&format!("{side}{which}")),
+                )
+            })
+        };
+        let (a, b) = (parse(&code_a, "A")?, parse(&code_b, "B")?);
+        return Ok(json!({
+            "resourceType": "Parameters",
+            "parameter": [{"name": "outcome", "valueCode": crate::bcp47::subsumes(&a, &b).as_str()}]
+        }));
+    }
+
     // Media types: a grammar, judged without stored content.
     if system == crate::mimetypes::SYSTEM {
         let side = if coding_form { "coding" } else { "code" };
@@ -210,7 +233,25 @@ pub(crate) async fn process_subsumes<B: TerminologyBackend>(
     let (system, version) = (req.system.clone(), req.version.clone());
     let code_a = req.code_a.clone();
     let ctx = TenantContext::system();
-    let resp = match CodeSystemOperations::subsumes(state.backend(), &ctx, req).await {
+    require_subsumption_hierarchy(state, &ctx, &system, version.as_deref()).await?;
+    let mut result = CodeSystemOperations::subsumes(state.backend(), &ctx, req.clone()).await;
+    if matches!(result, Err(HtsError::NotFound(_))) {
+        // Another case of a code of a case-insensitive CodeSystem.
+        let mut respelled = req.clone();
+        for code in [&mut respelled.code_a, &mut respelled.code_b] {
+            if let Some(stored) = state
+                .backend()
+                .stored_spelling(&ctx, &system, version.as_deref(), code)
+                .await?
+            {
+                *code = stored;
+            }
+        }
+        if respelled != req {
+            result = CodeSystemOperations::subsumes(state.backend(), &ctx, respelled).await;
+        }
+    }
+    let resp = match result {
         Ok(resp) => resp,
         Err(HtsError::NotFound(msg)) => {
             let cs = match version.as_deref() {
@@ -256,6 +297,58 @@ pub(crate) async fn process_subsumes<B: TerminologyBackend>(
             {"name": "outcome", "valueCode": outcome_str}
         ]
     }))
+}
+
+/// Refuse a CodeSystem whose hierarchy is not a subsumption hierarchy: nesting
+/// in a `part-of`, `grouped-by` or `classified-with` system says nothing about
+/// one concept being a kind of the other. (An absent `hierarchyMeaning` is
+/// taken as `is-a`.) SNOMED CT, the bulk of the traffic, is known to be one.
+async fn require_subsumption_hierarchy<B: TerminologyBackend>(
+    state: &AppState<B>,
+    ctx: &TenantContext,
+    system: &str,
+    version: Option<&str>,
+) -> Result<(), HtsError> {
+    if system == crate::snomed::SNOMED_URL {
+        return Ok(());
+    }
+    let cs = CodeSystemOperations::find_stored(
+        state.backend(),
+        ctx,
+        crate::types::ResourceSearchQuery {
+            url: Some(system.to_owned()),
+            version: version.map(str::to_owned),
+            count: Some(1),
+            ..Default::default()
+        },
+    )
+    .await?
+    .into_iter()
+    .next();
+    let meaning = cs
+        .as_ref()
+        .and_then(|cs| cs.get("hierarchyMeaning"))
+        .and_then(|v| v.as_str());
+    match meaning {
+        Some(meaning @ ("part-of" | "grouped-by" | "classified-with")) => Err(HtsError::coded(
+            "not-supported",
+            "not-supported",
+            format!(
+                "The CodeSystem '{}' has hierarchyMeaning = {meaning}, so its hierarchy does \
+                 not describe subsumption, and subsumption cannot be tested",
+                match cs
+                    .as_ref()
+                    .and_then(|cs| cs.get("version"))
+                    .and_then(|v| v.as_str())
+                {
+                    Some(v) => format!("{system}|{v}"),
+                    None => system.to_string(),
+                }
+            ),
+            None,
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// POST /CodeSystem/$subsumes

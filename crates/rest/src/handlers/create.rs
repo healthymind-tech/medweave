@@ -65,7 +65,7 @@ pub async fn create_handler<S>(
     conditional: ConditionalHeaders,
     prefer: PreferHeader,
     req_headers: HeaderMap,
-    FhirResource(mut resource): FhirResource,
+    FhirResource(mut resource, xml_issues): FhirResource,
 ) -> RestResult<Response>
 where
     S: ResourceStorage + ConditionalStorage + SearchProvider + Send + Sync + 'static,
@@ -151,6 +151,7 @@ where
             fhir_version,
             &resource_type,
             &mut resource,
+            xml_issues,
         ),
     )
     .await?;

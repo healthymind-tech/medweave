@@ -384,17 +384,7 @@ impl Parser {
     /// references (with or without a leading unary operator).
     fn parse_focus(&mut self) -> Result<EclExpr, String> {
         if self.peek() == Some(&Token::LParen) {
-            if self.depth >= MAX_NESTING_DEPTH {
-                return Err(format!(
-                    "nesting is deeper than the maximum of {MAX_NESTING_DEPTH}"
-                ));
-            }
-            self.consume();
-            self.depth += 1;
-            let inner = self.parse_or()?;
-            self.expect(&Token::RParen)?;
-            self.depth -= 1;
-            return Ok(inner);
+            return self.parse_group();
         }
 
         self.focus_concepts += 1;
@@ -413,10 +403,7 @@ impl Parser {
                 );
             }
             let refsets = if self.peek() == Some(&Token::LParen) {
-                self.consume();
-                let inner = self.parse_or()?;
-                self.expect(&Token::RParen)?;
-                inner
+                self.parse_group()?
             } else {
                 EclExpr::Focus {
                     op: None,
@@ -427,6 +414,23 @@ impl Parser {
         }
         let concept = self.parse_concept_ref()?;
         Ok(EclExpr::Focus { op, concept })
+    }
+
+    /// `"(" or_expr ")"`, counted against [`MAX_NESTING_DEPTH`] — after `^`
+    /// too: a group there nests like any other, and an uncounted one let
+    /// `^ (^ (^ ( …` recurse until the stack overflowed.
+    fn parse_group(&mut self) -> Result<EclExpr, String> {
+        if self.depth >= MAX_NESTING_DEPTH {
+            return Err(format!(
+                "nesting is deeper than the maximum of {MAX_NESTING_DEPTH}"
+            ));
+        }
+        self.expect(&Token::LParen)?;
+        self.depth += 1;
+        let inner = self.parse_or()?;
+        self.expect(&Token::RParen)?;
+        self.depth -= 1;
+        Ok(inner)
     }
 
     /// Consume a unary concept operator token if one is present, returning its
@@ -835,6 +839,25 @@ mod tests {
         assert!(parse(&chain(MAX_FOCUS_CONCEPTS)).is_ok());
         let e = parse(&chain(MAX_FOCUS_CONCEPTS + 1)).unwrap_err();
         assert!(e.contains("more than the maximum"), "{e}");
+    }
+
+    /// A group after `^` counts against the nesting limit like any other:
+    /// `^ (^ (^ ( …` used to recurse unchecked and overflow the stack.
+    #[test]
+    fn member_of_groups_count_against_the_nesting_limit() {
+        let nested = |depth: usize| format!("{}R1{}", "^ (".repeat(depth), ")".repeat(depth));
+        assert!(parse(&nested(MAX_NESTING_DEPTH)).is_ok());
+        let e = parse(&nested(MAX_NESTING_DEPTH + 1)).unwrap_err();
+        assert!(e.contains("nesting"), "{e}");
+        // Far past the limit (what overflowed): refused, on a 2 MiB stack.
+        let deep = nested(10_000);
+        let e = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || parse(&deep).unwrap_err())
+            .unwrap()
+            .join()
+            .expect("no stack overflow");
+        assert!(e.contains("nesting"), "{e}");
     }
 
     #[test]

@@ -39,6 +39,9 @@ indexmap = { version = "2", features = ["serde"] }
 flate2 = "1"
 # Primitive value regexes (FHIR spec patterns carried in the packs).
 regex = "1"
+# Answer limits of a Questionnaire (dates and decimals compared by value).
+chrono = { workspace = true }
+rust_decimal = "1"
 # Dyn-compatible async TerminologyProvider.
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"], optional = true }

@@ -367,6 +367,14 @@ CREATE TABLE IF NOT EXISTS snomed_mrcm (
     c4             TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_snomed_mrcm_system ON snomed_mrcm(system_id);
+-- Descriptions, reference set member rows and alternate identifiers that
+-- some expression constraints look at (`crate::snomed::extras`).
+CREATE TABLE IF NOT EXISTS snomed_components (
+    system_id TEXT NOT NULL REFERENCES code_systems(id) ON DELETE CASCADE,
+    kind      TEXT NOT NULL,
+    data      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_snomed_components_system ON snomed_components(system_id);
 CREATE TABLE IF NOT EXISTS snomed_model_stamps (
     system_id TEXT PRIMARY KEY REFERENCES code_systems(id) ON DELETE CASCADE,
     stamp     TEXT NOT NULL
@@ -681,6 +689,41 @@ END $$;
 /// from the bootstrap import that follows it) but packed the same way — the
 /// ASCII bytes of `"HTS_BOOT"`.
 pub const HTS_BOOTSTRAP_LOCK: i64 = 0x4854_535f_424f_4f54u64 as i64; // "HTS_BOOT"
+
+/// Runs the startup data repairs, one instance at a time, and again when
+/// PostgreSQL cancels them for a deadlock.
+///
+/// Two replicas starting together used to update the same rows in different
+/// orders and one of them failed to start. The lock rules that out between
+/// starting instances; a running one that is importing does not take it, so a
+/// deadlock with that is retried.
+pub(super) async fn with_migration_lock(
+    client: &mut deadpool_postgres::Object,
+    work: impl AsyncFn(&mut deadpool_postgres::Object) -> Result<(), crate::error::HtsError>,
+) -> Result<(), crate::error::HtsError> {
+    const HTS_MIGRATION_LOCK: i64 = 0x4854_535f_4d49_4752u64 as i64; // "HTS_MIGR"
+    const ATTEMPTS: u32 = 6;
+    let db = |e: tokio_postgres::Error| crate::error::HtsError::StorageError(e.to_string());
+    client
+        .execute("SELECT pg_advisory_lock($1)", &[&HTS_MIGRATION_LOCK])
+        .await
+        .map_err(db)?;
+    let mut attempt = 1;
+    let result = loop {
+        match work(client).await {
+            Err(e) if attempt < ATTEMPTS && e.to_string().contains("deadlock detected") => {
+                tracing::warn!(attempt, "startup migration hit a deadlock; trying again");
+                tokio::time::sleep(std::time::Duration::from_millis(200 << attempt)).await;
+                attempt += 1;
+            }
+            other => break other,
+        }
+    };
+    let _ = client
+        .execute("SELECT pg_advisory_unlock($1)", &[&HTS_MIGRATION_LOCK])
+        .await;
+    result
+}
 
 /// Runs `work` while holding [`HTS_BOOTSTRAP_LOCK`] on one dedicated
 /// connection checked out from `pool`.
@@ -1020,6 +1063,71 @@ pub async fn migrate_p25_data2_pg(
         stripped_composes = stripped,
         cached_value_sets = cached.len(),
         "p25-data2 migration: advisory compose versions, expansion dependencies"
+    );
+    Ok(())
+}
+
+/// Drop expansions cached by a release with other evaluation rules (marker
+/// [`EXPANSION_RULES_MARKER`](crate::import::bundle_parser::EXPANSION_RULES_MARKER)):
+/// a cached expansion is never recomputed on its own. Composes derived from a
+/// stored expansion are derived anew, so that one which is only part of its
+/// value set is marked as such ([`crate::stored_expansion`]).
+pub async fn migrate_expansion_rules_pg(
+    client: &tokio_postgres::Client,
+) -> Result<(), crate::error::HtsError> {
+    use crate::import::bundle_parser::{EXPANSION_RULES_MARKER, compose_from_expansion};
+    let db = |e: tokio_postgres::Error| crate::error::HtsError::StorageError(e.to_string());
+    let done: bool = client
+        .query_one(
+            "SELECT EXISTS(SELECT 1 FROM bootstrap_imports WHERE path = $1)",
+            &[&EXPANSION_RULES_MARKER],
+        )
+        .await
+        .map_err(db)?
+        .get(0);
+    if done {
+        return Ok(());
+    }
+    let derived = client
+        .query(
+            "SELECT id, resource_json FROM value_sets
+              WHERE compose_json LIKE '%' || $1 || '%' AND resource_json IS NOT NULL",
+            &[&crate::backends::STORED_EXPANSION_INCLUDE_EXT],
+        )
+        .await
+        .map_err(db)?;
+    for row in derived {
+        let (id, resource): (String, serde_json::Value) = (row.get(0), row.get(1));
+        if let Some(compose) = compose_from_expansion(&resource) {
+            client
+                .execute(
+                    "UPDATE value_sets SET compose_json = $2 WHERE id = $1",
+                    &[&id, &compose.to_string()],
+                )
+                .await
+                .map_err(db)?;
+        }
+    }
+    let cleared = client
+        .execute(
+            // SKIP LOCKED: see `migrate_p25_data_pg`.
+            "DELETE FROM value_set_expansions
+              WHERE ctid IN (SELECT ctid FROM value_set_expansions FOR UPDATE SKIP LOCKED)",
+            &[],
+        )
+        .await
+        .map_err(db)?;
+    client
+        .execute(
+            "INSERT INTO bootstrap_imports (path, content_hash, size_bytes) VALUES ($1, '', 0) \
+             ON CONFLICT (path) DO NOTHING",
+            &[&EXPANSION_RULES_MARKER],
+        )
+        .await
+        .map_err(db)?;
+    tracing::info!(
+        cleared_expansion_rows = cleared,
+        "cached expansions dropped"
     );
     Ok(())
 }

@@ -47,6 +47,12 @@ pub fn is_part_property(property: &str) -> bool {
         || property.starts_with("rad-")
 }
 
+/// Whether a `regex` filter on `property` is about part names: the stored value
+/// is the part's code, the pattern (`COMPONENT regex .*Glucose.*`) its name.
+pub fn names_parts(system_url: &str, property: &str) -> bool {
+    crate::tx_resources::bare(system_url) == LOINC_URL && is_part_property(property)
+}
+
 /// `true` for a LOINC part code (`LP` + digits + `-` + check digit).
 pub fn is_part_code(value: &str) -> bool {
     let Some((num, check)) = value.strip_prefix("LP").and_then(|r| r.split_once('-')) else {
@@ -110,9 +116,194 @@ pub fn with_codes(value: &str, codes: Vec<String>) -> Vec<String> {
     out
 }
 
+/// The values of the LOINC `CLASSTYPE` property and their names.
+pub const CLASSTYPES: &[(&str, &str)] = &[
+    ("1", "Laboratory class"),
+    ("2", "Clinical class"),
+    ("3", "Claims attachment"),
+    ("4", "Surveys"),
+];
+
+/// The values of the `Loinc.csv` columns whose values are a closed list, as
+/// stored.
+const CLOSED_VALUES: &[(&str, &[&str])] = &[
+    ("ORDER_OBS", &["Order", "Observation", "Both", "Subset"]),
+    ("STATUS", &["ACTIVE", "TRIAL", "DISCOURAGED", "DEPRECATED"]),
+    ("PanelType", &["Panel", "Convenience group", "Organizer"]),
+    ("UNITSREQUIRED", &["Y", "N"]),
+];
+
+/// A LOINC filter value as stored: a `CLASSTYPE` may be named
+/// (`Claims attachment` is `3`), and the closed lists of `Loinc.csv` values
+/// (`ORDER_OBS`, `STATUS`, …) match in any case, as tx.fhir.org matches
+/// them. Rewrites the value of an `=` / `in` / `!=` / `not-in` filter.
+pub fn canonical_values(system_url: &str, f: &mut serde_json::Value) {
+    if crate::tx_resources::bare(system_url) != LOINC_URL
+        || !matches!(
+            f["op"].as_str().unwrap_or_default(),
+            "=" | "in" | "!=" | "not-in"
+        )
+    {
+        return;
+    }
+    let property = f["property"].as_str().unwrap_or_default().to_string();
+    let canonical = |v: &str| -> String {
+        let v = v.trim();
+        if property == "CLASSTYPE" {
+            return CLASSTYPES
+                .iter()
+                .find(|(_, name)| name.eq_ignore_ascii_case(v))
+                .map_or(v, |(n, _)| n)
+                .to_string();
+        }
+        CLOSED_VALUES
+            .iter()
+            .find(|(p, _)| *p == property)
+            .and_then(|(_, values)| values.iter().find(|x| x.eq_ignore_ascii_case(v)))
+            .map_or(v, |x| x)
+            .to_string()
+    };
+    if property != "CLASSTYPE" && !CLOSED_VALUES.iter().any(|(p, _)| *p == property) {
+        return;
+    }
+    let value = f["value"]
+        .as_str()
+        .unwrap_or_default()
+        .split(',')
+        .map(canonical)
+        .collect::<Vec<_>>()
+        .join(",");
+    f["value"] = value.into();
+}
+
+/// A LOINC answer-list filter that needs the stored links before the
+/// evaluators can read it (see [`answer_list_filter`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListLinks {
+    /// The codes whose `property` values are wanted.
+    pub codes: Vec<String>,
+    /// `answer-list` (a term's answer lists) or `LIST` (the lists an answer
+    /// is in).
+    pub property: &'static str,
+}
+
+/// The value no LOINC code has: an answer-list filter that names no list.
+const NO_LIST: &str = "-";
+
+/// The LOINC answer-list filters, as the HL7 terminology tests define them
+/// (and tx.fhir.org answers them):
+///
+/// * `answers-for = X` (or `in`): the answers of the answer list X, or of the
+///   answer lists of the term X. The answers are stored with their lists as
+///   `LIST`; a term with its lists as `answer-list`.
+/// * `answer-list = LA…` (or `in`): the answer lists the answer is in (the
+///   inverse of `answers-for`). A value that is not an answer code keeps the
+///   term property `answer-list` (the terms that use the list).
+///
+/// Rewrites `f` into a filter the evaluators read and returns the links to
+/// resolve into its value ([`resolve_list_links`]), or `None` for any other
+/// filter.
+pub fn answer_list_filter(system_url: &str, f: &mut serde_json::Value) -> Option<ListLinks> {
+    if crate::tx_resources::bare(system_url) != LOINC_URL {
+        return None;
+    }
+    let property = f["property"].as_str().unwrap_or_default();
+    let op = f["op"].as_str().unwrap_or_default();
+    if !matches!(op, "=" | "in") {
+        return None;
+    }
+    let codes: Vec<String> = f["value"]
+        .as_str()
+        .unwrap_or_default()
+        .split(',')
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
+        .collect();
+    match property {
+        "answers-for" => {
+            f["property"] = "LIST".into();
+            f["op"] = "in".into();
+            Some(ListLinks {
+                codes,
+                property: "answer-list",
+            })
+        }
+        "answer-list" if !codes.is_empty() && codes.iter().all(|c| c.starts_with("LA")) => {
+            f["property"] = "concept".into();
+            f["op"] = "in".into();
+            Some(ListLinks {
+                codes,
+                property: "LIST",
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The value of a filter [`answer_list_filter`] rewrote, given the stored
+/// `links.property` values of `links.codes`.
+pub fn resolve_list_links(links: &ListLinks, found: Vec<String>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    if links.property == "answer-list" {
+        // An answer list code names its own answers.
+        out.extend(links.codes.iter().cloned());
+    }
+    for v in found {
+        if !out.contains(&v) {
+            out.push(v);
+        }
+    }
+    if out.is_empty() {
+        out.push(NO_LIST.to_string());
+    }
+    out.join(",")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closed_values_match_in_any_case_and_classtypes_by_name() {
+        let mut f = serde_json::json!({"property": "ORDER_OBS", "op": "in", "value": "order,BOTH"});
+        canonical_values(LOINC_URL, &mut f);
+        assert_eq!(f["value"], "Order,Both");
+        let mut f = serde_json::json!({"property": "CLASSTYPE", "op": "in", "value": "Claims attachment,Surveys"});
+        canonical_values(LOINC_URL, &mut f);
+        assert_eq!(f["value"], "3,4");
+        let mut f = serde_json::json!({"property": "COMPONENT", "op": "=", "value": "glucose"});
+        canonical_values(LOINC_URL, &mut f);
+        assert_eq!(f["value"], "glucose");
+    }
+
+    #[test]
+    fn answer_list_filters_read_the_list_links() {
+        let mut f = serde_json::json!({"property": "answers-for", "op": "=", "value": "LL361-7"});
+        let links = answer_list_filter(LOINC_URL, &mut f).unwrap();
+        assert_eq!(
+            (f["property"].as_str(), f["op"].as_str()),
+            (Some("LIST"), Some("in"))
+        );
+        assert_eq!(links.property, "answer-list");
+        assert_eq!(resolve_list_links(&links, vec![]), "LL361-7");
+        let mut f = serde_json::json!({"property": "answers-for", "op": "=", "value": "100002-5"});
+        let links = answer_list_filter(LOINC_URL, &mut f).unwrap();
+        assert_eq!(
+            resolve_list_links(&links, vec!["LL1-1".into(), "LL1-1".into()]),
+            "100002-5,LL1-1"
+        );
+
+        let mut f = serde_json::json!({"property": "answer-list", "op": "=", "value": "LA9040-2"});
+        let links = answer_list_filter(LOINC_URL, &mut f).unwrap();
+        assert_eq!(f["property"], "concept");
+        assert_eq!(links.property, "LIST");
+        assert_eq!(resolve_list_links(&links, vec![]), NO_LIST);
+        // a list code: the terms that use it (the stored term property)
+        let mut f = serde_json::json!({"property": "answer-list", "op": "=", "value": "LL361-7"});
+        assert!(answer_list_filter(LOINC_URL, &mut f).is_none());
+        let mut f = serde_json::json!({"property": "answers-for", "op": "=", "value": "LL361-7"});
+        assert!(answer_list_filter("http://x", &mut f).is_none());
+    }
 
     #[test]
     fn part_codes_are_recognised() {

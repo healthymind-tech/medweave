@@ -1974,7 +1974,7 @@ pub fn set_terminology_service(service: Option<Arc<dyn helios_terminology::Termi
         .unwrap_or_else(|e| e.into_inner()) = service;
 }
 
-fn terminology_service() -> Option<Arc<dyn helios_terminology::TerminologyService>> {
+pub(crate) fn terminology_service() -> Option<Arc<dyn helios_terminology::TerminologyService>> {
     TERMINOLOGY_SERVICE
         .read()
         .unwrap_or_else(|e| e.into_inner())

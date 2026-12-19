@@ -1,5 +1,5 @@
 //! Required-binding validation against a terminology server
-//! (`HFS_VALIDATION_TERMINOLOGY=remote|remote-only`, `HFS_VALIDATION_TERMINOLOGY_FAIL`).
+//! (`HFS_VALIDATION_TERMINOLOGY=remote|remote-only|auto`, `HFS_VALIDATION_TERMINOLOGY_FAIL`).
 //!
 //! A mock HTS answers `POST /ValueSet/$validate-code`, records every request
 //! body, knows a configurable set of value sets and answers `404` +
@@ -33,6 +33,13 @@ struct MockHts {
     blame_unknown_system: Option<String>,
     /// Code system a negative answer names via `x-unknown-system`.
     name_unknown_system: Option<String>,
+    /// `GET /CodeSystem?url=` fails (500), as in an outage.
+    code_system_search_fails: bool,
+    /// Code systems `CodeSystem/$validate-code` does not know at all
+    /// (UNKNOWN_CODESYSTEM), as a server without BCP-47 support.
+    unknown_code_systems: Arc<Vec<String>>,
+    /// `GET /CodeSystem?url=` answers only after this long.
+    code_system_search_delay_ms: u64,
 }
 
 #[derive(serde::Deserialize)]
@@ -50,8 +57,17 @@ fn searchset(resources: Vec<Value>) -> Json<Value> {
 async fn search_code_systems(
     State(state): State<MockHts>,
     axum::extract::Query(q): axum::extract::Query<UrlQuery>,
-) -> Json<Value> {
-    searchset(
+) -> Result<Json<Value>, StatusCode> {
+    if state.code_system_search_fails {
+        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    if state.code_system_search_delay_ms > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(
+            state.code_system_search_delay_ms,
+        ))
+        .await;
+    }
+    Ok(searchset(
         state
             .code_systems
             .get(&q.url)
@@ -60,7 +76,7 @@ async fn search_code_systems(
             )
             .into_iter()
             .collect(),
-    )
+    ))
 }
 
 async fn search_value_sets(
@@ -92,6 +108,17 @@ async fn validate_code_in_system(
         .and_then(|p| p["valueCode"].as_str())
         .unwrap_or_default()
         .to_string();
+    if state.unknown_code_systems.contains(&url) {
+        return Json(json!({ "resourceType": "Parameters", "parameter": [
+            { "name": "result", "valueBoolean": false },
+            { "name": "issues", "resource": { "resourceType": "OperationOutcome", "issue": [{
+                "severity": "error", "code": "not-found",
+                "extension": [{ "url": "http://hl7.org/fhir/StructureDefinition/operationoutcome-message-id",
+                                "valueString": "UNKNOWN_CODESYSTEM" }],
+                "details": { "text": format!("A definition for CodeSystem '{url}' could not be found, so the code cannot be validated") }
+            }]}}
+        ]}));
+    }
     let found = state
         .known
         .get(&url)
@@ -427,6 +454,29 @@ async fn unknown_value_set_policy_is_explicit() {
     );
 }
 
+/// A `404` with an OperationOutcome: the warning names what the server said
+/// (here the mock's `diagnostics`), not only the status; the severity is the
+/// fail policy's, unchanged.
+#[tokio::test]
+async fn a_refusal_names_the_servers_reason() {
+    let (ts_url, _) = start_mock_hts(&[]).await; // knows nothing
+    for (fail, severity) in [("open", "warning"), ("closed-required", "error")] {
+        let server = hfs(&ts_url, "remote", fail);
+        upload_profile(&server).await;
+        let outcome = validate(&server, &patient("male", "M"), true).await;
+        let issues = binding_issues(&outcome);
+        assert_eq!(issues.len(), 1, "{fail}: {outcome:#}");
+        assert_eq!(issues[0].0, severity, "{fail}");
+        let text = &issues[0].2;
+        assert!(text.contains("could not be performed"), "{fail}: {text}");
+        assert!(text.contains("returned 404 Not Found"), "{fail}: {text}");
+        assert!(
+            text.contains(&format!("ValueSet {IG_VS} not found")),
+            "{fail}: the server's issue text is missing: {text}"
+        );
+    }
+}
+
 const GENES: &str = "http://www.genenames.org";
 
 fn gene_patient(code: &str) -> Value {
@@ -617,6 +667,187 @@ async fn bare_codes_of_contentless_code_systems_cannot_be_checked() {
     assert!(issues.iter().all(|i| i.0 == "error"), "{outcome:#}");
 }
 
+/// A "no" is only remembered once it is confirmed: while the first
+/// validation still asks whether ISO 4217 has content on the server, a
+/// second validation of the same `EUR` must not read the unconfirmed "no"
+/// from the cache (it drew "not in currencies" errors under concurrent
+/// load, `ChargeItemDefinition-device` / `-ebm`).
+#[tokio::test]
+async fn an_unconfirmed_no_is_not_read_by_a_concurrent_validation() {
+    let (ts_url, _) = start_mock(MockHts {
+        known: Arc::new(HashMap::from([(CURRENCIES.to_string(), Vec::new())])),
+        composes: Arc::new(HashMap::from([(
+            CURRENCIES.to_string(),
+            json!({ "include": [{ "system": ISO_4217 }] }),
+        )])),
+        code_system_search_delay_ms: 600,
+        ..MockHts::default()
+    })
+    .await;
+    let server = hfs(&ts_url, "remote", "open");
+    let invoice = json!({"resourceType": "Invoice", "status": "issued",
+        "totalNet": { "value": 12.5, "currency": "EUR" }});
+    let first = server.post("/Invoice/$validate").json(&invoice);
+    let second = async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        server.post("/Invoice/$validate").json(&invoice).await
+    };
+    let (first, second) = tokio::join!(first, second);
+    for response in [first, second] {
+        response.assert_status_ok();
+        let outcome: Value = response.json();
+        let issues = binding_issues(&outcome);
+        assert_eq!(issues.len(), 1, "{outcome:#}");
+        assert_eq!(issues[0].0, "warning", "{outcome:#}");
+    }
+}
+
+/// A negative answer is "cannot check" only when the code system has no
+/// content on the server. When that lookup itself fails, whether the "no" is
+/// real is unknown: it is an outage under the failure policy (a warning when
+/// open), never an error, and not remembered — the next write asks again.
+#[tokio::test]
+async fn a_failed_content_lookup_is_an_outage_not_a_no() {
+    let (ts_url, requests) = start_mock(MockHts {
+        known: Arc::new(HashMap::from([(CURRENCIES.to_string(), Vec::new())])),
+        composes: Arc::new(HashMap::from([(
+            CURRENCIES.to_string(),
+            json!({ "include": [{ "system": ISO_4217 }] }),
+        )])),
+        code_system_search_fails: true,
+        ..MockHts::default()
+    })
+    .await;
+    let server = hfs(&ts_url, "remote", "open");
+    let invoice = json!({"resourceType": "Invoice", "status": "issued",
+        "totalNet": { "value": 12.5, "currency": "USD" }});
+    for round in 0..2 {
+        let response = server.post("/Invoice/$validate").json(&invoice).await;
+        response.assert_status_ok();
+        let outcome: Value = response.json();
+        let issues = binding_issues(&outcome);
+        assert_eq!(issues.len(), 1, "round {round}: {outcome:#}");
+        assert_eq!(issues[0].0, "warning", "round {round}: {outcome:#}");
+        assert!(
+            issues[0].2.contains("could not be performed"),
+            "{}",
+            issues[0].2
+        );
+        assert_eq!(requests.lock().unwrap().len(), round + 1, "asked again");
+    }
+}
+
+/// Media types come in the FHIR packages as a `content: not-present` stub,
+/// but the server judges them by their grammar: its "no" for `xml` is a real
+/// answer (an error), not "cannot check" (official validator 7.0.10: "The
+/// value provided ('xml') is not in the value set 'MimeType'").
+#[tokio::test]
+async fn grammar_code_systems_are_judged_even_as_stubs() {
+    const MIMETYPES: &str = "http://hl7.org/fhir/ValueSet/mimetypes";
+    let (ts_url, _) = start_mock(MockHts {
+        known: Arc::new(HashMap::from([(
+            MIMETYPES.to_string(),
+            vec!["application/json".to_string()],
+        )])),
+        code_systems: Arc::new(HashMap::from([(
+            "urn:ietf:bcp:13".to_string(),
+            "not-present".to_string(),
+        )])),
+        composes: Arc::new(HashMap::from([(
+            MIMETYPES.to_string(),
+            json!({ "include": [{ "system": "urn:ietf:bcp:13" }] }),
+        )])),
+        ..MockHts::default()
+    })
+    .await;
+    let server = hfs(&ts_url, "remote", "open");
+    let document = |content_type: &str| {
+        json!({"resourceType": "DocumentReference", "status": "current",
+            "content": [{ "attachment": { "contentType": content_type, "url": "http://x" } }]})
+    };
+    let response = server
+        .post("/DocumentReference/$validate")
+        .json(&document("application/json"))
+        .await;
+    let outcome: Value = response.json();
+    assert!(binding_issues(&outcome).is_empty(), "{outcome:#}");
+    let response = server
+        .post("/DocumentReference/$validate")
+        .json(&document("xml"))
+        .await;
+    let outcome: Value = response.json();
+    let issues = binding_issues(&outcome);
+    assert!(!issues.is_empty(), "{outcome:#}");
+    assert!(issues.iter().all(|i| i.0 == "error"), "{outcome:#}");
+    assert!(
+        issues.iter().all(|i| i.1.contains("contentType")),
+        "{outcome:#}"
+    );
+}
+
+/// A language tag bound (required) to a value set taking all of BCP-47
+/// (`all-languages`, R5 `Resource.language`). A server that does not know
+/// `urn:ietf:bcp:47` at all infers no system for any tag and answers `false`
+/// for `en-AU` too: that is "cannot be checked" (a warning), not two errors.
+/// A server that knows BCP-47 is trusted on its grammar: its "no" stands.
+#[tokio::test]
+async fn language_tags_on_a_server_without_bcp47_cannot_be_checked() {
+    const LANGS: &str = "http://example.org/ValueSet/all-langs";
+    const BCP47: &str = "urn:ietf:bcp:47";
+    let profile = json!({
+        "resourceType": "StructureDefinition", "id": "lang-patient",
+        "url": "http://example.org/StructureDefinition/lang-patient",
+        "name": "LangPatient", "status": "active", "kind": "resource", "abstract": false,
+        "type": "Patient", "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Patient",
+        "derivation": "constraint",
+        "differential": { "element": [
+            { "id": "Patient", "path": "Patient" },
+            { "id": "Patient.language", "path": "Patient.language",
+              "binding": { "strength": "required", "valueSet": LANGS } }
+        ] }
+    });
+    let run = |unknown: bool| {
+        let profile = profile.clone();
+        async move {
+            let (ts_url, _) = start_mock(MockHts {
+                known: Arc::new(HashMap::from([(LANGS.to_string(), Vec::new())])),
+                composes: Arc::new(HashMap::from([(
+                    LANGS.to_string(),
+                    json!({ "include": [{ "system": BCP47 }] }),
+                )])),
+                unknown_code_systems: Arc::new(if unknown {
+                    vec![BCP47.to_string()]
+                } else {
+                    Vec::new()
+                }),
+                ..MockHts::default()
+            })
+            .await;
+            let server = hfs(&ts_url, "remote", "open");
+            let response = server
+                .put("/StructureDefinition/lang-patient")
+                .json(&profile)
+                .await;
+            assert!(response.status_code().is_success(), "{}", response.text());
+            let response = server
+                .post("/Patient/$validate?profile=http://example.org/StructureDefinition/lang-patient")
+                .json(&json!({ "resourceType": "Patient", "language": "en-AU" }))
+                .await;
+            response.assert_status_ok();
+            let outcome: Value = response.json();
+            (binding_issues(&outcome), outcome)
+        }
+    };
+    let (issues, outcome) = run(true).await;
+    assert_eq!(issues.len(), 1, "{outcome:#}");
+    assert_eq!(issues[0].0, "warning", "{outcome:#}");
+    assert!(issues[0].2.contains(BCP47), "{outcome:#}");
+
+    let (issues, outcome) = run(false).await;
+    assert!(!issues.is_empty(), "{outcome:#}");
+    assert!(issues.iter().all(|i| i.0 == "error"), "{outcome:#}");
+}
+
 /// The mock HTS plus `POST /` (FHIR batch of `ValueSet/$validate-code`
 /// entries), recording each batch it receives.
 async fn start_batching_mock_hts(
@@ -641,6 +872,9 @@ async fn start_batching_mock_hts(
         composes: Arc::new(HashMap::new()),
         blame_unknown_system: None,
         name_unknown_system: None,
+        code_system_search_fails: false,
+        unknown_code_systems: Arc::new(Vec::new()),
+        code_system_search_delay_ms: 0,
     };
     let batch_log = Arc::clone(&batches);
     let batch = move |State(state): State<MockHts>, Json(bundle): Json<Value>| {
@@ -657,6 +891,9 @@ async fn start_batching_mock_hts(
                     composes: Arc::clone(&state.composes),
                     blame_unknown_system: state.blame_unknown_system.clone(),
                     name_unknown_system: state.name_unknown_system.clone(),
+                    code_system_search_fails: state.code_system_search_fails,
+                    unknown_code_systems: Arc::clone(&state.unknown_code_systems),
+                    code_system_search_delay_ms: state.code_system_search_delay_ms,
                 };
                 let (status, Json(resource)) =
                     validate_code(State(inner), Json(entry["resource"].clone())).await;
@@ -938,4 +1175,79 @@ async fn a_timed_out_batch_is_reported_not_refired() {
         assert!(e.to_string().contains("timed out"), "{e}");
     }
     assert_eq!(*singles.lock().unwrap(), 0);
+}
+
+/// `auto` (the default) with a terminology server: remote checking — a
+/// binding the core value sets cannot judge goes to the server and its
+/// verdict is reported; core bindings stay local.
+#[tokio::test]
+async fn auto_mode_uses_the_terminology_server_when_one_is_configured() {
+    assert_eq!(ValidationConfig::default().terminology, "auto");
+    let (ts_url, requests) = start_mock_hts(&[(IG_VS, &["M", "S"])]).await;
+    let server = hfs(&ts_url, "auto", "open");
+    upload_profile(&server).await;
+
+    let outcome = validate(&server, &patient("man", "X"), true).await;
+    let issues = binding_issues(&outcome);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.0 == "error" && i.1 == "Patient.gender"),
+        "{outcome:#}"
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.0 == "error" && i.1 == "Patient.maritalStatus"),
+        "the server's verdict on the IG binding is reported: {outcome:#}"
+    );
+    let reqs = requests.lock().unwrap();
+    assert_eq!(reqs.len(), 1, "only the IG binding is asked: {reqs:#?}");
+    assert_eq!(param(&reqs[0], "url").unwrap()["valueUri"], IG_VS);
+}
+
+/// `auto` without any terminology service: the embedded core value sets
+/// still judge core bindings, an IG binding is left alone, and startup does
+/// not require a server (unlike an explicit `remote`).
+#[tokio::test]
+async fn auto_mode_without_a_terminology_server_checks_core_value_sets() {
+    let (_unused_ts, requests) = start_mock_hts(&[(IG_VS, &["M", "S"])]).await;
+    let backend = SqliteBackend::in_memory().expect("sqlite");
+    backend.init_schema().expect("schema");
+    let config = ServerConfig {
+        terminology_server: None,
+        validation: ValidationConfig {
+            extensible_bindings: "off".to_string(),
+            ..Default::default()
+        },
+        request_timeout: 60,
+        ..ServerConfig::for_testing()
+    };
+    assert_eq!(config.validation.terminology, "auto");
+    if let Err(errors) = config.validate() {
+        assert!(
+            errors
+                .iter()
+                .all(|e| !e.contains("HFS_VALIDATION_TERMINOLOGY")),
+            "{errors:?}"
+        );
+    }
+    let server = TestServer::new(create_app_with_config(backend, config)).expect("server");
+    upload_profile(&server).await;
+
+    let outcome = validate(&server, &patient("man", "X"), true).await;
+    let issues = binding_issues(&outcome);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.0 == "error" && i.1 == "Patient.gender"),
+        "{outcome:#}"
+    );
+    assert!(
+        !issues
+            .iter()
+            .any(|i| i.0 == "error" && i.1 == "Patient.maritalStatus"),
+        "no service judges the IG binding: {outcome:#}"
+    );
+    assert!(requests.lock().unwrap().is_empty());
 }

@@ -57,9 +57,13 @@ in the go-live ticket. "Owner" is a role; fill in names per site.
 ## G. Content
 
 - [ ] Terminologies loaded and verified: SNOMED CT (version), LOINC (version), ICD-10-CM/PCS (FY), zh-Hant supplements, CVX, ISO 4217 ([terminology-updates.md](terminology-updates.md))
+- [ ] LOINC re-imported with the HTS build that goes live (required after any upgrade from a build before the LOINC importer rework): `hts import ./Loinc_<ver>.zip --format loinc`, then `$lookup` of a term shows its `LONG_COMMON_NAME`/`SHORTNAME` designations with `use` `http://loinc.org#…`. A database loaded by an older build gives other displays, designations and expansion order ([work-with-hts skill](../../.claude/skills/work-with-hts/SKILL.md#bulk-import-cli))
+- [ ] SNOMED CT editions re-imported with the same build if ECL description/member/history filters or alternate identifiers are used (older loads have no `snomed_components` rows: those constraints match nothing); NDC re-imported if NDC is loaded (older loads lack the `ndc_*` tables: no 11-digit forms, filters or inactive codes)
 - [ ] Release calendar owners assigned ([terminology-release-calendar.md](terminology-release-calendar.md))
 - [ ] IGs installed at the versions the senders use ([ig-update-sop.md](ig-update-sop.md)); examples validate
+- [ ] XML senders: a sample of each sender's real messages passes `$validate`. Child elements out of the FHIR order are errors (as the HL7 validator reports them), so under `enforce` such writes get `422`. If a sender cannot be fixed before go-live, set `HFS_VALIDATION_XML_ELEMENT_ORDER=warning` (accepted and logged as a warning; server-wide) and track the fix; do not use `off`, which hides the issue
 - [ ] `HFS_VALIDATION_MODE` decided per integration (off / log / enforce) and documented
+- [ ] `HFS_VALIDATION_TERMINOLOGY=remote` (the production compose file and Kubernetes config set it): LOINC, SNOMED CT and UCUM codes are only checked against HTS in remote mode; `embedded` checks the FHIR core value sets only. The default, `auto`, is remote whenever a terminology service is configured
 - [ ] Custom SearchParameters the hospital needs installed and reindexed
 
 ## H. Functional acceptance

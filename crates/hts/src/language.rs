@@ -53,9 +53,61 @@ pub(crate) fn lang_match_rank(requested: &str, stored: &str) -> Option<u32> {
                 && s.starts_with(primary)
                 && s.as_bytes()[primary.len()] == b'-'))
     {
+        // Simplified Chinese is no answer to a request for Traditional.
+        if let (Some(a), Some(b)) = (script(&r), script(&s))
+            && a != b
+        {
+            return None;
+        }
         return Some(2);
     }
     None
+}
+
+/// The script a tag is written in, where languages sharing a primary subtag are
+/// not readable for one another: an explicit script subtag (`sr-Latn`), or for
+/// Chinese the region's script.
+fn script(tag: &str) -> Option<String> {
+    let mut subtags = tag.split('-');
+    let primary = subtags.next()?;
+    let rest: Vec<&str> = subtags.collect();
+    if let Some(s) = rest
+        .iter()
+        .find(|s| s.len() == 4 && s.bytes().all(|b| b.is_ascii_alphabetic()))
+    {
+        return Some((*s).to_owned());
+    }
+    if primary != "zh" {
+        return None;
+    }
+    rest.iter().find_map(|r| match *r {
+        "tw" | "hk" | "mo" => Some("hant".to_owned()),
+        "cn" | "sg" | "my" => Some("hans".to_owned()),
+        _ => None,
+    })
+}
+
+/// The language of a code system's own displays: what it declares, and for
+/// LOINC, which FHIR gives no CodeSystem with a `language` for, US English.
+pub(crate) fn own_language(system_url: &str, declared: Option<String>) -> Option<String> {
+    declared.or_else(|| (system_url == "http://loinc.org").then(|| "en-US".to_owned()))
+}
+
+/// Index of the designation to show instead of a concept's own display, or
+/// `None` when the own display (in language `own`) suits the request at least
+/// as well.
+pub(crate) fn translation_index<'a>(
+    requested: &str,
+    own: Option<&str>,
+    langs: impl IntoIterator<Item = Option<&'a str>>,
+) -> Option<usize> {
+    let langs: Vec<Option<&str>> = langs.into_iter().collect();
+    let best = best_lang_match_index(requested, langs.iter().copied())?;
+    let rank = langs[best].and_then(|l| lang_match_rank(requested, l))?;
+    match own.and_then(|o| lang_match_rank(requested, o)) {
+        Some(own_rank) if own_rank <= rank => None,
+        _ => Some(best),
+    }
 }
 
 /// `true` when the stored tag satisfies the requested tag under
@@ -126,6 +178,43 @@ mod tests {
         // A region-specific request must not match a *different* region when an
         // unrelated primary is involved.
         assert_eq!(lang_match_rank("es-ES", "en-US"), None);
+    }
+
+    #[test]
+    fn scripts_are_kept_apart() {
+        for (requested, stored, matches) in [
+            ("zh-TW", "zh-CN", false),
+            ("zh-CN", "zh-TW", false),
+            ("zh-Hant", "zh-CN", false),
+            ("zh-Hant-TW", "zh-HK", true),
+            ("zh-TW", "zh", true),
+            ("zh", "zh-CN", true),
+            ("sr-Latn", "sr-Cyrl", false),
+            ("es-ES", "es-AR", true),
+        ] {
+            assert_eq!(
+                lang_matches(requested, stored),
+                matches,
+                "{requested} {stored}"
+            );
+        }
+    }
+
+    #[test]
+    fn own_display_wins_a_tie() {
+        assert_eq!(
+            translation_index("en", Some("en-US"), [Some("en-US")]),
+            None
+        );
+        assert_eq!(
+            translation_index("en-US", Some("en"), [Some("en-US")]),
+            Some(0)
+        );
+        assert_eq!(
+            translation_index("de", Some("en-US"), [Some("de-DE")]),
+            Some(0)
+        );
+        assert_eq!(translation_index("de", None, [Some("de-DE")]), Some(0));
     }
 
     #[test]

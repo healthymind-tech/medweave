@@ -105,6 +105,10 @@ pub enum ErrorKind {
     /// A uri / url value in an HL7 namespace that names nothing (HL7
     /// validator Type_Specific_Checks_DT_URL_Resolve).
     UrlUnresolved,
+    /// An XML child element out of the order its definition gives (HL7
+    /// validator Validation_VAL_Profile_OutOfOrder). Only the XML reader
+    /// ([`crate::xml::read_xml`]) reports it: JSON has no element order.
+    ElementOrder,
 }
 
 /// Issue severity. Internal only — deliberately not serialized, so the

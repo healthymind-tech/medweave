@@ -56,7 +56,7 @@
 //! | `HFS_VALIDATION_CONSTRAINTS` | true | Evaluate FHIRPath invariants |
 //! | `HFS_VALIDATION_CONSTRAINT_BUDGET_MS` | 10000 | Time one resource's FHIRPath invariants may take; the ones not reached are reported as one error (0 = no limit) |
 //! | `HFS_VALIDATION_SUPPRESS_CONSTRAINTS` | dom-6 | Comma-separated constraint ids to skip |
-//! | `HFS_VALIDATION_TERMINOLOGY` | embedded | Required-binding checks: embedded (offline FHIR core value sets), remote (`$validate-code` against `HFS_TERMINOLOGY_SERVER`), or off |
+//! | `HFS_VALIDATION_TERMINOLOGY` | auto | Required-binding checks: embedded (offline FHIR core value sets), remote (`$validate-code` against `HFS_TERMINOLOGY_SERVER`), or off; auto (the default) is remote when a terminology service is configured, else embedded |
 //! | `HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS` | 3000 | Per-check terminology timeout |
 //! | `HFS_VALIDATION_TERMINOLOGY_FAIL` | open | Terminology outage posture: open (warn) or closed (error) |
 //! | `HFS_VALIDATION_THREADS` | half the CPUs | Threads write-path validation runs on, off the async workers; a Bundle's entries are validated in parallel chunks on them. `0` validates on the request's task |
@@ -70,6 +70,7 @@
 //! | `HFS_VALIDATION_LOG_FILE_QUEUE` | 10000 | Findings queued for the writer before new ones are dropped |
 //! | `HFS_VALIDATION_STORED_PROFILES` | true | Maintain per-tenant profile registries from stored StructureDefinitions |
 //! | `HFS_VALIDATION_IG_GLOBAL` | true | Hold every resource to the `ImplementationGuide.global` profiles of the stored ImplementationGuides |
+//! | `HFS_VALIDATION_XML_ELEMENT_ORDER` | error | XML bodies with child elements out of the order the definitions give: error (the HL7 validator; `enforce` refuses the write), warning (accepted under `enforce`, reported by `$validate` and the logs), or off (not reported at all) |
 //!
 //! # Example
 //!
@@ -905,12 +906,14 @@ pub struct ValidationConfig {
     pub constraint_budget_ms: u64,
     /// Constraint ids never evaluated (comma-separated in the env var).
     pub suppress_constraints: Vec<String>,
-    /// Terminology binding checking: `embedded` (default — offline checks
-    /// against the FHIR core value sets embedded in helios-fhir-validator),
-    /// `remote` (embedded core value sets first, then
-    /// `HFS_TERMINOLOGY_SERVER`'s `ValueSet/$validate-code` for everything
-    /// the pack cannot judge), `remote-only` (every binding goes to the
-    /// server), or `off`.
+    /// Terminology binding checking: `auto` (default — `remote` when a
+    /// terminology service is configured, `HFS_TERMINOLOGY_SERVER` or the
+    /// embedded HTS, else `embedded`), `embedded` (offline checks against
+    /// the FHIR core value sets embedded in helios-fhir-validator: LOINC,
+    /// SNOMED CT and UCUM codes are not checked), `remote` (embedded core
+    /// value sets first, then the terminology service's
+    /// `ValueSet/$validate-code` for everything the pack cannot judge),
+    /// `remote-only` (every binding goes to the server), or `off`.
     pub terminology: String,
     /// Per-check terminology timeout, in milliseconds.
     pub terminology_timeout_ms: u64,
@@ -996,6 +999,13 @@ pub struct ValidationConfig {
     /// the HL7 validator's Type_Specific_Checks_DT_URL_Resolve), `warning`
     /// or `off`.
     pub hl7_urls: String,
+    /// An XML body's child elements out of the order their definitions give
+    /// (`HFS_VALIDATION_XML_ELEMENT_ORDER`): `error` (default, the HL7
+    /// validator's Validation_VAL_Profile_OutOfOrder; under `enforce` the
+    /// write is refused), `warning` (the write is accepted and the issue
+    /// reported, for a sender that is being fixed) or `off` (not reported
+    /// anywhere: the order problem is hidden). JSON has no element order.
+    pub xml_element_order: String,
     /// An invariant whose expression evaluates to an empty collection
     /// (`HFS_VALIDATION_EMPTY_INVARIANT`): `pass` (FHIRPath boolean
     /// coercion; the HFS default) or `fail` (the HL7 Java validator's
@@ -1012,7 +1022,7 @@ impl Default for ValidationConfig {
             constraints: true,
             constraint_budget_ms: 10_000,
             suppress_constraints: vec!["dom-6".to_string()],
-            terminology: "embedded".to_string(),
+            terminology: "auto".to_string(),
             terminology_timeout_ms: 3000,
             terminology_fail: "open".to_string(),
             display_issues: "warning".to_string(),
@@ -1031,6 +1041,7 @@ impl Default for ValidationConfig {
             signature_trust: "any".to_string(),
             signature_untrusted: "warning".to_string(),
             hl7_urls: "error".to_string(),
+            xml_element_order: "error".to_string(),
             empty_invariant: "pass".to_string(),
         }
     }
@@ -1131,6 +1142,10 @@ impl ValidationConfig {
                 .string("HFS_VALIDATION_HL7_URLS")
                 .map(|s| s.to_lowercase())
                 .unwrap_or(d.hl7_urls),
+            xml_element_order: env
+                .string("HFS_VALIDATION_XML_ELEMENT_ORDER")
+                .map(|s| s.to_lowercase())
+                .unwrap_or(d.xml_element_order),
             empty_invariant: env
                 .string("HFS_VALIDATION_EMPTY_INVARIANT")
                 .map(|s| s.to_lowercase())
@@ -1155,10 +1170,10 @@ impl ValidationConfig {
         }
         if !matches!(
             self.terminology.as_str(),
-            "off" | "embedded" | "remote" | "remote-only"
+            "auto" | "off" | "embedded" | "remote" | "remote-only"
         ) {
             errors.push(format!(
-                "HFS_VALIDATION_TERMINOLOGY '{}' invalid (expected off|embedded|remote|remote-only)",
+                "HFS_VALIDATION_TERMINOLOGY '{}' invalid (expected auto|off|embedded|remote|remote-only)",
                 self.terminology
             ));
         }
@@ -1217,6 +1232,11 @@ impl ValidationConfig {
             (
                 "HFS_VALIDATION_HL7_URLS",
                 &self.hl7_urls,
+                &["error", "warning", "off"][..],
+            ),
+            (
+                "HFS_VALIDATION_XML_ELEMENT_ORDER",
+                &self.xml_element_order,
                 &["error", "warning", "off"][..],
             ),
             (
@@ -4471,6 +4491,41 @@ mod tests {
         assert!(config.validate().is_ok());
     }
 
+    /// `HFS_VALIDATION_TERMINOLOGY` defaults to `auto`, which needs no
+    /// terminology service (it falls back to the embedded core value sets);
+    /// an explicit `remote` still does.
+    #[test]
+    fn validation_terminology_defaults_to_auto() {
+        let config = ServerConfig::default();
+        assert_eq!(config.validation.terminology, "auto");
+        assert!(config.terminology_server.is_none() && !config.terminology_embedded);
+        assert!(config.validate().is_ok());
+
+        for mode in ["remote", "remote-only"] {
+            let mut config = ServerConfig::default();
+            config.validation.terminology = mode.into();
+            let errors = config.validate().expect_err(mode);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.contains("requires HFS_TERMINOLOGY_SERVER")),
+                "{errors:?}"
+            );
+            config.terminology_server = Some("http://hts:8090".into());
+            assert!(config.validate().is_ok(), "{mode} with a server");
+        }
+
+        let mut config = ServerConfig::default();
+        config.validation.terminology = "sometimes".into();
+        let errors = config.validate().expect_err("invalid mode");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("expected auto|off|embedded|remote|remote-only")),
+            "{errors:?}"
+        );
+    }
+
     /// `HFS_DEFAULT_TENANT=__system__` is the #317 isolation hole in
     /// configuration shape: the boot path auto-provisions the configured default,
     /// which would put the sentinel in the registry, and every request naming no
@@ -5113,6 +5168,30 @@ mod tests {
         assert_eq!(
             config.validation.terminology_timeout_ms,
             ValidationConfig::default().terminology_timeout_ms
+        );
+    }
+
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER`: `error` by default (as the HL7
+    /// validator), `warning` or `off` when set (any case), anything else
+    /// refused at startup.
+    #[test]
+    fn xml_element_order_setting() {
+        assert_eq!(ValidationConfig::default().xml_element_order, "error");
+        for (raw, read) in [("warning", "warning"), ("OFF", "off"), ("Error", "error")] {
+            let mut env = EnvSettings::from_pairs([("HFS_VALIDATION_XML_ELEMENT_ORDER", raw)]);
+            let config = ValidationConfig::read_env(&mut env);
+            assert_eq!(config.xml_element_order, read);
+            assert!(config.validate().is_ok(), "{raw}");
+        }
+        let config = ValidationConfig {
+            xml_element_order: "ignore".into(),
+            ..Default::default()
+        };
+        let errors = config.validate().expect_err("invalid value");
+        assert!(
+            errors.iter().any(|e| e
+                == "HFS_VALIDATION_XML_ELEMENT_ORDER 'ignore' invalid (expected error|warning|off)"),
+            "{errors:?}"
         );
     }
 

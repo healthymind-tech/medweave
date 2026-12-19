@@ -271,8 +271,13 @@ fn eval_term(chars: &[char], pos: &mut usize, depth: usize) -> Option<Canonical>
 
 fn eval_component(chars: &[char], pos: &mut usize, depth: usize) -> Option<Canonical> {
     if chars.get(*pos) == Some(&'(') {
+        // A bracket is a level like a unit's definition: without the bound a
+        // code of a few thousand `(` overflowed the stack.
+        if depth > 40 {
+            return None;
+        }
         *pos += 1;
-        let inner = eval_term(chars, pos, depth)?;
+        let inner = eval_term(chars, pos, depth + 1)?;
         if chars.get(*pos) != Some(&')') {
             return None;
         }
@@ -514,6 +519,9 @@ pub fn description(code: &str) -> String {
 
 /// The tx.fhir.org-style reason a code is not a valid UCUM unit.
 pub fn error_message(code: &str) -> String {
+    if let Some(e) = parse_error(code) {
+        return e;
+    }
     for t in tokens(code) {
         if let Token::Unit { text, pos } = t {
             if unit_name(&text).is_none() {
@@ -709,4 +717,279 @@ pub async fn stored_version<B: crate::traits::TerminologyBackend>(backend: &B) -
             .map(str::to_string)
     })
     .unwrap_or_else(|| UCUM_VERSION.to_string())
+}
+
+/// Why `code` does not parse as a UCUM expression, in the words of the UCUM
+/// reference parser (Lexer.java / ExpressionParser.java, as tx.fhir.org runs
+/// it); `None` when it parses. Unit symbols are resolved against the model.
+pub fn parse_error(code: &str) -> Option<String> {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum T {
+        None,
+        Solidus,
+        Period,
+        Open,
+        Close,
+        Annotation,
+        Number,
+        Symbol,
+    }
+    struct Lexer<'a> {
+        src: &'a [char],
+        code: &'a str,
+        index: usize,
+        start: usize,
+        token: String,
+        ty: T,
+    }
+    type R<X> = Result<X, String>;
+    impl Lexer<'_> {
+        fn err<X>(&self, msg: &str) -> R<X> {
+            Err(format!(
+                "Error processing unit '{}': {msg} at character {}",
+                self.code,
+                self.start + 1
+            ))
+        }
+        fn next(&mut self) -> char {
+            let c = self.src.get(self.index).copied().unwrap_or('\0');
+            self.index += 1;
+            c
+        }
+        fn peek(&self) -> char {
+            self.src.get(self.index).copied().unwrap_or('\0')
+        }
+        fn symbol_char(ch: char, digits: bool, in_brackets: bool) -> bool {
+            (digits && ch.is_ascii_digit())
+                || ch.is_ascii_alphabetic()
+                || matches!(ch, '[' | ']' | '%' | '*' | '^' | '\'' | '"' | '_')
+                || (in_brackets && ch == '.')
+        }
+        fn brackets(&self, ch: char, in_b: bool) -> R<bool> {
+            match ch {
+                '[' if in_b => self.err("Nested ["),
+                '[' => Ok(true),
+                ']' if !in_b => self.err("] without ["),
+                ']' => Ok(false),
+                _ => Ok(in_b),
+            }
+        }
+        fn consume(&mut self) -> R<()> {
+            self.token.clear();
+            self.ty = T::None;
+            self.start = self.index;
+            if self.index >= self.src.len() {
+                return Ok(());
+            }
+            let ch = self.next();
+            let single = match ch {
+                '/' => Some(T::Solidus),
+                '.' => Some(T::Period),
+                '(' => Some(T::Open),
+                ')' => Some(T::Close),
+                _ => None,
+            };
+            if let Some(t) = single {
+                self.token.push(ch);
+                self.ty = t;
+                return Ok(());
+            }
+            if ch == '{' {
+                let mut c = self.next();
+                while c != '}' {
+                    if c == '\0' && self.index > self.src.len() {
+                        return Err(format!(
+                            "Error processing unit '{}': unterminated annotation",
+                            self.code
+                        ));
+                    }
+                    if !c.is_ascii() {
+                        return Err(format!(
+                            "Error processing unit '{}': Annotation contains non-ascii characters",
+                            self.code
+                        ));
+                    }
+                    if c == '{' {
+                        return Err(format!(
+                            "Error processing unit '{}': an annotation can't contain '{{'",
+                            self.code
+                        ));
+                    }
+                    self.token.push(c);
+                    c = self.next();
+                }
+                self.ty = T::Annotation;
+                return Ok(());
+            }
+            if ch == '+' || ch == '-' {
+                self.token.push(ch);
+                while self.peek().is_ascii_digit() {
+                    let c = self.peek();
+                    self.token.push(c);
+                    self.index += 1;
+                }
+                if self.token.len() == 1 {
+                    return Err(format!(
+                        "Error processing unit '{}': unexpected character '{ch}' at character {}: \
+                         a + or - must be followed by at least one digit",
+                        self.code,
+                        self.start + 1
+                    ));
+                }
+                self.ty = T::Number;
+                return Ok(());
+            }
+            if Self::symbol_char(ch, true, false) {
+                self.token.push(ch);
+                let mut is_symbol = !ch.is_ascii_digit();
+                let mut in_b = self.brackets(ch, false)?;
+                let mut nc = self.peek();
+                in_b = self.brackets(nc, in_b)?;
+                while Self::symbol_char(nc, !is_symbol || in_b, in_b) {
+                    self.token.push(nc);
+                    is_symbol = is_symbol || (nc != '\0' && !nc.is_ascii_digit());
+                    self.index += 1;
+                    nc = self.peek();
+                    in_b = self.brackets(nc, in_b)?;
+                }
+                self.ty = if is_symbol { T::Symbol } else { T::Number };
+                return Ok(());
+            }
+            Err(format!(
+                "Error processing unit '{}': unexpected character '{ch}' at character {}",
+                self.code,
+                self.start + 1
+            ))
+        }
+        fn as_int(&self) -> R<i64> {
+            let t = self.token.strip_prefix('+').unwrap_or(&self.token);
+            match t.parse::<i64>() {
+                Ok(v) if (i32::MIN as i64..=i32::MAX as i64).contains(&v) => Ok(v),
+                _ => self.err(&format!("The number '{}' is not valid", self.token)),
+            }
+        }
+    }
+    struct P {
+        components: usize,
+        total_exp: i64,
+        nesting: usize,
+        terms: usize,
+    }
+    fn term(p: &mut P, l: &mut Lexer<'_>) -> R<()> {
+        p.terms += 1;
+        if p.terms > 50 {
+            return l.err("The unit expression is too complex (limit is 50 terms)");
+        }
+        let annotation = l.ty == T::Annotation;
+        if annotation {
+            l.consume()?;
+        } else {
+            comp(p, l)?;
+        }
+        if l.ty != T::None && l.ty != T::Close {
+            match l.ty {
+                T::Solidus | T::Period => l.consume()?,
+                T::Annotation if annotation => {
+                    return l.err("An annotation can't follow another annotation");
+                }
+                T::Annotation => {}
+                _ => return l.err("Expected '/' or '.'"),
+            }
+            term(p, l)?;
+        }
+        Ok(())
+    }
+    fn comp(p: &mut P, l: &mut Lexer<'_>) -> R<()> {
+        if matches!(l.ty, T::Number | T::Symbol) {
+            p.components += 1;
+            if p.components > 20 {
+                return l.err("Too many components in the unit expression (limit is 20)");
+            }
+        }
+        match l.ty {
+            T::Number => {
+                if l.token.starts_with('+') || l.token.starts_with('-') {
+                    return l.err("A number can't have a sign (only an exponent can)");
+                }
+                l.as_int()?;
+                l.consume()
+            }
+            T::Symbol => {
+                if l.token != "1" && resolve_atom(&l.token).is_none() {
+                    return l.err(&format!("The unit '{}' is unknown", l.token));
+                }
+                l.consume()?;
+                let exp = if l.ty == T::Number {
+                    let e = l.as_int()?;
+                    if !(-30..=30).contains(&e) {
+                        return l.err(&format!("The exponent {e} is too large (limit is +/-30)"));
+                    }
+                    l.consume()?;
+                    e
+                } else {
+                    1
+                };
+                p.total_exp += exp.abs();
+                if p.total_exp > 60 {
+                    return l.err(
+                        "The exponents in the unit expression are too large in total (limit is 60)",
+                    );
+                }
+                Ok(())
+            }
+            T::None => l.err("unexpected end of expression looking for a symbol or a number"),
+            T::Open => {
+                p.nesting += 1;
+                if p.nesting > 10 {
+                    return l.err("Brackets are nested too deeply (limit is 10)");
+                }
+                l.consume()?;
+                term(p, l)?;
+                p.nesting -= 1;
+                if l.ty == T::Close {
+                    l.consume()
+                } else {
+                    l.err(&format!(
+                        "Unexpected Token Type '{}' looking for a close bracket",
+                        format!("{:?}", l.ty).to_uppercase()
+                    ))
+                }
+            }
+            _ => l.err("unexpected token looking for a symbol or a number"),
+        }
+    }
+    let src: Vec<char> = code.chars().collect();
+    let mut l = Lexer {
+        src: &src,
+        code,
+        index: 0,
+        start: 0,
+        token: String::new(),
+        ty: T::None,
+    };
+    let mut run = || -> R<()> {
+        l.consume()?;
+        if l.ty == T::None {
+            return Err("The unit is empty".into());
+        }
+        let mut p = P {
+            components: 0,
+            total_exp: 0,
+            nesting: 0,
+            terms: 0,
+        };
+        if l.ty == T::Solidus {
+            p.terms += 1;
+            l.consume()?;
+        }
+        term(&mut p, &mut l)?;
+        if l.ty != T::None || l.index != l.src.len() {
+            return l.err(&format!(
+                "Unexpected '{}': the unit was not parsed completely",
+                l.token
+            ));
+        }
+        Ok(())
+    };
+    run().err()
 }

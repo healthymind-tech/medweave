@@ -424,6 +424,18 @@ pub trait ConstraintEvaluator: Send + Sync {
             version,
         })
     }
+
+    /// The expressions a Questionnaire puts on `response`; `None` when this
+    /// evaluator has none (they are then reported as not evaluated).
+    fn expressions<'a>(
+        &'a self,
+        response: &'a Value,
+        questionnaire: &'a Value,
+        version: FhirVersion,
+    ) -> Option<Box<dyn crate::questionnaire::Expressions + 'a>> {
+        let _ = (response, questionnaire, version);
+        None
+    }
 }
 
 /// See [`ConstraintEvaluator::session`].
@@ -562,6 +574,20 @@ pub struct EffectHandlers<'a> {
     /// Verify `Bundle.signature` (JWS) as the HL7 validator does; `None`
     /// skips signatures.
     pub signatures: Option<&'a crate::signature::SignatureOptions>,
+    /// Check every QuestionnaireResponse against its Questionnaire, looked
+    /// up here unless it was sent along ([`crate::questionnaire`]); `None`
+    /// skips the check.
+    pub questionnaires: Option<&'a dyn crate::questionnaire::QuestionnaireSource>,
+    /// The SearchParameters a CapabilityStatement's `searchParam.definition`
+    /// names, so its `type` can be held to theirs; `None` skips the check.
+    pub search_parameters: Option<&'a dyn SearchParameterSource>,
+}
+
+/// Looks SearchParameters up by canonical URL.
+pub trait SearchParameterSource: Send + Sync {
+    /// The `type` (`token`, `string`, ...) of the SearchParameter `canonical`
+    /// names, and its canonical as reported (`url|version`), when known.
+    fn search_parameter(&self, canonical: &str) -> Option<(String, String)>;
 }
 
 impl Default for EffectHandlers<'_> {
@@ -577,6 +603,8 @@ impl Default for EffectHandlers<'_> {
             resource_rules: false,
             best_practice: false,
             signatures: None,
+            questionnaires: None,
+            search_parameters: None,
         }
     }
 }
@@ -854,8 +882,8 @@ fn native_resource_rule(
 /// ref-1 and the narrative invariants txt-1 / txt-2 (R4 expressions)
 /// decided without FHIRPath. ref-1 needs `%rootResource` (the resource
 /// holding the Reference, or its container when that one is contained), as
-/// the evaluator binds it; a Reference without `reference` evaluates to empty
-/// and is left to the evaluator's empty-result policy.
+/// the evaluator binds it; a Reference without `reference` has nothing to
+/// resolve and passes.
 fn native_type_rule(
     resource: &Value,
     version: FhirVersion,
@@ -937,9 +965,14 @@ fn native_type_rule(
     let mut ok = true;
     for item in items {
         match item.get("reference").and_then(Value::as_str) {
-            // No reference, or a bare `#` (`'#'.substring(1)` is empty):
-            // the expression evaluates to empty.
-            None | Some("#") => return None,
+            // Nothing to resolve. R4's expression evaluates to empty here,
+            // and the HL7 validator guards it with `reference.exists()
+            // implies`, as later releases do.
+            None => {}
+            // A bare `#` is the container, which only a contained resource
+            // can refer to (the guard later releases of ref-1 add:
+            // `reference = '#' and %rootResource != %resource`).
+            Some("#") => ok &= resources[at].1 && at > 0,
             Some(r) if !r.starts_with('#') => {}
             Some(r) => ok &= contained.contains(&&r[1..]),
         }
@@ -1246,6 +1279,12 @@ enum Asked<'a> {
     },
     /// A Coding at `path` (dotted, numeric indices).
     Coding { path: String, coding: &'a Value },
+    /// A code a ValueSet's `compose` lists (`include.concept`): only that
+    /// its code system defines it is checked.
+    Listed { path: String, coding: &'a Value },
+    /// A ConceptMap source/target code ([`crate::terminology::MapCode`],
+    /// by position): does the group's code system define it?
+    MapCode { index: usize, coding: &'a Value },
     /// Is item `item` of slicing `slicing` ([`Deferred::SliceMembership`],
     /// by position in `deferred`) in the value set of slice `slice`?
     SliceMember {
@@ -1285,6 +1324,20 @@ async fn execute_terminology(
     }
     let mut extensible_seen: HashSet<(&str, &str)> = HashSet::new();
 
+    let listed = crate::terminology::listed_concepts(
+        resource,
+        resource
+            .get("resourceType")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
+    let map_codes = crate::terminology::concept_map_codes(
+        resource,
+        resource
+            .get("resourceType")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
     let mut asked: Vec<Asked<'_>> = Vec::new();
     for d in deferred {
         let Deferred::Binding {
@@ -1312,7 +1365,7 @@ async fn execute_terminology(
         }
         // CapabilityStatement.format is "xml | json | ttl | mime type": the
         // short forms are no BCP-13 codes but the spec allows them.
-        if is_capability_format_shorthand(path, &coded) {
+        if is_capability_format_shorthand(path, &binding.value_set, &coded) {
             continue;
         }
         if binding.strength.as_deref() == Some("extensible") {
@@ -1385,7 +1438,7 @@ async fn execute_terminology(
         // Coding.version); in the HL7 namespaces it can never resolve.
         if let Some(system) = coding.get("system").and_then(Value::as_str)
             && system.contains('|')
-            && crate::terminology::is_hl7_namespace(system)
+            && crate::terminology::must_resolve(system)
         {
             errors.push(ValidationError::new(
                 ErrorKind::UnknownCodeSystem,
@@ -1399,14 +1452,34 @@ async fn execute_terminology(
         // must define.
         let has_display = coding.get("display").is_some_and(Value::is_string);
         let system = coding.get("system").and_then(Value::as_str);
-        let hl7 = system.is_some_and(crate::terminology::is_hl7_namespace);
+        let hl7 = system.is_some_and(crate::terminology::must_resolve);
         let has_code = system.is_some() && coding.get("code").is_some_and(Value::is_string);
         if !has_display && !hl7 && !has_code {
             continue;
         }
         asked.push(Asked::Coding { path, coding });
     }
-    if asked.is_empty() && slicings.is_empty() {
+    // A Quantity's coded unit is held to its code system like a Coding's
+    // code (the HL7 validator: "Unknown code 'tbl' in the CodeSystem
+    // 'http://unitsofmeasure.org'").
+    for (path, quantity) in crate::terminology::quantities(resource, root) {
+        asked.push(Asked::Coding {
+            path,
+            coding: quantity,
+        });
+    }
+    for (path, coding) in &listed {
+        asked.push(Asked::Listed {
+            path: path.clone(),
+            coding,
+        });
+    }
+    for (index, map_code) in map_codes.iter().enumerate() {
+        if let Some(coding) = &map_code.coding {
+            asked.push(Asked::MapCode { index, coding });
+        }
+    }
+    if asked.is_empty() && slicings.is_empty() && map_codes.is_empty() {
         return;
     }
     let requests: Vec<TxCheck<'_>> = asked
@@ -1415,7 +1488,9 @@ async fn execute_terminology(
             Asked::Binding { binding, coded, .. } => {
                 TxCheck::InValueSet(binding.value_set.as_str(), coded)
             }
-            Asked::Coding { coding, .. } => TxCheck::Coding(coding),
+            Asked::Coding { coding, .. }
+            | Asked::Listed { coding, .. }
+            | Asked::MapCode { coding, .. } => TxCheck::Coding(coding),
             Asked::SliceMember {
                 slicing,
                 slice,
@@ -1500,6 +1575,7 @@ async fn execute_terminology(
         }
     }
 
+    let mut map_code_invalid = vec![false; map_codes.len()];
     for (index, (asked, verdict)) in asked.iter().zip(verdicts).enumerate() {
         match asked {
             Asked::Binding {
@@ -1564,6 +1640,66 @@ async fn execute_terminology(
                 }
             }
             Asked::SliceMember { .. } => {} // judged above
+            Asked::MapCode { index, coding } => {
+                if let Ok(TxVerdict {
+                    unknown_code: Some(message),
+                    unknown_system: false,
+                    ..
+                }) = &verdict
+                    && reportable_unknown_code(coding)
+                {
+                    map_code_invalid[*index] = true;
+                    let map_code = &map_codes[*index];
+                    let system = coding
+                        .get("system")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    // The code system's own version, as the service named it.
+                    let version = coding
+                        .get("version")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(|| {
+                            message
+                                .split_once("' version '")
+                                .and_then(|(_, rest)| rest.split_once('\''))
+                                .map(|(v, _)| v.to_string())
+                        });
+                    let canonical = match version {
+                        Some(v) => format!("{system}|{v}"),
+                        None => system.to_string(),
+                    };
+                    errors.push(ValidationError::new(
+                        ErrorKind::TerminologyBinding,
+                        map_code.path.clone(),
+                        format!(
+                            "The {} code '{}' is not valid in the code system {canonical}",
+                            map_code.side, map_code.code
+                        ),
+                    ));
+                }
+            }
+            Asked::Listed { path, coding } => {
+                if let Ok(TxVerdict {
+                    unknown_code: Some(message),
+                    unknown_system: false,
+                    ..
+                }) = &verdict
+                    && reportable_unknown_code(coding)
+                {
+                    // Worded and placed as the HL7 validator reports it.
+                    let text = |k: &str| coding.get(k).and_then(Value::as_str).unwrap_or_default();
+                    errors.push(ValidationError::new(
+                        ErrorKind::TerminologyBinding,
+                        path.clone(),
+                        format!(
+                            "The code '{}' is not valid in the system {} ({message})",
+                            text("code"),
+                            text("system")
+                        ),
+                    ));
+                }
+            }
             Asked::Coding { path, coding } => {
                 let verdict = match verdict {
                     Ok(v) => v,
@@ -1577,6 +1713,14 @@ async fn execute_terminology(
                     },
                     Err(_) => continue,
                 };
+                // A Quantity's unit system nobody here defines is not worth a
+                // note on every Quantity (UCUM without a terminology server).
+                let quantity = ["value", "unit", "comparator"]
+                    .iter()
+                    .any(|k| coding.get(*k).is_some());
+                if quantity && verdict.unknown_system && verdict.unknown_code.is_none() {
+                    continue;
+                }
                 if let Some(message) = verdict.wrong_display {
                     errors.push(
                         ValidationError::new(
@@ -1615,7 +1759,7 @@ async fn execute_terminology(
                 } else if verdict.unknown_system
                     && let Some(system) = coding.get("system").and_then(Value::as_str)
                 {
-                    if crate::terminology::is_hl7_namespace(system) {
+                    if crate::terminology::must_resolve(system) {
                         // The HL7 validator resolves every uri in the HL7
                         // namespaces and rejects one nobody defines
                         // (Type_Specific_Checks_DT_URL_Resolve).
@@ -1652,6 +1796,44 @@ async fn execute_terminology(
                     }
                 }
             }
+        }
+    }
+
+    // ConceptMap codes the code system defines (or one not judged): each
+    // must be in the map's source / target value set too. Asked as a bare
+    // code, as the HL7 validator checks it (whatever system the group
+    // names).
+    let in_scope: Vec<(usize, CodedValue)> = map_codes
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| !map_code_invalid[*i] && m.value_set.is_some())
+        .map(|(i, m)| (i, CodedValue::Code(m.code.clone())))
+        .collect();
+    if in_scope.is_empty() {
+        return;
+    }
+    let requests: Vec<TxCheck<'_>> = in_scope
+        .iter()
+        .map(|(i, coded)| {
+            TxCheck::InValueSet(
+                map_codes[*i].value_set.as_deref().unwrap_or_default(),
+                coded,
+            )
+        })
+        .collect();
+    for ((i, _), verdict) in in_scope.iter().zip(provider.check(&requests).await) {
+        if matches!(verdict, Ok(TxVerdict { valid: false, .. })) {
+            let map_code = &map_codes[*i];
+            errors.push(ValidationError::new(
+                ErrorKind::TerminologyBinding,
+                map_code.path.clone(),
+                format!(
+                    "The {} code '{}' is not valid in the value set {}",
+                    map_code.side,
+                    map_code.code,
+                    map_code.value_set.as_deref().unwrap_or_default()
+                ),
+            ));
         }
     }
 }
@@ -1761,9 +1943,14 @@ fn restated_later(binding: &Binding, bindings: &[(&str, Option<&str>)]) -> bool 
 
 /// `CapabilityStatement.format` (and `patchFormat`'s base) values `xml`,
 /// `json`, `ttl`, which the element definition allows besides mime types.
-fn is_capability_format_shorthand(path: &str, coded: &CodedValue) -> bool {
+fn is_capability_format_shorthand(path: &str, value_set: &str, coded: &CodedValue) -> bool {
     let element = path.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    // Only the core `mimetypes` binding: a profile that binds `format` to a
+    // narrower value set (application/fhir+json only) still rejects `xml`
+    // (official test case `capstmt-format-profile`).
+    let mimetypes = value_set.split('|').next() == Some("http://hl7.org/fhir/ValueSet/mimetypes");
     element.ends_with("CapabilityStatement.format")
+        && mimetypes
         && matches!(coded, CodedValue::Code(c) if matches!(c.as_str(), "xml" | "json" | "ttl"))
 }
 
@@ -1800,16 +1987,32 @@ fn contained_all_referenced(resource: &Value, path: &str) -> bool {
                     || s.contains(&format!("='{target}'"))
             }
             Value::Array(items) => items.iter().any(|v| mentions(v, target)),
-            Value::Object(map) => map
-                .iter()
-                .any(|(k, v)| k != "contained" && mentions(v, target)),
+            Value::Object(map) => map.iter().any(|(_, v)| mentions(v, target)),
             _ => false,
         }
     }
+    // FHIRPath's dom-3 looks through `%resource.descendants()`, so another
+    // contained resource referring to it counts too (a contained Medication
+    // naming its contained Substance).
     contained.iter().all(|c| {
         c.get("id")
             .and_then(Value::as_str)
-            .is_some_and(|id| mentions(node, &format!("#{id}")))
+            .is_some_and(|id| {
+                let target = format!("#{id}");
+                node.as_object().is_some_and(|map| {
+                    map.iter().any(|(k, v)| {
+                        if k == "contained" {
+                            v.as_array().is_some_and(|others| {
+                                others
+                                    .iter()
+                                    .any(|o| !std::ptr::eq(o, c) && mentions(o, &target))
+                            })
+                        } else {
+                            mentions(v, &target)
+                        }
+                    })
+                })
+            })
             // or the contained resource refers back to its container (`#`)
             || mentions(c, "#")
     })

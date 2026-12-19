@@ -426,8 +426,14 @@ mod tests {
                 ));
             }
         }
+        // The core value sets only: a terminology service another test
+        // installed in this process must not decide `auto`.
+        let config = helios_rest::config::ValidationConfig {
+            terminology: "embedded".into(),
+            ..Default::default()
+        };
         let svc = helios_rest::validation::ValidationService::from_config(
-            &helios_rest::config::ValidationConfig::default(),
+            &config,
             None,
             helios_fhir::FhirVersion::R4,
         );

@@ -25,6 +25,10 @@ use helios_hts::backends::PostgresTerminologyBackend;
 static STOP: std::sync::OnceLock<helios_observability::shutdown::StopGuard> =
     std::sync::OnceLock::new();
 
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

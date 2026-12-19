@@ -145,13 +145,22 @@ pub fn build_terminology_capabilities(backend: &impl TerminologyMetadata) -> Val
         }),
         implementation: Some(TerminologyCapabilitiesImplementation {
             description: Element {
-                value: Some("Helios Terminology Server SQLite backend".to_string()),
+                value: Some("Helios Terminology Server".to_string()),
                 ..Default::default()
             },
             ..Default::default()
         }),
         code_search: Some(Element {
-            value: Some("all".to_string()),
+            // R5 renamed the CodeSearchSupport codes; a text filter matches the
+            // members of the compose.
+            value: Some(
+                if crate::wire::current().r5_class() {
+                    "in-compose"
+                } else {
+                    "all"
+                }
+                .to_string(),
+            ),
             ..Default::default()
         }),
         code_system: Some(code_systems),
@@ -241,7 +250,7 @@ pub fn build_terminology_capabilities(_backend: &impl TerminologyMetadata) -> Va
             "releaseDate": "2026-04-01",
         },
         "implementation": {
-            "description": "Helios Terminology Server SQLite backend"
+            "description": "Helios Terminology Server"
         },
         "codeSystem": [],
         "expansion": {
@@ -365,7 +374,7 @@ pub fn build_capability_statement(backend: &impl TerminologyMetadata) -> Value {
             "releaseDate": "2026-04-01",
         },
         "implementation": {
-            "description": "Helios Terminology Server SQLite backend"
+            "description": "Helios Terminology Server"
         },
         "rest": [{
             "mode": "server",

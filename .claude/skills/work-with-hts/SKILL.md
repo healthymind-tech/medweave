@@ -54,6 +54,8 @@ When `HTS_BOOTSTRAP_DIR` points at a directory, HTS synchronizes recognized file
 | subsumes | POST | `/CodeSystem/$subsumes` |
 | expand | POST | `/ValueSet/$expand` |
 | validate code, ValueSet | POST | `/ValueSet/$validate-code` |
+| batch validate code | POST | `/ValueSet/$batch-validate-code`, `/CodeSystem/$batch-validate-code` |
+| compare two value sets | GET/POST | `/ValueSet/$compare`, `/ValueSet/:id/$compare` (tx.fhir.org candidate operation: `same`/`subset`/`superset`/`overlapping`/`disjoint`/`empty`/`indeterminate`) |
 | translate | POST | `/ConceptMap/$translate` |
 | closure | POST | `/ConceptMap/$closure` |
 | import bundle | POST | `/import` |
@@ -152,7 +154,11 @@ cargo run --bin hts -- import ./package.tgz \
   --verbose
 ```
 
-LOINC language translations under `AccessoryFiles/LinguisticVariants/`, such as `frFR28LinguisticVariant.csv`, are imported automatically as FHIR `concept.designation` entries tagged with BCP-47 language values such as `fr-FR` and `de-DE`.
+LOINC is stored in the shape LOINC's own FHIR CodeSystem and tx.fhir.org give it: a term's `LONG_COMMON_NAME`, `SHORTNAME` and consumer name (`AccessoryFiles/ConsumerName/ConsumerName.csv`) are `en-US` designations whose `use` is `http://loinc.org#<column>`; a part's display is its `PartName` (its `PartDisplayName` a designation); `STATUS` is a property; concepts are stored in release order (terms, parts, answer lists, answers), which is the order expansions list them in. Language translations under `AccessoryFiles/LinguisticVariants/`, such as `frFR28LinguisticVariant.csv`, are imported as designations tagged with BCP-47 language values such as `fr-FR` and `de-DE` (translated names of the term, and translated axis columns as `PartName` designations of the term's parts).
+
+**Re-import LOINC after upgrading to a build with this importer.** A database loaded by an older build keeps the old shape (no designation `use`, other part displays, other expansion order), so displays, designations and expansions differ from a fresh load. Re-import the same LOINC release once (`hts import ./Loinc_*.zip --format loinc`); a same-version re-import replaces the stored concepts in place.
+
+The RF2 importer also stores every description (type, language, acceptability), the member rows of concept reference sets with their additional fields, and the alternate identifiers in `snomed_components`; ECL description filters, member filters (`^ x {{ M … }}`), history supplements (`{{ + HISTORY… }}`) and alternate identifiers read them. An edition imported by an older build has no such rows, so those constraints match nothing until the edition is re-imported. Test-extension concepts of the HL7 tx suite are loaded too.
 
 SNOMED CT descriptions in all languages — including per-language Description files from national extensions — are imported as `concept.designation` entries tagged with the RF2 language code. Every language refset marks its preferred synonyms with `preferredForLanguage` designations (a bare language tag plus a dialect tag like `en-US`/`da-DK`/`fr-CA` for published national refsets), and `en-US`→`en-GB` preference picks the display. Select language via the `displayLanguage` parameter or the `Accept-Language` header on `$lookup` / `$expand` / `$validate-code`; matching is BCP-47-aware (`de-DE` finds `de`, `fr` accepts `fr-CA`).
 
@@ -166,8 +172,15 @@ SNOMED CT descriptions in all languages — including per-language Description f
 | `.zip` containing RF2 files | `snomed-rf2` |
 | `.zip` containing `LoincTable.csv` | `loinc` |
 | `.zip` containing `RXNCONSO.RRF` | `rxnorm` |
+| `product.txt`, `*ndctext*`, or `ndc*.db` (tx.fhir.org's NDC database, e.g. `ndc-20261117.db`) | `ndc` |
 
 Zip files that cannot be auto-detected require `--format`.
+
+## Built-in code system semantics
+
+- **BCP-47** (`urn:ietf:bcp:47`): grammar-based, from the IANA language subtag registry embedded in the binary (`src/data/language-subtag-registry.txt`); `$validate-code`, `$lookup`, `$subsumes`, `$expand` of value sets that filter by `language`/`region`/`script`, and `inferSystem` for language value sets. No import needed.
+- **NDC** (`http://hl7.org/fhir/sid/ndc`): the importer also fills `ndc_products` / `ndc_packages` / `ndc_properties` (products, packages in 4-4-2/5-3-2/5-4-1, the 11-digit HIPAA form, inactive codes, FDA category); filters `inactive`, `kind`, `category`, `code-type`. A database whose NDC was loaded by an older build has no `ndc_*` tables and answers from the plain concepts; re-import to get the NDC semantics.
+- **Media types** (`urn:ietf:bcp:13`): RFC 9110 parser (normal form, case differences reported).
 
 ## Exit Codes
 

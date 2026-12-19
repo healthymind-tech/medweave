@@ -361,7 +361,7 @@ StructureDefinitions (per tenant) become validatable profiles on write.
 | `HFS_VALIDATION_CONSTRAINTS` | `true` | Evaluate FHIRPath invariants |
 | `HFS_VALIDATION_CONSTRAINT_BUDGET_MS` | `10000` | Time one resource's FHIRPath invariants may take; the ones not reached are reported as one error (`0` = no limit) |
 | `HFS_VALIDATION_SUPPRESS_CONSTRAINTS` | `dom-6` | Comma-separated constraint ids to skip |
-| `HFS_VALIDATION_TERMINOLOGY` | `embedded` | Required-binding checks: `off`; `embedded` (offline, the FHIR core value sets shipped with the validator); `remote` (embedded core value sets first, then `ValueSet/$validate-code` against `HFS_TERMINOLOGY_SERVER` for every value set the pack cannot judge, with `url\|version` canonicals split into `url` + `valueSetVersion`); `remote-only` (every binding goes to the server) |
+| `HFS_VALIDATION_TERMINOLOGY` | `auto` | Required-binding checks: `auto` (default: `remote` when a terminology service is configured, `HFS_TERMINOLOGY_SERVER` or the embedded HTS, else `embedded`); `off`; `embedded` (offline, the FHIR core value sets shipped with the validator; LOINC, SNOMED CT and UCUM codes are not checked); `remote` (embedded core value sets first, then `ValueSet/$validate-code` against the terminology service for every value set the pack cannot judge, with `url\|version` canonicals split into `url` + `valueSetVersion`); `remote-only` (every binding goes to the server). An explicit `remote` without a terminology service is a startup error |
 | `HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS` | `3000` | Per-check terminology timeout |
 | `HFS_VALIDATION_TERMINOLOGY_FAIL` | `open` | Terminology failure posture on required bindings: `open` (warn), `closed` (error, outages included), or `closed-required` (a ValueSet the server does not know is an error, an outage is a warning) |
 | `HFS_VALIDATION_STORED_PROFILES` | `true` | Maintain per-tenant profile registries from stored StructureDefinitions (registered on create/update, removed on delete) |
@@ -378,6 +378,7 @@ StructureDefinitions (per tenant) become validatable profiles on write.
 | `HFS_VALIDATION_LOG_FILE_MAX_FILES` | `10` | Findings files kept, the current one included |
 | `HFS_VALIDATION_LOG_FILE_QUEUE` | `10000` | Findings queued for the file writer before new ones are dropped |
 | `HFS_VALIDATION_SHADOW_CORE` | `false` | Let a stored StructureDefinition with a core canonical (`http://hl7.org/fhir/StructureDefinition/…`) override the embedded definition. Off, so importing `hl7.fhir.r4.core` cannot replace the base types |
+| `HFS_VALIDATION_XML_ELEMENT_ORDER` | `error` | XML bodies whose child elements are out of the order the FHIR definitions give (the HL7 validator's `Validation_VAL_Profile_OutOfOrder`; JSON has no element order): `error` (under `enforce` the write is refused with 422), `warning` (the write is accepted under `enforce`; `$validate`, `log` mode and the findings file report it as a warning, for a sender that is being fixed), or `off` (not reported anywhere, which hides the problem; prefer `warning`). Server-wide, not per endpoint |
 
 Note: stored profiles (`derivation: constraint`, extensions) are registered
 by canonical URL only — never by `name` — so an extension such as

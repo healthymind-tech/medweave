@@ -76,7 +76,7 @@ pub fn validate_mimetypes_code(
     }
 
     let not_in_vs_text = format!(
-        "The provided code '#{}' was not found in the value set '{vs_qualified}'",
+        "The provided code '#{}' is not in the value set '{vs_qualified}'",
         req.code
     );
     Some(ValidateCodeResponse {

@@ -389,6 +389,14 @@ CREATE TABLE IF NOT EXISTS snomed_mrcm (
     c4             TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_snomed_mrcm_system ON snomed_mrcm(system_id);
+-- Descriptions, reference set member rows and alternate identifiers that
+-- some expression constraints look at (`crate::snomed::extras`).
+CREATE TABLE IF NOT EXISTS snomed_components (
+    system_id TEXT NOT NULL REFERENCES code_systems(id) ON DELETE CASCADE,
+    kind      TEXT NOT NULL,
+    data      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_snomed_components_system ON snomed_components(system_id);
 CREATE TABLE IF NOT EXISTS snomed_model_stamps (
     system_id TEXT PRIMARY KEY REFERENCES code_systems(id) ON DELETE CASCADE,
     stamp     TEXT NOT NULL
@@ -1016,6 +1024,64 @@ pub fn migrate_p25_data2(conn: &rusqlite::Connection) -> Result<(), crate::error
     )
     .map_err(db)?;
     Ok(())
+}
+
+/// Drop expansions cached by a release with other evaluation rules; see the
+/// PostgreSQL twin `migrate_expansion_rules_pg`.
+pub fn migrate_expansion_rules(conn: &rusqlite::Connection) -> Result<(), crate::error::HtsError> {
+    use crate::import::bundle_parser::{EXPANSION_RULES_MARKER, compose_from_expansion};
+    let db = |e: rusqlite::Error| crate::error::HtsError::StorageError(e.to_string());
+    let done: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM bootstrap_imports WHERE path = ?1)",
+            [EXPANSION_RULES_MARKER],
+            |r| r.get(0),
+        )
+        .map_err(db)?;
+    if done {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction().map_err(db)?;
+    let derived: Vec<(String, String)> = tx
+        .prepare(
+            "SELECT id, resource_json FROM value_sets
+              WHERE compose_json LIKE '%' || ?1 || '%' AND resource_json IS NOT NULL",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_map([crate::backends::STORED_EXPANSION_INCLUDE_EXT], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect()
+        })
+        .map_err(db)?;
+    for (id, resource) in derived {
+        if let Some(compose) = serde_json::from_str(&resource)
+            .ok()
+            .as_ref()
+            .and_then(compose_from_expansion)
+        {
+            tx.execute(
+                "UPDATE value_sets SET compose_json = ?2 WHERE id = ?1",
+                rusqlite::params![id, compose.to_string()],
+            )
+            .map_err(db)?;
+        }
+    }
+    tx.execute_batch(
+        "DELETE FROM value_set_expansions;
+         DELETE FROM implicit_expansion_cache;
+         DELETE FROM implicit_expansion_cache_keys;
+         DELETE FROM implicit_expansion_fts;
+         DELETE FROM implicit_expansion_word_fts;
+         DELETE FROM implicit_expansion_fts_built;",
+    )
+    .map_err(db)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO bootstrap_imports (path, content_hash, size_bytes) VALUES (?1, '', 0)",
+        [EXPANSION_RULES_MARKER],
+    )
+    .map_err(db)?;
+    tx.commit().map_err(db)
 }
 
 /// One-time repair for the p25-data fixes; see the PostgreSQL twin

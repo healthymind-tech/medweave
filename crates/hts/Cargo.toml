@@ -25,7 +25,10 @@ name = "hts"
 path = "src/main.rs"
 
 [features]
-default = ["sqlite", "R4"]
+default = ["sqlite", "R4", "mimalloc"]
+# mimalloc as the `hts` binary's global allocator, as for `hfs`: glibc malloc
+# kept gigabytes after a burst of large expansions.
+mimalloc = ["dep:mimalloc"]
 sqlite = ["dep:rusqlite", "dep:r2d2", "dep:r2d2_sqlite"]
 postgres = ["dep:tokio-postgres", "dep:deadpool-postgres", "helios-persistence/postgres", "helios-admin-auth/postgres"]
 R4 = ["helios-fhir/R4", "helios-persistence/R4", "helios-hts-ui/R4", "helios-audit/R4"]
@@ -37,6 +40,7 @@ R6 = ["helios-fhir/R6", "helios-persistence/R6", "helios-hts-ui/R6", "helios-aud
 otel = ["helios-observability/otel"]
 
 [dependencies]
+mimalloc = { version = "0.1.52", optional = true, default-features = false }
 helios-env-switch = { path = "../env-switch", version = "0.2.12" }
 helios-fhir = { workspace = true }
 helios-persistence = { path = "../persistence", version = "0.2.12", default-features = false, features = ["sqlite"] }

@@ -424,6 +424,18 @@ fn json_representation_rules() {
     let errs = structural_errors(&json!({"resourceType": "Patient", "name": []}));
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert!(errs[0].1.starts_with("Array cannot be empty"), "{errs:#?}");
+    // ... the `_foo` sidecar of a primitive array included
+    // (`json-empty-primitive-array-ext[-only|-both]`): one issue, on `foo`.
+    for patient in [
+        json!({"resourceType": "Patient", "name": [{"family": "C", "_given": []}]}),
+        json!({"resourceType": "Patient", "name": [{"given": ["P"], "_given": []}]}),
+        json!({"resourceType": "Patient", "name": [{"given": [], "_given": []}]}),
+    ] {
+        let errs = structural_errors(&patient);
+        assert_eq!(errs.len(), 1, "{patient}: {errs:#?}");
+        assert_eq!(errs[0].0, "Patient.name.0.given", "{errs:#?}");
+        assert!(errs[0].1.starts_with("Array cannot be empty"), "{errs:#?}");
+    }
 
     // Contained ids are unique within the resource.
     let errs = structural_errors(&json!({"resourceType": "Condition",
@@ -535,6 +547,67 @@ fn attachment_data_size_and_hash() {
     let errs = structural_errors(&params(bad, text.len(), hash));
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert!(errs[0].1.contains("not valid base64"), "{errs:#?}");
+}
+
+/// `base64-ws-*`: a base64Binary may be line-wrapped (whitespace is a
+/// warning, in every release: R4's pattern allows it, R5's does not, and the
+/// HL7 validator warns in both), and must otherwise be base64.
+#[test]
+fn base64_binary_whitespace_is_a_warning() {
+    let b64 = "VGhpcyBpcyB0aGUgY29udGVudCBvZiBhIHRlc3QgYXR0YWNobWVudC4gSXQgaXMgbG9uZyBlbm91Z2ggdGhhdCBpdHMgYmFzZTY0IGZvcm0gaXMgd3JhcHBlZCBvbnRvIG1vcmUgdGhhbiBvbmUgbGluZS4=";
+    let wrapped = format!("{}\r\n{}", &b64[..76], &b64[76..]);
+    let mut versions = vec![FhirVersion::R4];
+    #[cfg(feature = "R5")]
+    versions.push(FhirVersion::R5);
+    for version in versions {
+        let issues = |data: &str| -> Vec<(Severity, String)> {
+            let binary =
+                json!({"resourceType": "Binary", "contentType": "text/plain", "data": data});
+            Validator::new(core_registry(version))
+                .validate_sync(&binary, &ValidationOptions::default())
+                .errors
+                .into_iter()
+                .map(|e| (e.severity, e.message))
+                .collect()
+        };
+        assert!(issues(b64).is_empty(), "{version:?}: {:#?}", issues(b64));
+        let ws = issues(&wrapped);
+        assert_eq!(ws.len(), 1, "{version:?}: {ws:#?}");
+        assert_eq!(ws[0].0, Severity::Warning, "{version:?}: {ws:#?}");
+        assert!(
+            ws[0].1.contains("SHOULD not contain any whitespace"),
+            "{ws:#?}"
+        );
+        let bad = issues("VGhp*cyBp");
+        assert_eq!(bad.len(), 1, "{version:?}: {bad:#?}");
+        assert_eq!(bad[0].0, Severity::Error, "{version:?}: {bad:#?}");
+    }
+}
+
+/// `base64-ws/r5-wrong-size`: R5's `Attachment.size` is an integer64, a JSON
+/// string; a stated size that does not match is still an error.
+#[cfg(feature = "R5")]
+#[test]
+fn r5_attachment_size_is_checked() {
+    let b64 = "VGhpcyBpcyB0aGUgY29udGVudCBvZiBhIHRlc3QgYXR0YWNobWVudC4=";
+    let errors = |size: &str| -> Vec<String> {
+        let params = json!({"resourceType": "Parameters", "parameter": [{"name": "a",
+            "valueAttachment": {"contentType": "text/plain", "data": b64, "size": size}}]});
+        Validator::new(core_registry(FhirVersion::R5))
+            .validate_sync(&params, &ValidationOptions::default())
+            .errors
+            .into_iter()
+            .filter(|e| e.severity == Severity::Error)
+            .map(|e| e.message)
+            .collect()
+    };
+    assert!(errors("41").is_empty(), "{:#?}", errors("41"));
+    let errs = errors("999");
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert!(
+        errs[0].starts_with("Stated Attachment Size 999"),
+        "{errs:#?}"
+    );
 }
 
 /// `hakan-se-nofetch`: a `#id` reference naming no contained resource is
@@ -2087,4 +2160,211 @@ async fn implementation_guide_global_profiles_apply_by_type() {
     // Another type is not.
     let org = json!({"resourceType": "Organization", "id": "o", "name": "Acme"});
     assert!(run(org, global).await.is_empty());
+}
+
+/// A contextInvariant is evaluated on the element carrying the extension,
+/// with `%extension` the extension itself (R4 questionnaire-maxOccurs:
+/// `type!='display' and (repeats=true or %extension.valueInteger=1)`).
+#[tokio::test]
+async fn context_invariants_see_the_extension() {
+    let url = "http://example.org/StructureDefinition/max";
+    let sd = json!({
+        "resourceType": "StructureDefinition", "url": url, "name": "Max", "status": "active",
+        "kind": "complex-type", "abstract": false, "type": "Extension", "derivation": "constraint",
+        "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Extension",
+        "context": [{"type": "element", "expression": "Questionnaire.item"}],
+        "contextInvariant": ["type!='display' and (repeats=true or %extension.valueInteger=1)"],
+        "differential": {"element": [
+            {"id": "Extension.url", "path": "Extension.url", "fixedUri": url},
+            {"id": "Extension.value[x]", "path": "Extension.value[x]", "type": [{"code": "integer"}]}]}});
+    let run = |item: Value| {
+        let sd = sd.clone();
+        async move {
+            let core = core_registry(FhirVersion::R4);
+            let mut overlay = SchemaRegistry::new();
+            overlay.insert(convert(&sd).unwrap().schema);
+            let resolver: Arc<dyn SchemaResolver> =
+                Arc::new(CompositeResolver::new(vec![Arc::new(overlay), core]));
+            let evaluator = FhirPathConstraintEvaluator::new();
+            let handlers = EffectHandlers {
+                constraints: Some(&evaluator),
+                ..Default::default()
+            };
+            let opts = ValidationOptions {
+                check_extension_context: true,
+                ..Default::default()
+            };
+            let q = json!({"resourceType": "Questionnaire", "status": "active", "item": [item]});
+            Validator::new(resolver)
+                .validate(&q, FhirVersion::R4, &opts, &handlers)
+                .await
+                .into_iter()
+                .filter(|e| e.path.starts_with("Questionnaire.item"))
+                .map(|e| format!("{:?} {}: {}", e.severity, e.path, e.message))
+                .collect::<Vec<_>>()
+        }
+    };
+    let max = |n: i64| json!({"url": url, "valueInteger": n});
+    let other = json!({"url": "http://example.org/other", "valueString": "x"});
+    for ok in [
+        json!({"linkId": "a", "type": "string", "repeats": true, "extension": [max(3)]}),
+        json!({"linkId": "a", "type": "string", "extension": [max(1)]}),
+        json!({"linkId": "a", "type": "string", "extension": [other.clone(), max(1)]}),
+        // `repeats=true` is empty without `repeats`: the invariant is empty,
+        // which passes.
+        json!({"linkId": "a", "type": "string", "extension": [max(3)]}),
+    ] {
+        let found = run(ok.clone()).await;
+        assert!(found.is_empty(), "{ok}: {found:?}");
+    }
+    for bad in [
+        json!({"linkId": "a", "type": "string", "repeats": false, "extension": [max(3)]}),
+        json!({"linkId": "a", "type": "string", "repeats": false, "extension": [other, max(2)]}),
+        json!({"linkId": "a", "type": "display", "text": "t", "extension": [max(1)]}),
+    ] {
+        let found = run(bad.clone()).await;
+        assert_eq!(found.len(), 1, "{bad}: {found:?}");
+        assert!(
+            found[0].starts_with("Error Questionnaire.item.0: ")
+                && found[0].contains("context invariant"),
+            "{found:?}"
+        );
+    }
+}
+
+/// At the root of a resource too (`Patient.extension`), `%extension` is the
+/// extension and `%context` the resource.
+#[tokio::test]
+async fn context_invariants_at_the_root() {
+    let url = "http://example.org/StructureDefinition/flag";
+    let sd = json!({
+        "resourceType": "StructureDefinition", "url": url, "name": "Flag", "status": "active",
+        "kind": "complex-type", "abstract": false, "type": "Extension", "derivation": "constraint",
+        "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Extension",
+        "context": [{"type": "element", "expression": "Patient"}],
+        "contextInvariant": ["active = %extension.valueBoolean"],
+        "differential": {"element": [
+            {"id": "Extension.url", "path": "Extension.url", "fixedUri": url},
+            {"id": "Extension.value[x]", "path": "Extension.value[x]", "type": [{"code": "boolean"}]}]}});
+    let run = |patient: Value| {
+        let sd = sd.clone();
+        async move {
+            let core = core_registry(FhirVersion::R4);
+            let mut overlay = SchemaRegistry::new();
+            overlay.insert(convert(&sd).unwrap().schema);
+            let resolver: Arc<dyn SchemaResolver> =
+                Arc::new(CompositeResolver::new(vec![Arc::new(overlay), core]));
+            let evaluator = FhirPathConstraintEvaluator::new();
+            let handlers = EffectHandlers {
+                constraints: Some(&evaluator),
+                ..Default::default()
+            };
+            let opts = ValidationOptions {
+                check_extension_context: true,
+                ..Default::default()
+            };
+            Validator::new(resolver)
+                .validate(&patient, FhirVersion::R4, &opts, &handlers)
+                .await
+                .into_iter()
+                .filter(|e| {
+                    e.message.contains("context invariant") || e.message.contains("evaluat")
+                })
+                .map(|e| format!("{:?} {}: {}", e.severity, e.path, e.message))
+                .collect::<Vec<_>>()
+        }
+    };
+    let patient = |active: bool, flag: bool| {
+        json!({"resourceType": "Patient", "active": active,
+            "extension": [{"url": "http://example.org/other", "valueString": "x"},
+                          {"url": url, "valueBoolean": flag}]})
+    };
+    assert!(run(patient(true, true)).await.is_empty());
+    let found = run(patient(true, false)).await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("Error Patient: "), "{found:?}");
+}
+
+/// `capstmt-format-profile`: `xml`, `json` and `ttl` are exempt only from the
+/// core `mimetypes` binding of `CapabilityStatement.format`; a profile that
+/// binds `format` (required) to a narrower value set still rejects `xml`.
+#[tokio::test]
+async fn capability_format_short_forms_meet_a_profile_binding() {
+    use helios_fhir_validator::{
+        CodedValue, TerminologyError, TerminologyProvider, TxCheck, TxVerdict,
+    };
+    const NARROW: &str = "http://example.org/fhir/ValueSet/capstmt-format-json-only";
+    struct JsonOnly;
+    #[async_trait::async_trait]
+    impl TerminologyProvider for JsonOnly {
+        async fn validate_code(&self, _: &str, _: &CodedValue) -> Result<bool, TerminologyError> {
+            Ok(true)
+        }
+        async fn check(&self, checks: &[TxCheck<'_>]) -> Vec<Result<TxVerdict, TerminologyError>> {
+            checks
+                .iter()
+                .map(|c| match c {
+                    TxCheck::InValueSet(vs, CodedValue::Code(code)) => Ok(TxVerdict::member(
+                        !vs.starts_with(NARROW) || code == "application/fhir+json",
+                    )),
+                    _ => Ok(TxVerdict::valid()),
+                })
+                .collect()
+        }
+    }
+    let sd = json!({
+        "resourceType": "StructureDefinition",
+        "url": "http://example.org/StructureDefinition/capstmt-json",
+        "name": "CapJson", "status": "active", "kind": "resource", "abstract": false,
+        "type": "CapabilityStatement", "derivation": "constraint",
+        "baseDefinition": "http://hl7.org/fhir/StructureDefinition/CapabilityStatement",
+        "differential": {"element": [{"id": "CapabilityStatement.format",
+            "path": "CapabilityStatement.format",
+            "binding": {"strength": "required", "valueSet": NARROW}}]}
+    });
+    let mut overlay = SchemaRegistry::new();
+    assert!(overlay.insert(convert(&sd).expect("profile converts").schema));
+    let resolver: Arc<dyn SchemaResolver> = Arc::new(CompositeResolver::new(vec![
+        Arc::new(overlay),
+        core_registry(FhirVersion::R4),
+    ]));
+    let validator = Validator::new(resolver);
+    let handlers = EffectHandlers {
+        terminology: Some(&JsonOnly),
+        ..Default::default()
+    };
+    let cs = json!({"resourceType": "CapabilityStatement", "status": "active",
+        "date": "2024-01-01", "kind": "instance", "fhirVersion": "4.0.1", "format": ["xml"]});
+    let binding_errors = |issues: Vec<ValidationError>| -> Vec<ValidationError> {
+        issues
+            .into_iter()
+            .filter(|e| {
+                e.severity == Severity::Error && e.path.starts_with("CapabilityStatement.format")
+            })
+            .collect()
+    };
+    // Core only: `xml` is fine.
+    let base = validator
+        .validate(
+            &cs,
+            FhirVersion::R4,
+            &ValidationOptions::default(),
+            &handlers,
+        )
+        .await;
+    assert!(binding_errors(base.clone()).is_empty(), "{base:#?}");
+    // With the profile: `xml` is not in its value set.
+    let opts = ValidationOptions {
+        profiles: vec!["http://example.org/StructureDefinition/capstmt-json".into()],
+        ..Default::default()
+    };
+    let profiled = validator
+        .validate(&cs, FhirVersion::R4, &opts, &handlers)
+        .await;
+    let errs = binding_errors(profiled.clone());
+    assert!(!errs.is_empty(), "{profiled:#?}");
+    assert!(
+        errs.iter().any(|e| e.message.contains(NARROW)),
+        "{profiled:#?}"
+    );
 }

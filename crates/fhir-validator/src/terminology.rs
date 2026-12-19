@@ -155,20 +155,209 @@ fn normalize_display(s: &str) -> String {
 /// shape: an object with string `system` and `code` that is not a Quantity
 /// (`value`/`unit`/`comparator`) and not a ValueSet expansion entry.
 pub(crate) fn codings<'a>(resource: &'a Value, root: &str) -> Vec<(String, &'a Value)> {
+    coded(resource, root, false)
+}
+
+/// The codes the ValueSets in `resource` (itself, contained, in a Bundle)
+/// list in `compose.include[].concept` / `exclude[].concept`, as Codings
+/// (`system`, `version`, `code`) with their paths: a listed code its code
+/// system does not define is an error (the HL7 validator: "The code 'X' is
+/// not valid in the system ...").
+pub(crate) fn listed_concepts(resource: &Value, root: &str) -> Vec<(String, Value)> {
+    fn walk(value: &Value, path: &mut String, out: &mut Vec<(String, Value)>) {
+        match value {
+            Value::Object(map) => {
+                if map.get("resourceType").and_then(Value::as_str) == Some("ValueSet")
+                    && let Some(compose) = map.get("compose")
+                {
+                    for part in ["include", "exclude"] {
+                        let Some(items) = compose.get(part).and_then(Value::as_array) else {
+                            continue;
+                        };
+                        for (i, include) in items.iter().enumerate() {
+                            let Some(system) = include.get("system").and_then(Value::as_str) else {
+                                continue;
+                            };
+                            let Some(concepts) = include.get("concept").and_then(Value::as_array)
+                            else {
+                                continue;
+                            };
+                            for (j, concept) in concepts.iter().enumerate() {
+                                let Some(code) = concept.get("code").and_then(Value::as_str) else {
+                                    continue;
+                                };
+                                let mut coding =
+                                    serde_json::json!({ "system": system, "code": code });
+                                if let Some(version) = include.get("version") {
+                                    coding["version"] = version.clone();
+                                }
+                                out.push((
+                                    format!("{path}.compose.{part}.{i}.concept.{j}"),
+                                    coding,
+                                ));
+                            }
+                        }
+                    }
+                }
+                for (key, child) in map {
+                    if key == "compose" || !(child.is_object() || child.is_array()) {
+                        continue;
+                    }
+                    let len = path.len();
+                    path.push('.');
+                    path.push_str(key);
+                    walk(child, path, out);
+                    path.truncate(len);
+                }
+            }
+            Value::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    let len = path.len();
+                    path.push('.');
+                    path.push_str(&index.to_string());
+                    walk(item, path, out);
+                    path.truncate(len);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    let mut path = root.to_string();
+    walk(resource, &mut path, &mut out);
+    out
+}
+
+/// One code a ConceptMap maps from (`group.element.code`) or to
+/// (`group.element.target.code`), with what it is held to.
+#[derive(Debug, Clone)]
+pub(crate) struct MapCode {
+    /// Dotted path of the `code` element.
+    pub path: String,
+    /// `source` or `target`.
+    pub side: &'static str,
+    /// The code.
+    pub code: String,
+    /// `{system, code[, version]}` from `group.source|target[Version]`,
+    /// when the group names the code system.
+    pub coding: Option<Value>,
+    /// The ConceptMap's source / target value set (`source[x]` /
+    /// `sourceScope[x]`, `target[x]` / `targetScope[x]`).
+    pub value_set: Option<String>,
+}
+
+/// The codes every ConceptMap in `resource` (contained and Bundle entries
+/// included) maps, as the HL7 validator checks them: a source code must be
+/// defined by the group's source code system and be in the map's source
+/// value set; a target code likewise.
+pub(crate) fn concept_map_codes(resource: &Value, root: &str) -> Vec<MapCode> {
+    fn scope(map: &serde_json::Map<String, Value>, side: &str) -> Option<String> {
+        let scope = format!("{side}Scope");
+        ["Canonical", "Uri"].iter().find_map(|suffix| {
+            map.get(&format!("{side}{suffix}"))
+                .or_else(|| map.get(&format!("{scope}{suffix}")))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+    }
+    fn coding(group: &Value, side: &str, code: &str) -> Option<Value> {
+        let system = group.get(side).and_then(Value::as_str)?;
+        let mut coding = serde_json::json!({ "system": system, "code": code });
+        if let Some(version) = group.get(format!("{side}Version")).and_then(Value::as_str) {
+            coding["version"] = Value::String(version.to_string());
+        }
+        Some(coding)
+    }
+    fn walk(value: &Value, path: &mut String, out: &mut Vec<MapCode>) {
+        match value {
+            Value::Object(map) => {
+                let is_map = map.get("resourceType").and_then(Value::as_str) == Some("ConceptMap");
+                if is_map {
+                    let source_vs = scope(map, "source");
+                    let target_vs = scope(map, "target");
+                    let groups = map.get("group").and_then(Value::as_array);
+                    for (g, group) in groups.into_iter().flatten().enumerate() {
+                        let elements = group.get("element").and_then(Value::as_array);
+                        for (e, element) in elements.into_iter().flatten().enumerate() {
+                            let at = format!("{path}.group.{g}.element.{e}");
+                            if let Some(code) = element.get("code").and_then(Value::as_str) {
+                                out.push(MapCode {
+                                    path: format!("{at}.code"),
+                                    side: "source",
+                                    code: code.to_string(),
+                                    coding: coding(group, "source", code),
+                                    value_set: source_vs.clone(),
+                                });
+                            }
+                            let targets = element.get("target").and_then(Value::as_array);
+                            for (t, target) in targets.into_iter().flatten().enumerate() {
+                                if let Some(code) = target.get("code").and_then(Value::as_str) {
+                                    out.push(MapCode {
+                                        path: format!("{at}.target.{t}.code"),
+                                        side: "target",
+                                        code: code.to_string(),
+                                        coding: coding(group, "target", code),
+                                        value_set: target_vs.clone(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                for (key, child) in map {
+                    if (is_map && key == "group") || !(child.is_object() || child.is_array()) {
+                        continue;
+                    }
+                    let len = path.len();
+                    path.push('.');
+                    path.push_str(key);
+                    walk(child, path, out);
+                    path.truncate(len);
+                }
+            }
+            Value::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    let len = path.len();
+                    path.push('.');
+                    path.push_str(&index.to_string());
+                    walk(item, path, out);
+                    path.truncate(len);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    let mut path = root.to_string();
+    walk(resource, &mut path, &mut out);
+    out
+}
+
+/// Every Quantity of `resource` with a coded unit (string `system` and
+/// `code`): its code has to be one its system defines (`tbl` is no UCUM
+/// unit), as for a Coding.
+pub(crate) fn quantities<'a>(resource: &'a Value, root: &str) -> Vec<(String, &'a Value)> {
+    coded(resource, root, true)
+}
+
+/// [`codings`] (`quantities = false`) or [`quantities`].
+fn coded<'a>(resource: &'a Value, root: &str, quantities: bool) -> Vec<(String, &'a Value)> {
     fn walk<'a>(
         value: &'a Value,
         parent_key: &str,
         path: &mut String,
         out: &mut Vec<(String, &'a Value)>,
+        quantities: bool,
     ) {
         match value {
             Value::Object(map) => {
+                let quantity = map.contains_key("value")
+                    || map.contains_key("unit")
+                    || map.contains_key("comparator");
                 if parent_key != "contains"
                     && map.get("system").is_some_and(Value::is_string)
                     && map.get("code").is_some_and(Value::is_string)
-                    && !map.contains_key("value")
-                    && !map.contains_key("unit")
-                    && !map.contains_key("comparator")
+                    && quantity == quantities
                 {
                     out.push((path.clone(), value));
                 }
@@ -179,7 +368,7 @@ pub(crate) fn codings<'a>(resource: &'a Value, root: &str) -> Vec<(String, &'a V
                     let len = path.len();
                     path.push('.');
                     path.push_str(key);
-                    walk(child, key, path, out);
+                    walk(child, key, path, out, quantities);
                     path.truncate(len);
                 }
             }
@@ -188,7 +377,7 @@ pub(crate) fn codings<'a>(resource: &'a Value, root: &str) -> Vec<(String, &'a V
                     let len = path.len();
                     path.push('.');
                     path.push_str(&index.to_string());
-                    walk(item, parent_key, path, out);
+                    walk(item, parent_key, path, out, quantities);
                     path.truncate(len);
                 }
             }
@@ -197,17 +386,58 @@ pub(crate) fn codings<'a>(resource: &'a Value, root: &str) -> Vec<(String, &'a V
     }
     let mut out = Vec::new();
     let mut path = root.to_string();
-    walk(resource, "", &mut path, &mut out);
+    walk(resource, "", &mut path, &mut out, quantities);
     out
 }
 
-/// Whether a code-system URL is in a namespace the HL7 validator insists on
-/// resolving (`hl7.org`, `fhir.org`; unknown ones there are errors). The
-/// `http://hl7.org/fhir/sid/` identifiers (CVX, NDC, ICD-10, NPI ...) are
-/// external systems the validator knows by name.
+/// Whether a URL is in the HL7 or fhir.org namespaces (an extension there
+/// that resolves to nothing is worth a warning). The
+/// `http://hl7.org/fhir/sid/` identifiers are left out. For code systems
+/// see [`must_resolve`].
 pub fn is_hl7_namespace(system: &str) -> bool {
     (system.contains("hl7.org") || system.contains("fhir.org"))
         && !system.starts_with("http://hl7.org/fhir/sid/")
+}
+
+/// Whether a code-system URL is one the HL7 validator insists on resolving
+/// ("No definition could be found for URL value", an error): anything under
+/// `http://hl7.org/fhir` and `http://terminology.hl7.org/<ResourceType>`,
+/// as the official validator 7.0 decides it. Other HL7 and fhir.org
+/// addresses (`http://hl7.org/financial-taskinputtype`, `build.fhir.org`)
+/// only get the "could not be found" warning. The `http://hl7.org/fhir/sid/`
+/// identifiers (CVX, NDC, ICD-10, NPI ...) are external systems the HL7
+/// validator knows by name and a terminology server may not hold.
+pub fn must_resolve(system: &str) -> bool {
+    if let Some(rest) = system.strip_prefix("http://hl7.org/fhir") {
+        return !rest.starts_with("/sid/");
+    }
+    system
+        .strip_prefix("http://terminology.hl7.org/")
+        .map(|rest| rest.split(['/', '|']).next().unwrap_or_default())
+        .is_some_and(any_resource_type)
+}
+
+/// Whether `name` is a resource type of any FHIR version built in.
+fn any_resource_type(name: &str) -> bool {
+    #[allow(unused_imports)]
+    use helios_fhir::FhirResourceTypeProvider;
+    #[cfg(feature = "R4")]
+    if helios_fhir::r4::Resource::is_resource_type(name) {
+        return true;
+    }
+    #[cfg(feature = "R4B")]
+    if helios_fhir::r4b::Resource::is_resource_type(name) {
+        return true;
+    }
+    #[cfg(feature = "R5")]
+    if helios_fhir::r5::Resource::is_resource_type(name) {
+        return true;
+    }
+    #[cfg(feature = "R6")]
+    if helios_fhir::r6::Resource::is_resource_type(name) {
+        return true;
+    }
+    false
 }
 
 /// An offline terminology provider over the embedded core value sets.

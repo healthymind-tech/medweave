@@ -82,6 +82,38 @@ fn constraint_evaluator(budget_ms: u64) -> FhirPathConstraintEvaluator {
 /// StructureDefinitions.
 type TenantProfileMap = DashMap<(String, FhirVersion), Arc<RwLock<SchemaRegistry>>>;
 
+/// A tenant's SearchParameter registry (see
+/// [`ValidationService::use_search_parameters`]).
+pub type SearchParameterLookup = dyn Fn(&str) -> Arc<parking_lot::RwLock<helios_persistence::search::SearchParameterRegistry>>
+    + Send
+    + Sync;
+
+/// The tenant whose registry answers when a request names none.
+pub(crate) const DEFAULT_LOOKUP_TENANT: &str = "default";
+
+/// [`helios_fhir_validator::SearchParameterSource`] over one tenant's
+/// registry. A core parameter is reported as `url|<FHIR version>`, as the
+/// HL7 validator names it.
+struct TenantSearchParameters {
+    registry: Arc<parking_lot::RwLock<helios_persistence::search::SearchParameterRegistry>>,
+    version: FhirVersion,
+}
+
+impl helios_fhir_validator::SearchParameterSource for TenantSearchParameters {
+    fn search_parameter(&self, canonical: &str) -> Option<(String, String)> {
+        let (url, pinned) = split_canonical(canonical);
+        let definition = self.registry.read().get_by_url(url)?;
+        let reported = match pinned {
+            Some(v) => format!("{url}|{v}"),
+            None if url.starts_with("http://hl7.org/fhir/SearchParameter/") => {
+                format!("{url}|{}", self.version.full_version())
+            }
+            None => url.to_string(),
+        };
+        Some((definition.param_type.to_string(), reported))
+    }
+}
+
 /// Per-tenant, per-version `ImplementationGuide.global` declarations of the
 /// stored ImplementationGuides, keyed by the IG's logical id:
 /// `(resource type, profile canonical)` pairs.
@@ -215,6 +247,8 @@ pub struct ValidationService {
     /// `HFS_TERMINOLOGY_SERVER`, kept for endpoints that override the
     /// terminology mode but inherit the server (FHIR server manager).
     env_terminology_server: Option<String>,
+    /// The `HFS_VALIDATION_TERMINOLOGY` mode in effect (`auto` resolved).
+    env_terminology_mode: &'static str,
     /// `HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS`.
     terminology_timeout: Duration,
     /// Terminology providers of endpoints that override validation or bind
@@ -223,9 +257,21 @@ pub struct ValidationService {
     /// `Bundle.signature` verification (`HFS_VALIDATION_SIGNATURES`);
     /// `None` = off.
     signatures: Option<helios_fhir_validator::SignatureOptions>,
+    /// The stored Questionnaires, which a QuestionnaireResponse is checked
+    /// against. Set once the server's storage is known; until then (and
+    /// without it) responses are not checked against their Questionnaire.
+    questionnaires:
+        std::sync::OnceLock<Arc<dyn crate::validation_questionnaires::StoredQuestionnaires>>,
+    /// The tenant's SearchParameter registry (core + custom), which a
+    /// CapabilityStatement's `searchParam.type` is held to. Set once the
+    /// server's storage is known.
+    search_parameters: std::sync::OnceLock<Arc<SearchParameterLookup>>,
     /// Severity of an unresolvable HL7-namespace uri
     /// (`HFS_VALIDATION_HL7_URLS`); `None` = off.
     hl7_urls: Option<Severity>,
+    /// Severity of an XML child element out of order
+    /// (`HFS_VALIDATION_XML_ELEMENT_ORDER`); `None` = not reported.
+    xml_element_order: Option<Severity>,
     /// Rate-limited log of the issues a write is not rejected for
     /// (`HFS_VALIDATION_LOG_*`, see [`crate::validation_log`]).
     issue_log: ValidationLog,
@@ -238,7 +284,17 @@ pub struct PendingWrite<'a> {
     pub resource_type: String,
     /// The body; cleaned in place.
     pub resource: &'a mut Value,
+    /// What reading the body found that its JSON form no longer shows (an
+    /// XML body's children out of order, see
+    /// [`crate::extractors::FhirResource`]): reported with the validator's
+    /// issues, so under `enforce` an error among them rejects the write.
+    /// Empty for JSON bodies.
+    pub parse_issues: Vec<ValidationError>,
 }
+
+/// One item of a validation chunk: `(position, resource type, resource,
+/// parse issues)`.
+type ChunkItem = (usize, String, Value, Vec<ValidationError>);
 
 /// What a pool thread hands back for one chunk of a Bundle.
 struct ValidatedChunk {
@@ -344,10 +400,14 @@ impl Default for ValidationService {
             cache_dirty: tokio::sync::Notify::new(),
             binding_pins: Default::default(),
             env_terminology_server: None,
+            env_terminology_mode: "off",
             terminology_timeout: Duration::from_millis(3000),
             endpoint_terminology: DashMap::new(),
             signatures: Some(helios_fhir_validator::SignatureOptions::default()),
+            questionnaires: Default::default(),
+            search_parameters: Default::default(),
             hl7_urls: Some(Severity::Error),
+            xml_element_order: Some(Severity::Error),
             issue_log: ValidationLog::default(),
         }
     }
@@ -383,7 +443,17 @@ impl ValidationService {
         // `HFS_VALIDATION_TERMINOLOGY=remote` keeps its meaning ("core first,
         // then the terminology service") whether the service is embedded or
         // a remote `HFS_TERMINOLOGY_SERVER` (design §4.3).
-        let terminology: Option<Arc<dyn TerminologyProvider>> = match config.terminology.as_str() {
+        // `auto` (the default): the terminology service when there is one —
+        // LOINC, SNOMED CT and UCUM codes are only checked there — else the
+        // offline core value sets.
+        let terminology_mode = match config.terminology.as_str() {
+            "auto" if Self::service_available(terminology_server) => "remote",
+            "auto" | "embedded" => "embedded",
+            "remote" => "remote",
+            "remote-only" => "remote-only",
+            _ => "off",
+        };
+        let terminology: Option<Arc<dyn TerminologyProvider>> = match terminology_mode {
             "remote" | "remote-only" if !Self::service_available(terminology_server) => None,
             mode => build_terminology_provider(
                 mode,
@@ -452,10 +522,18 @@ impl ValidationService {
             cache_dirty: tokio::sync::Notify::new(),
             binding_pins: Default::default(),
             env_terminology_server: terminology_server.map(str::to_string),
+            env_terminology_mode: terminology_mode,
             terminology_timeout: Duration::from_millis(config.terminology_timeout_ms),
             endpoint_terminology: DashMap::new(),
             signatures,
+            questionnaires: Default::default(),
+            search_parameters: Default::default(),
             hl7_urls: match config.hl7_urls.as_str() {
+                "off" => None,
+                "warning" => Some(Severity::Warning),
+                _ => Some(Severity::Error),
+            },
+            xml_element_order: match config.xml_element_order.as_str() {
                 "off" => None,
                 "warning" => Some(Severity::Warning),
                 _ => Some(Severity::Error),
@@ -701,15 +779,12 @@ impl ValidationService {
         server.is_some() || crate::terminology::server_terminology().is_some()
     }
 
-    /// The environment terminology mode, reconstructed from the provider the
-    /// service was built with (used when an endpoint binds only a server).
+    /// The environment terminology mode (`auto` resolved; `off` when no
+    /// provider was built), used when an endpoint binds only a server.
     fn terminology_mode_name(&self) -> &'static str {
         match &self.terminology {
             None => "off",
-            Some(_) if !Self::service_available(self.env_terminology_server.as_deref()) => {
-                "embedded"
-            }
-            Some(_) => "remote",
+            Some(_) => self.env_terminology_mode,
         }
     }
 
@@ -793,6 +868,21 @@ impl ValidationService {
             global_profiles: self.global_profiles_for(tenant, version),
             hl7_urls: self.hl7_urls,
         };
+        let questionnaires =
+            self.questionnaires
+                .get()
+                .map(|store| crate::validation_questionnaires::ForTenant {
+                    store: Arc::clone(store),
+                    tenant,
+                    version,
+                });
+        let search_parameters = self
+            .search_parameters
+            .get()
+            .map(|lookup| TenantSearchParameters {
+                registry: lookup(tenant.unwrap_or(crate::validation::DEFAULT_LOOKUP_TENANT)),
+                version,
+            });
         let handlers = EffectHandlers {
             constraints: self
                 .constraint_evaluator
@@ -811,6 +901,12 @@ impl ValidationService {
             resource_rules: true,
             best_practice: self.best_practice,
             signatures: self.signatures.as_ref(),
+            questionnaires: questionnaires
+                .as_ref()
+                .map(|q| q as &dyn helios_fhir_validator::QuestionnaireSource),
+            search_parameters: search_parameters
+                .as_ref()
+                .map(|s| s as &dyn helios_fhir_validator::SearchParameterSource),
         };
         let validation = validator.validate(resource, version, &opts, &handlers);
         if runs_off_the_async_workers(resource) {
@@ -823,6 +919,39 @@ impl ValidationService {
         } else {
             validation.await
         }
+    }
+
+    /// Hold CapabilityStatement search parameters to the SearchParameters
+    /// `lookup` finds for a tenant from now on. Only the first call counts.
+    pub fn use_search_parameters(&self, lookup: Arc<SearchParameterLookup>) {
+        let _ = self.search_parameters.set(lookup);
+    }
+
+    /// The issues of reading an XML body ([`PendingWrite::parse_issues`],
+    /// [`crate::extractors::FhirResource`]) as this server reports them:
+    /// children out of order ([`ErrorKind::ElementOrder`]) at the
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER` severity (`error` by default, as
+    /// the HL7 validator; `warning` lets a misordered sender's writes through
+    /// under `enforce` while it is fixed), or dropped when it is `off`.
+    pub fn xml_parse_issues(&self, issues: Vec<ValidationError>) -> Vec<ValidationError> {
+        issues
+            .into_iter()
+            .filter_map(|issue| match issue.kind {
+                ErrorKind::ElementOrder => self
+                    .xml_element_order
+                    .map(|severity| issue.with_severity(severity)),
+                _ => Some(issue),
+            })
+            .collect()
+    }
+
+    /// Check QuestionnaireResponses against the Questionnaires in `store`
+    /// from now on. Only the first call counts.
+    pub fn use_questionnaires(
+        &self,
+        store: Arc<dyn crate::validation_questionnaires::StoredQuestionnaires>,
+    ) {
+        let _ = self.questionnaires.set(store);
     }
 
     /// The one entry point for a client-supplied resource body on a REST
@@ -848,7 +977,7 @@ impl ValidationService {
     ) -> Result<(), RestError> {
         let mut log = IssueBatch::default();
         let result = self
-            .prepare_write_collect(tenant, version, resource_type, resource, &mut log)
+            .prepare_write_collect(tenant, version, resource_type, resource, &[], &mut log)
             .await;
         self.issue_log.record(log);
         result
@@ -857,12 +986,14 @@ impl ValidationService {
     /// [`Self::prepare_write`] for the request handlers: the same checks with
     /// the same outcome, run on the validation thread pool
     /// ([`crate::validation_pool`]) instead of the request's async task.
+    /// `parse_issues` are those of [`PendingWrite::parse_issues`].
     pub async fn prepare_write_offloaded(
         self: &Arc<Self>,
         tenant: &str,
         version: FhirVersion,
         resource_type: &str,
         resource: &mut Value,
+        parse_issues: Vec<ValidationError>,
     ) -> Result<(), RestError> {
         self.prepare_writes(
             tenant,
@@ -870,6 +1001,7 @@ impl ValidationService {
             vec![PendingWrite {
                 resource_type: resource_type.to_string(),
                 resource,
+                parse_issues,
             }],
         )
         .await
@@ -919,6 +1051,7 @@ impl ValidationService {
                         version,
                         &write.resource_type,
                         write.resource,
+                        &write.parse_issues,
                         cleaned,
                         &mut log,
                     )
@@ -938,7 +1071,7 @@ impl ValidationService {
         let chunk_size = crate::validation_pool::chunk_size(writes.len());
         let mut jobs = Vec::with_capacity(writes.len().div_ceil(chunk_size));
         for (chunk_index, chunk) in writes.chunks_mut(chunk_size).enumerate() {
-            let items: Vec<(usize, String, Value)> = chunk
+            let items: Vec<ChunkItem> = chunk
                 .iter_mut()
                 .enumerate()
                 .map(|(offset, write)| {
@@ -946,6 +1079,7 @@ impl ValidationService {
                         chunk_index * chunk_size + offset,
                         std::mem::take(&mut write.resource_type),
                         std::mem::take(write.resource),
+                        std::mem::take(&mut write.parse_issues),
                     )
                 })
                 .collect();
@@ -1007,14 +1141,14 @@ impl ValidationService {
         &self,
         tenant: &str,
         version: FhirVersion,
-        items: Vec<(usize, String, Value)>,
+        items: Vec<ChunkItem>,
         cleaned: bool,
         first_failed: Option<&std::sync::atomic::AtomicUsize>,
     ) -> ValidatedChunk {
         use std::sync::atomic::Ordering;
         let mut log = IssueBatch::default();
         let mut done = Vec::with_capacity(items.len());
-        for (position, resource_type, mut resource) in items {
+        for (position, resource_type, mut resource, parse_issues) in items {
             let checked = if first_failed.is_some_and(|f| position > f.load(Ordering::Acquire)) {
                 // An earlier entry already rejected the Bundle.
                 Ok(())
@@ -1025,6 +1159,7 @@ impl ValidationService {
                         version,
                         &resource_type,
                         &mut resource,
+                        &parse_issues,
                         cleaned,
                         &mut log,
                     )
@@ -1080,6 +1215,7 @@ impl ValidationService {
                         version,
                         &write.resource_type,
                         write.resource,
+                        &write.parse_issues,
                         cleaned,
                         &mut log,
                     )
@@ -1094,7 +1230,7 @@ impl ValidationService {
         let chunk_size = crate::validation_pool::chunk_size(count);
         let mut jobs = Vec::with_capacity(count.div_ceil(chunk_size));
         for (chunk_index, chunk) in writes.chunks_mut(chunk_size).enumerate() {
-            let items: Vec<(usize, String, Value)> = chunk
+            let items: Vec<ChunkItem> = chunk
                 .iter_mut()
                 .enumerate()
                 .map(|(offset, write)| {
@@ -1102,6 +1238,7 @@ impl ValidationService {
                         chunk_index * chunk_size + offset,
                         std::mem::take(&mut write.resource_type),
                         std::mem::take(write.resource),
+                        std::mem::take(&mut write.parse_issues),
                     )
                 })
                 .collect();
@@ -1154,23 +1291,25 @@ impl ValidationService {
 
     /// One resource of [`Self::prepare_writes`]: [`Self::prepare_write`]'s
     /// steps, minus the cleanup when the caller already did it.
+    #[allow(clippy::too_many_arguments)]
     async fn validate_pending(
         &self,
         tenant: &str,
         version: FhirVersion,
         resource_type: &str,
         resource: &mut Value,
+        parse_issues: &[ValidationError],
         cleaned: bool,
         log: &mut IssueBatch,
     ) -> Result<(), RestError> {
         if !cleaned {
             return self
-                .prepare_write_collect(tenant, version, resource_type, resource, log)
+                .prepare_write_collect(tenant, version, resource_type, resource, parse_issues, log)
                 .await;
         }
         let started = std::time::Instant::now();
         let result = self
-            .check_write_collect(tenant, version, resource_type, resource, log)
+            .check_write_collect(tenant, version, resource_type, resource, parse_issues, log)
             .await;
         debug!(
             target: "helios_fhir_validator::timing",
@@ -1190,12 +1329,13 @@ impl ValidationService {
         version: FhirVersion,
         resource_type: &str,
         resource: &mut Value,
+        parse_issues: &[ValidationError],
         log: &mut IssueBatch,
     ) -> Result<(), RestError> {
         let started = std::time::Instant::now();
         let result = if self.effective_mode() == ValidationMode::Enforce {
             let checked = self
-                .check_write_collect(tenant, version, resource_type, resource, log)
+                .check_write_collect(tenant, version, resource_type, resource, parse_issues, log)
                 .await;
             if checked.is_ok() {
                 drop_empty_elements(resource);
@@ -1203,7 +1343,7 @@ impl ValidationService {
             checked
         } else {
             drop_empty_elements(resource);
-            self.check_write_collect(tenant, version, resource_type, resource, log)
+            self.check_write_collect(tenant, version, resource_type, resource, parse_issues, log)
                 .await
         };
         debug!(
@@ -1236,19 +1376,21 @@ impl ValidationService {
     ) -> Result<(), RestError> {
         let mut log = IssueBatch::default();
         let result = self
-            .check_write_collect(tenant, version, resource_type, resource, &mut log)
+            .check_write_collect(tenant, version, resource_type, resource, &[], &mut log)
             .await;
         self.issue_log.record(log);
         result
     }
 
-    /// [`Self::check_write`], with the issues to log added to `log`.
+    /// [`Self::check_write`], with the issues to log added to `log`;
+    /// `parse_issues` ([`PendingWrite::parse_issues`]) come first.
     async fn check_write_collect(
         &self,
         tenant: &str,
         version: FhirVersion,
         resource_type: &str,
         resource: &Value,
+        parse_issues: &[ValidationError],
         log: &mut IssueBatch,
     ) -> Result<(), RestError> {
         // FHIR server manager: the endpoint's mode and required profiles.
@@ -1273,9 +1415,17 @@ impl ValidationService {
         } else {
             None
         };
-        let issues = self
+        let validated = self
             .validate_resource(version, resource, required, Some(tenant))
             .await;
+        let issues = if parse_issues.is_empty() {
+            validated
+        } else {
+            self.xml_parse_issues(parse_issues.to_vec())
+                .into_iter()
+                .chain(validated)
+                .collect()
+        };
         if issues.is_empty() {
             return Ok(());
         }
@@ -2421,6 +2571,27 @@ pub type ServiceTerminologyProvider = RemoteTerminologyProvider;
 
 /// How long `$validate-code` verdicts are cached.
 const CACHE_TTL: Duration = Duration::from_secs(300);
+
+/// An HTTP status that may clear on retry: a timeout, rate limit or
+/// server-side failure.
+fn transient(status: u16) -> bool {
+    status == 408 || status == 429 || status >= 500
+}
+
+/// Code systems defined by a grammar (UCUM, media types, language tags): a
+/// terminology server judges their codes by form, whatever CodeSystem
+/// resource (often a `content: not-present` stub) it holds.
+fn grammar_system(system: &str) -> bool {
+    matches!(
+        system,
+        "http://unitsofmeasure.org" | "urn:ietf:bcp:13" | "urn:ietf:bcp:47"
+    )
+}
+
+/// A code-system or value-set lookup behind a negative `$validate-code`
+/// failed, so whether that "no" is real is not known.
+#[derive(Debug)]
+struct ProbeFailed;
 /// How long a "ValueSet not found" answer is remembered.
 const UNKNOWN_VALUE_SET_TTL: Duration = Duration::from_secs(60);
 
@@ -2570,6 +2741,14 @@ impl RemoteTerminologyProvider {
 
     /// `(contentless, complete)` for `system` (see `contentless_systems`).
     async fn system_content(&self, system: &str) -> Option<(bool, bool)> {
+        // Code systems defined by a grammar (UCUM, media types, language
+        // tags): the server judges a code by its form whatever its
+        // CodeSystem resource says (the FHIR packages ship media types as a
+        // `content: not-present` stub), so its "no" stands ("xml" is no
+        // media type), as with tx.fhir.org and the HL7 validator.
+        if grammar_system(system) {
+            return Some((false, true));
+        }
         if let Some(entry) = self.contentless_systems.get(system)
             && entry.1.elapsed() < CACHE_TTL
         {
@@ -2586,7 +2765,10 @@ impl RemoteTerminologyProvider {
             .await
             .ok()?;
         if !response.is_success() {
-            return None;
+            // A server that does not offer the search (404, 405, 403…)
+            // gives a lasting "cannot say", as if the system had content
+            // but was not complete; a transient failure gives nothing.
+            return (!transient(response.status)).then_some((false, false));
         }
         let bundle: Value = serde_json::from_slice(&response.body).ok()?;
         if bundle.get("resourceType").and_then(Value::as_str) != Some("Bundle") {
@@ -2617,6 +2799,35 @@ impl RemoteTerminologyProvider {
         Some((contentless, complete))
     }
 
+    /// Whether the server does not know code system `system` at all
+    /// (`CodeSystem/$validate-code` for `code` answers UNKNOWN_CODESYSTEM).
+    /// `None` when the server could not be asked.
+    async fn system_unknown(&self, system: &str, code: &str) -> Option<bool> {
+        let coding = json!({ "system": system, "code": code });
+        let check = TxCheck::Coding(&coding);
+        let key = Self::cache_key(&check, None);
+        if let Some(Ok(cached)) = self.cached(&check, &key) {
+            return Some(cached.unknown_system);
+        }
+        let (op, payload) = Self::request(&check, None);
+        let response = self
+            .send(
+                helios_terminology::TxRequest::post_json(op.to_string(), &payload)
+                    .with_timeout(self.timeout),
+            )
+            .await
+            .ok()?;
+        if !response.is_success() {
+            // A refusal (4xx) is no "unknown system"; a transient failure
+            // is nothing known.
+            return (!transient(response.status)).then_some(false);
+        }
+        let body: Value = serde_json::from_slice(&response.body).ok()?;
+        let verdict = Self::read_verdict(&check, &body).ok()?;
+        self.remember(key, verdict.clone());
+        Some(verdict.unknown_system)
+    }
+
     /// The `compose` of `value_set` (`url|version` honoured when the server
     /// returns several versions). `None` when the server could not be asked.
     async fn value_set_compose(&self, value_set: &str) -> Option<Value> {
@@ -2636,7 +2847,9 @@ impl RemoteTerminologyProvider {
             .await
             .ok()?;
         if !response.is_success() {
-            return None;
+            // No search here (a lasting answer: no compose to go by), or a
+            // transient failure (nothing known).
+            return (!transient(response.status)).then_some(Value::Null);
         }
         let bundle: Value = serde_json::from_slice(&response.body).ok()?;
         let entries = bundle.get("entry").and_then(Value::as_array)?;
@@ -2671,7 +2884,7 @@ impl RemoteTerminologyProvider {
         value_set: &str,
         coded: &CodedValue,
         body: &Value,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, ProbeFailed> {
         if let Some(system) = Self::caused_by_unknown_system(body) {
             // An unknown code system the value set does not draw on makes
             // the code plainly not a member (as the HL7 validator says);
@@ -2692,9 +2905,9 @@ impl RemoteTerminologyProvider {
                         || inc.get("valueSet").is_some()
                 })
             {
-                return None;
+                return Ok(None);
             }
-            return Some(system);
+            return Ok(Some(system));
         }
         let systems = Self::coded_systems(coded);
         if systems.is_empty() {
@@ -2705,10 +2918,12 @@ impl RemoteTerminologyProvider {
             // the inference finds nothing and the answer is `false` for
             // every code, `USD` included. That is "cannot check" too.
             if !matches!(coded, CodedValue::Code(_)) {
-                return None;
+                return Ok(None);
             }
-            let compose = self.value_set_compose(value_set).await?;
-            let includes = compose.get("include").and_then(Value::as_array)?;
+            let compose = self.value_set_compose(value_set).await.ok_or(ProbeFailed)?;
+            let Some(includes) = compose.get("include").and_then(Value::as_array) else {
+                return Ok(None);
+            };
             for include in includes {
                 let Some(system) = include.get("system").and_then(Value::as_str) else {
                     continue;
@@ -2717,19 +2932,71 @@ impl RemoteTerminologyProvider {
                     .get("concept")
                     .and_then(Value::as_array)
                     .is_some_and(|c| !c.is_empty());
-                if !enumerated && self.system_has_no_content(system).await? {
-                    return Some(system.to_string());
+                if enumerated {
+                    continue;
+                }
+                if grammar_system(system) {
+                    // Taken on trust above (judged by its grammar), unless
+                    // the server says it does not know the system at all:
+                    // then its "no" for every language tag is no answer.
+                    if let CodedValue::Code(code) = coded
+                        && self.system_unknown(system, code).await.ok_or(ProbeFailed)?
+                    {
+                        return Ok(Some(system.to_string()));
+                    }
+                    continue;
+                }
+                if self
+                    .system_has_no_content(system)
+                    .await
+                    .ok_or(ProbeFailed)?
+                {
+                    return Ok(Some(system.to_string()));
                 }
             }
-            return None;
+            return Ok(None);
+        }
+        // A Coding of a grammar system the server does not know at all,
+        // which the value set takes wholesale.
+        if let CodedValue::Coding(coding) = coded
+            && let (Some(system), Some(code)) = (
+                coding.get("system").and_then(Value::as_str),
+                coding.get("code").and_then(Value::as_str),
+            )
+            && grammar_system(system)
+        {
+            let compose = self.value_set_compose(value_set).await.ok_or(ProbeFailed)?;
+            let wholesale = compose
+                .get("include")
+                .and_then(Value::as_array)
+                .is_some_and(|includes| {
+                    includes.iter().any(|inc| {
+                        inc.get("system").and_then(Value::as_str) == Some(system)
+                            && inc
+                                .get("concept")
+                                .and_then(Value::as_array)
+                                .is_none_or(|c| c.is_empty())
+                    })
+                });
+            if !wholesale {
+                return Ok(None);
+            }
+            let unknown = self.system_unknown(system, code).await.ok_or(ProbeFailed)?;
+            return Ok(unknown.then(|| system.to_string()));
         }
         for system in &systems {
-            if !self.system_has_no_content(system).await? {
-                return None;
+            if !self
+                .system_has_no_content(system)
+                .await
+                .ok_or(ProbeFailed)?
+            {
+                return Ok(None);
             }
         }
-        let compose = self.value_set_compose(value_set).await?;
-        let includes = compose.get("include").and_then(Value::as_array)?;
+        let compose = self.value_set_compose(value_set).await.ok_or(ProbeFailed)?;
+        let Some(includes) = compose.get("include").and_then(Value::as_array) else {
+            return Ok(None);
+        };
         let unenumerated = |system: &str| {
             includes.iter().any(|inc| {
                 inc.get("system").and_then(Value::as_str) == Some(system)
@@ -2739,10 +3006,10 @@ impl RemoteTerminologyProvider {
                         .is_none_or(|c| c.is_empty())
             })
         };
-        systems
+        Ok(systems
             .iter()
             .all(|s| unenumerated(s))
-            .then(|| systems[0].clone())
+            .then(|| systems[0].clone()))
     }
 
     /// The `$validate-code` Parameters for one check: `url` (version
@@ -2774,7 +3041,14 @@ impl RemoteTerminologyProvider {
     /// issue says `not-found`, means the server does not know the value set;
     /// anything else is treated as the service being unavailable.
     fn classify_failure(url: &str, status: reqwest::StatusCode, body: &str) -> TerminologyError {
-        let message = format!("{} returned {status}", redact_url(url));
+        let mut message = format!("{} returned {status}", redact_url(url));
+        // What the server said, when it answered with an OperationOutcome
+        // ("could not determine the code system", "value set not found"):
+        // the reason belongs in the warning, not only the status.
+        let said = Self::outcome_text(body);
+        if !said.is_empty() {
+            message = format!("{message}: {said}");
+        }
         if status == reqwest::StatusCode::NOT_FOUND {
             return TerminologyError::unknown_value_set(message);
         }
@@ -2792,6 +3066,44 @@ impl RemoteTerminologyProvider {
             return TerminologyError::unknown_value_set(message);
         }
         TerminologyError::new(message)
+    }
+
+    /// The issue texts of an OperationOutcome body (`details.text`, else
+    /// `diagnostics`), joined with `; `: at most three, each at most 300
+    /// characters. Empty when the body is not an OperationOutcome or says
+    /// nothing.
+    fn outcome_text(body: &str) -> String {
+        const MAX_ISSUES: usize = 3;
+        const MAX_CHARS: usize = 300;
+        let Ok(outcome) = serde_json::from_str::<Value>(body) else {
+            return String::new();
+        };
+        if outcome.get("resourceType").and_then(Value::as_str) != Some("OperationOutcome") {
+            return String::new();
+        }
+        outcome
+            .get("issue")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|i| {
+                i.pointer("/details/text")
+                    .and_then(Value::as_str)
+                    .or_else(|| i.get("diagnostics").and_then(Value::as_str))
+            })
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .take(MAX_ISSUES)
+            .map(|t| {
+                if t.chars().count() > MAX_CHARS {
+                    let cut: String = t.chars().take(MAX_CHARS).collect();
+                    format!("{cut}...")
+                } else {
+                    t.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 
@@ -3039,7 +3351,18 @@ impl RemoteTerminologyProvider {
             return Err(error);
         }
         let verdict = Self::read_verdict(check, body.unwrap_or(&Value::Null))?;
-        self.remember(key, verdict.clone());
+        // A "no" (not a member, unknown code) may only mean the server cannot
+        // check the code: it is remembered once `check_unverifiable` has
+        // confirmed it, never before — a concurrent validation must not read
+        // the unconfirmed "no" from the cache in between (Money.currency
+        // drew "not in currencies" errors when two validations raced).
+        let provisional = match check {
+            TxCheck::InValueSet(..) => !verdict.valid,
+            TxCheck::Coding(_) => verdict.unknown_code.is_some(),
+        };
+        if !provisional {
+            self.remember(key, verdict.clone());
+        }
         Ok(verdict)
     }
 
@@ -3248,20 +3571,43 @@ impl RemoteTerminologyProvider {
                 .get("system")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if self.system_is_complete(system).await != Some(true) {
+            let complete = self.system_is_complete(system).await;
+            if complete != Some(true) {
                 let mut v = v.clone();
                 v.unknown_code = None;
-                self.remember(Self::cache_key(check, language), v.clone());
+                // Remembered only when the server said the system is not
+                // complete; a failed lookup is not an answer to keep.
+                if complete.is_some() {
+                    self.remember(Self::cache_key(check, language), v.clone());
+                } else {
+                    self.cache.remove(&Self::cache_key(check, language));
+                }
                 return Ok(v);
             }
+            // Confirmed: the code system is complete and lacks the code.
+            self.remember(Self::cache_key(check, language), v.clone());
             return verdict;
         }
         let TxCheck::InValueSet(value_set, coded) = check else {
             return verdict;
         };
-        if matches!(&verdict, Ok(v) if !v.valid)
-            && let Some(system) = self.unverifiable_system(value_set, coded, body).await
-        {
+        if !matches!(&verdict, Ok(v) if !v.valid) {
+            return verdict;
+        }
+        let unverifiable = match self.unverifiable_system(value_set, coded, body).await {
+            Ok(found) => found,
+            Err(ProbeFailed) => {
+                // Whether the "no" only means "cannot check" is itself
+                // unknown (the code-system or value-set lookup failed): an
+                // outage, under the terminology failure policy, and not a
+                // "no" remembered for minutes.
+                self.cache.remove(&Self::cache_key(check, None));
+                return Err(TerminologyError::new(format!(
+                    "could not confirm the answer for '{value_set}': a lookup on the terminology server failed"
+                )));
+            }
+        };
+        if let Some(system) = unverifiable {
             let key = Self::cache_key(check, None);
             self.cache.remove(&key);
             let message = format!(
@@ -3272,6 +3618,10 @@ impl RemoteTerminologyProvider {
             self.unverifiable
                 .insert(key, (message.clone(), Instant::now()));
             return Err(TerminologyError::unknown_code_system(message));
+        }
+        // Confirmed: a real "not a member".
+        if let Ok(v) = &verdict {
+            self.remember(Self::cache_key(check, None), v.clone());
         }
         verdict
     }
@@ -3406,6 +3756,9 @@ pub fn to_outcome_issue(error: &ValidationError) -> Issue {
         | ErrorKind::ResourceRule
         | ErrorKind::Signature
         | ErrorKind::UrlUnresolved => IssueType::Invalid,
+        // An XML child element out of order (HL7 validator
+        // Validation_VAL_Profile_OutOfOrder: `invalid`).
+        ErrorKind::ElementOrder => IssueType::Invalid,
         ErrorKind::UnknownSchema | ErrorKind::UnknownProfile => IssueType::NotSupported,
         // Everything structural: unknown-element, shape, cardinality,
         // slicing, choices, wrong container type.
@@ -3750,6 +4103,55 @@ mod remote_provider_tests {
             TerminologyErrorKind::Unavailable
         );
     }
+
+    #[test]
+    fn failure_messages_carry_the_servers_issue_text() {
+        use helios_fhir_validator::TerminologyErrorKind;
+        let url = "http://hts/ValueSet/$validate-code";
+        let outcome = json!({
+            "resourceType": "OperationOutcome",
+            "issue": [{ "severity": "error", "code": "not-found",
+                        "details": { "text": "could not determine the code system" } }]
+        })
+        .to_string();
+        let error = RemoteTerminologyProvider::classify_failure(
+            url,
+            reqwest::StatusCode::NOT_FOUND,
+            &outcome,
+        );
+        assert_eq!(error.kind(), TerminologyErrorKind::UnknownValueSet);
+        let text = error.to_string();
+        assert!(text.contains("returned 404 Not Found"), "{text}");
+        assert!(
+            text.contains("could not determine the code system"),
+            "{text}"
+        );
+        // `diagnostics` when there is no `details.text`; a body that is not an
+        // OperationOutcome adds nothing.
+        let diagnostics = json!({
+            "resourceType": "OperationOutcome",
+            "issue": [{ "severity": "error", "code": "not-found", "diagnostics": "no such value set" }]
+        })
+        .to_string();
+        assert!(
+            RemoteTerminologyProvider::classify_failure(
+                url,
+                reqwest::StatusCode::NOT_FOUND,
+                &diagnostics
+            )
+            .to_string()
+            .ends_with(": no such value set")
+        );
+        assert!(
+            RemoteTerminologyProvider::classify_failure(
+                url,
+                reqwest::StatusCode::NOT_FOUND,
+                "<html>"
+            )
+            .to_string()
+            .ends_with("returned 404 Not Found")
+        );
+    }
 }
 
 #[cfg(test)]
@@ -4037,5 +4439,70 @@ mod remote_terminology_redaction_tests {
             .expect_err("the server answers 503");
         assert_redacted(err.message(), &addr.to_string());
         assert!(err.message().contains("503"), "{}", err.message());
+    }
+}
+
+#[cfg(test)]
+mod xml_element_order_tests {
+    use super::*;
+
+    /// `HFS_VALIDATION_XML_ELEMENT_ORDER` sets the severity of the XML
+    /// reader's out-of-order issues (`off` drops them) and touches no other
+    /// issue.
+    #[test]
+    fn the_setting_decides_the_severity_of_order_issues() {
+        let issues = || {
+            vec![
+                ValidationError::new(
+                    ErrorKind::ElementOrder,
+                    "Patient.name.0".into(),
+                    "Element 'name' is out of order (found after gender)".into(),
+                ),
+                ValidationError::new(
+                    ErrorKind::PrimitiveValue,
+                    "Patient.birthDate".into(),
+                    "not a date".into(),
+                ),
+            ]
+        };
+        let severities = |order: &str| {
+            let config = ValidationConfig {
+                xml_element_order: order.into(),
+                terminology: "off".into(),
+                ..Default::default()
+            };
+            ValidationService::from_config(&config, None, FhirVersion::R4)
+                .xml_parse_issues(issues())
+                .into_iter()
+                .map(|i| (i.kind, i.severity))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            severities("error"),
+            [
+                (ErrorKind::ElementOrder, Severity::Error),
+                (ErrorKind::PrimitiveValue, Severity::Error)
+            ]
+        );
+        assert_eq!(
+            severities("warning"),
+            [
+                (ErrorKind::ElementOrder, Severity::Warning),
+                (ErrorKind::PrimitiveValue, Severity::Error)
+            ]
+        );
+        assert_eq!(
+            severities("off"),
+            [(ErrorKind::PrimitiveValue, Severity::Error)]
+        );
+        // The service's own default is the HL7 validator's: an error.
+        assert_eq!(
+            ValidationService::default()
+                .xml_parse_issues(issues())
+                .into_iter()
+                .map(|i| i.severity)
+                .collect::<Vec<_>>(),
+            [Severity::Error, Severity::Error]
+        );
     }
 }

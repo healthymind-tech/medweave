@@ -379,7 +379,11 @@ async fn translate_piped_concept_map_version() {
             "/ConceptMap/$translate?url={CM_URL}%7C9.9&system={CS_URL}&code=a"
         ))
         .await;
-    assert_eq!(st, StatusCode::NOT_FOUND, "{missing}");
+    assert_eq!(st, StatusCode::OK, "{missing}");
+    assert!(
+        missing.to_string().contains("TRANSLATE_CONCEPTMAP_UNKNOWN"),
+        "an unknown map is no translation, with an issue: {missing}"
+    );
 
     let (st, body) = app
         .get_fhir(&format!(

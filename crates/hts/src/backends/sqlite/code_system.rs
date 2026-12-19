@@ -9,6 +9,7 @@
 //! instead of recursive traversals.  SNOMED post-coordination expressions are
 //! deliberately unsupported and return [`HtsError::NotSupported`].
 
+use crate::backends::sqlite::QueryRowCached as _;
 use async_trait::async_trait;
 use helios_persistence::tenant::TenantContext;
 use rusqlite::OptionalExtension;
@@ -68,13 +69,14 @@ pub(super) fn lookup_property_codes(
     conn: &rusqlite::Connection,
     system_url: &str,
     canonical: &str,
+    strict: bool,
 ) -> Arc<Vec<String>> {
     if let Ok(read) = cache.read() {
         if let Some(v) = read.get(system_url) {
             return v.clone();
         }
     }
-    let codes = Arc::new(cs_property_local_codes(conn, system_url, canonical));
+    let codes = Arc::new(cs_property_codes(conn, system_url, canonical, strict));
     if let Ok(mut w) = cache.write() {
         super::bounded_cache_insert(
             &mut *w,
@@ -96,6 +98,7 @@ pub(super) fn cached_abstract_property_codes(
         conn,
         system_url,
         "notSelectable",
+        true,
     )
 }
 
@@ -109,6 +112,7 @@ pub(super) fn cached_inactive_property_codes(
         conn,
         system_url,
         "inactive",
+        false,
     )
 }
 
@@ -205,6 +209,21 @@ impl SqliteTerminologyBackend {
 
 #[async_trait]
 impl CodeSystemOperations for SqliteTerminologyBackend {
+    async fn find_stored(
+        &self,
+        ctx: &TenantContext,
+        query: ResourceSearchQuery,
+    ) -> Result<Vec<serde_json::Value>, HtsError> {
+        let generation = match self.resource_memo.get("CodeSystem", &query) {
+            Ok(hit) => return Ok(hit),
+            Err(generation) => generation,
+        };
+        let found = self.search(ctx, query.clone()).await?;
+        self.resource_memo
+            .insert(generation, "CodeSystem", &query, &found);
+        Ok(found)
+    }
+
     async fn snomed_model(
         &self,
         _ctx: &TenantContext,
@@ -213,7 +232,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
     ) -> Result<Option<std::sync::Arc<crate::snomed::SnomedModel>>, HtsError> {
         let pool = self.pool.clone();
         let (url, version) = (url.to_string(), version.map(str::to_string));
-        tokio::task::spawn_blocking(move || {
+        super::blocking(move || {
             let conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -235,7 +254,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
     ) -> Result<std::collections::HashMap<String, crate::snomed::ConceptInfo>, HtsError> {
         let pool = self.pool.clone();
         let (url, version, codes) = (url.to_string(), version.map(str::to_string), codes.to_vec());
-        tokio::task::spawn_blocking(move || {
+        super::blocking(move || {
             let conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -248,6 +267,22 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
         .map_err(|e| HtsError::Internal(format!("Blocking task error: {e}")))?
     }
 
+    async fn ndc_query(
+        &self,
+        _ctx: &TenantContext,
+        q: crate::ndc::NdcQuery,
+    ) -> Result<crate::ndc::NdcAnswer, HtsError> {
+        let pool = self.pool.clone();
+        super::blocking(move || {
+            let conn = pool
+                .get()
+                .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
+            crate::ndc::store::sqlite::query(&conn, &q)
+        })
+        .await
+        .map_err(|e| HtsError::Internal(format!("Blocking task error: {e}")))?
+    }
+
     /// Look up a concept by system URL + code.
     ///
     /// Returns the concept display, all (or filtered) properties, and all
@@ -255,7 +290,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
     /// system or the concept does not exist.
     async fn lookup(
         &self,
-        _ctx: &TenantContext,
+        ctx: &TenantContext,
         req: LookupRequest,
     ) -> Result<LookupResponse, HtsError> {
         // SNOMED post-coordination is out of scope for the SQLite MVP.
@@ -297,6 +332,10 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
             }
         }
 
+        let own_language = match req.display_language {
+            Some(_) => self.code_system_language(ctx, &req.system).await?,
+            None => None,
+        };
         let pool = self.pool().clone();
         let cache_key_owned = cache_key.clone();
         let lookup_cache = self.lookup_response_cache().clone();
@@ -396,8 +435,9 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
             // stored dialect of the requested tag (`de` → `de-CH`), then
             // truncations of the requested tag (`de-DE` → `de`).
             let display = if let Some(lang) = req.display_language.as_deref() {
-                crate::language::best_lang_match_index(
+                crate::language::translation_index(
                     lang,
+                    own_language.as_deref(),
                     all_designations.iter().map(|d| d.language.as_deref()),
                 )
                 .map(|idx| all_designations[idx].value.clone())
@@ -481,7 +521,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                 Ok((id, _, version)) => (id, version),
                 Err(HtsError::NotFound(_)) => {
                     let text = format!(
-                        "A definition for CodeSystem {system} could not be found, so the code cannot be validated"
+                        "A definition for CodeSystem '{system}' could not be found, so the code cannot be validated"
                     );
                     return Ok(ValidateCodeResponse {
                         result: false,
@@ -525,7 +565,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                     // on the resolved `system_id` rather than the URL.
                     let cs_version_str = resolved_cs_version.clone();
                     let cs_content: Option<String> = conn
-                        .query_row(
+                        .query_row_cached(
                             "SELECT content FROM code_systems WHERE id = ?1",
                             rusqlite::params![&system_id],
                             |row| row.get::<_, Option<String>>(0),
@@ -757,7 +797,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                 crate::backends::cs_precedence_order_by("code_systems")
             );
             let version: Option<String> = conn
-                .query_row(&sql, rusqlite::params![url_owned], |row| row.get(0))
+                .query_row_cached(&sql, rusqlite::params![url_owned], |row| row.get(0))
                 .optional()
                 .map_err(|e| HtsError::StorageError(e.to_string()))?
                 .flatten();
@@ -798,7 +838,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
             let exists: i64 = conn
-                .query_row(
+                .query_row_cached(
                     "SELECT EXISTS(SELECT 1 FROM code_systems WHERE url = ?1)",
                     rusqlite::params![url_owned],
                     |row| row.get(0),
@@ -849,13 +889,13 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                 crate::backends::cs_precedence_order_by("code_systems")
             );
             let lang: Option<String> = conn
-                .query_row(&sql, rusqlite::params![url_owned], |row| {
+                .query_row_cached(&sql, rusqlite::params![url_owned], |row| {
                     row.get::<_, Option<String>>(0)
                 })
                 .optional()
                 .map_err(|e| HtsError::StorageError(e.to_string()))?
                 .flatten();
-            Ok(lang)
+            Ok(crate::language::own_language(&url_owned, lang))
         })
         .await
         .map_err(|e| HtsError::Internal(format!("Blocking task error: {e}")))??;
@@ -872,6 +912,26 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
         req: &crate::explore::ExploreRequest,
     ) -> Result<serde_json::Value, HtsError> {
         self.explore_impl(req).await
+    }
+
+    async fn stored_spelling(
+        &self,
+        _ctx: &TenantContext,
+        url: &str,
+        version: Option<&str>,
+        code: &str,
+    ) -> Result<Option<String>, HtsError> {
+        let pool = self.pool().clone();
+        let (url, code) = (url.to_owned(), code.to_owned());
+        let version = version.map(str::to_owned);
+        super::blocking(move || {
+            let conn = pool
+                .get()
+                .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
+            super::value_set::stored_spelling(&conn, &url, version.as_deref(), &code)
+        })
+        .await
+        .map_err(|e| HtsError::Internal(format!("Blocking task error: {e}")))?
     }
 
     async fn code_system_is_hierarchical(
@@ -892,7 +952,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
             // joins to the synthetic `code_systems.id`. When a version is pinned
             // we match it; otherwise any version of the URL qualifies.
             let found: Option<i64> = conn
-                .query_row(
+                .query_row_cached(
                     "SELECT 1 FROM code_systems s \
                      JOIN concept_hierarchy h ON h.system_id = s.id \
                      WHERE s.url = ?1 \
@@ -941,7 +1001,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                    AND c.code IN ({placeholders})",
             );
             let mut stmt = conn
-                .prepare(&sql)
+                .prepare_cached(&sql)
                 .map_err(|e| HtsError::StorageError(e.to_string()))?;
 
             let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(codes.len() + 1);
@@ -1018,7 +1078,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                    AND cp.property IN ({prop_ph})",
             );
             let mut stmt = conn
-                .prepare(&sql)
+                .prepare_cached(&sql)
                 .map_err(|e| HtsError::StorageError(e.to_string()))?;
             let mut params: Vec<&dyn rusqlite::ToSql> =
                 Vec::with_capacity(1 + codes.len() + properties.len());
@@ -1069,7 +1129,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                        AND c.definition IS NOT NULL"
                 );
                 let mut def_stmt = conn
-                    .prepare(&def_sql)
+                    .prepare_cached(&def_sql)
                     .map_err(|e| HtsError::StorageError(e.to_string()))?;
                 let mut def_params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(1 + codes.len());
                 def_params.push(&system_url);
@@ -1170,7 +1230,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                    )"
             );
             let mut stmt = conn
-                .prepare(&sql)
+                .prepare_cached(&sql)
                 .map_err(|e| HtsError::StorageError(e.to_string()))?;
 
             let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(codes.len() + 1);
@@ -1374,40 +1434,70 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
             // Read content + resource_json + version in one query so we can
             // confirm the row really is a supplement before returning.
             let sql = format!(
-                "SELECT content, version, json_extract(resource_json, '$.supplements') \
+                "SELECT content, version, json_extract(resource_json, '$.supplements'), \
+                        json_extract(resource_json, '$.extension'), \
+                        json_extract(resource_json, '$.caseSensitive') \
                  FROM code_systems \
                  WHERE url = ?1 \
                  ORDER BY {} LIMIT 1",
                 crate::backends::cs_precedence_order_by("code_systems")
             );
-            let row: Option<(String, Option<String>, Option<String>)> = conn
-                .query_row(&sql, rusqlite::params![supplement_url], |row| {
+            #[allow(clippy::type_complexity)]
+            let row: Option<(
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<bool>,
+            )> = conn
+                .query_row_cached(&sql, rusqlite::params![supplement_url], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<bool>>(4)?,
                     ))
                 })
                 .optional()
                 .map_err(|e| HtsError::StorageError(e.to_string()))?;
-            let Some((content, version, target)) = row else {
+            let Some((content, version, target, extension, case_sensitive)) = row else {
                 return Ok(None);
             };
             if content != "supplement" {
                 return Ok(None);
             }
-            let target_url = match target {
-                Some(t) => t,
-                None => return Ok(None),
+            let Some(target) = target else {
+                return Ok(None);
             };
+            // A supplement of `url|version` does not apply to a code system
+            // that is only stored at other versions.
+            let target_url = crate::tx_resources::bare(&target).to_owned();
+            if let Some((_, pinned)) = target.split_once('|') {
+                let applies: bool = conn
+                    .query_row_cached(
+                        "SELECT EXISTS(SELECT 1 FROM code_systems WHERE url = ?1 AND version = ?2)
+                             OR NOT EXISTS(SELECT 1 FROM code_systems WHERE url = ?1)",
+                        rusqlite::params![target_url, pinned],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| HtsError::StorageError(e.to_string()))?;
+                if !applies {
+                    return Ok(None);
+                }
+            }
             let supplement_canonical = match version {
                 Some(v) => format!("{supplement_url}|{v}"),
                 None => supplement_url.clone(),
             };
-            Ok(Some(SupplementInfo {
-                target_url,
-                supplement_canonical,
-            }))
+            Ok(Some(
+                SupplementInfo {
+                    target_url,
+                    supplement_canonical,
+                    ..Default::default()
+                }
+                .with_meta(Some(&target), extension.as_deref(), case_sensitive),
+            ))
         })
         .await
         .map_err(|e| HtsError::Internal(format!("Blocking task error: {e}")))?
@@ -1473,7 +1563,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                    AND c.code IN ({code_ph})",
             );
             let mut stmt = conn
-                .prepare(&sql)
+                .prepare_cached(&sql)
                 .map_err(|e| HtsError::StorageError(e.to_string()))?;
             let mut params: Vec<&dyn rusqlite::ToSql> =
                 Vec::with_capacity(supplement_urls.len() + codes.len());
@@ -1572,7 +1662,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                    {prop_clause}",
             );
             let mut stmt = conn
-                .prepare(&sql)
+                .prepare_cached(&sql)
                 .map_err(|e| HtsError::StorageError(e.to_string()))?;
             let mut params: Vec<&dyn rusqlite::ToSql> =
                 Vec::with_capacity(supplement_urls.len() + codes.len() + properties.len());
@@ -1637,7 +1727,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                 crate::backends::cs_precedence_order_by("code_systems")
             );
             let resource_json: Option<String> = conn
-                .query_row(&sql, rusqlite::params![system_url], |row| {
+                .query_row_cached(&sql, rusqlite::params![system_url], |row| {
                     row.get::<_, Option<String>>(0)
                 })
                 .ok()
@@ -1680,7 +1770,7 @@ impl CodeSystemOperations for SqliteTerminologyBackend {
                  WHERE url IN ({placeholders}) AND content = 'supplement'",
             );
             let mut stmt = conn
-                .prepare(&sql)
+                .prepare_cached(&sql)
                 .map_err(|e| HtsError::StorageError(e.to_string()))?;
             let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(supplement_urls.len());
             for u in &supplement_urls {
@@ -1777,10 +1867,22 @@ pub(super) fn inactive_property_codes(
 /// declare a `uri` ending in `#<canonical>` (or `<canonical>` exactly).
 /// Always includes `<canonical>` as a fallback so a CS that didn't declare
 /// `property[]` still reports correctly.
-fn cs_property_local_codes(
+pub(super) fn cs_property_local_codes(
     conn: &rusqlite::Connection,
     system_url: &str,
     canonical: &str,
+) -> Vec<String> {
+    cs_property_codes(conn, system_url, canonical, false)
+}
+
+/// [`cs_property_local_codes`]; with `strict`, without `<canonical>` itself
+/// when the CodeSystem binds that code to another property (`uri`), as a
+/// `notSelectable` code declared for `…#notSelectableX`.
+pub(super) fn cs_property_codes(
+    conn: &rusqlite::Connection,
+    system_url: &str,
+    canonical: &str,
+    strict: bool,
 ) -> Vec<String> {
     let mut codes: Vec<String> = vec![canonical.to_string()];
     let sql = format!(
@@ -1788,7 +1890,7 @@ fn cs_property_local_codes(
         crate::backends::cs_precedence_order_by("code_systems")
     );
     let resource_json: Option<String> = conn
-        .query_row(&sql, rusqlite::params![system_url], |row| {
+        .query_row_cached(&sql, rusqlite::params![system_url], |row| {
             row.get::<_, Option<String>>(0)
         })
         .ok()
@@ -1799,6 +1901,17 @@ fn cs_property_local_codes(
             if let Some(props) = v.get("property").and_then(|p| p.as_array()) {
                 for p in props {
                     let uri = p.get("uri").and_then(|u| u.as_str()).unwrap_or("");
+                    // The code bound to another concept property (its `uri` names
+                    // something else) is not the canonical property.
+                    let code = p.get("code").and_then(|c| c.as_str());
+                    if strict
+                        && code == Some(canonical)
+                        && !uri.is_empty()
+                        && !uri.ends_with(&suffix)
+                        && uri != canonical
+                    {
+                        codes.retain(|c| c != canonical);
+                    }
                     if uri.ends_with(&suffix) || uri == canonical {
                         if let Some(local_code) = p.get("code").and_then(|c| c.as_str()) {
                             if !codes.iter().any(|c| c == local_code) {
@@ -1822,7 +1935,7 @@ fn check_ancestor(
     use rusqlite::OptionalExtension as _;
 
     let found: Option<i64> = conn
-        .query_row(
+        .query_row_cached(
             "SELECT 1 FROM concept_closure
              WHERE system_id = ?1 AND ancestor_code = ?2 AND descendant_code = ?3
              LIMIT 1",
@@ -1944,7 +2057,7 @@ fn fetch_versions(
         crate::backends::cs_precedence_order_by("code_systems")
     );
     let mut stmt = conn
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
 
     let rows = stmt
@@ -1969,7 +2082,7 @@ fn find_concept(
     system_id: &str,
     code: &str,
 ) -> Result<(i64, Option<String>, Option<String>), HtsError> {
-    conn.query_row(
+    conn.query_row_cached(
         "SELECT id, display, definition FROM concepts \
          WHERE system_id = ?1 AND code = ?2",
         rusqlite::params![system_id, code],
@@ -2276,7 +2389,7 @@ impl SqliteTerminologyBackend {
     ) -> Result<Vec<SupplementInfo>, HtsError> {
         let pool = self.pool().clone();
         let system_url = system_url.to_string();
-        tokio::task::spawn_blocking(move || {
+        super::blocking(move || {
             let conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -2284,7 +2397,10 @@ impl SqliteTerminologyBackend {
             // URL either way. One row per supplement URL — the precedence
             // order puts the preferred version first and we dedupe on url.
             let sql = format!(
-                "SELECT url, version FROM code_systems \
+                "SELECT url, version, json_extract(resource_json, '$.supplements'), \
+                        json_extract(resource_json, '$.extension'), \
+                        json_extract(resource_json, '$.caseSensitive') \
+                 FROM code_systems \
                  WHERE content = 'supplement' \
                    AND (json_extract(resource_json, '$.supplements') = ?1 \
                         OR json_extract(resource_json, '$.supplements') LIKE ?1 || '|%') \
@@ -2296,26 +2412,40 @@ impl SqliteTerminologyBackend {
                 .map_err(|e| HtsError::StorageError(e.to_string()))?;
             let rows = stmt
                 .query_map(rusqlite::params![system_url], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<bool>>(4)?,
+                    ))
                 })
                 .map_err(|e| HtsError::StorageError(e.to_string()))?
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(|e| HtsError::StorageError(e.to_string()))?;
             let mut out: Vec<SupplementInfo> = Vec::new();
-            for (url, version) in rows {
+            for (url, version, supplements, extension, case_sensitive) in rows {
                 if out
                     .iter()
                     .any(|s| s.supplement_canonical.split('|').next() == Some(url.as_str()))
                 {
                     continue;
                 }
-                out.push(SupplementInfo {
-                    target_url: system_url.clone(),
-                    supplement_canonical: match version {
-                        Some(v) => format!("{url}|{v}"),
-                        None => url,
-                    },
-                });
+                out.push(
+                    SupplementInfo {
+                        target_url: system_url.clone(),
+                        supplement_canonical: match version {
+                            Some(v) => format!("{url}|{v}"),
+                            None => url,
+                        },
+                        ..Default::default()
+                    }
+                    .with_meta(
+                        supplements.as_deref(),
+                        extension.as_deref(),
+                        case_sensitive,
+                    ),
+                );
             }
             Ok(out)
         })

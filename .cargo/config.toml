@@ -8,4 +8,7 @@
 # every pooled connection takes the same lock. Undefining it gives each
 # connection a private cache group, SQLite's default. See LIBSQLITE3_FLAGS in
 # libsqlite3-sys's build.rs.
-LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT"
+#
+# DEFAULT_MEMSTATUS=0: the allocation statistics (sqlite3_memory_used(), not
+# read anywhere here) put every allocation of every connection behind one lock.
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_DEFAULT_MEMSTATUS=0"

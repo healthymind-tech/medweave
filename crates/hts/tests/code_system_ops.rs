@@ -812,7 +812,6 @@ async fn explicit_version_beats_default_system_version_pin() {
 /// A `$lookup` miss answered from the negative cache carries the message of
 /// the miss that filled it — an unknown CodeSystem is not reported as an
 /// unknown code (upstream #2787).
-#[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn a_cached_lookup_miss_reads_like_a_fresh_one() {
     let app = TestApp::new().await;

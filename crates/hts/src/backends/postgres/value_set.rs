@@ -17,6 +17,7 @@ use crate::types::{
 };
 
 use super::{PostgresTerminologyBackend, error_chain};
+use crate::backends::expansion_cache::{CachedExpansion, serve_from_cached};
 
 // ── Iter 7k+: process-global cache for the closure COUNT(*) query ──────────
 // `SELECT COUNT(*) FROM concept_closure WHERE (system_id, ancestor_code) =
@@ -164,6 +165,22 @@ fn serve_root_prefix(
 
 #[async_trait]
 impl ValueSetOperations for PostgresTerminologyBackend {
+    async fn find_stored(
+        &self,
+        ctx: &TenantContext,
+        query: ResourceSearchQuery,
+    ) -> Result<Vec<serde_json::Value>, HtsError> {
+        let generation = match self.meta.resources.get("ValueSet", &query) {
+            Ok(hit) => return Ok(hit),
+            Err(generation) => generation,
+        };
+        let found = self.search(ctx, query.clone()).await?;
+        self.meta
+            .resources
+            .insert(generation, "ValueSet", &query, &found);
+        Ok(found)
+    }
+
     async fn expand(
         &self,
         _ctx: &TenantContext,
@@ -1117,11 +1134,20 @@ impl PostgresTerminologyBackend {
                     // pinned version's content. Mirrors sqlite/value_set.rs:1318-1324.
                     let has_vs_pin = !req.default_value_set_versions.is_empty();
                     let cached = if multi_version || has_vs_pin {
-                        Vec::new()
+                        None
                     } else {
-                        fetch_cache(&client, &vs_id).await?
+                        fetch_cache_for_code(
+                            &client,
+                            meta_ref,
+                            &vs_id,
+                            req.system.as_deref(),
+                            &req.code,
+                        )
+                        .await?
                     };
-                    let codes = if cached.is_empty() {
+                    let codes = if let Some(hits) = cached {
+                        hits
+                    } else {
                         // ValidateCodeRequest doesn't carry the
                         // force-system-version / system-version pins
                         // (those are $expand-only request params), so
@@ -1187,8 +1213,6 @@ impl PostgresTerminologyBackend {
                             populate_cache(&mut client, &vs_id, &codes).await?;
                         }
                         codes
-                    } else {
-                        cached
                     };
                     (codes, saved)
                 }
@@ -1432,13 +1456,13 @@ impl PostgresTerminologyBackend {
                     _ => url.clone(),
                 };
                 let cannot_infer_text = format!(
-                    "The System URI could not be determined for the code '{}' in the ValueSet '{}': value set expansion has multiple matches: [{}]",
+                    "The System URI could not be determined for the code '{}' in the ValueSet '{}': value set expansion has multiple matches: {}",
                     req.code,
                     vs_canonical,
-                    systems_list.join(", ")
+                    systems_list.join(",")
                 );
                 let not_in_vs_text = format!(
-                    "The provided code '#{}' was not found in the value set '{}'",
+                    "The provided code '#{}' is not in the value set '{}'",
                     req.code, vs_canonical
                 );
                 let issues = vec![
@@ -1523,7 +1547,15 @@ impl PostgresTerminologyBackend {
                 } else {
                     false
                 };
-                if code_at_req || !req_version_exists {
+                // The value set has the requested version of the system
+                // (other codes of it are members) but not this code in it:
+                // that version of the code was left out, e.g. excluded.
+                let version_covered = single.as_ref().is_some_and(|c| {
+                    all_codes
+                        .iter()
+                        .any(|o| o.system == c.system && o.version.as_deref() == Some(req_v))
+                });
+                if (code_at_req && !version_covered) || !req_version_exists {
                     single
                 } else {
                     None
@@ -1700,9 +1732,18 @@ impl PostgresTerminologyBackend {
         } else {
             false
         };
+        // A code system that is not case sensitive holds the code in another
+        // case: the code is known, just not in this value set.
+        let mut ci_code: Option<String> = None;
         let code_unknown_in_cs_anywhere = if found.is_none() {
             match req.system.as_deref() {
-                Some(s) => !is_code_in_cs(&client, s, &req.code).await,
+                Some(s) => {
+                    let unknown = !is_code_in_cs(&client, s, &req.code).await;
+                    if unknown {
+                        ci_code = code_in_cs_any_case(&client, &self.meta, s, &req.code).await;
+                    }
+                    unknown && ci_code.is_none()
+                }
                 None => false,
             }
         } else {
@@ -1760,7 +1801,8 @@ impl PostgresTerminologyBackend {
             None
         } else if let Some(sys) = system_for_msg.as_deref() {
             // A versionless CodeSystem has no cs_version: take the winning row.
-            pg_lookup_cs_display(&client, sys, cs_version.as_deref(), &req.code).await
+            let echo_code = ci_code.as_deref().unwrap_or(&req.code);
+            pg_lookup_cs_display(&client, sys, cs_version.as_deref(), echo_code).await
         } else {
             None
         };
@@ -1885,6 +1927,90 @@ async fn fetch_cache(
             contains: vec![],
         })
         .collect())
+}
+
+/// The cached expansion entries of `vs_id` that `$validate-code` may match
+/// `code` with, without reading the whole expansion (a value set over SNOMED CT
+/// caches 100,000+ rows): the exact code, else, in a code system that declares
+/// `caseSensitive: false`, the same code in another case.
+///
+/// `None` when nothing is cached for `vs_id`; `Some(vec![])` when the
+/// expansion is cached and does not hold the code.
+async fn fetch_cache_for_code(
+    client: &super::PgClient,
+    meta: &super::PgMeta,
+    vs_id: &str,
+    system: Option<&str>,
+    code: &str,
+) -> Result<Option<Vec<ExpansionContains>>, HtsError> {
+    let storage = |e: tokio_postgres::Error| HtsError::StorageError(error_chain(&e));
+    let entry = |row: tokio_postgres::Row| ExpansionContains {
+        system: row.get(0),
+        code: row.get(1),
+        display: row.get(2),
+        version: row.get(3),
+        ..Default::default()
+    };
+    // Steps through the primary key from one system to the next, so it reads
+    // one row per system however large the expansion is.
+    let systems: Vec<String> = client
+        .cq(
+            "WITH RECURSIVE s(system_url) AS (
+                 (SELECT system_url FROM value_set_expansions WHERE value_set_id = $1
+                  ORDER BY system_url LIMIT 1)
+                 UNION ALL
+                 SELECT (SELECT e.system_url FROM value_set_expansions e
+                         WHERE e.value_set_id = $1 AND e.system_url > s.system_url
+                         ORDER BY e.system_url LIMIT 1)
+                 FROM s WHERE s.system_url IS NOT NULL
+             )
+             SELECT system_url FROM s WHERE system_url IS NOT NULL",
+            &[&vs_id],
+        )
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .map(|row| row.get(0))
+        .collect();
+    if systems.is_empty() {
+        return Ok(None);
+    }
+    let systems: Vec<String> = systems
+        .into_iter()
+        .filter(|s| system.is_none_or(|wanted| wanted == s))
+        .collect();
+    let mut hits: Vec<ExpansionContains> = client
+        .cq(
+            "SELECT system_url, code, display, version
+             FROM value_set_expansions
+             WHERE value_set_id = $1 AND system_url = ANY($2) AND code = $3
+             ORDER BY system_url",
+            &[&vs_id, &systems, &code],
+        )
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .map(entry)
+        .collect();
+    if hits.is_empty() && code.bytes().any(|b| b.is_ascii_alphabetic()) {
+        for s in &systems {
+            if !cs_is_case_insensitive(client, meta, s).await {
+                continue;
+            }
+            let rows = client
+                .cq(
+                    "SELECT system_url, code, display, version
+                     FROM value_set_expansions
+                     WHERE value_set_id = $1 AND system_url = $2 AND lower(code) = lower($3)
+                     ORDER BY code",
+                    &[&vs_id, s, &code],
+                )
+                .await
+                .map_err(storage)?;
+            hits.extend(rows.into_iter().map(entry));
+        }
+    }
+    Ok(Some(hits))
 }
 
 /// Returns true when every `compose.include[]` is a curated explicit
@@ -2033,6 +2159,9 @@ struct PgExpandCtx<'a> {
     /// `Some((origin, chain))` while resolving an `exclude.valueSet[]`
     /// reference: a cycle found there is a hard error naming the path.
     exclude_chain: Option<(String, Vec<String>)>,
+    /// The `valueSet[]` references followed to get here, in order: the
+    /// pathway a circularity is reported with.
+    include_path: Vec<String>,
 }
 
 impl<'a> PgExpandCtx<'a> {
@@ -2056,6 +2185,7 @@ impl<'a> PgExpandCtx<'a> {
                 .collect(),
             visited: std::collections::BTreeSet::new(),
             exclude_chain: None,
+            include_path: Vec::new(),
         }
     }
 
@@ -2144,6 +2274,7 @@ async fn compute_expansion_inner_body(
         .map_err(|e| HtsError::Internal(format!("Failed to parse compose_json: {e}")))?;
     // The hierarchy-term budget of one compose, as on SQLite (upstream #3300).
     crate::ecl::check_compose_focus_budget(&compose)?;
+    crate::stored_expansion::refuse_incomplete(&compose)?;
 
     let empty_arr = vec![];
     let includes = compose["include"].as_array().unwrap_or(&empty_arr);
@@ -2218,8 +2349,7 @@ async fn compute_expansion_inner_body(
                     obj.remove("valueSet");
                 }
                 // The local part is expanded at this include's own depth, as
-                // SQLite's `expand_single_include_local` does (abstract
-                // concepts still pull in their children at depth 0).
+                // SQLite's `expand_single_include_local` does.
                 let single_compose = serde_json::json!({ "include": [single_inc] });
                 let single_compose = single_compose.to_string();
                 let base_codes =
@@ -2358,6 +2488,10 @@ async fn compute_expansion_inner_body(
             .flatten()
             .and_then(|r| r.get::<_, Option<String>>(0));
 
+        let respelled =
+            respell_case_insensitive(client, ctx.meta, system_url, &system_id, inc).await?;
+        let inc = respelled.as_ref().unwrap_or(inc);
+
         // ── Filter-only include fast path ───────────────────────────────
         // When the include carries `filter[]` but no explicit `concept[]`,
         // the filter evaluation IS the candidate set. The Phase A branch
@@ -2423,10 +2557,6 @@ async fn compute_expansion_inner_body(
                         contains: vec![],
                     });
                 }
-                // IG `parameters/parameters-expand-enum-*` semantics: when an
-                // explicitly-enumerated concept is abstract (notSelectable=true),
-                // its immediate children appear alongside it in the expansion
-                // — the IG fixture lists the children flat at the top level.
                 // CS row without concept content (`not-present` stub): keep the
                 // enumerated codes the lookup dropped (SQLite twin, T8).
                 if seen_codes.len() < explicit_codes.len() {
@@ -2476,52 +2606,6 @@ async fn compute_expansion_inner_body(
                         crate::backends::sort_by_compose_order(&mut out, explicit_codes);
                     }
                 }
-                // Skip when depth > 0: a contained-VS / nested ref (Cluster C)
-                // expansion is supposed to return EXACTLY the enumerated codes
-                // so that intersections with sibling refs are well-defined.
-                // The IG `simple/simple-expand-contained` fixture pins this:
-                // its #vs1 enumerates code2 and the expected expansion is
-                // exactly {code2} (not the auto-expanded {code2, code2a, code2b}).
-                // Mirrors sqlite/value_set.rs:3502-3543 (`if depth == 0`).
-                let mut abstract_codes_in_set: Vec<String> = Vec::new();
-                if depth == 0 {
-                    for c in &out {
-                        if is_concept_abstract(client, ctx.meta, &c.system, &c.code).await {
-                            abstract_codes_in_set.push(c.code.clone());
-                        }
-                    }
-                }
-                for parent_code in abstract_codes_in_set {
-                    let child_rows = client
-                        .cq(
-                            "SELECT c.code, c.display
-                               FROM concept_hierarchy h
-                               JOIN concepts c
-                                 ON c.system_id = h.system_id AND c.code = h.child_code
-                              WHERE h.system_id = $1 AND h.parent_code = $2",
-                            &[&system_id, &parent_code],
-                        )
-                        .await
-                        .map_err(|e| HtsError::StorageError(error_chain(&e)))?;
-                    for row in child_rows {
-                        let child_code: String = row.get(0);
-                        let child_display: Option<String> = row.get(1);
-                        if seen_codes.insert(child_code.clone()) {
-                            out.push(ExpansionContains {
-                                system: system_url.to_owned(),
-                                version: cs_version.clone(),
-                                code: child_code,
-                                display: child_display,
-                                is_abstract: None,
-                                inactive: None,
-                                designations: vec![],
-                                properties: vec![],
-                                extensions: vec![],
-                                contains: vec![],
-                            });
-                        }
-                    }
-                }
                 out
             } else {
                 // ORDER BY id preserves CodeSystem-defined insertion order
@@ -2567,6 +2651,10 @@ async fn compute_expansion_inner_body(
         }
 
         included.extend(candidates);
+    }
+
+    if includes.len() > 1 {
+        crate::backends::known_props::dedupe_contains(&mut included);
     }
 
     // Apply excludes — both explicit `concept[]` entries AND `filter[]`
@@ -2695,6 +2783,18 @@ async fn compute_expansion_inner_body(
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        let respelled = if exc["concept"].as_array().is_some_and(|a| !a.is_empty()) {
+            match resolve_compose_system_id(client, &exc_system, exc_version_pin.as_deref()).await?
+            {
+                Some(id) => {
+                    respell_case_insensitive(client, ctx.meta, &exc_system, &id, exc).await?
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+        let exc = respelled.as_ref().unwrap_or(exc);
         if let Some(codes) = exc["concept"].as_array() {
             for entry in codes {
                 if let Some(code) = entry["code"].as_str() {
@@ -2838,11 +2938,13 @@ async fn pg_expand_vs_reference(
         // A value set that includes itself, directly or through others, has
         // no defined expansion (IG `simple/simple-expand-contained-circular`).
         return Err(HtsError::VsInvalid(format!(
-            "Cyclic reference detected when including {ref_url}: the value set includes itself"
+            "Cyclic reference detected when including {ref_url} via [{}]: the value set includes itself",
+            ctx.include_path.join(", ")
         )));
     }
     let mut child = ctx.clone();
     child.visited.insert(ref_url.to_owned());
+    child.include_path.push(ref_url.to_owned());
     if let Some((_, chain)) = child.exclude_chain.as_mut() {
         chain.push(ref_url.to_owned());
     }
@@ -2885,6 +2987,281 @@ async fn pg_expand_vs_reference(
         }
     }
 }
+/// The CodeSystem's own spelling of `code`, for a case-insensitive system that
+/// defines it (see `CodeSystemOperations::stored_spelling`).
+pub(super) async fn stored_spelling(
+    client: &super::PgClient,
+    meta: &super::PgMeta,
+    system_url: &str,
+    version: Option<&str>,
+    code: &str,
+) -> Result<Option<String>, HtsError> {
+    if !cs_is_case_insensitive(client, meta, system_url).await {
+        return Ok(None);
+    }
+    let Some(system_id) = resolve_compose_system_id(client, system_url, version).await? else {
+        return Ok(None);
+    };
+    Ok(stored_spellings(client, &system_id, &[code.to_owned()])
+        .await?
+        .remove(&code.to_lowercase()))
+}
+
+/// Lower-cased code → stored code, for those of `codes` the system defines in
+/// some spelling. Exact spellings are answered by the primary key; only the
+/// rest needs a comparison over the system's concepts.
+async fn stored_spellings(
+    client: &super::PgClient,
+    system_id: &str,
+    codes: &[String],
+) -> Result<HashMap<String, String>, HtsError> {
+    let mut stored: HashMap<String, String> = HashMap::new();
+    let exact = client
+        .cq(
+            "SELECT code FROM concepts WHERE system_id = $1 AND code = ANY($2::text[])",
+            &[&system_id, &codes],
+        )
+        .await
+        .map_err(|e| HtsError::StorageError(error_chain(&e)))?;
+    for row in exact {
+        let code: String = row.get(0);
+        stored.entry(code.to_lowercase()).or_insert(code);
+    }
+    let rest: Vec<String> = codes
+        .iter()
+        .map(|c| c.to_lowercase())
+        .filter(|c| !stored.contains_key(c))
+        .collect();
+    if !rest.is_empty() {
+        let rows = client
+            .cq(
+                "SELECT code FROM concepts WHERE system_id = $1 AND lower(code) = ANY($2::text[])",
+                &[&system_id, &rest],
+            )
+            .await
+            .map_err(|e| HtsError::StorageError(error_chain(&e)))?;
+        for row in rows {
+            let code: String = row.get(0);
+            stored.entry(code.to_lowercase()).or_insert(code);
+        }
+    }
+    Ok(stored)
+}
+
+/// `inc` with its filters in the form the evaluators read, after checking that
+/// they can be answered ([`crate::backends::filters`]); `None` when it has none.
+/// SQLite twin of the same name.
+async fn prepare_filters(
+    client: &super::PgClient,
+    meta: &super::PgMeta,
+    system_url: &str,
+    system_id: &str,
+    inc: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, HtsError> {
+    use crate::backends::filters::{self, SNOMED_REFSET_ROOT};
+
+    async fn exists(
+        client: &super::PgClient,
+        sql: &str,
+        params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+    ) -> Result<bool, HtsError> {
+        let row = client
+            .cq_one(sql, params)
+            .await
+            .map_err(|e| HtsError::StorageError(error_chain(&e)))?;
+        Ok(row.get(0))
+    }
+    const HAS_ROWS: &str = "SELECT EXISTS(SELECT 1 FROM concept_properties cp
+           JOIN concepts c ON c.id = cp.concept_id
+          WHERE c.system_id = $1 AND cp.property = $2)";
+
+    let Some(mut p) = filters::prepare(system_url, inc)? else {
+        return Ok(None);
+    };
+    for i in p.refsets.clone() {
+        let code = p.value(i).to_owned();
+        if exists(
+            client,
+            "SELECT EXISTS(SELECT 1 FROM refset_members
+                           WHERE system_id = $1 AND refset_id = $2)",
+            &[&system_id, &code],
+        )
+        .await?
+        {
+            p.use_members(i);
+        } else if exists(
+            client,
+            "SELECT EXISTS(SELECT 1 FROM concept_closure
+                           WHERE system_id = $1 AND ancestor_code = $2
+                             AND descendant_code = $3 AND descendant_code <> $2)",
+            &[&system_id, &SNOMED_REFSET_ROOT, &code],
+        )
+        .await?
+        {
+            return Err(crate::ecl::no_refset_members(&code));
+        }
+    }
+    for (i, links) in p.list_links.clone() {
+        let rows = client
+            .cq(
+                "SELECT DISTINCT cp.value FROM concept_properties cp
+                 JOIN concepts c ON c.id = cp.concept_id
+                 WHERE c.system_id = $1 AND cp.property = $2 AND c.code = ANY($3)
+                 ORDER BY cp.value",
+                &[&system_id, &links.property, &links.codes],
+            )
+            .await
+            .map_err(|e| HtsError::StorageError(error_chain(&e)))?;
+        p.resolve_list_links(i, rows.iter().map(|r| r.get::<_, String>(0)).collect());
+    }
+    for i in p.properties.clone() {
+        let property = p.property(i).to_owned();
+        if exists(client, HAS_ROWS, &[&system_id, &property]).await? {
+            continue;
+        }
+        let mut renamed = false;
+        for local in cs_property_local_codes(client, meta, system_url, &property).await {
+            if local != property && exists(client, HAS_ROWS, &[&system_id, &local]).await? {
+                p.rename_property(i, &local);
+                renamed = true;
+                break;
+            }
+        }
+        if renamed || p.parent_as_hierarchy(i) {
+            continue;
+        }
+        let resource: serde_json::Value = client
+            .cq_opt(
+                "SELECT resource_json FROM code_systems WHERE id = $1",
+                &[&system_id],
+            )
+            .await
+            .map_err(|e| HtsError::StorageError(error_chain(&e)))?
+            .and_then(|r| r.get(0))
+            .unwrap_or_default();
+        if filters::declares_property(system_url, &resource, &property)
+            || filters::may_be_snomed_attribute(system_url, &property)
+                && exists(
+                    client,
+                    "SELECT EXISTS(SELECT 1 FROM concepts WHERE system_id = $1 AND code = $2)",
+                    &[&system_id, &property],
+                )
+                .await?
+        {
+            continue;
+        }
+        return Err(p.unsupported(system_url, i));
+    }
+    Ok(Some(p.inc))
+}
+
+/// [`apply_stored_filters_pg`] plus what the stored property rows alone cannot
+/// answer; the SQLite twin is `apply_compose_filters`.
+async fn apply_compose_filters_pg(
+    client: &super::PgClient,
+    meta: &super::PgMeta,
+    system_url: &str,
+    system_id: &str,
+    inc: &serde_json::Value,
+) -> Result<Option<Vec<ExpansionContains>>, HtsError> {
+    use crate::backends::known_props::{self, KNOWN_PROPERTY_CODES, KnownFacts};
+
+    let Some(prepared) = prepare_filters(client, meta, system_url, system_id, inc).await? else {
+        return Ok(None);
+    };
+    let inc = &prepared;
+    let respelled = respell_case_insensitive(client, meta, system_url, system_id, inc).await?;
+    let inc = respelled.as_ref().unwrap_or(inc);
+    let Some(filters) = inc["filter"].as_array() else {
+        return Ok(None);
+    };
+    let (known, stored): (Vec<_>, Vec<_>) = filters
+        .iter()
+        .cloned()
+        .partition(known_props::is_known_filter);
+    if known.is_empty() {
+        return apply_stored_filters_pg(client, meta, system_url, system_id, inc).await;
+    }
+
+    let mut aliases: known_props::Aliases = Default::default();
+    for (slot, code) in aliases.iter_mut().zip(KNOWN_PROPERTY_CODES) {
+        *slot = cs_property_local_codes(client, meta, system_url, code).await;
+    }
+    let all: Vec<&str> = aliases.iter().flatten().map(String::as_str).collect();
+    let rows = client
+        .cq(
+            "SELECT c.code, c.display, cp.property, cp.value
+               FROM concept_properties cp
+               JOIN concepts c ON c.id = cp.concept_id
+              WHERE c.system_id = $1 AND cp.property = ANY($2::text[])",
+            &[&system_id, &all],
+        )
+        .await
+        .map_err(|e| HtsError::StorageError(error_chain(&e)))?;
+    let facts = KnownFacts::from_rows(
+        rows.iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3))),
+        &aliases,
+    );
+
+    let contains = |(code, display): (String, Option<String>)| ExpansionContains {
+        system: system_url.to_owned(),
+        version: None,
+        code,
+        display,
+        is_abstract: None,
+        inactive: None,
+        designations: vec![],
+        properties: vec![],
+        extensions: vec![],
+        contains: vec![],
+    };
+    let mut candidates: Vec<ExpansionContains> = if stored.is_empty() {
+        match facts.bounded_matches(&known)? {
+            Some(matches) => return Ok(Some(matches.into_iter().map(contains).collect())),
+            None => {
+                let mut all =
+                    pg_filter_property_ne(client, meta, system_url, system_id, "", "").await?;
+                all.sort();
+                all.into_iter().map(contains).collect()
+            }
+        }
+    } else {
+        let mut inc = inc.clone();
+        inc["filter"] = serde_json::Value::Array(stored);
+        apply_stored_filters_pg(client, meta, system_url, system_id, &inc)
+            .await?
+            .unwrap_or_default()
+    };
+    let mut keep = Vec::with_capacity(candidates.len());
+    for c in &candidates {
+        keep.push(facts.matches(&c.code, &known)?);
+    }
+    let mut keep = keep.into_iter();
+    candidates.retain(|_| keep.next().unwrap_or(false));
+    Ok(Some(candidates))
+}
+
+/// For a case-insensitive CodeSystem, `inc` with the codes it names spelled as
+/// the CodeSystem spells them; `None` when nothing changes. SQLite twin of the
+/// same name.
+async fn respell_case_insensitive(
+    client: &super::PgClient,
+    meta: &super::PgMeta,
+    system_url: &str,
+    system_id: &str,
+    inc: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, HtsError> {
+    use crate::backends::known_props::{codes_in_include, respell_include};
+    let codes = codes_in_include(inc);
+    if codes.is_empty() || !cs_is_case_insensitive(client, meta, system_url).await {
+        return Ok(None);
+    }
+    let stored = stored_spellings(client, system_id, &codes).await?;
+    let mut inc = inc.clone();
+    respell_include(&mut inc, &stored);
+    Ok(Some(inc))
+}
 
 /// Apply `compose.include[].filter[]` (or `compose.exclude[].filter[]`) to
 /// produce the set of concepts the filter chain matches in the underlying
@@ -2902,89 +3279,19 @@ async fn pg_expand_vs_reference(
 /// - `regex`: whole-value match against `code`, `display` or a named property,
 ///   evaluated in Rust with the `regex` crate.
 ///
-/// Unsupported ops (`descendent-of`, `descendant-of`, `generalizes`, `in`
-/// multi-value, `not-in`, `exists`, `child-of`, …) currently emit a
-/// `tracing::warn!` and contribute an empty set to the AND, which collapses
-/// the include. TODO: parity — these are handled in SQLite via
-/// [`crates::hts::backends::sqlite::value_set::apply_compose_filters`].
-async fn apply_compose_filters_pg(
+/// Filters nothing here answers were refused by [`prepare_filters`].
+async fn apply_stored_filters_pg(
     client: &super::PgClient,
     meta: &super::PgMeta,
     system_url: &str,
     system_id: &str,
     inc: &serde_json::Value,
 ) -> Result<Option<Vec<ExpansionContains>>, HtsError> {
-    let filters_raw = match inc["filter"].as_array() {
+    let filters: &[serde_json::Value] = match inc["filter"].as_array() {
         Some(f) if !f.is_empty() => f,
         _ => return Ok(None),
     };
 
-    // Normalise R4-encoded filter ops. The R5→R4 ValueSet converter clears
-    // `op` when the operator has no R4 enum value (CHILDOF, DESCENDENTLEAF)
-    // and stashes the original code in a cross-version extension. Restore
-    // the op from `_op.extension[]` (HAPI converter canonical placement) or
-    // `filter.extension[]` (legacy clients) before dispatch — drives the IG
-    // `simple-expand-child-of` "R5/R4 transformation" test that arrives with
-    // `op=null` when the server reports fhirVersion=4.x.
-    //
-    // Mirrors sqlite/value_set.rs:3812-3871.
-    const EXT_FILTER_OP_URL: &str =
-        "http://hl7.org/fhir/5.0/StructureDefinition/extension-ValueSet.compose.include.filter.op";
-    fn find_filter_op_extension(exts: &serde_json::Value) -> Option<&str> {
-        exts.as_array()?.iter().find_map(|ext| {
-            let url = ext.get("url").and_then(|v| v.as_str())?;
-            if url == EXT_FILTER_OP_URL {
-                ext.get("valueCode").and_then(|v| v.as_str())
-            } else {
-                None
-            }
-        })
-    }
-    let filters_owned: Vec<serde_json::Value> = filters_raw
-        .iter()
-        .map(|f| {
-            let mut f = f.clone();
-            let needs_recovery = f
-                .get("op")
-                .and_then(|v| v.as_str())
-                .map(str::is_empty)
-                .unwrap_or(true);
-            if needs_recovery {
-                let recovered = f
-                    .get("_op")
-                    .and_then(|primitive| primitive.get("extension"))
-                    .and_then(find_filter_op_extension)
-                    .map(str::to_owned)
-                    .or_else(|| {
-                        f.get("extension")
-                            .and_then(find_filter_op_extension)
-                            .map(str::to_owned)
-                    });
-                if let Some(code) = recovered {
-                    f["op"] = serde_json::Value::String(code);
-                }
-            }
-            crate::backends::apply_vsac_op_modifier(&mut f);
-            f
-        })
-        .collect();
-    let filters: &[serde_json::Value] = &filters_owned;
-
-    // `filter.value` is mandatory; reject a missing or empty one up front with
-    // the IG `errors/broken-filter` wording (same check as SQLite).
-    for f in filters {
-        let value_present = f
-            .get("value")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.is_empty());
-        if !value_present {
-            let property = f["property"].as_str().unwrap_or("");
-            let op = f["op"].as_str().unwrap_or("");
-            return Err(HtsError::VsInvalid(format!(
-                "The system {system_url} filter with property = {property}, op = {op} has no value"
-            )));
-        }
-    }
     // Regex patterns are compiled before anything runs, so an invalid one is
     // a vs-invalid error whatever the other filters select (SQLite compiles
     // them in its last phase even when the candidate set is already empty).
@@ -3001,24 +3308,6 @@ async fn apply_compose_filters_pg(
         let property = f["property"].as_str().unwrap_or("");
         let op = f["op"].as_str().unwrap_or("");
         let value = f["value"].as_str().unwrap_or("");
-
-        // The hierarchy operators apply to the concept itself: SQLite only
-        // accepts `property` = `concept` / `code` for them and treats any
-        // other property as an unsupported filter, i.e. an empty set.
-        if matches!(
-            op,
-            "is-a" | "descendent-of" | "generalizes" | "child-of" | "is-not-a"
-        ) && property != "concept"
-            && property != "code"
-        {
-            tracing::warn!(
-                property,
-                op,
-                "Unsupported compose filter — treating as empty set"
-            );
-            result = Some(HashSet::new());
-            continue;
-        }
 
         // `constraint = <ECL>`: evaluate the expression (SNOMED CT ECL, or the
         // HTS alphanumeric-code extension), narrowing an earlier filter's
@@ -3132,7 +3421,7 @@ async fn apply_compose_filters_pg(
                 all.retain(|(c, _)| !subtree.contains(c));
                 all
             }
-            "regex" => pg_filter_regex(client, system_id, property, value).await?,
+            "regex" => pg_filter_regex(client, system_url, system_id, property, value).await?,
             // Single-value `not-in` reduces to `!=`; both return concepts
             // whose property is NOT this value (concepts without the
             // property pass). Drives notSelectable-prop-out* IG fixtures.
@@ -3167,18 +3456,9 @@ async fn apply_compose_filters_pg(
                 }
             }
             other => {
-                // TODO: parity — SQLite also handles descendent-of/generalizes/
-                // exists/multi-value-in. Treat them as empty set so the
-                // include collapses (rather than panicking or accidentally
-                // returning every concept).
-                tracing::warn!(
-                    system_url,
-                    property,
-                    op = other,
-                    value,
-                    "PG compose filter op not yet supported — treating as empty set"
-                );
-                Vec::new()
+                return Err(HtsError::Internal(format!(
+                    "compose filter {property} {other} was not checked before evaluation"
+                )));
             }
         };
 
@@ -3323,7 +3603,7 @@ async fn pg_loinc_filter_values(
              UNION
              SELECT c.code FROM concept_designations d
                JOIN concepts c ON c.id = d.concept_id
-              WHERE lower(d.value) = lower($2)
+              WHERE lower(d.value) = lower($2) AND d.use_code IS NULL
                 AND c.system_id = $1 AND c.code >= 'LP' AND c.code < 'LQ'
              ORDER BY 1",
             &[&system_id, &name],
@@ -3740,6 +4020,7 @@ mod regex_filter_tests {
 /// of that property; a concept is kept when any of its values matches.
 async fn pg_filter_regex(
     client: &super::PgClient,
+    system_url: &str,
     system_id: &str,
     property: &str,
     value: &str,
@@ -3753,8 +4034,8 @@ async fn pg_filter_regex(
         RegexFilterTarget::Code => {
             client
                 .query_raw(
-                    "SELECT c.code, c.display, NULL::text FROM concepts c
-                      WHERE c.system_id = $1",
+                    "SELECT c.code, c.display, NULL::text, NULL::text FROM concepts c
+                      WHERE c.system_id = $1 ORDER BY c.code",
                     [system_id],
                 )
                 .await
@@ -3762,16 +4043,30 @@ async fn pg_filter_regex(
         RegexFilterTarget::Display => {
             client
                 .query_raw(
-                    "SELECT c.code, c.display, NULL::text FROM concepts c
+                    "SELECT c.code, c.display, NULL::text, NULL::text FROM concepts c
                       WHERE c.system_id = $1 AND c.display IS NOT NULL",
                     [system_id],
+                )
+                .await
+        }
+        // A LOINC property that names a Part also matches on that Part's
+        // display (the fourth column).
+        RegexFilterTarget::Property if crate::loinc_filters::names_parts(system_url, property) => {
+            client
+                .query_raw(
+                    "SELECT c.code, c.display, cp.value, p.display
+                       FROM concept_properties cp
+                       JOIN concepts c ON c.id = cp.concept_id AND c.system_id = $1
+                       LEFT JOIN concepts p ON p.system_id = $1 AND p.code = cp.value
+                      WHERE cp.property = $2",
+                    [system_id, property],
                 )
                 .await
         }
         RegexFilterTarget::Property => {
             client
                 .query_raw(
-                    "SELECT c.code, c.display, cp.value
+                    "SELECT c.code, c.display, cp.value, NULL::text
                        FROM concept_properties cp
                        JOIN concepts c ON c.id = cp.concept_id AND c.system_id = $1
                       WHERE cp.property = $2",
@@ -3794,7 +4089,10 @@ async fn pg_filter_regex(
         let code: &str = row.get(0);
         let display: Option<&str> = row.get(1);
         let property_value: Option<&str> = row.get(2);
-        if target.matches(&regex, code, display, property_value)
+        let part_display: Option<&str> = row.get(3);
+        let part_matches = target == RegexFilterTarget::Property
+            && part_display.is_some_and(|d| regex.is_match(d));
+        if (target.matches(&regex, code, display, property_value) || part_matches)
             && (!dedupe || seen.insert(code.to_string()))
         {
             out.push((code.to_string(), display.map(str::to_string)));
@@ -4528,6 +4826,31 @@ async fn is_code_in_cs(client: &super::PgClient, system_url: &str, code: &str) -
     .is_some_and(|r| r.get::<_, bool>(0))
 }
 
+/// The code as `system_url` spells it when that code system declares
+/// `caseSensitive: false` and holds `code` in another case.
+async fn code_in_cs_any_case(
+    client: &super::PgClient,
+    meta: &super::PgMeta,
+    system_url: &str,
+    code: &str,
+) -> Option<String> {
+    if !cs_is_case_insensitive(client, meta, system_url).await {
+        return None;
+    }
+    super::query_text_opt(
+        client,
+        "SELECT c.code FROM concepts c
+         JOIN code_systems s ON s.id = c.system_id
+         WHERE s.url = $1 AND lower(c.code) = lower($2)
+         LIMIT 1",
+        &[&system_url, &code],
+    )
+    .await
+    .ok()
+    .flatten()
+    .map(|r| r.get::<_, String>(0))
+}
+
 /// Like [`is_code_in_cs`] but scoped to a specific stored CS version.
 async fn is_code_in_cs_at_version(
     client: &super::PgClient,
@@ -4578,7 +4901,23 @@ pub(super) async fn cs_property_local_codes(
 ) -> Vec<String> {
     let key = (system_url.to_owned(), canonical.to_owned());
     let codes = super::memo(&meta.prop_codes, key, async {
-        Arc::new(cs_property_local_codes_uncached(client, system_url, canonical).await)
+        Arc::new(cs_property_local_codes_uncached(client, system_url, canonical, false).await)
+    })
+    .await;
+    (*codes).clone()
+}
+
+/// The local codes of `notSelectable`: as [`cs_property_local_codes`], but
+/// without the canonical code itself when the CodeSystem binds that code to
+/// another property (`uri`), as one declared for `…#notSelectableX`.
+pub(super) async fn cs_abstract_property_codes(
+    client: &super::PgClient,
+    meta: &super::PgMeta,
+    system_url: &str,
+) -> Vec<String> {
+    let key = (system_url.to_owned(), "notSelectable#bound".to_owned());
+    let codes = super::memo(&meta.prop_codes, key, async {
+        Arc::new(cs_property_local_codes_uncached(client, system_url, "notSelectable", true).await)
     })
     .await;
     (*codes).clone()
@@ -4588,6 +4927,7 @@ async fn cs_property_local_codes_uncached(
     client: &super::PgClient,
     system_url: &str,
     canonical: &str,
+    strict: bool,
 ) -> Vec<String> {
     let mut codes: Vec<String> = vec![canonical.to_string()];
     let sql = format!(
@@ -4605,6 +4945,17 @@ async fn cs_property_local_codes_uncached(
     if let Some(props) = v.get("property").and_then(|p| p.as_array()) {
         for p in props {
             let uri = p.get("uri").and_then(|u| u.as_str()).unwrap_or("");
+            // The code bound to another concept property (its `uri` names
+            // something else) is not the canonical property.
+            let code = p.get("code").and_then(|c| c.as_str());
+            if strict
+                && code == Some(canonical)
+                && !uri.is_empty()
+                && !uri.ends_with(&suffix)
+                && uri != canonical
+            {
+                codes.retain(|c| c != canonical);
+            }
             if uri.ends_with(&suffix) || uri == canonical {
                 if let Some(local_code) = p.get("code").and_then(|c| c.as_str()) {
                     if !codes.iter().any(|c| c == local_code) {
@@ -4698,7 +5049,7 @@ async fn is_concept_abstract_uncached(
     system_url: &str,
     code: &str,
 ) -> bool {
-    let abstract_codes = cs_property_local_codes(client, meta, system_url, "notSelectable").await;
+    let abstract_codes = cs_abstract_property_codes(client, meta, system_url).await;
     let placeholders = (3..=abstract_codes.len() + 2)
         .map(|i| format!("${i}"))
         .collect::<Vec<_>>()
@@ -5320,7 +5671,7 @@ fn finish_validate_code_response(
                 }
             }
             let not_in_vs_text = format!(
-                "The provided code '{qualified_with_display}' was not found in the value set '{url_with_version}'"
+                "The provided code '{qualified_with_display}' is not in the value set '{url_with_version}'"
             );
             // Code is valid in underlying CS but inactive, and the VS filtered
             // it out — emit the business-rule "valid but not active" error.
@@ -5421,7 +5772,7 @@ fn finish_validate_code_response(
                 let abstract_text =
                     format!("Code '{qualified}' is abstract, and not allowed in this context");
                 let not_in_vs_text = format!(
-                    "The provided code '{qualified}' was not found in the value set '{url_with_version}'"
+                    "The provided code '{qualified}' is not in the value set '{url_with_version}'"
                 );
                 issues.push(crate::types::ValidationIssue {
                     severity: "error".into(),
@@ -5756,6 +6107,10 @@ async fn compose_page_fast_pg(
         }
     }
 
+    // A code listed twice is one member of the value set.
+    let mut seen: HashSet<(String, String)> = HashSet::with_capacity(all_triples.len());
+    all_triples.retain(|(sys, code, _)| seen.insert((sys.clone(), code.clone())));
+
     // Apply exclusions (pure code-based, no DB).
     if let Some(excl) = compose["exclude"].as_array() {
         if !excl.is_empty() {
@@ -5900,130 +6255,6 @@ fn cache_cell(
     Some(cell)
 }
 
-/// One materialised expansion held by [`super::ComposeExpansionCache`],
-/// with a text index built on the first filtered request.
-pub(crate) struct CachedExpansion {
-    codes: Vec<ExpansionContains>,
-    /// Expansion warnings (inline ValueSets), returned with every page.
-    warnings: Vec<String>,
-    /// Implicit ValueSet: text-filtered pages keep expansion order, as
-    /// SQLite's implicit index serves them. Otherwise the hits are ranked
-    /// with [`crate::backends::sort_typeahead_candidates`], as SQLite's
-    /// general path does.
-    implicit: bool,
-    index: std::sync::OnceLock<TextIndex>,
-}
-
-/// Lower-cased `code` / `display` per entry and a trigram → entry posting
-/// index over both — the same matching structure SQLite's in-memory implicit
-/// index uses, so a filter costs O(matches) instead of a scan.
-struct TextIndex {
-    lower: Vec<(String, String)>,
-    trigrams: HashMap<[u8; 3], Box<[u32]>>,
-}
-
-impl TextIndex {
-    fn build(codes: &[ExpansionContains]) -> Self {
-        let lower: Vec<(String, String)> = codes
-            .iter()
-            .map(|c| {
-                (
-                    c.code.to_lowercase(),
-                    c.display.as_deref().unwrap_or("").to_lowercase(),
-                )
-            })
-            .collect();
-        let mut trigrams: HashMap<[u8; 3], Vec<u32>> = HashMap::new();
-        let mut seen: Vec<[u8; 3]> = Vec::with_capacity(64);
-        for (i, (code, display)) in lower.iter().enumerate() {
-            seen.clear();
-            for text in [code.as_bytes(), display.as_bytes()] {
-                for w in text.windows(3) {
-                    let tri = [w[0], w[1], w[2]];
-                    if !seen.contains(&tri) {
-                        seen.push(tri);
-                        trigrams.entry(tri).or_default().push(i as u32);
-                    }
-                }
-            }
-        }
-        TextIndex {
-            lower,
-            trigrams: trigrams
-                .into_iter()
-                .map(|(k, v)| (k, v.into_boxed_slice()))
-                .collect(),
-        }
-    }
-
-    /// Entry indices (ascending) whose lower-cased code or display contains
-    /// `needle` (already lower-cased).
-    fn matches(&self, needle: &str) -> Vec<u32> {
-        let hit = |i: u32| {
-            let (c, d) = &self.lower[i as usize];
-            c.contains(needle) || d.contains(needle)
-        };
-        let bytes = needle.as_bytes();
-        if bytes.len() < 3 {
-            return (0..self.lower.len() as u32).filter(|&i| hit(i)).collect();
-        }
-        let mut lists: Vec<&[u32]> = Vec::new();
-        let mut tris: Vec<[u8; 3]> = Vec::new();
-        for w in bytes.windows(3) {
-            let tri = [w[0], w[1], w[2]];
-            if tris.contains(&tri) {
-                continue;
-            }
-            tris.push(tri);
-            match self.trigrams.get(&tri) {
-                Some(l) => lists.push(l),
-                None => return Vec::new(),
-            }
-        }
-        lists.sort_unstable_by_key(|l| l.len());
-        let mut cand: Vec<u32> = lists[0].to_vec();
-        for l in &lists[1..] {
-            if cand.is_empty() {
-                break;
-            }
-            let (mut a, mut b, mut out) = (0, 0, Vec::with_capacity(cand.len()));
-            while a < cand.len() && b < l.len() {
-                match cand[a].cmp(&l[b]) {
-                    std::cmp::Ordering::Equal => {
-                        out.push(cand[a]);
-                        a += 1;
-                        b += 1;
-                    }
-                    std::cmp::Ordering::Less => a += 1,
-                    std::cmp::Ordering::Greater => b += 1,
-                }
-            }
-            cand = out;
-        }
-        cand.into_iter().filter(|&i| hit(i)).collect()
-    }
-}
-
-impl CachedExpansion {
-    pub(crate) fn new(codes: Vec<ExpansionContains>, implicit: bool) -> Self {
-        CachedExpansion {
-            codes,
-            warnings: Vec::new(),
-            implicit,
-            index: std::sync::OnceLock::new(),
-        }
-    }
-
-    fn with_warnings(mut self, warnings: Vec<String>) -> Self {
-        self.warnings = warnings;
-        self
-    }
-
-    fn index(&self) -> &TextIndex {
-        self.index.get_or_init(|| TextIndex::build(&self.codes))
-    }
-}
-
 /// The text-filtered, ordered list (tree mode): substring match on code or
 /// display, ranked unless the expansion is implicit.
 fn filter_and_rank(
@@ -6046,71 +6277,6 @@ fn filter_and_rank(
         crate::backends::sort_typeahead_candidates(&mut hits, &lower);
     }
     hits
-}
-
-/// Apply the request's text filter, ordering, size cap and `offset`/`count`
-/// to a materialised expansion — SQLite's semantics for each:
-///
-/// * filter: case-insensitive substring of code or display; implicit
-///   expansions keep their order, others are typeahead-ranked;
-/// * `total` is the exact number of (filtered) matches;
-/// * without `count`, more than `max_expansion_size` (filtered) codes is
-///   TooCostly — checked on every request, cache hits included.
-fn serve_from_cached(
-    cached: &CachedExpansion,
-    req: &ExpandRequest,
-) -> Result<ExpandResponse, HtsError> {
-    let offset = req.offset.unwrap_or(0) as usize;
-    let count = req.count.map(|c| c as usize).unwrap_or(usize::MAX);
-    let (total, page): (usize, Vec<ExpansionContains>) = match req.filter.as_deref() {
-        None => (
-            cached.codes.len(),
-            cached
-                .codes
-                .iter()
-                .skip(offset)
-                .take(count)
-                .cloned()
-                .collect(),
-        ),
-        Some(f) => {
-            let lower = f.to_lowercase();
-            let hits = cached.index().matches(&lower);
-            let total = hits.len();
-            if cached.implicit {
-                let page = hits
-                    .iter()
-                    .skip(offset)
-                    .take(count)
-                    .map(|&i| cached.codes[i as usize].clone())
-                    .collect();
-                (total, page)
-            } else {
-                let mut ranked: Vec<ExpansionContains> = hits
-                    .iter()
-                    .map(|&i| cached.codes[i as usize].clone())
-                    .collect();
-                crate::backends::sort_typeahead_candidates(&mut ranked, &lower);
-                (total, ranked.into_iter().skip(offset).take(count).collect())
-            }
-        }
-    };
-    if req.count.is_none() {
-        if let Some(cap) = req.max_expansion_size {
-            if total as u64 > u64::from(cap) {
-                return Err(HtsError::TooCostly(format!(
-                    "ValueSet expansion contains {total} codes which exceeds the server \
-                     limit of {cap} (set HTS_MAX_EXPANSION_SIZE to raise it)"
-                )));
-            }
-        }
-    }
-    Ok(ExpandResponse {
-        total: Some(total as u32),
-        offset: req.offset,
-        contains: page,
-        warnings: cached.warnings.clone(),
-    })
 }
 
 /// An inline expansion SQLite caches (no warnings, no `contained[]`, no

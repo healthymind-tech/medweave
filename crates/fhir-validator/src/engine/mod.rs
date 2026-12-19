@@ -568,6 +568,12 @@ impl Validator {
         if effects.resource_rules {
             errors.extend(resource_rules::resource_rule_errors(resource));
         }
+        if let Some(search_parameters) = effects.search_parameters {
+            errors.extend(resource_rules::search_param_type_errors(
+                resource,
+                search_parameters,
+            ));
+        }
         if effects.best_practice {
             errors.extend(narrative::best_practice_warnings(resource));
         }
@@ -603,6 +609,7 @@ impl Validator {
             &mut errors,
         )
         .await;
+        crate::questionnaire::issues(resource, version, effects, &mut errors).await;
         cascade_target_failures(&cascades, &mut errors);
         if timing {
             let resource_type = resource

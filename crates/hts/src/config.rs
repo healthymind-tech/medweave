@@ -535,7 +535,8 @@ pub enum ImportFormat {
     /// NUCC Provider Taxonomy CSV from nucc.org
     #[value(name = "nucc")]
     Nucc,
-    /// FDA National Drug Code Directory (`product.txt` or `ndctext.zip`) — public domain
+    /// FDA National Drug Code Directory (`product.txt`, `ndctext.zip`, or a
+    /// tx.fhir.org NDC database `ndc-YYYYMMDD.db`) — public domain
     #[value(name = "ndc")]
     Ndc,
     /// Plain FHIR Bundle JSON file (.json) containing CodeSystem/ValueSet/ConceptMap resources
@@ -616,6 +617,10 @@ pub fn detect_format(path: &Path) -> Option<ImportFormat> {
     }
     // NDC flat text file distributed directly (e.g. product.txt or ndctext.txt).
     if name == "product.txt" || name.contains("ndctext") {
+        return Some(ImportFormat::Ndc);
+    }
+    // An NDC database as tx.fhir.org builds it (e.g. ndc-20261117.db).
+    if name.starts_with("ndc") && name.ends_with(".db") {
         return Some(ImportFormat::Ndc);
     }
     if name.ends_with(".rrf") {

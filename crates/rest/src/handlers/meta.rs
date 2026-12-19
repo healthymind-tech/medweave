@@ -131,7 +131,7 @@ pub async fn meta_add_handler<S>(
     compartment: PatientCompartment,
     conditional: ConditionalHeaders,
     headers: HeaderMap,
-    FhirResource(body): FhirResource,
+    FhirResource(body, _): FhirResource,
 ) -> RestResult<Response>
 where
     S: ResourceStorage + SearchProvider + Send + Sync,
@@ -161,7 +161,7 @@ pub async fn meta_delete_handler<S>(
     compartment: PatientCompartment,
     conditional: ConditionalHeaders,
     headers: HeaderMap,
-    FhirResource(body): FhirResource,
+    FhirResource(body, _): FhirResource,
 ) -> RestResult<Response>
 where
     S: ResourceStorage + SearchProvider + Send + Sync,

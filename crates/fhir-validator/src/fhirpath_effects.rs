@@ -225,6 +225,180 @@ impl ConstraintEvaluator for FhirPathConstraintEvaluator {
     ) -> Box<dyn ConstraintSession + 'a> {
         Box::new(TypedSession::new(self, resource, version))
     }
+
+    fn expressions<'a>(
+        &'a self,
+        response: &'a Value,
+        questionnaire: &'a Value,
+        version: FhirVersion,
+    ) -> Option<Box<dyn crate::questionnaire::Expressions + 'a>> {
+        Some(Box::new(ResponseExpressions {
+            evaluator: self,
+            response,
+            questionnaire,
+            version,
+            contexts: OnceLock::new(),
+        }))
+    }
+}
+
+/// The expressions of one Questionnaire over one response to it. Both are
+/// parsed into the typed model on first use only.
+struct ResponseExpressions<'a> {
+    evaluator: &'a FhirPathConstraintEvaluator,
+    response: &'a Value,
+    questionnaire: &'a Value,
+    version: FhirVersion,
+    /// The contexts of the response and the Questionnaire.
+    contexts: OnceLock<Result<(EvaluationContext, EvaluationContext), String>>,
+}
+
+/// Variables every evaluation has.
+const SYSTEM_VARIABLES: [&str; 7] = [
+    "sct",
+    "loinc",
+    "ucum",
+    "resource",
+    "rootResource",
+    "context",
+    "us-zip",
+];
+
+/// The `%name`s `expression` uses outside its string literals, without the
+/// quoted ones (`%\`vs-...\``) and those it defines itself.
+fn external_names(expression: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut chars = expression.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' | '`' | '"' => {
+                while let Some(inner) = chars.next() {
+                    if inner == '\\' {
+                        chars.next();
+                    } else if inner == c {
+                        break;
+                    }
+                }
+            }
+            '%' => {
+                let mut name = String::new();
+                while let Some(n) = chars.next_if(|n| n.is_alphanumeric() || *n == '_' || *n == '-')
+                {
+                    name.push(n);
+                }
+                // `-` only belongs to `%us-zip`.
+                if name != "us-zip"
+                    && let Some((before, _)) = name.split_once('-')
+                {
+                    name = before.to_string();
+                }
+                if !name.is_empty() && !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            _ => {}
+        }
+    }
+    names.retain(|n| !expression.contains(&format!("defineVariable('{n}'")));
+    names
+}
+
+impl ResponseExpressions<'_> {
+    fn node(&self, path: &str, context: &EvaluationContext) -> Result<EvaluationResult, String> {
+        match path.split_once('.') {
+            Some((_, relative)) => NodeCache::default()
+                .focus(relative, context)
+                .cloned()
+                .map_err(|e| e.to_string()),
+            None => Ok(context
+                .this
+                .as_deref()
+                .cloned()
+                .unwrap_or(EvaluationResult::Empty)),
+        }
+    }
+}
+
+impl crate::questionnaire::Expressions for ResponseExpressions<'_> {
+    fn evaluate(
+        &self,
+        focus: &str,
+        item: Option<&str>,
+        variables: &[(String, String)],
+        expression: &str,
+    ) -> Result<bool, String> {
+        let contexts = self.contexts.get_or_init(|| {
+            let context = |resource| {
+                parse_typed(resource, self.version).map(|typed| EvaluationContext::new(vec![typed]))
+            };
+            Ok((context(self.response)?, context(self.questionnaire)?))
+        });
+        let (response, questionnaire) = contexts.as_ref().map_err(Clone::clone)?;
+        let mut context = response.clone();
+        let mut known: Vec<&str> = SYSTEM_VARIABLES.to_vec();
+        context.set_variable_result("%questionnaire", self.node("Questionnaire", questionnaire)?);
+        known.push("questionnaire");
+        if let Some(item) = item {
+            context.set_variable_result("%qitem", self.node(item, questionnaire)?);
+            known.push("qitem");
+        }
+        let missing = |expression: &str, known: &[&str]| {
+            let names: Vec<String> = external_names(expression)
+                .into_iter()
+                .filter(|n| !known.contains(&n.as_str()))
+                .map(|n| format!("%{n}"))
+                .collect();
+            (!names.is_empty()).then(|| {
+                format!(
+                    "it refers to {}, which {} not available when validating a QuestionnaireResponse on its own",
+                    names.join(", "),
+                    if names.len() == 1 { "is" } else { "are" },
+                )
+            })
+        };
+        // In order: a variable may use the ones before it. One that cannot be
+        // evaluated is not available to what uses it.
+        for (name, code) in variables {
+            let value = match missing(code, &known) {
+                Some(_) => None,
+                None => self.evaluator.ast(code).ok().and_then(|ast| {
+                    helios_fhirpath::evaluator::evaluate(&ast, &context, None).ok()
+                }),
+            };
+            match value {
+                Some(value) => {
+                    // The evaluator keeps external constants under `%name`.
+                    context.set_variable_result(&format!("%{name}"), value);
+                    known.push(name);
+                }
+                None => known.retain(|k| k != name),
+            }
+        }
+        if let Some(why) = missing(expression, &known) {
+            return Err(why);
+        }
+        // The response itself is the context's own root, as for a
+        // resource's invariants (`evaluate_at`).
+        let focus = match focus.contains('.') {
+            true => Some(self.node(focus, response)?),
+            false => None,
+        };
+        let ast = self.evaluator.ast(expression)?;
+        let result = helios_fhirpath::evaluator::evaluate(&ast, &context, focus.as_ref())
+            .map_err(|e| e.to_string())?;
+        // As the HL7 validator's `evaluateToBoolean`: nothing is false, one
+        // value that is no boolean is true.
+        Ok(match result {
+            EvaluationResult::Empty => false,
+            EvaluationResult::Boolean(b, ..) => b,
+            EvaluationResult::Collection { items, .. } => match items.as_slice() {
+                [] => false,
+                [EvaluationResult::Boolean(b, ..)] => *b,
+                _ => true,
+            },
+            _ => true,
+        })
+    }
 }
 
 /// One resource's evaluations: the typed parse (and its conversion into the
@@ -642,6 +816,18 @@ fn evaluate_at(
     let path = scope.path;
     let relative = path.split_once('.').map(|(_, rest)| rest).unwrap_or("");
     if relative.is_empty() {
+        // At the root `%context` is the resource itself.
+        let rooted;
+        let context = if scope.expression.contains("%context")
+            && let Some(this) = context.this.as_deref()
+        {
+            let mut c = context.clone();
+            c.set_variable_result("context", this.clone());
+            rooted = c;
+            &rooted
+        } else {
+            context
+        };
         return match helios_fhirpath::evaluator::evaluate(ast, context, None) {
             Ok(result) => coerce(result, scope.empty_fails),
             Err(e) => evaluation_error(&e),
@@ -726,6 +912,17 @@ fn evaluate_at(
 fn effective_expression<'a>(id: &str, expression: &'a str) -> Cow<'a, str> {
     if id == "txt-2" && expression.trim() == "htmlChecks()" {
         return Cow::Borrowed("htmlChecks2()");
+    }
+    // R4 and R4B publish que-12 as `enableWhen.count() > 2`, against its own
+    // text ("more than one enableWhen"); the HL7 validator reads `> 1`.
+    if id == "que-12" && expression.contains("enableWhen.count() > 2") {
+        return Cow::Owned(expression.replace("enableWhen.count() > 2", "enableWhen.count() > 1"));
+    }
+    // R4 publishes que-7 as `answer is Boolean`: the System type, which a
+    // FHIR `answerBoolean` is not, so every `exists` condition failed. R4B
+    // on read `answer is boolean`, as the HL7 validator judges R4 too.
+    if id == "que-7" && expression.contains("answer is Boolean") {
+        return Cow::Owned(expression.replace("answer is Boolean", "answer is boolean"));
     }
     if expression.contains(".as(") {
         return Cow::Owned(expression.replace(".as(", ".ofType("));
