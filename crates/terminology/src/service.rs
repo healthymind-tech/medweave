@@ -228,6 +228,15 @@ pub enum TxError {
     Status { status: u16, message: String },
     #[error("terminology response could not be decoded: {0}")]
     Decode(String),
+    /// A 2xx response body was larger than the transport's limit and was not
+    /// read in full (`HFS_TERMINOLOGY_MAX_RESPONSE_BYTES`, upstream #3367).
+    #[error(
+        "terminology response is larger than the {limit}-byte limit (HFS_TERMINOLOGY_MAX_RESPONSE_BYTES)"
+    )]
+    ResponseTooLarge {
+        /// The limit, in decoded bytes.
+        limit: u64,
+    },
 }
 
 impl TxError {
@@ -237,7 +246,7 @@ impl TxError {
         match self {
             TxError::Unavailable(_) | TxError::Timeout(_) => true,
             TxError::Status { status, .. } => matches!(status, 429 | 502 | 503 | 504),
-            TxError::Disabled | TxError::Decode(_) => false,
+            TxError::Disabled | TxError::Decode(_) | TxError::ResponseTooLarge { .. } => false,
         }
     }
 }

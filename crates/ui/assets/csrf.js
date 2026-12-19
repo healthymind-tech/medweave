@@ -2,9 +2,10 @@
 //
 // With console sign-in on, every state-changing request made with the
 // session cookie must carry the session's synchronizer token. The server
-// sets it in the `hfs_csrf` cookie (SameSite=Strict, readable by this
-// page only) and checks it against the session it stored — the cookie is
-// just how the token reaches this script. This file attaches it to:
+// sets it in the `__Host-hfs_csrf` cookie over HTTPS, `hfs_csrf` over plain
+// HTTP (SameSite=Strict, readable by this page only), and checks it against
+// the session it stored — the cookie is just how the token reaches this
+// script. The `__Host-` one wins when both are present. This file attaches it to:
 //   * htmx requests        → X-CSRF-Token header
 //   * fetch() to this site → X-CSRF-Token header (non-GET/HEAD)
 //   * plain <form method=post> submissions → hidden `_csrf` field
@@ -12,7 +13,9 @@
 (function () {
   "use strict";
   function token() {
-    var m = document.cookie.match(/(?:^|;\s*)hfs_csrf=([^;]+)/);
+    var m =
+      document.cookie.match(/(?:^|;\s*)__Host-hfs_csrf=([^;]+)/) ||
+      document.cookie.match(/(?:^|;\s*)hfs_csrf=([^;]+)/);
     return m ? decodeURIComponent(m[1]) : "";
   }
   function sameOrigin(url) {

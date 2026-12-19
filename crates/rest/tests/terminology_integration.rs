@@ -247,6 +247,43 @@ fn entry_ids(body: &Value) -> Vec<String> {
     ids
 }
 
+/// Checks the searchset to carry one `incomplete` warning outcome naming
+/// `param` as dropped because its expansion failed (upstream #3466), without
+/// the terminology server's address.
+fn assert_dropped_outcome(body: &Value, param: &str) {
+    let outcomes = entries_with_mode(body, "outcome");
+    let dropped: Vec<&Value> = outcomes
+        .iter()
+        .flat_map(|e| e["resource"]["issue"].as_array().into_iter().flatten())
+        .filter(|issue| {
+            issue["diagnostics"]
+                .as_str()
+                .or_else(|| issue["details"]["text"].as_str())
+                .is_some_and(|t| t.contains("terminology expansion failed"))
+        })
+        .collect();
+    assert_eq!(dropped.len(), 1, "{body}");
+    let issue = dropped[0];
+    assert_eq!(issue["severity"], "warning", "{issue}");
+    assert_eq!(issue["code"], "incomplete", "{issue}");
+    let text = issue.to_string();
+    assert!(text.contains(&format!("{param}=")), "{param}: {text}");
+    assert!(!text.contains("19999"), "{text}");
+}
+
+/// Entries of a searchset Bundle whose `search.mode` is `mode`.
+fn entries_with_mode<'a>(body: &'a Value, mode: &str) -> Vec<&'a Value> {
+    body["entry"]
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|e| e["search"]["mode"] == mode)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The named parameter of the `n`th `$expand` request the mock saw.
 fn request_param(requests: &Arc<Mutex<Vec<Value>>>, n: usize, name: &str) -> Option<Value> {
     requests.lock().unwrap()[n]["parameter"]
@@ -405,14 +442,15 @@ async fn test_in_modifier_fails_closed_on_hts_unavailable() {
         let issue = body["issue"][0].to_string();
         assert!(issue.contains("could not be reached"), "{key}: {issue}");
         assert!(
-            issue.contains("'code' "),
+            issue.contains(&format!("'{key}'")),
             "{key} names the parameter: {issue}"
         );
         // Nothing about the server's address leaks.
         assert!(!issue.contains("19999"), "{key}: {issue}");
     }
 
-    // Opt-in fail-open: the parameter is dropped, the rest of the search runs.
+    // Opt-in fail-open: the parameter is dropped, the rest of the search runs,
+    // and the searchset says which parameter was dropped (upstream #3466).
     let server = server_with_policy("open");
     seed_observations(&server, &["1234-5"]).await;
     let response = server
@@ -421,7 +459,38 @@ async fn test_in_modifier_fails_closed_on_hts_unavailable() {
         .add_query_param("status", "final")
         .await;
     assert_eq!(response.status_code(), StatusCode::OK);
-    assert_eq!(entry_ids(&response.json()), ["o-1234-5"]);
+    let body: Value = response.json();
+    let matches: Vec<&str> = entries_with_mode(&body, "match")
+        .iter()
+        .map(|e| e["resource"]["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(matches, ["o-1234-5"], "{body}");
+    assert_dropped_outcome(&body, "code:in");
+
+    // `_summary=count` has no entry list: the count alone, no outcome.
+    let response = server
+        .get("/Observation")
+        .add_query_param("code:in", "http://example.org/vs")
+        .add_query_param("_summary", "count")
+        .await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    let body: Value = response.json();
+    assert_eq!(body["total"], 1, "{body}");
+    assert!(body.get("entry").is_none(), "{body}");
+
+    // `Prefer: handling=strict` does not let the filter be dropped: the
+    // search fails as under `closed`.
+    let response = server
+        .get("/Observation")
+        .add_query_param("code:in", "http://example.org/vs")
+        .add_header(
+            axum::http::HeaderName::from_static("prefer"),
+            axum::http::HeaderValue::from_static("handling=strict"),
+        )
+        .await;
+    assert_eq!(response.status_code(), StatusCode::SERVICE_UNAVAILABLE);
+    let issue = response.json::<Value>()["issue"][0].to_string();
+    assert!(issue.contains("could not be reached"), "{issue}");
 
     // Opt-in match-nothing.
     let server = server_with_policy("empty");
@@ -1266,8 +1335,7 @@ async fn test_chained_in_modifier_fails_closed_on_hts_unavailable() {
             "{key}"
         );
         let issue = response.json::<Value>()["issue"][0].to_string();
-        let display = key.trim_end_matches(":in");
-        assert!(issue.contains(&format!("'{display}'")), "{key}: {issue}");
+        assert!(issue.contains(&format!("'{key}'")), "{key}: {issue}");
     }
 
     // Opt-in fail-open: the chained parameter is dropped.
@@ -1310,9 +1378,30 @@ async fn test_chained_in_modifier_fails_closed_on_hts_unavailable() {
         assert_eq!(response.status_code(), StatusCode::OK, "{key}");
         let body: Value = response.json();
         assert_eq!(
-            body["entry"].as_array().map_or(0, Vec::len),
+            entries_with_mode(&body, "match").len(),
             expected,
             "{key}: {body}"
+        );
+        // The searchset names the dropped chained parameter as the client
+        // wrote it (upstream #3466).
+        assert_dropped_outcome(&body, key);
+
+        // Under `Prefer: handling=strict` the chained filter is not dropped.
+        let mut request = server
+            .get(&format!("/{resource_type}"))
+            .add_query_param(key, "http://example.org/vs")
+            .add_header(
+                axum::http::HeaderName::from_static("prefer"),
+                axum::http::HeaderValue::from_static("handling=strict"),
+            );
+        if let Some((k, v)) = other {
+            request = request.add_query_param(k, v);
+        }
+        let response = request.await;
+        assert_eq!(
+            response.status_code(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{key}"
         );
     }
 }

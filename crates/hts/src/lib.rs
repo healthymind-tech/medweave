@@ -59,6 +59,7 @@ macro_rules! dispatch_tx {
 }
 
 pub mod admin;
+mod allowed_hosts;
 pub mod audit;
 pub mod backends;
 pub(crate) mod bcp13;

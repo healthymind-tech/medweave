@@ -59,6 +59,7 @@ pub(crate) async fn process_subsumes<B: TerminologyBackend>(
     state: &AppState<B>,
     params: Vec<Value>,
 ) -> Result<Value, HtsError> {
+    super::params::ensure_scalar_params_within_limit(&params)?;
     // `system=X|V` → `system=X` + `version=V` (see `normalize_canonical_params`).
     let mut params = params;
     normalize_canonical_params(&mut params, "system", Some("version"))?;

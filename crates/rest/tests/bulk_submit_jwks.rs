@@ -16,7 +16,9 @@ use helios_auth::{AuthConfig, AuthError, AuthProvider, Principal};
 use helios_persistence::TenantId;
 use helios_persistence::backends::sqlite::SqliteBackend;
 use helios_persistence::core::FileTokenProvider;
-use helios_rest::bulk_submit_oauth::{JwtClientCredentialsTokenProvider, ProviderTenants};
+use helios_rest::bulk_submit_oauth::{
+    ClientTimeouts, JwtClientCredentialsTokenProvider, ProviderTenants, TrustedProviders,
+};
 use helios_rest::config::BulkSubmitConfig;
 use helios_rest::{AuthMiddlewareState, ServerConfig};
 use serde_json::{Value, json};
@@ -108,8 +110,8 @@ fn app(bulk_submit: BulkSubmitConfig) -> axum::Router {
         audit_exclusion_filter: ExclusionFilter::new(vec![]),
         tenant_url_routing: false,
         sessions: None,
-        admin: None,
         public_base_url: "http://localhost:8080".to_string(),
+        admin: None,
     });
     helios_rest::create_app_with_auth(
         backend,
@@ -279,16 +281,15 @@ async fn the_served_key_verifies_the_assertion_the_provider_sends() {
     let hfs_app = app(bulk_submit(Some(TEST_ES384_PEM), "ES384"));
     tokio::spawn(async move { axum::serve(hfs, hfs_app).await.unwrap() });
 
-    let provider = JwtClientCredentialsTokenProvider::new("hfs-client", TEST_ES384_PEM, "ES384")
-        .expect("valid ES384 key")
-        .with_outbound_policy(helios_endpoints::OutboundPolicy::parse(
-            "127.0.0.1,localhost",
-        ))
-        .unwrap()
-        .with_provider_tenants(
-            ProviderTenants::parse([format!("{idp_base}=t")]).expect("origin parses"),
-        )
-        .unwrap();
+    let provider = JwtClientCredentialsTokenProvider::new_with(
+        "hfs-client",
+        TEST_ES384_PEM,
+        "ES384",
+        TrustedProviders::default().allowing_private_networks(true),
+        ProviderTenants::parse([format!("{idp_base}=t")]).expect("origin parses"),
+        ClientTimeouts::default(),
+    )
+    .expect("valid ES384 key");
     let token = provider
         .token(
             &TenantId::new("t"),

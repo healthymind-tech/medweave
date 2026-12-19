@@ -213,6 +213,7 @@ pub async fn import_tgz(
                 total.errors.extend(stats.errors);
                 total.warnings.extend(stats.warnings);
                 total.conflicts += stats.conflicts;
+                total.refused.extend(stats.refused);
             }
 
             let new_concepts = total.concepts - concepts_before;

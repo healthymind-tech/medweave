@@ -42,9 +42,11 @@ tokio::task_local! {
 /// with one, the service credential ignored the user's endpoint role.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsoleSessionCredential {
-    /// `hfs_console=…` (only the session cookie, never the others).
+    /// `__Host-hfs_console=…` or `hfs_console=…`, as the request carried it
+    /// (only the session cookie, never the others).
     cookie: String,
-    /// The session's CSRF token (`hfs_csrf`), sent as `X-CSRF-Token` with
+    /// The session's CSRF token (`__Host-hfs_csrf` / `hfs_csrf`), sent as
+    /// `X-CSRF-Token` with
     /// the self-call's `Origin` so its writes pass the console write checks.
     csrf: Option<String>,
 }
@@ -52,15 +54,10 @@ pub struct ConsoleSessionCredential {
 impl ConsoleSessionCredential {
     /// The credential of a request carrying a console session cookie.
     pub fn from_headers(headers: &axum::http::HeaderMap) -> Option<Self> {
-        let session =
-            helios_auth::cookie_value(headers, helios_admin_auth::console::SESSION_COOKIE)?;
-        if session.is_empty() {
-            return None;
-        }
+        let (name, session) = helios_admin_auth::console::session_cookie(headers)?;
         Some(Self {
-            cookie: format!("{}={session}", helios_admin_auth::console::SESSION_COOKIE),
-            csrf: helios_auth::cookie_value(headers, helios_admin_auth::console::CSRF_COOKIE)
-                .filter(|t| !t.is_empty()),
+            cookie: format!("{name}={session}"),
+            csrf: helios_admin_auth::console::csrf_cookie(headers),
         })
     }
 

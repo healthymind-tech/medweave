@@ -175,6 +175,12 @@ pub struct AuthConfig {
     /// The IdP's end-session (RP-initiated logout) endpoint. Discovered from
     /// `.well-known/openid-configuration` when unset.
     pub smart_end_session_endpoint: Option<String>,
+    /// Refuses a token that carries no tenant claim
+    /// (`HFS_AUTH_REQUIRE_TENANT_CLAIM`, default `false`), instead of letting
+    /// the request fall back to the default tenant. A token whose resource
+    /// and operation scopes are all `system/` scopes is exempt
+    /// ([`ScopeSet::is_system_only`](crate::ScopeSet::is_system_only)).
+    pub require_tenant_claim: bool,
 }
 
 /// Returns `url` without anything that can carry a credential: userinfo,
@@ -253,6 +259,7 @@ impl std::fmt::Debug for AuthConfig {
             web_scopes,
             web_cookie_secure,
             smart_end_session_endpoint,
+            require_tenant_claim,
         } = self;
         let url = |value: &Option<String>| value.as_deref().map(redact_url);
         f.debug_struct("AuthConfig")
@@ -304,6 +311,7 @@ impl std::fmt::Debug for AuthConfig {
                 "smart_end_session_endpoint",
                 &url(smart_end_session_endpoint),
             )
+            .field("require_tenant_claim", require_tenant_claim)
             .finish()
     }
 }
@@ -313,7 +321,7 @@ impl AuthConfig {
     ///
     /// An on/off variable with an unrecognised value reads as the protective
     /// setting (`HFS_AUTH_ENABLED` on, `HFS_UI_LOGIN_COOKIE_SECURE` on), and an
-    /// unrecognised `HFS_AUTH_MODE` as `full`;
+    /// unrecognised `HFS_AUTH_MODE` as `full`, `HFS_AUTH_REQUIRE_TENANT_CLAIM` on;
     /// [`env_value_errors`](Self::env_value_errors) reports each of them.
     pub fn from_env() -> Self {
         let legacy_enabled = helios_env_switch::env_switch_or("HFS_AUTH_ENABLED", false, true);
@@ -416,6 +424,13 @@ impl AuthConfig {
                 true,
             ),
             smart_end_session_endpoint: env::var("HFS_SMART_END_SESSION_ENDPOINT").ok(),
+            // Unrecognised value: the protective setting (claim required);
+            // `env_value_errors` refuses startup on it.
+            require_tenant_claim: helios_env_switch::env_switch_or(
+                "HFS_AUTH_REQUIRE_TENANT_CLAIM",
+                false,
+                true,
+            ),
         }
     }
 
@@ -428,10 +443,14 @@ impl AuthConfig {
     /// that skips this check does not start open. A server should refuse to
     /// start when the list is not empty.
     pub fn env_value_errors() -> Vec<String> {
-        let mut errors: Vec<String> = ["HFS_AUTH_ENABLED", "HFS_UI_LOGIN_COOKIE_SECURE"]
-            .into_iter()
-            .filter_map(helios_env_switch::env_switch_error)
-            .collect();
+        let mut errors: Vec<String> = [
+            "HFS_AUTH_ENABLED",
+            "HFS_UI_LOGIN_COOKIE_SECURE",
+            "HFS_AUTH_REQUIRE_TENANT_CLAIM",
+        ]
+        .into_iter()
+        .filter_map(helios_env_switch::env_switch_error)
+        .collect();
         if let Some(raw) = env::var_os("HFS_AUTH_MODE") {
             match raw.to_str() {
                 None => errors.push(format!(
@@ -529,6 +548,7 @@ impl AuthConfig {
             web_scopes: env.web_scopes.clone(),
             web_cookie_secure: env.web_cookie_secure,
             smart_end_session_endpoint: trimmed(&smart.end_session_endpoint),
+            require_tenant_claim: env.require_tenant_claim,
         }
     }
 
@@ -681,6 +701,7 @@ impl Default for AuthConfig {
             web_scopes: "openid profile email".to_string(),
             web_cookie_secure: true,
             smart_end_session_endpoint: None,
+            require_tenant_claim: false,
         }
     }
 }
@@ -833,6 +854,7 @@ mod tests {
         "HFS_AUTH_FHIR_USER_CLAIM",
         "HFS_AUTH_ALGORITHMS",
         "HFS_AUTH_JWKS_MIN_REFRESH_INTERVAL",
+        "HFS_AUTH_REQUIRE_TENANT_CLAIM",
         "HFS_SMART_TOKEN_ENDPOINT",
         "HFS_SMART_AUTHORIZE_ENDPOINT",
         "HFS_SMART_JWKS_URL",
@@ -868,6 +890,42 @@ mod tests {
             config.allowed_algorithms,
             vec!["RS256", "RS384", "ES256", "ES384"]
         );
+        assert!(!config.require_tenant_claim);
+    }
+
+    /// The tenant-claim requirement is off unless switched on.
+    #[test]
+    fn test_from_env_require_tenant_claim() {
+        let _guard = ENV_LOCK.lock().expect("env lock poisoned");
+        clear_auth_env();
+        assert!(!AuthConfig::from_env().require_tenant_claim);
+        assert!(!AuthConfig::default().require_tenant_claim);
+
+        for on in ["true", "TRUE", "1", "yes", "on", " true "] {
+            unsafe { env::set_var("HFS_AUTH_REQUIRE_TENANT_CLAIM", on) };
+            assert!(AuthConfig::from_env().require_tenant_claim, "{on:?}");
+            assert!(AuthConfig::env_value_errors().is_empty(), "{on:?}");
+        }
+        for off in ["false", "0", "no", "off", "", "  "] {
+            unsafe { env::set_var("HFS_AUTH_REQUIRE_TENANT_CLAIM", off) };
+            assert!(!AuthConfig::from_env().require_tenant_claim, "{off:?}");
+            assert!(AuthConfig::env_value_errors().is_empty(), "{off:?}");
+        }
+        // An unrecognised value is reported, and reads as the protective
+        // setting for an embedder that skips the check.
+        for unknown in ["enabled", "tru", "2", "true false"] {
+            unsafe { env::set_var("HFS_AUTH_REQUIRE_TENANT_CLAIM", unknown) };
+            assert!(AuthConfig::from_env().require_tenant_claim, "{unknown:?}");
+            let errors = AuthConfig::env_value_errors();
+            assert_eq!(errors.len(), 1, "{unknown:?}: {errors:?}");
+            assert!(
+                errors[0].contains("HFS_AUTH_REQUIRE_TENANT_CLAIM"),
+                "{errors:?}"
+            );
+            assert!(errors[0].contains(unknown), "{errors:?}");
+        }
+
+        clear_auth_env();
     }
 
     #[test]

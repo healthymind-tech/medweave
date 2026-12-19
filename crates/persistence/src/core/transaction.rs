@@ -26,6 +26,17 @@ use super::storage::{
 /// still inside its transaction. An error carries the complete FHIR outcome.
 #[async_trait]
 pub trait PatchCandidateValidator: Send + Sync {
+    /// Adjusts the candidate before it is validated and stored. `current` is
+    /// the stored content the patch was applied to.
+    fn prepare_patch_candidate(
+        &self,
+        _version: helios_fhir::FhirVersion,
+        _resource_type: &str,
+        _current: &Value,
+        _candidate: &mut Value,
+    ) {
+    }
+
     /// Return the full OperationOutcome when the candidate cannot be stored.
     async fn validate_patch_candidate(
         &self,
@@ -108,10 +119,16 @@ pub(crate) async fn prepare_bundle_patch(
     })?;
     let patch = super::decode_bundle_patch_resource(document, bundle_version)
         .map_err(patch_failure_entry)?;
-    let candidate =
+    let mut candidate =
         super::apply_patch_for_version(current.content(), &patch, current.fhir_version())
             .map_err(patch_failure_entry)?;
     if let Some(validator) = validator {
+        validator.prepare_patch_candidate(
+            current.fhir_version(),
+            resource_type,
+            current.content(),
+            &mut candidate,
+        );
         validator
             .validate_patch_candidate(tenant, current.fhir_version(), resource_type, &candidate)
             .await
@@ -179,6 +196,13 @@ pub struct TransactionOptions {
     /// never mislead about one. The caller owns rebuilding the index
     /// afterwards (`$reindex` / [`crate::search::ReindexOperation`]).
     pub defer_search_indexing: bool,
+    /// Skip keeping the stored copies of ViewDefinitions ("materialized
+    /// views") current for the resources written in this transaction, and
+    /// mark the views of the written resource types for a rebuild instead
+    /// (bulk loads). Until that rebuild, SQL Queries compile those views
+    /// live, so they never read a copy that misses these writes. Only the
+    /// PostgreSQL backend keeps such copies; others ignore this.
+    pub defer_stored_views: bool,
 }
 
 impl TransactionOptions {
@@ -221,6 +245,12 @@ impl TransactionOptions {
     /// Defers search-index and full-text writes to a later reindex (#903).
     pub fn defer_search_indexing(mut self, defer: bool) -> Self {
         self.defer_search_indexing = defer;
+        self
+    }
+
+    /// Defers stored-view maintenance to a rebuild after the load.
+    pub fn defer_stored_views(mut self, defer: bool) -> Self {
+        self.defer_stored_views = defer;
         self
     }
 }

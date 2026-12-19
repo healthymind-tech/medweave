@@ -103,6 +103,9 @@ fn env_config(
     auth: helios_admin_auth::AdminSettings,
 ) -> HtsConfig {
     HtsConfig {
+        // The browser tests address the console as `tx.example`; a loopback
+        // bind answers to that name only when it is listed (upstream #3342).
+        allowed_hosts: "tx.example".into(),
         admin_ui: admin,
         admin_auth: Some(auth),
         admin_data_dir: dir.path().join("admin").to_string_lossy().into_owned(),

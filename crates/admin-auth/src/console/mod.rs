@@ -26,6 +26,18 @@
 //! readable by the page's own script from the `hfs_csrf` cookie
 //! (`SameSite=Strict`, not `HttpOnly`); the server compares against the
 //! session's stored token, never against the cookie.
+//!
+//! Cookie names (upstream #3338 for the web login, adopted here): when the
+//! cookies are `Secure` they are `__Host-hfs_console` / `__Host-hfs_csrf`,
+//! which a browser accepts only from this host over HTTPS, with `Path=/` and
+//! no `Domain`, so another host under the same parent domain cannot plant a
+//! session cookie (session fixation). Over plain HTTP (`Secure` off) a
+//! browser drops `__Host-` cookies, so the plain names are kept there. A
+//! request reads `__Host-hfs_console` when it carries one, the plain name
+//! only when the request would get plain cookies
+//! ([`ConsoleAuth::session_token`]). A session started before the rename
+//! (the plain name on HTTPS) is not read: its user signs in once more, and
+//! that sign-in clears the old cookies.
 
 pub mod access;
 pub mod api;
@@ -63,10 +75,33 @@ pub use password::PolicyViolation;
 pub use sessions::{ConsoleSession, ConsoleSessionStore, MemorySessionStore};
 pub use settings::{EnvBootstrap, SettingsError};
 
-/// Session cookie (`HttpOnly; SameSite=Strict`).
+/// Session cookie (`HttpOnly; SameSite=Strict`) when it is not `Secure`
+/// (plain HTTP); the name every session had before the `__Host-` rename.
 pub const SESSION_COOKIE: &str = "hfs_console";
-/// The session's CSRF token for the page's own script (not `HttpOnly`).
+/// Session cookie when it is `Secure` (see the module docs).
+pub const HOST_SESSION_COOKIE: &str = "__Host-hfs_console";
+/// The session's CSRF token for the page's own script (not `HttpOnly`), when
+/// the cookies are not `Secure`.
 pub const CSRF_COOKIE: &str = "hfs_csrf";
+/// The CSRF cookie when the cookies are `Secure`.
+pub const HOST_CSRF_COOKIE: &str = "__Host-hfs_csrf";
+
+/// The console session cookie a request carries, as `(name, value)`:
+/// [`HOST_SESSION_COOKIE`] when present, else [`SESSION_COOKIE`]. For a
+/// caller that forwards the session (the console's self-calls); the server
+/// that receives it decides whether the plain name counts
+/// ([`ConsoleAuth::session_token`]).
+pub fn session_cookie(headers: &HeaderMap) -> Option<(&'static str, String)> {
+    cookie(headers, HOST_SESSION_COOKIE)
+        .map(|v| (HOST_SESSION_COOKIE, v))
+        .or_else(|| cookie(headers, SESSION_COOKIE).map(|v| (SESSION_COOKIE, v)))
+}
+
+/// The CSRF cookie a request carries: [`HOST_CSRF_COOKIE`] when present, else
+/// [`CSRF_COOKIE`].
+pub fn csrf_cookie(headers: &HeaderMap) -> Option<String> {
+    cookie(headers, HOST_CSRF_COOKIE).or_else(|| cookie(headers, CSRF_COOKIE))
+}
 /// Pending OIDC login (`SameSite=Lax`: the IdP returns cross-site).
 pub const PENDING_COOKIE: &str = "hfs_console_login";
 /// Request header carrying the CSRF token.
@@ -254,8 +289,15 @@ pub enum OidcOutcome {
         /// IdP logout, when available.
         end_session: Option<String>,
     },
-    /// The flow failed.
+    /// The flow failed for a reason of the request's own (a stale, replayed
+    /// or mismatched callback, a code or ID token the identity provider or
+    /// this server refused): shown to the browser.
     Failed(String),
+    /// The server's side failed (the session store, the OIDC client
+    /// configuration, the token endpoint out of reach): the detail is for
+    /// the server log only, the browser gets a fixed sentence and `502`
+    /// (upstream #3351).
+    Unavailable(String),
 }
 
 /// What a sign-out needs to send.
@@ -536,35 +578,79 @@ impl ConsoleAuth {
         h
     }
 
+    /// The session token of a request: [`HOST_SESSION_COOKIE`] whenever the
+    /// request carries it (a browser stores and sends a `__Host-` cookie only
+    /// as this host set it over HTTPS), else [`SESSION_COOKIE`] — but only
+    /// when this request would get plain cookies. On HTTPS the plain name
+    /// could have been planted by a sibling host, and is the cookie of a
+    /// session from before the rename: neither is read, so such a user signs
+    /// in once more.
+    pub fn session_token(&self, headers: &HeaderMap) -> Option<String> {
+        cookie(headers, HOST_SESSION_COOKIE).or_else(|| {
+            if self.secure(headers) {
+                None
+            } else {
+                cookie(headers, SESSION_COOKIE)
+            }
+        })
+    }
+
+    /// The names the session and CSRF cookies take on this request.
+    fn cookie_names(secure: bool) -> (&'static str, &'static str) {
+        if secure {
+            (HOST_SESSION_COOKIE, HOST_CSRF_COOKIE)
+        } else {
+            (SESSION_COOKIE, CSRF_COOKIE)
+        }
+    }
+
     fn session_cookies(&self, headers: &HeaderMap, token: &str, csrf: &str) -> Vec<HeaderValue> {
         let secure = self.secure(headers);
-        vec![
+        let (session_name, csrf_name) = Self::cookie_names(secure);
+        let mut cookies = vec![
             Self::cookie_header(
-                SESSION_COOKIE,
+                session_name,
                 token,
                 "Path=/; HttpOnly; SameSite=Strict",
                 secure,
             ),
-            Self::cookie_header(CSRF_COOKIE, csrf, "Path=/; SameSite=Strict", secure),
-        ]
+            Self::cookie_header(csrf_name, csrf, "Path=/; SameSite=Strict", secure),
+        ];
+        if secure {
+            // The cookies of a session from before the `__Host-` rename (or
+            // planted under the plain name): cleared, so the browser holds
+            // one session and the page's script one CSRF token.
+            cookies.extend(Self::clear_pair(SESSION_COOKIE, CSRF_COOKIE, true));
+        }
+        cookies
     }
 
-    fn clear_cookies(&self, headers: &HeaderMap) -> Vec<HeaderValue> {
-        let secure = self.secure(headers);
-        vec![
+    fn clear_pair(session_name: &str, csrf_name: &str, secure: bool) -> [HeaderValue; 2] {
+        [
             Self::cookie_header(
-                SESSION_COOKIE,
+                session_name,
                 "",
                 "Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
                 secure,
             ),
-            Self::cookie_header(
-                CSRF_COOKIE,
-                "",
-                "Path=/; SameSite=Strict; Max-Age=0",
-                secure,
-            ),
+            Self::cookie_header(csrf_name, "", "Path=/; SameSite=Strict; Max-Age=0", secure),
         ]
+    }
+
+    /// Clears the plain-named cookies, and the `__Host-` ones when this
+    /// request gets `Secure` cookies or carries one (a browser refuses a
+    /// `__Host-` cookie, even one that clears, unless it is `Secure`).
+    fn clear_cookies(&self, headers: &HeaderMap) -> Vec<HeaderValue> {
+        let secure = self.secure(headers);
+        let mut cookies = Self::clear_pair(SESSION_COOKIE, CSRF_COOKIE, secure).to_vec();
+        if secure || cookie(headers, HOST_SESSION_COOKIE).is_some() {
+            cookies.extend(Self::clear_pair(
+                HOST_SESSION_COOKIE,
+                HOST_CSRF_COOKIE,
+                true,
+            ));
+        }
+        cookies
     }
 
     fn clear_pending_cookie(&self, headers: &HeaderMap) -> HeaderValue {
@@ -711,7 +797,7 @@ impl ConsoleAuth {
     /// The live session of a request (refreshing, re-reading the account
     /// and ending it as the rules require).
     pub async fn resolve(&self, headers: &HeaderMap) -> Option<Resolved> {
-        let token = cookie(headers, SESSION_COOKIE)?;
+        let token = self.session_token(headers)?;
         self.resolve_token(&token).await
     }
 
@@ -1154,7 +1240,7 @@ impl ConsoleAuth {
             {
                 location = url;
             }
-        } else if let Some(token) = cookie(headers, SESSION_COOKIE) {
+        } else if let Some(token) = self.session_token(headers) {
             self.end_session(&digest_hex(&token)).await;
         }
         if let Some(auth) = self.break_glass.auth()
@@ -1300,7 +1386,7 @@ impl ConsoleAuth {
         let doc = match self.sessions.get(&key, sessions::KIND_PENDING).await {
             Ok(Some(d)) => d,
             Ok(None) => return OidcOutcome::Failed("the sign-in expired; start again".into()),
-            Err(e) => return OidcOutcome::Failed(format!("session store unavailable: {e}")),
+            Err(e) => return OidcOutcome::Unavailable(format!("session store unavailable: {e}")),
         };
         // Exactly once: the callback whose delete removed the row proceeds.
         match self.sessions.delete(&key, sessions::KIND_PENDING).await {
@@ -1318,7 +1404,7 @@ impl ConsoleAuth {
         }
         let runtime = match self.oidc_runtime().await {
             Ok(r) => r,
-            Err(e) => return OidcOutcome::Failed(e),
+            Err(e) => return OidcOutcome::Unavailable(e),
         };
         if let Some(fp) = &pending.test_of
             && *fp != runtime.fingerprint
@@ -1329,6 +1415,7 @@ impl ConsoleAuth {
         }
         let tokens = match runtime.client.exchange_code(code, &pending.verifier).await {
             Ok(t) => t,
+            Err(helios_auth::AuthError::InternalError(e)) => return OidcOutcome::Unavailable(e),
             Err(e) => return OidcOutcome::Failed(e.to_string()),
         };
         if let Err(e) = helios_auth::check_id_claims(
@@ -1422,7 +1509,7 @@ impl ConsoleAuth {
                     next: pending.next,
                 }
             }
-            Err(e) => OidcOutcome::Failed(e),
+            Err(e) => OidcOutcome::Unavailable(e),
         }
     }
 
@@ -2110,15 +2197,21 @@ pub mod testing {
             .create_session(&h, None, session)
             .await
             .expect("memory store");
+        // (A `Secure` sign-in also clears the plain-named cookies: those
+        // empty values are not part of the session.)
         let pairs: Vec<String> = cookies
             .iter()
             .filter_map(|c| c.to_str().ok())
             .filter_map(|c| c.split(';').next())
+            .filter(|p| !p.ends_with('='))
             .map(str::to_string)
             .collect();
         let csrf = pairs
             .iter()
-            .find_map(|p| p.strip_prefix(&format!("{CSRF_COOKIE}=")))
+            .find_map(|p| {
+                p.strip_prefix(&format!("{HOST_CSRF_COOKIE}="))
+                    .or_else(|| p.strip_prefix(&format!("{CSRF_COOKIE}=")))
+            })
             .unwrap_or_default()
             .to_string();
         (pairs.join("; "), csrf)

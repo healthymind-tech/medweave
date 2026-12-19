@@ -103,4 +103,4 @@ paths:
 components:
   securitySchemes:
     adminBasic: {type: http, scheme: basic}
-    consoleSession: {type: apiKey, in: cookie, name: hfs_console}
+    consoleSession: {type: apiKey, in: cookie, name: __Host-hfs_console}  # hfs_console over plain HTTP

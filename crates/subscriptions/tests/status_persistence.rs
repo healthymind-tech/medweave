@@ -652,3 +652,90 @@ async fn write_back_on_a_deleted_subscription_is_a_no_op() {
         ),
     }
 }
+
+/// An engine that may send email, wired to `storage`, whose recipient domains
+/// are `allowed` (`HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS`).
+fn email_engine(storage: Arc<SqliteBackend>, allowed: &[&str]) -> SubscriptionEngine {
+    use helios_subscriptions::config::{SmtpEncryption, SmtpSettings};
+    SubscriptionEngine::new(
+        SubscriptionConfig {
+            max_retries: 0,
+            supported_channel_types: vec!["email".to_string()],
+            smtp: Some(SmtpSettings {
+                host: "localhost".into(),
+                port: 25,
+                username: None,
+                password: None,
+                encryption: SmtpEncryption::None,
+                from_address: "hfs@hospital.example".into(),
+                allow_from_override: false,
+                default_subject: None,
+                timeout_secs: 5,
+                allowed_recipient_domains: allowed.iter().map(|d| d.to_string()).collect(),
+            }),
+            ..SubscriptionConfig::default()
+        },
+        "http://localhost:8080".to_string(),
+    )
+    .with_status_store(storage as Arc<dyn ResourceStorage>)
+}
+
+/// An email Subscription with status `status` to `mailto:nurse@hospital.example`.
+fn email_subscription(id: &str, status: &str) -> Value {
+    let mut resource = subscription_resource(id, status, "mailto:nurse@hospital.example");
+    if uses_backport_ig() {
+        resource["channel"]["type"] = json!("email");
+    } else {
+        resource["channelType"] = json!({ "code": "email" });
+    }
+    resource
+}
+
+/// The fail-closed recipient domains (upstream #3327): an email Subscription
+/// stored before the upgrade (or written past the REST layer) whose domain is
+/// not listed is not registered, and its stored `active` or `requested`
+/// status becomes `error`, so a client reading it sees that it delivers
+/// nothing. An `off` Subscription keeps its status.
+#[tokio::test]
+async fn a_refused_email_recipient_reads_back_as_error() {
+    for (allowed, label) in [(&[][..], "unset"), (&["other.example"][..], "not listed")] {
+        let backend = storage();
+        seed(&backend, topic_resource_type(), topic_resource()).await;
+        let engine = email_engine(Arc::clone(&backend), allowed);
+        register_topic(&engine).await;
+
+        for (id, status, expected) in [
+            ("sub-active", "active", "error"),
+            ("sub-requested", "requested", "error"),
+            ("sub-off", "off", "off"),
+        ] {
+            let resource = email_subscription(id, status);
+            seed(&backend, "Subscription", resource.clone()).await;
+            engine
+                .on_resource_event(subscription_written_event(resource, id))
+                .await;
+            assert!(
+                engine.manager().get_subscription(TENANT_ID, id).is_none(),
+                "{label}: {id} must not be registered"
+            );
+            assert_eq!(stored_status(&backend, id).await, expected, "{label}: {id}");
+        }
+    }
+}
+
+/// With the domain listed the same Subscription registers and keeps its
+/// status: the refusal above is the allow-list's, not the fixture's.
+#[tokio::test]
+async fn a_listed_email_recipient_registers() {
+    let backend = storage();
+    seed(&backend, topic_resource_type(), topic_resource()).await;
+    let engine = email_engine(Arc::clone(&backend), &["hospital.example"]);
+    register_topic(&engine).await;
+    let resource = email_subscription("sub-ok", "active");
+    seed(&backend, "Subscription", resource.clone()).await;
+    engine
+        .on_resource_event(subscription_written_event(resource, "sub-ok"))
+        .await;
+    assert_registered(&engine, "sub-ok");
+    assert_eq!(stored_status(&backend, "sub-ok").await, "active");
+}

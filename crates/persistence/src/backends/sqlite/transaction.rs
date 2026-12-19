@@ -1930,13 +1930,19 @@ mod tests {
     /// The pool's timeout is the other way a BEGIN can fail for contention.
     #[test]
     fn pool_timeout_is_transient() {
+        // Opening the pool's first connection gets a generous timeout: a busy
+        // runner can take longer than the short wait under test just to open
+        // it, and that failure would be the pool's start-up, not a held
+        // connection. Only the second checkout waits the short time.
         let pool = r2d2::Pool::builder()
             .max_size(1)
-            .connection_timeout(std::time::Duration::from_millis(20))
+            .connection_timeout(std::time::Duration::from_secs(30))
             .build(SqliteConnectionManager::memory())
             .unwrap();
         let _held = pool.get().unwrap();
-        let err = pool.get().expect_err("the only connection is held");
+        let err = pool
+            .get_timeout(std::time::Duration::from_millis(20))
+            .expect_err("the only connection is held");
 
         match pool_timeout_error(&err) {
             StorageError::Transaction(TransactionError::Transient { attempts, reason }) => {

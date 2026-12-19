@@ -63,10 +63,10 @@ pub use principal::{LaunchContext, Principal};
 pub use provider::{AuthProvider, jwks_bearer::JwksBearerAuthProvider};
 pub use scope::{Access, Grant, ScopeSet, SmartPermissions};
 pub use session::{
-    AccessOutcome, LoginConfig, OidcCodeClient, OidcEndpoints, OidcTokens, PENDING_COOKIE,
-    PersistedPending, PersistedSession, SESSION_COOKIE, SaveOutcome, Session, SessionPersistence,
-    SessionPrincipal, SessionStore, check_id_claims, code_challenge_s256, cookie_value,
-    discover_endpoints, discover_with, is_cross_origin, is_cross_site, is_foreign_write,
-    random_token, store_timestamp,
+    AccessOutcome, HOST_PENDING_COOKIE, HOST_SESSION_COOKIE, LoginConfig, OidcCodeClient,
+    OidcEndpoints, OidcTokens, PENDING_COOKIE, PersistedPending, PersistedSession, RequestOrigin,
+    SESSION_COOKIE, SaveOutcome, Session, SessionPersistence, SessionPrincipal, SessionStore,
+    check_id_claims, code_challenge_s256, cookie_value, discover_endpoints, discover_with,
+    is_cross_origin, is_cross_site, is_foreign_write, random_token, store_timestamp,
 };
 pub use verifier_cache::{VerifierCache, VerifierKey};
