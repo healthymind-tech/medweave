@@ -5036,6 +5036,8 @@ fn apply_stored_filters(
             }
             if property == "code" || property == "concept" || property.is_empty() {
                 prev.retain(|c| regex.is_match(&c.code));
+            } else if property == "display" {
+                prev.retain(|c| c.display.as_deref().is_some_and(|d| regex.is_match(d)));
             } else {
                 let codes: Vec<String> = prev.iter().map(|c| c.code.clone()).collect();
                 let part_names = crate::loinc_filters::names_parts(system_url, property);
@@ -5932,6 +5934,37 @@ fn query_regex_match(
                 contains: vec![],
             })
             .collect())
+    } else if property == "display" {
+        // The concept's own display, matched whole (as on PostgreSQL).
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT code, display FROM concepts
+                  WHERE system_id = ?1 AND display IS NOT NULL ORDER BY code",
+            )
+            .map_err(|e| HtsError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([system_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|e| HtsError::StorageError(e.to_string()))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| HtsError::StorageError(e.to_string()))?;
+        Ok(rows
+            .into_iter()
+            .filter(|(_, display)| regex.is_match(display))
+            .map(|(code, display)| ExpansionContains {
+                system: system_url.to_owned(),
+                version: None,
+                code,
+                display: Some(display),
+                is_abstract: None,
+                inactive: None,
+                designations: vec![],
+                properties: vec![],
+                extensions: vec![],
+                contains: vec![],
+            })
+            .collect())
     } else {
         // Match against a named property value.  Pre-narrow at SQL to rows
         // that carry the property — the `idx_concept_properties_value` index
@@ -6262,6 +6295,8 @@ fn apply_compose_filters_to_candidates(
                 let regex = compile_vs_regex(value)?;
                 if property == "code" || property == "concept" || property.is_empty() {
                     candidates.retain(|c| regex.is_match(&c.code));
+                } else if property == "display" {
+                    candidates.retain(|c| c.display.as_deref().is_some_and(|d| regex.is_match(d)));
                 } else {
                     let codes: Vec<String> = candidates.iter().map(|c| c.code.clone()).collect();
                     let part_names =
@@ -13086,6 +13121,77 @@ mod tests {
             codes,
             vec!["code1", "code2aI", "code2b", "code3"],
             "regex on property selects all concepts with prop value matching pattern"
+        );
+    }
+
+    /// A regex on `display` matches each concept's display as a whole, alone
+    /// and after another filter, as on PostgreSQL.
+    #[tokio::test]
+    async fn expand_inline_regex_filter_on_display() {
+        let b = backend();
+        let bundle = r#"{
+          "resourceType": "Bundle", "type": "collection",
+          "entry": [{
+            "resource": {
+              "resourceType": "CodeSystem",
+              "id": "cs-display-regex",
+              "url": "http://example.org/cs-display-regex",
+              "status": "active", "content": "complete",
+              "concept": [
+                { "code": "limb", "display": "Limb", "concept": [
+                  { "code": "arm", "display": "Arm" },
+                  { "code": "leg", "display": "Leg" }
+                ]},
+                { "code": "armchair", "display": "Armchair" },
+                { "code": "nodisplay" }
+              ]
+            }
+          }]
+        }"#;
+        b.import_bundle(&ctx(), bundle.as_bytes()).await.unwrap();
+
+        let expand = |filters: serde_json::Value| {
+            let b = &b;
+            async move {
+                let resp = b
+                    .expand(
+                        &ctx(),
+                        ExpandRequest {
+                            value_set: Some(serde_json::json!({
+                                "resourceType": "ValueSet",
+                                "compose": {"include": [{
+                                    "system": "http://example.org/cs-display-regex",
+                                    "filter": filters
+                                }]}
+                            })),
+                            count: Some(50),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let mut codes: Vec<String> = resp.contains.iter().map(|c| c.code.clone()).collect();
+                codes.sort();
+                codes
+            }
+        };
+        let display =
+            |v: &str| serde_json::json!({"property": "display", "op": "regex", "value": v});
+        assert_eq!(
+            expand(serde_json::json!([display("(Arm|Leg)")])).await,
+            ["arm", "leg"]
+        );
+        assert_eq!(
+            expand(serde_json::json!([display("Arm.*")])).await,
+            ["arm", "armchair"]
+        );
+        assert_eq!(
+            expand(serde_json::json!([
+                {"property": "concept", "op": "is-a", "value": "limb"},
+                display("Arm.*")
+            ]))
+            .await,
+            ["arm"]
         );
     }
 
