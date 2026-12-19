@@ -1033,7 +1033,14 @@ Local, on `hm/upstream-stage4-finish` with main and the owner decisions
   162/61/45 and 120/103/11 (unchanged). No new over-report. Before the
   tim-9 fix R4 had one (`care-plan`).
 - Flaky: `pool_timeout_is_transient` (SQLite) timed the pool's first open;
-  fixed (`3c9ea33ad`). No other test failed twice except as stated.
+  fixed (`3c9ea33ad`). Found by CI on this branch:
+  `an_aborted_synchronous_sync_still_records_its_failure` (and its batch
+  twin, both from main) read the backend status as soon as the failure
+  was counted, while the spawned task writes the status just after; they
+  now wait for both. The R4B build of the subscriptions tests did not
+  compile (upstream #3433 tests calling the fork's R5/R6-only
+  `non_r4_test_version`); they now run on R5/R6. No other test failed
+  twice except as stated.
 
 ### Verification (before main was merged in)
 Local, on `hm/upstream-stage4-finish` (toolchain 1.100.0, the CI
