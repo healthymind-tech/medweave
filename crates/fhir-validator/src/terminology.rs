@@ -418,6 +418,8 @@ pub fn must_resolve(system: &str) -> bool {
 }
 
 /// Whether `name` is a resource type of any FHIR version built in.
+// With one version built in, the chain below reduces to one test.
+#[allow(clippy::needless_bool)]
 fn any_resource_type(name: &str) -> bool {
     #[allow(unused_imports)]
     use helios_fhir::FhirResourceTypeProvider;
