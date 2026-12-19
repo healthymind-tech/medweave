@@ -1075,9 +1075,7 @@ async fn console_login_page(
     // A console session cookie that no longer resolves: the session expired
     // (idle / absolute lifetime) or was ended elsewhere — say so, instead of
     // a bare sign-in form that looks like nothing happened.
-    let expired = !signed_out
-        && helios_auth::cookie_value(headers, helios_admin_auth::console::SESSION_COOKIE)
-            .is_some_and(|v| !v.is_empty());
+    let expired = !signed_out && helios_admin_auth::console::session_cookie(headers).is_some();
     let notice = if signed_out {
         Some(Banner::ok(i18n.t("console-login-signed-out")))
     } else if expired {

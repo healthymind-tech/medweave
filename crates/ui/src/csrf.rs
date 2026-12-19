@@ -67,7 +67,13 @@ mod tests {
     fn csrf_script_is_embedded_and_layout_loads_it() {
         let js = crate::Assets::get("csrf.js").expect("assets/csrf.js embedded");
         let js = String::from_utf8_lossy(&js.data);
-        for needle in ["hfs_csrf", "X-CSRF-Token", "htmx:configRequest", "_csrf"] {
+        for needle in [
+            "__Host-hfs_csrf",
+            "hfs_csrf",
+            "X-CSRF-Token",
+            "htmx:configRequest",
+            "_csrf",
+        ] {
             assert!(js.contains(needle), "{needle}");
         }
         let layout = include_str!("../templates/layouts/base.html");
