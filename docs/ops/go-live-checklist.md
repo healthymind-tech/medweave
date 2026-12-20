@@ -20,7 +20,7 @@ in the go-live ticket. "Owner" is a role; fill in names per site.
 - [ ] Rate limiting active at nginx (`limit_req` in `docker/production/nginx.conf`)
 - [ ] AuditEvent recording enabled and retention decided (Phase 3 item 3; `HFS_AUDIT_*`)
 - [ ] PostgreSQL not published on any host port; per-server DB roles (`hfs`, `hts`)
-- [ ] Host allow-list: if `hfs` or `hts` binds a loopback address behind the proxy, `HFS_ALLOWED_HOSTS` / `HTS_ALLOWED_HOSTS` list every public name (`curl -H 'Host: <public name>' http://<bind>:<port>/metadata` is not `421`)
+- [ ] Host allow-list: if `hfs` or `hts` binds a loopback address behind the proxy, `HFS_ALLOWED_HOSTS` / `HTS_ALLOWED_HOSTS` list every public name (`curl -H 'Host: <public name>' http://<bind>:<port>/metadata` is not `421`). Where they are set they also list the internal names callers use: `hfs` (Prometheus) and `hts` (`HFS_TERMINOLOGY_SERVER=http://hts:8090`, Prometheus) in the production compose; without `hts`, terminology validation is silently skipped ([upgrade notes](upstream-merge-2026-12.md#upgrade-notes-stage-4))
 - [ ] Email notifications: if any Subscription uses the email channel, `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS` lists the recipient domains (unset refuses every email Subscription: writes get `422`, stored ones are marked `error`); not `*` unless every Subscription writer may have the server mail any address
 
 ## C. Platform

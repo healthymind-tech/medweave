@@ -826,30 +826,65 @@ For the operator of a running MedWeave, before starting the new images:
   and `HTS_ALLOWED_HOSTS` likewise on a standalone `hts`. Check after the
   upgrade: `curl -H 'Host: <public name>' http://<bind>:<port>/metadata`
   must not be `421`.
+  The production compose (`docker/production`) needs nothing: both
+  containers bind `0.0.0.0`, so unset checks nothing (each logs one `WARN`
+  at start). An operator who sets the lists there must include the compose
+  service names, because the guard covers `/metrics` and `/health` too and
+  the port is not part of the match: `HFS_ALLOWED_HOSTS=<public names>,hfs`
+  (Prometheus scrapes `hfs:8080`) and `HTS_ALLOWED_HOSTS=<public names>,hts`
+  (`hfs` calls `HFS_TERMINOLOGY_SERVER=http://hts:8090`; Prometheus scrapes
+  it). Leaving `hts` out does not stop `hfs` from starting: `/metrics`
+  answers `421`, `code:in` / `:not-in` searches fail (`transient`), and
+  with the default `HFS_VALIDATION_TERMINOLOGY_FAIL=open` every terminology
+  check is skipped with a warning, so a resource with an unknown LOINC code
+  is stored (`201`) instead of refused (`422`); seen in the synthetic
+  rehearsal below. Check both: `curl -H 'Host: hts:8090'
+  http://<hts>/metadata` and `curl -H 'Host: hfs:8080' http://<hfs>/metrics`
+  are not `421`.
 - **Email Subscriptions**: if any are used, set
   `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS` (the recipient domains,
   comma separated; `*` admits any, which lets anyone who may write a
   Subscription have the server mail any address) **before** starting the
-  new `hfs`. Otherwise existing email Subscriptions are refused at startup,
-  stored as `error`, and must be re-requested after the setting is fixed.
-  New ones are refused with `422`.
+  new `hfs`. Otherwise existing email Subscriptions are refused at startup
+  (an `error` line naming the setting), stored as `error`, and must be
+  re-requested (written with status `requested`) after the setting is
+  fixed. New ones are refused with `422`. (Before `f3dc07a29` the startup
+  refusal was a `WARN` and the stored status stayed `active`; found by the
+  rehearsal below.)
 - **History needs `search`** (#3428): a client that syncs through
   `GET [type]/_history` or `GET /_history` with a token holding only `.r`
   (`*.r`) now gets `403`; widen its grant to `.rs` (`*.rs`) at the IdP or
   in the built-in IdP's client. Instance history and vread are unchanged.
-- **One-time console sign-out**: on HTTPS the console cookie is now
+- **One-time console sign-out** (console mode only: `HFS_MANAGER=on` or
+  `HFS_CONSOLE_AUTH_MODE` set): on HTTPS the console cookie is now
   `__Host-hfs_console`; the old `hfs_console` cookie is not read, so every
   console user signs in once more after the upgrade (no error; the sign-in
   page, then the old cookies are cleared). Plain-HTTP consoles keep their
-  sessions. Behind a TLS-terminating proxy set
+  sessions. The administrator sign-in the production compose uses
+  (`ADMIN_PASSWORD`: `hfs_admin` at `/ui/admin/login`, `hts_admin` at
+  `/ui/hts/login`) keeps its cookie names; its sessions survive the
+  upgrade (rehearsal below, over HTTP and HTTPS). Behind a TLS-terminating proxy set
   `HFS_ADMIN_COOKIE_SECURE=true` (the go-live checklist already requires
   it), so every request agrees that the cookies are `Secure`. The HFS_AUTH
   web login (`__Host-hfs_session`) signs its users out once too.
 - **Framing**: the HTS console now refuses framing like the HFS console; a
   deployment that embeds `/ui/hts` in another page lists that page's origin
   in `HTS_UI_FRAME_ANCESTORS` (and `HFS_UI_FRAME_ANCESTORS` for `/ui`).
-- **Reindex** the types with decimal search values (#3762) from the Jobs
-  page after the upgrade.
+- **Reindex** the types with number and quantity search values (#3762),
+  once per tenant, after the upgrade. The release adds no index revision,
+  so nothing is reported pending and the console offers no button: start
+  it through the API, for example
+  `curl -X POST -H 'Content-Type: application/fhir+json' -H 'X-Tenant-ID: <tenant>'
+  'http://<hfs>/$reindex' -d '{"resourceType":"Parameters","parameter":[{"name":"type","valueCode":"Observation"},{"name":"type","valueCode":"RiskAssessment"},{"name":"type","valueCode":"Condition"},{"name":"type","valueCode":"Encounter"}]}'`
+  (`202` with a `jobId`; poll `GET /$reindex-status/<jobId>`). Add any
+  other type whose stored resources carry number or quantity search
+  values (`SELECT DISTINCT resource_type FROM search_index WHERE
+  value_number IS NOT NULL OR value_quantity_value IS NOT NULL`; the
+  rehearsal also found ChargeItem, Invoice, MolecularSequence and
+  Substance). Until then only `eq` on a value with 16–17 significant
+  digits misses rows written before the upgrade, as it did before; rows
+  written after are indexed the new way at once. Rehearsal: 380k resources
+  in 93 s.
 - The rest of "Behaviour changes" and "Environment" below; no HFS schema
   change.
 
@@ -935,7 +970,11 @@ since the PostgreSQL evaluator was written (production included).
   `__Host-hfs_csrf`; console users sign in once more after the upgrade.
 - Subscriptions: an email Subscription to a domain not in
   `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS` is refused with `422` at
-  write; a stored one is marked `error`.
+  write; a stored one is marked `error`. At startup the engine also
+  rehydrates the Subscriptions of tenants that hold data but were never
+  provisioned through the admin API (the default
+  `HFS_TENANT_REQUIRE_PROVISIONED=false` admits them); before, those
+  stopped delivering at the first restart while reading back `active`.
 - HTS console: refuses framing by default (`X-Frame-Options: DENY`,
   `frame-ancestors 'none'`); a deployment that embeds it sets
   `HTS_UI_FRAME_ANCESTORS`.
@@ -1095,6 +1134,164 @@ selections of `.github/scripts/hm-test-args.py`):
   change to those backends beyond the shared #3762 range code, which their
   unit tests cover).
 
+### Rehearsal (synthetic data, 2026-12-20)
+An upgrade rehearsal of `main` (`e3f2796a4`) to this branch (`b8e176aeb`)
+with synthetic data, on the build host: the production compose
+(`docker/production`: PostgreSQL 16, `hts`, `hfs`, nginx) as its own
+project, images built from release binaries with the production features
+of `hm-ci.yml`, `HFS_TERMINOLOGY_SERVER=http://hts:8090`,
+`HFS_VALIDATION_TERMINOLOGY=remote`, plus Subscriptions (rest-hook to a
+local receiver, email to a local SMTP catcher), the audit configuration
+from [audit.md](audit.md) (the production compose leaves audit off), TLS
+at nginx, and PostgreSQL data on NVMe. **A rehearsal with a copy of the
+real production data is still to be done**: this one shows that the
+procedure works and finds what synthetic data can find, not how long the
+real database takes or how real clients behave.
+
+**Data.** Synthea (Apache-2.0, seed 42, 896 patients) loaded through
+transaction Bundles under `enforce` validation: 797 patient Bundles stored
+(99 refused `422` for Synthea's made-up LOINC codes and a SNOMED code under
+LOINC), 721 in tenant `default` and 76 in `clinic-b` (`X-Tenant-ID`, not
+provisioned through the admin API), 858,829 resources, HFS database 8.7 GB.
+Also the curated HL7 R4 examples (904 → `201`, 178 → `422`), XML resources,
+decimal fixtures of 15–17 significant digits, three Subscriptions (rest-hook
+in both tenants, email). Terminology: the bundled seed plus LOINC 2.83,
+SNOMED CT International 2025-06 and NDC (FDA, public domain) from files
+already on the host; nothing licensed was downloaded. HTS database 11 GB.
+
+**Baseline on main**: counts per type and tenant, 56 searches (chained,
+`_include`/`_revinclude`, `:in`, dates, numbers and quantities including
+16–17-digit decimals, tokens, `_type`, paging, tenant isolation), XML
+reads, `$validate` of 47 resources (HL7 examples, Synthea, deliberately
+broken ones), 20 HTS `$lookup` / `$validate-code` / `$expand` calls,
+`$export` in both tenants, rest-hook and email delivery, administrator
+sign-in to `/ui` and `/ui/hts` over HTTP and HTTPS, AuditEvent recording.
+
+**Procedure and timings** ([upgrade.md](upgrade.md), the upgrade notes
+above):
+
+| Step | Time |
+|---|---|
+| `pg-backup.sh` (hfs 617 MB, hts 505 MB) | 4 min |
+| `hts` replaced → listening | 7 s (ConceptMap backfill: 11 SNOMED association maps ranked; the 17 seed files skipped by content hash) |
+| `hfs` replaced → listening | 7 s (no migration: schema 57, 18 hm) |
+| #3762 reindex, `POST /$reindex` with `type` (8 types, both tenants at once) | 93 s (333k + 47k resources) |
+| LOINC / SNOMED / NDC re-import with the new importer | 276 s / 905 s / 936 s |
+
+While `hts` was replaced, `hfs` kept answering; while the three re-imports
+ran, a write of a LOINC-coded Observation plus a `$validate-code` every
+2 s (1,010 writes) never failed. No `ERROR` or panic in either log after
+the upgrade (one `501`: the baseline's system-level `_type` search, which
+main answers `501` too).
+
+**Results after the upgrade.** Counts equal (the only differences are the
+rehearsal's own writes and AuditEvents). Searches equal except the
+intended #3762 change: `eq` on 16–17-digit values (`1.2345678901234567`,
+`12345.678901234567`) finds the resource only after the reindex (before:
+nothing, as on main; written after the upgrade: found at once). Two values
+that are the same binary double (`…567` and `…568`) both match each other,
+a double's limit, not a regression. `$validate` outcomes identical for all
+47 resources; HTS answers identical except the order of one LOINC answer
+list (below). `$export` in both tenants, audit (read, search, create,
+`$export` recorded with the client address), rest-hook and email delivery
+continue. Administrator sessions from before the upgrade stay signed in
+(`hfs_admin`, `hts_admin`, HTTP and HTTPS); a new sign-in works; `/ui` and
+`/ui/hts` send `frame-ancestors 'none'` and `X-Frame-Options: DENY`.
+
+**Upgrade notes applied.**
+- Host allow-list: unset in the compose, nothing is checked (one `WARN`
+  each). Set to the public name only, `/metrics` answers `421` and `hfs`
+  gets `421` from `hts`: `code:in` searches fail and, with the default
+  fail-open terminology posture, an Observation with an unknown LOINC code
+  was stored (`201`). With `fhir.reh.test,hfs` and `fhir.reh.test,hts`
+  everything works. The note now names the internal names and the
+  symptom.
+- Email allow-list unset: a new email Subscription is refused `422` naming
+  the setting. The stored one was only logged at `WARN` and kept reading
+  `active` (fixed, `f3dc07a29`, below). With `reh.test` listed, new email
+  Subscriptions deliver.
+- #3428 history scopes: not exercised (the production compose has no
+  `HFS_AUTH_*`).
+- `__Host-` cookies: the production compose uses the administrator
+  sign-in, not console mode, so nobody is signed out; console mode was
+  checked separately with host binaries (plain-HTTP sessions survive,
+  HTTPS sessions sign in once more, sign-out clears both pairs). The note
+  now says which mode it applies to.
+- #3762: the note said "from the Jobs page"; there is no such control and
+  nothing is reported pending (no index revision). It now gives the API
+  call and the types.
+
+**Found and fixed on this branch** (`f3dc07a29`, tests in
+`crates/subscriptions/tests/rehydrate_integration.rs`):
+- A stored email Subscription refused by the recipient allow-list was
+  logged at `WARN` at startup and kept reading back `active` while
+  delivering nothing (the owner decision says `error` level and status
+  `error`). Rehydration now refuses it like a live write.
+- Subscriptions of a tenant that holds data but was never provisioned
+  through the admin API (the default `HFS_TENANT_REQUIRE_PROVISIONED=false`
+  admits it) were not rehydrated: `clinic-b`'s rest-hook stopped at the
+  first restart while reading back `active`. Present on main as well.
+  Rehydration now adds the tenants found holding data (one grouped query,
+  0.14 s here).
+
+**Found, not changed** (present on main too):
+- The order of an expansion of a ValueSet that lists its codes (LOINC
+  answer lists): computed, the listed order (LOINC's sequence); read back
+  from the PostgreSQL expansion cache (`value_set_expansions`, e.g. after a
+  restart), code order. 2,890 of the 4,944 LOINC answer lists differ. A
+  form that shows answers in the `$expand` order can show them reordered
+  after a restart.
+- An R4 backport topic (`Basic` with `code` from
+  `http://hl7.org/fhir/fhir-types`) is refused `422` under `enforce`
+  validation; the rehearsal used an R4B `SubscriptionTopic` instead.
+- The `hfs` image sets `HTS_BOOTSTRAP_DIR` / `HTS_DATABASE_URL`, which
+  `hfs` reports as deprecated at every start.
+- `terminology-updates.md` runs `/app/hts import`; the images built from
+  the repository Dockerfile have the binary at `/app/server`.
+- NDC is held twice: the seed's `ndctext-current.zip` is versioned by its
+  import date (`20261220`, 539k codes) and so outranks the fuller FDA
+  import (`20261117`, 1.74M codes); an unversioned `$lookup` of a package
+  code only the latter has answers `404`.
+
+**Rollback.** No HFS schema change, so the main images run on the
+upgraded databases: both start (8–9 s), main ignores the new settings with
+a `WARN` each ("set but no Helios component reads it"), every baseline
+check matches except that `eq` on 16–17-digit values finds nothing again
+and the answer-list order flips back; Subscriptions, email, audit and a
+session signed in on the new build keep working. An email Subscription
+the new build stored as `error` stays `error` on main until re-requested.
+Restoring the pre-upgrade dumps into a fresh PostgreSQL with
+`pg-restore.sh --owner` took 169 s (hfs, 858,832 live resources, as
+before) and 140 s (hts), so a full restore of this size is about 5 min plus
+the image swap; anything written after the backup is lost unless replayed
+from WAL.
+
+**Bench** (k6, 8 virtual users × 45 s per scenario, straight to `hfs`,
+same database for both builds, run main → #69 → main; host has 48 cores,
+load average 6–13 from other users' work during the runs; read the
+differences within ±15 % as noise):
+
+| Scenario | main p50 / p95 ms | main req/s | #69 p50 / p95 ms | #69 req/s |
+|---|---|---|---|---|
+| read `Patient/{id}` | 1.6 / 2.7 | 4,213 | 1.8 / 2.8 | 3,932 |
+| `Encounter?patient&date=ge` | 20.4 / 32.2 | 358 | 20.5 / 32.2 | 358 |
+| `MedicationRequest?patient&_include` | 11.1 / 13.8 | 697 | 11.3 / 13.9 | 684 |
+| `Condition?patient&code:in` (SNOMED is-a, via `hts`) | 13.4 / 21.7 | 550 | 12.9 / 21.3 | 571 |
+| `Observation?subject&code` | 1,218 / 1,551 | 6 | 1,093 / 1,401 | 7 |
+| create Observation (validated) | 9.0 / 13.0 | 836 | 8.9 / 13.0 | 841 |
+
+No errors in any run. The two builds are level within noise; the read
+difference (7 %) is inside it. Not a release bench: one host shared with
+other work, one 45 s run per scenario and build.
+
+`Observation?subject&code` is slow on both builds because a discarded
+first write bench had given the bench patient 40k Observations (the
+writes were then moved to another patient; both builds ran on the same
+data): a search on that patient takes 1.2–1.5 s even for a code it has no
+Observation of, against 0.2 s before. That is a property of main as well,
+worth a look before a ward with high-frequency vitals goes live; not
+changed here.
+
 ### Production-data rehearsal and bench
 **Not run yet.** The production-data rehearsal (2026-12-10 dumps, as
 in stages 1–3) and the release bench against stage 3 are still to do: the
@@ -1102,7 +1299,9 @@ build host was shared at load 20–36 throughout, which would make a bench
 meaningless and a rehearsal start-up time unrepresentative. On
 2026-12-19, after main was merged in, the host stayed at load 9–14 from
 other users' work (a VM, model training) even with no test running, so
-the release bench against main was again not run. Expected from
+the release bench against main was again not run. A rehearsal with
+synthetic data ran on 2026-12-20 (above); the production-data rehearsal
+is still to do. Expected from
 the code: no HFS schema change (57, 18 hm migrations), one HTS ledger
 backfill (#3158), and the #3762 reindex of number/quantity types as an
 optional follow-up.
