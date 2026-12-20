@@ -1728,9 +1728,10 @@ impl SubscriptionEngine {
     /// removed from the list) or written past the REST layer. It is logged as
     /// an error naming the setting, and a stored `requested` or `active`
     /// status becomes `error`, so a client reading the Subscription sees that
-    /// it is not delivering. Once the domain is listed, the Subscription is
-    /// re-requested (written with status `requested`) to deliver again.
-    async fn refuse_email_recipient(
+    /// it is not delivering. Startup rehydration refuses a stored one the same
+    /// way. Once the domain is listed, the Subscription is re-requested
+    /// (written with status `requested`) to deliver again.
+    pub(crate) async fn refuse_email_recipient(
         &self,
         tenant_id: &str,
         subscription_id: &str,

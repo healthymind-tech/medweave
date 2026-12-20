@@ -304,11 +304,16 @@ pub fn infer_fhir_version(resource: &Value, default_version: FhirVersion) -> Fhi
 
 /// Enumerates the tenants to rehydrate.
 ///
-/// Mirrors the conformance-seeding logic in `crates/hfs/src/main.rs`: every
-/// registered tenant plus the configured default (which is auto-provisioned and
-/// so may not be listed yet). Backends without a tenant registry — mock stores,
-/// minimal deployments — yield just the default tenant, so the common
-/// single-tenant configuration works with no registry at all.
+/// Every registered tenant, the configured default (which is auto-provisioned
+/// and so may not be listed yet), and every tenant the backend finds holding
+/// data. The last matters because, unless `HFS_TENANT_REQUIRE_PROVISIONED` is
+/// set, a request may name a tenant (`X-Tenant-ID`, a URL prefix) that was never
+/// provisioned through the admin API: its resources are stored, but it is not
+/// in the registry, and its Subscriptions would otherwise stop delivering at
+/// the first restart while still reading back `active`. Backends without a
+/// tenant registry or discovery — mock stores, minimal deployments — yield just
+/// the default tenant, so the common single-tenant configuration works with no
+/// registry at all.
 async fn tenants_to_scan<S>(storage: &S, default_tenant: &str) -> Vec<String>
 where
     S: ResourceStorage,
@@ -325,6 +330,33 @@ where
                  rehydrating the default tenant only"
             ),
         }
+    }
+
+    match storage
+        .discover_tenants(&helios_persistence::core::DiscoveryRequest::default())
+        .await
+    {
+        Ok(found) => {
+            if let helios_persistence::core::DiscoveryCoverage::Partial { .. } = found.coverage {
+                warn!(
+                    "Tenant discovery for subscription rehydration was cut short; \
+                     Subscriptions of a tenant that is neither registered nor found \
+                     will not deliver until they are re-written"
+                );
+            }
+            ids.extend(
+                found
+                    .tenants
+                    .into_iter()
+                    .map(|t| t.id)
+                    .filter(|id| id != helios_persistence::tenant::SYSTEM_TENANT),
+            );
+        }
+        Err(e) => warn!(
+            error = %e,
+            "Tenant discovery for subscription rehydration failed; Subscriptions of \
+             a tenant that is not registered will not deliver until they are re-written"
+        ),
     }
 
     ids.into_iter().collect()
@@ -707,6 +739,18 @@ impl SubscriptionEngine {
                         {
                             pending.push(sub);
                         }
+                    }
+                    // A stored email Subscription whose recipient domain is
+                    // not listed (written before the upgrade that made the
+                    // allow-list fail-closed, or a domain since taken off the
+                    // list) is refused as the live write path refuses it: an
+                    // error line naming the setting, and its stored status
+                    // written back as `error`, so a client reading it sees that
+                    // nothing is delivered.
+                    Err(crate::error::SubscriptionError::RecipientNotAllowed { message }) => {
+                        self.refuse_email_recipient(tenant_id, id, resource, &message)
+                            .await;
+                        report.subscriptions_failed += 1;
                     }
                     Err(e) => {
                         warn!(

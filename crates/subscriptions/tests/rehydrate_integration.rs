@@ -1218,3 +1218,127 @@ async fn rehydration_pages_across_multiple_batches() {
         );
     }
 }
+
+/// A tenant a request named without provisioning it through the admin API
+/// (`HFS_TENANT_REQUIRE_PROVISIONED` unset, the default) holds data but is not
+/// in the tenant registry. Its Subscriptions must still rehydrate, or they stop
+/// delivering at the first restart while reading back `active`.
+#[tokio::test]
+async fn an_unregistered_tenants_subscription_survives_restart() {
+    let backend = storage();
+    for tenant in [TENANT_ID, OTHER_TENANT_ID] {
+        seed(&backend, tenant, topic_resource_type(), topic_resource()).await;
+        seed(
+            &backend,
+            tenant,
+            "Subscription",
+            subscription_resource("sub-1", "active", "http://127.0.0.1:1/hook"),
+        )
+        .await;
+    }
+    assert!(
+        backend
+            .list_tenants()
+            .await
+            .unwrap()
+            .iter()
+            .all(|t| t.id != OTHER_TENANT_ID),
+        "the second tenant must not be registered, or this test proves nothing"
+    );
+
+    let engine = fresh_engine();
+    let report = engine
+        .rehydrate(
+            &backend,
+            TENANT_ID,
+            current_fhir_version(),
+            &no_handshake_config(),
+        )
+        .await;
+
+    assert!(report.is_complete(), "report: {report:?}");
+    assert_eq!(report.subscriptions_registered, 2, "report: {report:?}");
+    for tenant in [TENANT_ID, OTHER_TENANT_ID] {
+        let restored = engine
+            .manager()
+            .get_subscription(tenant, "sub-1")
+            .unwrap_or_else(|| panic!("{tenant}: subscription registered after rehydration"));
+        assert_eq!(restored.status, SubscriptionStatusCode::Active, "{tenant}");
+    }
+}
+
+/// An email Subscription stored before the upgrade that made
+/// `HFS_SUBSCRIPTION_SMTP_ALLOWED_RECIPIENT_DOMAINS` fail-closed is refused at
+/// startup as a live write is: not registered, and its stored `active` /
+/// `requested` status written back as `error`, so a client reading it sees
+/// that nothing is delivered. An `off` one keeps its status.
+#[tokio::test]
+async fn a_stored_email_subscription_to_a_refused_domain_reads_back_error_after_restart() {
+    use helios_subscriptions::config::{SmtpEncryption, SmtpSettings};
+    use std::sync::Arc;
+
+    let backend = Arc::new(storage());
+    seed(&backend, TENANT_ID, topic_resource_type(), topic_resource()).await;
+    for (id, status) in [
+        ("sub-active", "active"),
+        ("sub-requested", "requested"),
+        ("sub-off", "off"),
+    ] {
+        let mut resource = subscription_resource(id, status, "mailto:nurse@hospital.example");
+        if resource.get("channel").is_some() {
+            resource["channel"]["type"] = json!("email");
+        } else {
+            resource["channelType"] = json!({ "code": "email" });
+        }
+        seed(&backend, TENANT_ID, "Subscription", resource).await;
+    }
+
+    let engine = SubscriptionEngine::new(
+        SubscriptionConfig {
+            max_retries: 0,
+            supported_channel_types: vec!["email".to_string()],
+            smtp: Some(SmtpSettings {
+                host: "localhost".into(),
+                port: 25,
+                username: None,
+                password: None,
+                encryption: SmtpEncryption::None,
+                from_address: "hfs@hospital.example".into(),
+                allow_from_override: false,
+                default_subject: None,
+                timeout_secs: 5,
+                allowed_recipient_domains: Vec::new(),
+            }),
+            ..SubscriptionConfig::default()
+        },
+        "http://localhost:8080".to_string(),
+    )
+    .with_status_store(Arc::clone(&backend) as Arc<dyn ResourceStorage>);
+
+    let report = engine
+        .rehydrate(
+            backend.as_ref(),
+            TENANT_ID,
+            current_fhir_version(),
+            &no_handshake_config(),
+        )
+        .await;
+    assert_eq!(report.subscriptions_failed, 3, "report: {report:?}");
+
+    for (id, expected) in [
+        ("sub-active", "error"),
+        ("sub-requested", "error"),
+        ("sub-off", "off"),
+    ] {
+        assert!(
+            engine.manager().get_subscription(TENANT_ID, id).is_none(),
+            "{id} must not be registered"
+        );
+        let stored = backend
+            .read(&tenant_context(TENANT_ID), "Subscription", id)
+            .await
+            .expect("read subscription")
+            .expect("subscription exists");
+        assert_eq!(stored.content()["status"], expected, "{id}");
+    }
+}
