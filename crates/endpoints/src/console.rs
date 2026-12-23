@@ -543,6 +543,144 @@ pub trait ConsoleSessionResolver: Send + Sync {
     }
 }
 
+/// The binding subject of an OIDC identity: `oidc:{iss}|{sub}`.
+pub fn oidc_subject(issuer: &str, sub: &str) -> String {
+    format!("oidc:{issuer}|{sub}")
+}
+
+/// The binding subject of a **pending** OIDC directory entry
+/// (`pending:{id}`): server assignments made before the person's first
+/// sign-in are stored under it and move to [`oidc_subject`] when the entry
+/// is linked.
+pub fn pending_subject(id: &str) -> String {
+    format!("pending:{id}")
+}
+
+/// The form e-mails are compared in (pre-provisioning only): trimmed and
+/// lowercased. `None` for an empty value.
+pub fn normalize_email(email: &str) -> Option<String> {
+    let e = email.trim().to_lowercase();
+    (!e.is_empty()).then_some(e)
+}
+
+/// The effective system role of an OIDC user: the higher of the role
+/// stored in the directory and the one the identity provider's claims map
+/// to ([`RoleMapping::resolve`], which never yields system-admin from a
+/// default). `None` (both absent) = refused. A disabled entry is refused
+/// before this is asked.
+pub fn effective_oidc_role(
+    stored: Option<SystemRole>,
+    mapped: Option<SystemRole>,
+) -> Option<SystemRole> {
+    match (stored, mapped) {
+        (Some(s), Some(m)) => Some(s.max(m)),
+        (s, m) => s.or(m),
+    }
+}
+
+/// An entry of the console's OIDC user directory (`hfs_console_oidc_users`,
+/// fork migration `hm-0071-console-oidc-directory`).
+///
+/// * **Linked** (`issuer` and `sub` set): a person who signed in, matched
+///   on every later sign-in by `(issuer, sub)` only — never by e-mail, so an
+///   e-mail change at the identity provider cannot move access to someone
+///   else. Created on the first successful sign-in, or by linking a pending
+///   entry.
+/// * **Pending** (`issuer`/`sub` empty): pre-provisioned by a system-admin
+///   by e-mail, with a stored role and server assignments, linked once on
+///   the person's first sign-in (see the console docs for the rules) unless
+///   it expired first (`pending_expires_at`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OidcUser {
+    /// UUID.
+    pub id: String,
+    /// `iss` of the linked identity (`None` while pending).
+    #[serde(default)]
+    pub issuer: Option<String>,
+    /// `sub` of the linked identity (`None` while pending).
+    #[serde(default)]
+    pub sub: Option<String>,
+    /// E-mail: what the admin entered while pending; once linked, what the
+    /// identity provider sent at the last sign-in (display only).
+    #[serde(default)]
+    pub email: Option<String>,
+    /// The identity provider's `email_verified` at the last sign-in.
+    #[serde(default)]
+    pub email_verified: bool,
+    /// Display name (the admin's, else the identity provider's).
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// Stored system role. `None`: none granted here — the identity
+    /// provider's role mapping alone decides (the entry of a person who
+    /// signed in through the mapping); see [`effective_oidc_role`].
+    #[serde(default)]
+    pub role: Option<SystemRole>,
+    /// Refused at sign-in whatever the identity provider says; live
+    /// sessions end within the recheck interval.
+    #[serde(default)]
+    pub disabled: bool,
+    /// Pending entries: when it stops being linkable.
+    #[serde(default)]
+    pub pending_expires_at: Option<DateTime<Utc>>,
+    /// First sign-in.
+    #[serde(default)]
+    pub first_login_at: Option<DateTime<Utc>>,
+    /// Last sign-in.
+    #[serde(default)]
+    pub last_login_at: Option<DateTime<Utc>>,
+    /// Who created it (`None`: created by a sign-in).
+    #[serde(default)]
+    pub created_by: Option<String>,
+    /// Optimistic-concurrency revision.
+    pub revision: u64,
+    /// Created.
+    pub created_at: DateTime<Utc>,
+    /// Updated.
+    pub updated_at: DateTime<Utc>,
+}
+
+impl OidcUser {
+    /// Whether this entry still waits for its first sign-in.
+    pub fn is_pending(&self) -> bool {
+        self.sub.is_none()
+    }
+
+    /// Whether this pending entry can no longer be linked at `now`.
+    pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
+        self.is_pending() && self.pending_expires_at.is_none_or(|t| t <= now)
+    }
+
+    /// The binding subject: [`oidc_subject`] once linked, else
+    /// [`pending_subject`].
+    pub fn subject(&self) -> String {
+        match (&self.issuer, &self.sub) {
+            (Some(i), Some(s)) => oidc_subject(i, s),
+            _ => pending_subject(&self.id),
+        }
+    }
+
+    /// The normalized e-mail ([`normalize_email`]).
+    pub fn email_norm(&self) -> Option<String> {
+        self.email.as_deref().and_then(normalize_email)
+    }
+}
+
+/// What the identity provider asserted at a sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OidcIdentity {
+    /// `iss`.
+    pub issuer: String,
+    /// `sub`.
+    pub sub: String,
+    /// `email`.
+    pub email: Option<String>,
+    /// `email_verified` (`false` when absent).
+    pub email_verified: bool,
+    /// Display name (`name`, else `preferred_username`, …).
+    pub display_name: Option<String>,
+}
+
 /// Store failures for console settings and users.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ConsoleStoreError {
@@ -558,6 +696,9 @@ pub enum ConsoleStoreError {
     /// `409`.
     #[error("username {0:?} is taken")]
     DuplicateUsername(String),
+    /// `409`: an OIDC directory entry already has this e-mail.
+    #[error("e-mail {0:?} already belongs to a console user")]
+    DuplicateEmail(String),
     /// `409`: e.g. demoting or disabling the last enabled system-admin.
     #[error("{0}")]
     Forbidden(String),
@@ -641,6 +782,96 @@ pub trait ConsoleStore: Send + Sync {
             "role bindings are not supported by this store".into(),
         ))
     }
+
+    // ---- the OIDC user directory (phase 2; `hfs_console_oidc_users`) ----
+
+    /// Every OIDC directory entry (linked and pending), by e-mail then id.
+    async fn list_oidc_users(&self) -> Result<Vec<OidcUser>, ConsoleStoreError> {
+        Err(oidc_unsupported())
+    }
+
+    /// One OIDC directory entry by id.
+    async fn oidc_user_by_id(&self, _id: &str) -> Result<Option<OidcUser>, ConsoleStoreError> {
+        Err(oidc_unsupported())
+    }
+
+    /// The linked entry of `(issuer, sub)` — the **only** key a sign-in is
+    /// matched by once linked (never the e-mail).
+    async fn oidc_user_by_subject(
+        &self,
+        _issuer: &str,
+        _sub: &str,
+    ) -> Result<Option<OidcUser>, ConsoleStoreError> {
+        Err(oidc_unsupported())
+    }
+
+    /// Every entry (linked and pending, expired included) whose normalized
+    /// e-mail ([`normalize_email`]) is `email_norm`.
+    async fn oidc_users_by_email(
+        &self,
+        _email_norm: &str,
+    ) -> Result<Vec<OidcUser>, ConsoleStoreError> {
+        Err(oidc_unsupported())
+    }
+
+    /// Creates a **pending** entry (no issuer/sub; `email` and
+    /// `pending_expires_at` set; id, revision and timestamps assigned by the
+    /// store). [`ConsoleStoreError::DuplicateEmail`] when a **linked** entry
+    /// already has that e-mail (checked atomically with the insert).
+    async fn create_pending_oidc_user(
+        &self,
+        _user: OidcUser,
+    ) -> Result<OidcUser, ConsoleStoreError> {
+        Err(oidc_unsupported())
+    }
+
+    /// Turns pending entry `id` into the user `identity` signed in as, once:
+    /// only while it is still pending and not expired at `at`, and only when
+    /// `(issuer, sub)` is not linked to another entry yet. Its role bindings
+    /// (stored under [`pending_subject`]) move to the OIDC subject in the
+    /// same transaction. `Ok(None)` when any of that no longer holds (another
+    /// sign-in linked it or the identity first, it expired, it was deleted).
+    async fn link_pending_oidc_user(
+        &self,
+        _id: &str,
+        _identity: &OidcIdentity,
+        _at: DateTime<Utc>,
+    ) -> Result<Option<OidcUser>, ConsoleStoreError> {
+        Err(oidc_unsupported())
+    }
+
+    /// Records a sign-in of `identity`: updates the linked entry's e-mail,
+    /// `email_verified`, display name and last sign-in, or creates the entry
+    /// (stored role `None`: the identity provider's role mapping alone
+    /// decides) on the first one. Never matches by e-mail. Not a revision
+    /// bump (signing in is not an edit).
+    async fn record_oidc_sign_in(
+        &self,
+        _identity: &OidcIdentity,
+        _at: DateTime<Utc>,
+    ) -> Result<OidcUser, ConsoleStoreError> {
+        Err(oidc_unsupported())
+    }
+
+    /// CAS update of an entry's stored role, disabled flag and display name
+    /// (nothing else changes).
+    async fn update_oidc_user(
+        &self,
+        _user: OidcUser,
+        _expected_revision: u64,
+    ) -> Result<OidcUser, ConsoleStoreError> {
+        Err(oidc_unsupported())
+    }
+
+    /// Hard-deletes an entry and every role binding of its subject; returns
+    /// what was deleted (the caller ends its sessions).
+    async fn delete_oidc_user(&self, _id: &str) -> Result<OidcUser, ConsoleStoreError> {
+        Err(oidc_unsupported())
+    }
+}
+
+fn oidc_unsupported() -> ConsoleStoreError {
+    ConsoleStoreError::Unavailable("the OIDC user directory is not supported by this store".into())
 }
 
 /// A per-endpoint role binding (`hfs_console_role_bindings`), endpoint by name.
@@ -653,6 +884,269 @@ pub struct RoleBinding {
     pub endpoint: String,
     /// Role on that endpoint.
     pub role: ConsoleRole,
+}
+
+/// Behavioural tests every [`ConsoleStore`] with an OIDC user directory
+/// must pass (the memory store in `helios-admin-auth`, the PostgreSQL store
+/// in `tests/pg_console.rs`).
+pub mod conformance {
+    use super::*;
+    use chrono::Duration;
+
+    const ISS: &str = "https://idp.example/realms/r";
+
+    fn pending(email: &str, role: SystemRole, expires_in: Duration) -> OidcUser {
+        let now = Utc::now();
+        OidcUser {
+            id: String::new(),
+            issuer: None,
+            sub: None,
+            email: Some(email.into()),
+            email_verified: false,
+            display_name: None,
+            role: Some(role),
+            disabled: false,
+            pending_expires_at: Some(now + expires_in),
+            first_login_at: None,
+            last_login_at: None,
+            created_by: Some("local:root".into()),
+            revision: 0,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn identity(sub: &str, email: &str) -> OidcIdentity {
+        OidcIdentity {
+            issuer: ISS.into(),
+            sub: sub.into(),
+            email: Some(email.into()),
+            email_verified: true,
+            display_name: Some(format!("{sub} name")),
+        }
+    }
+
+    /// Runs every directory check against a store with no OIDC entries that
+    /// accepts role bindings on endpoint `endpoint`.
+    pub async fn oidc_directory(store: &dyn ConsoleStore, endpoint: &str) {
+        let now = Utc::now();
+        let days = Duration::days(30);
+
+        // A pending entry, with a server assignment under its pending subject.
+        let p = store
+            .create_pending_oidc_user(pending(" Ann@Example.org", SystemRole::User, days))
+            .await
+            .expect("create pending");
+        assert!(
+            p.is_pending() && !p.id.is_empty() && p.revision == 1,
+            "{p:?}"
+        );
+        assert_eq!(p.created_by.as_deref(), Some("local:root"));
+        assert_eq!(p.subject(), pending_subject(&p.id));
+        assert_eq!(
+            store.oidc_user_by_id(&p.id).await.unwrap().as_ref(),
+            Some(&p)
+        );
+        assert_eq!(store.list_oidc_users().await.unwrap(), vec![p.clone()]);
+        assert_eq!(
+            store.oidc_users_by_email("ann@example.org").await.unwrap(),
+            vec![p.clone()],
+            "matched case-insensitively after trimming"
+        );
+        store
+            .set_role_binding(&p.subject(), endpoint, ConsoleRole::Editor, "local:root")
+            .await
+            .expect("bind the pending subject");
+
+        // Linking: once, keyed by (iss, sub) from then on, bindings follow.
+        let ann = identity("s-1", "ann@example.org");
+        let linked = store
+            .link_pending_oidc_user(&p.id, &ann, now)
+            .await
+            .unwrap()
+            .expect("linked");
+        assert_eq!(linked.id, p.id);
+        assert!(!linked.is_pending());
+        assert_eq!(linked.issuer.as_deref(), Some(ISS));
+        assert_eq!(linked.sub.as_deref(), Some("s-1"));
+        assert!(linked.email_verified);
+        assert_eq!(linked.role, Some(SystemRole::User), "the stored role stays");
+        assert!(linked.pending_expires_at.is_none());
+        assert!(linked.first_login_at.is_some() && linked.last_login_at.is_some());
+        assert_eq!(linked.revision, 2);
+        let subject = oidc_subject(ISS, "s-1");
+        assert_eq!(linked.subject(), subject);
+        assert!(store.endpoint_roles(&p.subject()).await.unwrap().is_empty());
+        assert_eq!(
+            store.endpoint_roles(&subject).await.unwrap().get(endpoint),
+            Some(&ConsoleRole::Editor)
+        );
+        assert_eq!(
+            store
+                .link_pending_oidc_user(&p.id, &ann, now)
+                .await
+                .unwrap(),
+            None,
+            "linking is one-time"
+        );
+        assert_eq!(
+            store
+                .oidc_user_by_subject(ISS, "s-1")
+                .await
+                .unwrap()
+                .map(|u| u.id),
+            Some(p.id.clone())
+        );
+        assert_eq!(store.oidc_user_by_subject(ISS, "s-2").await.unwrap(), None);
+        assert_eq!(
+            store
+                .oidc_user_by_subject("https://other.example", "s-1")
+                .await
+                .unwrap(),
+            None,
+            "another issuer's subject is another person"
+        );
+
+        // A pending entry for an e-mail a linked user already has: refused.
+        assert!(matches!(
+            store
+                .create_pending_oidc_user(pending("ANN@example.org ", SystemRole::Auditor, days))
+                .await,
+            Err(ConsoleStoreError::DuplicateEmail(_))
+        ));
+
+        // A later sign-in with another e-mail updates the entry it is keyed
+        // to (no revision bump) and moves nothing.
+        let moved = OidcIdentity {
+            email: Some("ann.new@example.org".into()),
+            ..ann.clone()
+        };
+        let again = store.record_oidc_sign_in(&moved, now).await.unwrap();
+        assert_eq!(again.id, p.id);
+        assert_eq!(again.email.as_deref(), Some("ann.new@example.org"));
+        assert_eq!(again.revision, linked.revision);
+        // Someone else signing in with Ann's former e-mail is a new entry
+        // with no stored role (the role mapping alone decides for them).
+        let mallory = store
+            .record_oidc_sign_in(&identity("s-2", "ann@example.org"), now)
+            .await
+            .unwrap();
+        assert_ne!(mallory.id, p.id);
+        assert_eq!(mallory.role, None);
+        assert!(mallory.created_by.is_none() && mallory.first_login_at.is_some());
+        assert!(
+            store
+                .endpoint_roles(&mallory.subject())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            store
+                .oidc_users_by_email("ann@example.org")
+                .await
+                .unwrap()
+                .len(),
+            1,
+            "only Mallory has that e-mail now"
+        );
+
+        // Expired entries do not link; nor does an identity already linked.
+        let old = store
+            .create_pending_oidc_user(pending("old@example.org", SystemRole::Auditor, -days))
+            .await
+            .unwrap();
+        assert!(old.is_expired(Utc::now()));
+        assert_eq!(
+            store
+                .link_pending_oidc_user(&old.id, &identity("s-3", "old@example.org"), now)
+                .await
+                .unwrap(),
+            None
+        );
+        let q = store
+            .create_pending_oidc_user(pending("q@example.org", SystemRole::User, days))
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .link_pending_oidc_user(&q.id, &ann, now)
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(
+            store
+                .oidc_user_by_id(&q.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_pending()
+        );
+
+        // CAS updates: role, disabled flag, display name.
+        let mut edit = store.oidc_user_by_id(&p.id).await.unwrap().unwrap();
+        let rev = edit.revision;
+        edit.role = Some(SystemRole::Auditor);
+        edit.disabled = true;
+        edit.display_name = Some("Ann A.".into());
+        let edited = store.update_oidc_user(edit.clone(), rev).await.unwrap();
+        assert_eq!(
+            (edited.role, edited.disabled, edited.revision),
+            (Some(SystemRole::Auditor), true, rev + 1)
+        );
+        assert_eq!(edited.display_name.as_deref(), Some("Ann A."));
+        assert_eq!(
+            edited.sub.as_deref(),
+            Some("s-1"),
+            "the identity is not edited"
+        );
+        assert_eq!(
+            store.update_oidc_user(edit.clone(), rev).await,
+            Err(ConsoleStoreError::Conflict { current: rev + 1 })
+        );
+        let mut gone = edit.clone();
+        gone.id = "no-such-id".into();
+        assert_eq!(
+            store.update_oidc_user(gone, 1).await,
+            Err(ConsoleStoreError::NotFound)
+        );
+        let mut clear = edited.clone();
+        clear.role = None;
+        assert_eq!(
+            store
+                .update_oidc_user(clear, edited.revision)
+                .await
+                .unwrap()
+                .role,
+            None
+        );
+
+        // Hard delete: the entry and its bindings.
+        let deleted = store.delete_oidc_user(&p.id).await.unwrap();
+        assert_eq!(deleted.subject(), subject);
+        assert!(store.endpoint_roles(&subject).await.unwrap().is_empty());
+        assert_eq!(store.oidc_user_by_id(&p.id).await.unwrap(), None);
+        assert_eq!(store.oidc_user_by_subject(ISS, "s-1").await.unwrap(), None);
+        assert_eq!(
+            store.delete_oidc_user(&p.id).await,
+            Err(ConsoleStoreError::NotFound)
+        );
+        // Deleting a pending entry drops the bindings of its pending subject.
+        store
+            .set_role_binding(&q.subject(), endpoint, ConsoleRole::Viewer, "local:root")
+            .await
+            .unwrap();
+        store.delete_oidc_user(&q.id).await.unwrap();
+        assert!(store.endpoint_roles(&q.subject()).await.unwrap().is_empty());
+        // The e-mail of a deleted linked user can be pre-provisioned again.
+        store
+            .create_pending_oidc_user(pending("ann.new@example.org", SystemRole::User, days))
+            .await
+            .expect("free again");
+        let list = store.list_oidc_users().await.unwrap();
+        assert_eq!(list.len(), 3, "{list:?}");
+    }
 }
 
 #[cfg(test)]
