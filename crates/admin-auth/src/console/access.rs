@@ -14,6 +14,7 @@
 //! | sign-in flow, assets, about | public |
 //! | `/ui/account/**` | any signed-in user (not an anonymous visitor) |
 //! | overview `/ui`, console search `/ui/find`, activity chip, design gallery, previews, per-browser preferences, the Terminology section (it checks its own role) | any console user, `user` included (each page shows only what the user may see) |
+//! | the users page `/ui/settings/users` | auditor to read, system-admin to change |
 //! | server administration: `/ui/settings/**` (users, roles, sign-in), `/ui/endpoints/**` (create), IG Packages, Tenants, Bulk Import/Export, SQL Export, leftover data | system-admin |
 //! | built-in authorization servers `/ui/idp/**` | system-admin |
 //! | a user's resource access `/ui/idp/{realm}/users/{user}/access[/…]` | auditor to read, system-admin to change |
@@ -115,6 +116,9 @@ pub const CONSOLE_PAGES: &[&str] = &[
     "/ui/terminology",
     "/ui/hts",
 ];
+
+/// Server administration an auditor may read (not change): the users page.
+pub const AUDITOR_READ_PAGES: &[&str] = &["/ui/settings/users"];
 
 /// Server-wide administration: system-admin, any method.
 pub const ADMIN_PAGES: &[&str] = &[
@@ -222,6 +226,13 @@ pub fn classify(method: &Method, path: &str) -> Option<Rule> {
     }
     if CONSOLE_PAGES_EXACT.contains(&path) || CONSOLE_PAGES.iter().any(|p| under(path, p)) {
         return Some(Rule::Is(R::Console));
+    }
+    if AUDITOR_READ_PAGES.iter().any(|p| under(path, p)) {
+        return system(if read {
+            SystemRole::Auditor
+        } else {
+            SystemRole::SystemAdmin
+        });
     }
     if ADMIN_PAGES.iter().any(|p| under(path, p)) {
         return system(SystemRole::SystemAdmin);
@@ -353,8 +364,9 @@ const ENDPOINT_API_SYSTEM_ACTIONS: &[&str] = &["$duplicate", "provisioning"];
 ///   (`/admin/idp/realms/{realm}/users/{user}/links`) — auditor to read,
 ///   system-admin to change;
 /// * everything else — creating, deleting or duplicating endpoints,
-///   `$rewrap`, console users, bindings and settings, packages, tenants,
-///   sync, the IdP — **system-admin**.
+///   `$rewrap`, console user and binding changes, console sessions and
+///   settings, packages, tenants, sync, the IdP — **system-admin**;
+/// * reading console users (local and OIDC) and bindings — auditor.
 pub fn admin_api_requirement(method: &Method, path: &str) -> ApiNeed {
     let read = is_read_only(method);
     if is_idp_user_links(path) {
@@ -369,6 +381,11 @@ pub fn admin_api_requirement(method: &Method, path: &str) -> ApiNeed {
     }
     // The administration trail: auditors read it, nobody writes it.
     if path == "/admin/audit" && read {
+        return ApiNeed::System(SystemRole::Auditor);
+    }
+    // Console users, OIDC users and their assignments: auditors read them,
+    // a system-admin changes them.
+    if read && is_console_directory_read(path) {
         return ApiNeed::System(SystemRole::Auditor);
     }
     let named = path
@@ -393,6 +410,15 @@ pub fn admin_api_requirement(method: &Method, path: &str) -> ApiNeed {
         return ApiNeed::System(SystemRole::SystemAdmin);
     }
     ApiNeed::Endpoint(endpoint, ConsoleRole::Admin)
+}
+
+/// The console user directory as an auditor may read it: users (local and
+/// OIDC) and role bindings — not sessions or settings.
+fn is_console_directory_read(path: &str) -> bool {
+    path == "/admin/console/bindings"
+        || ["/admin/console/users", "/admin/console/oidc-users"]
+            .iter()
+            .any(|p| path == *p || path.strip_prefix(p).is_some_and(|r| r.starts_with('/')))
 }
 
 /// `/ui/idp/{realm}/users/{user}/access[/…]` (the resource-access editor).
@@ -455,8 +481,19 @@ mod tests {
             req(Method::POST, "/ui/account/password"),
             Some(Requirement::SignedIn)
         );
+        // The users page: an auditor reads it, a system-admin changes it.
+        assert_eq!(
+            req(Method::GET, "/ui/settings/users"),
+            sys(SystemRole::Auditor)
+        );
         for p in [
             "/ui/settings/users",
+            "/ui/settings/oidc-users",
+            "/ui/settings/bindings",
+        ] {
+            assert_eq!(req(Method::POST, p), sys(SystemRole::SystemAdmin), "{p}");
+        }
+        for p in [
             "/ui/settings/auth",
             "/ui/endpoints/new",
             "/ui/packages",
@@ -643,7 +680,58 @@ mod tests {
             admin_api_requirement(&Method::PUT, "/admin/endpoints/lab").hidden_endpoint(&p),
             None
         );
-        assert!(!admin_api_allows(&p, &Method::GET, "/admin/console/users"));
+        // An auditor reads the user directory, changes nothing in it.
+        assert!(admin_api_allows(&p, &Method::GET, "/admin/console/users"));
+        assert!(admin_api_allows(
+            &p,
+            &Method::GET,
+            "/admin/console/oidc-users"
+        ));
+        assert!(admin_api_allows(
+            &p,
+            &Method::GET,
+            "/admin/console/oidc-users/x"
+        ));
+        assert!(admin_api_allows(
+            &p,
+            &Method::GET,
+            "/admin/console/bindings"
+        ));
+        assert!(!admin_api_allows(
+            &p,
+            &Method::POST,
+            "/admin/console/oidc-users"
+        ));
+        assert!(!admin_api_allows(
+            &p,
+            &Method::PUT,
+            "/admin/console/oidc-users/x"
+        ));
+        assert!(!admin_api_allows(
+            &p,
+            &Method::DELETE,
+            "/admin/console/oidc-users/x"
+        ));
+        assert!(!admin_api_allows(
+            &p,
+            &Method::PUT,
+            "/admin/console/bindings/s/lab"
+        ));
+        assert!(!admin_api_allows(
+            &p,
+            &Method::GET,
+            "/admin/console/sessions"
+        ));
+        assert!(!admin_api_allows(
+            &p,
+            &Method::GET,
+            "/admin/console/settings"
+        ));
+        assert!(!admin_api_allows(
+            &p,
+            &Method::GET,
+            "/admin/console/users-x"
+        ));
         assert!(!admin_api_allows(&p, &Method::GET, "/admin/packages"));
         p.endpoint_roles.insert("lab".into(), Admin);
         assert!(admin_api_allows(&p, &Method::PUT, "/admin/endpoints/lab"));

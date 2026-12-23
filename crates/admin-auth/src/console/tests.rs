@@ -234,13 +234,26 @@ async fn local_sign_in_session_roles_and_logout() {
             .status(),
         StatusCode::OK
     );
+    // An auditor reads the users page and changes nothing on it.
     assert_eq!(
         send(&app, Method::GET, "/ui/settings/users", &vc, &[])
             .await
             .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::OK
     );
     let csrf = csrf_of(&viewer);
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            "/ui/settings/oidc-users",
+            &vc,
+            &[("origin", ORIGIN), ("x-csrf-token", &csrf)],
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
     let r = send(
         &app,
         Method::POST,
@@ -1211,6 +1224,9 @@ struct IdpState {
     codes: Mutex<std::collections::HashMap<String, IssuedCode>>,
     refreshes: Mutex<u32>,
     refresh_roles: Mutex<Vec<String>>,
+    /// Claims merged into every ID token issued next (`sub`, `email`,
+    /// `email_verified`, …); `Null` = none.
+    claims: Mutex<serde_json::Value>,
 }
 
 fn jwt(claims: serde_json::Value) -> String {
@@ -1280,6 +1296,11 @@ async fn mock_idp(state: Arc<IdpState>) -> String {
                         });
                         if let Some(n) = nonce {
                             id["nonce"] = serde_json::json!(n);
+                        }
+                        if let Some(extra) = state.claims.lock().unwrap().as_object() {
+                            for (k, v) in extra {
+                                id[k] = v.clone();
+                            }
                         }
                         axum::Json(serde_json::json!({
                             "access_token": jwt(serde_json::json!({"sub": "user-1", "realm_access": {"roles": sub_roles}})),
@@ -1830,8 +1851,15 @@ async fn admin_api_viewers_read_endpoints_only() {
             .status(),
         StatusCode::FORBIDDEN
     );
+    // An auditor reads the user directory (not sessions or settings).
     assert_eq!(
         send(&app, Method::GET, "/admin/console/users", &c, &[])
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(&app, Method::GET, "/admin/console/sessions", &c, &[])
             .await
             .status(),
         StatusCode::FORBIDDEN
@@ -2430,4 +2458,777 @@ async fn store_outage_denies_after_the_grace_period() {
             "{what}: the new instance too"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// The OIDC user directory (user and permission phase 2).
+
+async fn oidc_rt_store(
+    idp: &str,
+    extra: &[(&str, &str)],
+) -> (Arc<ConsoleAuth>, Arc<memory::MemoryConsoleStore>) {
+    let mut pairs = vec![
+        ("HFS_CONSOLE_AUTH_MODE", "oidc"),
+        ("HFS_CONSOLE_OIDC_ISSUER", idp),
+        ("HFS_CONSOLE_OIDC_CLIENT_ID", "hfs-web"),
+        ("HFS_CONSOLE_OIDC_ROLE_CLAIM", "groups"),
+        ("HFS_CONSOLE_OIDC_ADMIN_VALUES", "hfs-admin"),
+        ("HFS_CONSOLE_OIDC_EDITOR_VALUES", "hfs-editor"),
+    ];
+    pairs.extend_from_slice(extra);
+    runtime(env(&pairs), Some(BG), opts()).await
+}
+
+/// One trip through the mock IdP as the person `claims` describe.
+async fn oidc_sign_in_as(
+    rt: &ConsoleAuth,
+    idp: &IdpState,
+    roles: &[&str],
+    claims: serde_json::Value,
+) -> OidcOutcome {
+    *idp.claims.lock().unwrap() = claims;
+    // The mock's tokens live one second: refreshes keep these roles.
+    *idp.refresh_roles.lock().unwrap() = roles.iter().map(|r| r.to_string()).collect();
+    let (pending, url) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
+    let (code, st) = authorize(idp, &url, roles);
+    rt.complete_oidc(&with_cookie(&pending), None, Some(&code), Some(&st), None)
+        .await
+}
+
+fn person(sub: &str, email: &str, verified: bool) -> serde_json::Value {
+    serde_json::json!({"sub": sub, "email": email, "email_verified": verified, "name": sub})
+}
+
+fn session_of(outcome: OidcOutcome) -> HeaderMap {
+    let OidcOutcome::Success { cookies, .. } = outcome else {
+        panic!("not signed in: {outcome:?}");
+    };
+    let mut h = HeaderMap::new();
+    h.insert(
+        header::COOKIE,
+        HeaderValue::from_str(&cookie_header(&cookies)).unwrap(),
+    );
+    h
+}
+
+fn pending_entry(email: &str, expires: chrono::Duration) -> helios_endpoints::console::OidcUser {
+    let now = Utc::now();
+    helios_endpoints::console::OidcUser {
+        id: String::new(),
+        issuer: None,
+        sub: None,
+        email: Some(email.into()),
+        email_verified: false,
+        display_name: None,
+        role: Some(SystemRole::User),
+        disabled: false,
+        pending_expires_at: Some(now + expires),
+        first_login_at: None,
+        last_login_at: None,
+        created_by: Some("t".into()),
+        revision: 0,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+fn pending_of(email: &str, role: SystemRole) -> NewPendingOidcUser {
+    NewPendingOidcUser {
+        email: email.into(),
+        role: Some(role),
+        ..Default::default()
+    }
+}
+
+/// Pre-provisioning: a system-admin grants a role and a server before the
+/// person ever signs in; the first sign-in (verified e-mail, configured
+/// issuer, one match) links the entry once, keyed by (iss, sub) from then
+/// on, and the person sees exactly the assigned server — with the default
+/// role "refused" for everyone the mapping does not know.
+#[tokio::test(flavor = "multi_thread")]
+async fn oidc_pre_provisioned_user_is_linked_once_and_sees_the_assigned_server() {
+    let idp_state = Arc::new(IdpState::default());
+    let idp = mock_idp(idp_state.clone()).await;
+    let (rt, store) = oidc_rt_store(&idp, &[]).await;
+    let hook = Arc::new(audit::MemoryAuditHook::default());
+    rt.set_audit_hook(hook.clone());
+
+    let ann = rt
+        .create_pending_oidc_user(
+            "local:root",
+            pending_of(" Ann@Example.org ", SystemRole::User),
+        )
+        .await
+        .unwrap();
+    assert!(ann.is_pending() && !ann.is_expired(Utc::now()));
+    assert_eq!(ann.email.as_deref(), Some("Ann@Example.org"));
+    let expires = ann.pending_expires_at.unwrap() - Utc::now();
+    assert!(
+        expires > chrono::Duration::days(29),
+        "default 30 days: {expires}"
+    );
+    rt.set_binding("local:root", &ann.subject(), "lab", ConsoleRole::Editor)
+        .await
+        .unwrap();
+    // The same e-mail cannot be pre-provisioned twice while one is pending.
+    assert!(matches!(
+        rt.create_pending_oidc_user(
+            "local:root",
+            pending_of("ann@example.org", SystemRole::Auditor)
+        )
+        .await,
+        Err(ConsoleError::DuplicateEmail(_))
+    ));
+    assert!(matches!(
+        rt.create_pending_oidc_user("local:root", pending_of("not-an-address", SystemRole::User))
+            .await,
+        Err(ConsoleError::Invalid(_))
+    ));
+
+    // First sign-in: no role claim maps and the default refuses, but the
+    // pre-provisioned entry admits her.
+    let h = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &["staff"],
+            person("ann-1", "ann@EXAMPLE.org", true),
+        )
+        .await,
+    );
+    let p = rt.resolve(&h).await.unwrap().principal;
+    assert_eq!(p.subject, format!("oidc:{idp}|ann-1"));
+    assert_eq!(p.role, SystemRole::User);
+    assert_eq!(p.role_for("lab"), Some(ConsoleRole::Editor));
+    assert!(!p.can_see("other"), "only the assigned server");
+    let linked = store.oidc_user_by_id(&ann.id).await.unwrap().unwrap();
+    assert!(!linked.is_pending());
+    assert_eq!(linked.sub.as_deref(), Some("ann-1"));
+    assert!(linked.email_verified && linked.first_login_at.is_some());
+    assert!(
+        store
+            .endpoint_roles(&ann.subject())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let events = hook.0.lock().unwrap().clone();
+    let link = events
+        .iter()
+        .find(|e| e.description == "console OIDC user linked")
+        .expect("link audited");
+    assert_eq!(link.actor, format!("oidc:{idp}|ann-1"));
+    assert!(
+        events
+            .iter()
+            .any(|e| e.description == "console OIDC user pre-provisioned")
+    );
+
+    // Later sign-ins use the same entry (no second link, no new entry).
+    let _ = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("ann-1", "ann@example.org", true),
+        )
+        .await,
+    );
+    assert_eq!(store.list_oidc_users().await.unwrap().len(), 1);
+    // A pending entry for an e-mail a linked user has: 409.
+    assert!(matches!(
+        rt.create_pending_oidc_user(
+            "local:root",
+            pending_of("ANN@example.org", SystemRole::User)
+        )
+        .await,
+        Err(ConsoleError::DuplicateEmail(_))
+    ));
+    // The access-token refresh keeps the stored role (no claim maps).
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut s = rt.resolve(&h).await.unwrap().session;
+    s.oidc.as_mut().unwrap().access_expires_unix = 0;
+    let key = rt.resolve(&h).await.unwrap().key;
+    rt.put_session(&key, &s).await.unwrap();
+    let after = rt
+        .resolve(&h)
+        .await
+        .expect("still signed in after a refresh");
+    assert_eq!(after.principal.role, SystemRole::User);
+}
+
+/// Pending entries that must not link: an unverified e-mail, another
+/// issuer, two matches, an expired entry. Each is audited and the sign-in
+/// falls back to the role mapping (refused by default, admitted when a
+/// role claim maps — without the pre-provisioned role or servers).
+#[tokio::test(flavor = "multi_thread")]
+async fn oidc_pre_provisioning_refusals_fall_back_to_the_role_mapping() {
+    let idp_state = Arc::new(IdpState::default());
+    let idp = mock_idp(idp_state.clone()).await;
+    let (rt, store) = oidc_rt_store(&idp, &[]).await;
+    let hook = Arc::new(audit::MemoryAuditHook::default());
+    rt.set_audit_hook(hook.clone());
+    let reasons = |hook: &audit::MemoryAuditHook| -> Vec<String> {
+        hook.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.description == "console OIDC user not linked" && !e.success)
+            .filter_map(|e| {
+                e.details
+                    .iter()
+                    .find(|(k, _)| *k == "reason")
+                    .map(|d| d.1.clone())
+            })
+            .collect()
+    };
+
+    // Unverified e-mail.
+    let u = rt
+        .create_pending_oidc_user(
+            "local:root",
+            pending_of("uma@example.org", SystemRole::SystemAdmin),
+        )
+        .await
+        .unwrap();
+    rt.set_binding("local:root", &u.subject(), "lab", ConsoleRole::Admin)
+        .await
+        .unwrap();
+    assert!(matches!(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &["staff"],
+            person("uma-1", "uma@example.org", false)
+        )
+        .await,
+        OidcOutcome::NoAccess { .. }
+    ));
+    assert!(
+        store
+            .oidc_user_by_id(&u.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_pending()
+    );
+    // ... and with a mapped role claim: signed in through the mapping only.
+    let h = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &["hfs-editor"],
+            person("uma-1", "uma@example.org", false),
+        )
+        .await,
+    );
+    let p = rt.resolve(&h).await.unwrap().principal;
+    assert_eq!(
+        p.role,
+        SystemRole::Auditor,
+        "not the pre-provisioned system-admin"
+    );
+    assert!(
+        p.endpoint_roles.is_empty(),
+        "not the pre-provisioned servers"
+    );
+    assert!(
+        store
+            .oidc_user_by_id(&u.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_pending()
+    );
+    assert_eq!(reasons(&hook).len(), 2);
+    assert!(reasons(&hook)[0].contains("did not verify"));
+
+    // Two pending entries for one e-mail (a race the creation check cannot
+    // exclude): neither links.
+    let a = store
+        .create_pending_oidc_user(pending_entry("twin@example.org", chrono::Duration::days(1)))
+        .await
+        .unwrap();
+    let b = store
+        .create_pending_oidc_user(pending_entry("TWIN@example.org", chrono::Duration::days(1)))
+        .await
+        .unwrap();
+    assert!(matches!(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("twin-1", "twin@example.org", true)
+        )
+        .await,
+        OidcOutcome::NoAccess { .. }
+    ));
+    for id in [&a.id, &b.id] {
+        assert!(
+            store
+                .oidc_user_by_id(id)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_pending()
+        );
+    }
+    assert!(reasons(&hook).last().unwrap().contains("more than one"));
+
+    // Expired.
+    let old = store
+        .create_pending_oidc_user(pending_entry(
+            "old@example.org",
+            -chrono::Duration::hours(1),
+        ))
+        .await
+        .unwrap();
+    assert!(matches!(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("old-1", "old@example.org", true)
+        )
+        .await,
+        OidcOutcome::NoAccess { .. }
+    ));
+    assert!(
+        store
+            .oidc_user_by_id(&old.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_pending()
+    );
+    assert!(reasons(&hook).last().unwrap().contains("expired"));
+    // An expired entry does not block pre-provisioning the address again.
+    rt.create_pending_oidc_user(
+        "local:root",
+        pending_of("old@example.org", SystemRole::User),
+    )
+    .await
+    .expect("the expired entry does not count");
+
+    // Another issuer: the console is configured with `localhost`, the
+    // provider says `127.0.0.1` (its tokens pass the ID-token checks, which
+    // compare with the discovered issuer).
+    let other = idp.replace("127.0.0.1", "localhost");
+    let (rt2, store2) = oidc_rt_store(&other, &[]).await;
+    let w = rt2
+        .create_pending_oidc_user(
+            "local:root",
+            pending_of("wes@example.org", SystemRole::User),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        oidc_sign_in_as(
+            &rt2,
+            &idp_state,
+            &[],
+            person("wes-1", "wes@example.org", true)
+        )
+        .await,
+        OidcOutcome::NoAccess { .. }
+    ));
+    assert!(
+        store2
+            .oidc_user_by_id(&w.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_pending()
+    );
+}
+
+/// After linking, the identity provider's e-mail never moves access: the
+/// linked person changing their address does not take over a pending entry
+/// for the new one, and someone else getting the old address gets nothing
+/// of theirs. Disabling refuses sign-in whatever the claims say and ends
+/// live sessions; deleting ends them and drops the assignments.
+#[tokio::test(flavor = "multi_thread")]
+async fn oidc_directory_email_changes_disable_and_delete() {
+    let idp_state = Arc::new(IdpState::default());
+    let idp = mock_idp(idp_state.clone()).await;
+    let (rt, store) = oidc_rt_store(&idp, &[]).await;
+    let hook = Arc::new(audit::MemoryAuditHook::default());
+    rt.set_audit_hook(hook.clone());
+    let ann = rt
+        .create_pending_oidc_user(
+            "local:root",
+            pending_of("ann@example.org", SystemRole::User),
+        )
+        .await
+        .unwrap();
+    rt.set_binding("local:root", &ann.subject(), "lab", ConsoleRole::Viewer)
+        .await
+        .unwrap();
+    let h = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("ann-1", "ann@example.org", true),
+        )
+        .await,
+    );
+    let ann_subject = format!("oidc:{idp}|ann-1");
+    assert_eq!(rt.resolve(&h).await.unwrap().principal.subject, ann_subject);
+
+    // Ann's address changes to Bob's, who is pre-provisioned with more.
+    let bob = rt
+        .create_pending_oidc_user(
+            "local:root",
+            pending_of("bob@example.org", SystemRole::Auditor),
+        )
+        .await
+        .unwrap();
+    rt.set_binding("local:root", &bob.subject(), "ward", ConsoleRole::Admin)
+        .await
+        .unwrap();
+    let h2 = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("ann-1", "bob@example.org", true),
+        )
+        .await,
+    );
+    let p = rt.resolve(&h2).await.unwrap().principal;
+    assert_eq!(p.subject, ann_subject);
+    assert_eq!(p.role, SystemRole::User);
+    assert_eq!(p.role_for("lab"), Some(ConsoleRole::Viewer));
+    assert!(!p.can_see("ward"), "Bob's server stays Bob's");
+    assert!(
+        store
+            .oidc_user_by_id(&bob.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_pending()
+    );
+    // Someone else now has Ann's former address: nothing of Ann's.
+    assert!(matches!(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("eve-1", "ann@example.org", true)
+        )
+        .await,
+        OidcOutcome::NoAccess { .. }
+    ));
+    let eve = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &["hfs-editor"],
+            person("eve-1", "ann@example.org", true),
+        )
+        .await,
+    );
+    let e = rt.resolve(&eve).await.unwrap().principal;
+    assert_eq!(e.subject, format!("oidc:{idp}|eve-1"));
+    assert!(e.endpoint_roles.is_empty());
+
+    // Disable Ann: her sessions end, and the IdP's admin claim does not help.
+    let entry = store.oidc_user_by_id(&ann.id).await.unwrap().unwrap();
+    rt.update_oidc_user(
+        "local:root",
+        &ann.id,
+        OidcUserPatch {
+            disabled: Some(true),
+            ..Default::default()
+        },
+        entry.revision,
+    )
+    .await
+    .unwrap();
+    assert!(rt.resolve(&h).await.is_none());
+    assert!(rt.resolve(&h2).await.is_none());
+    assert!(matches!(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &["hfs-admin"],
+            person("ann-1", "ann@example.org", true)
+        )
+        .await,
+        OidcOutcome::NoAccess { .. }
+    ));
+    // A session another instance still holds ends at its next recheck.
+    let entry = store.oidc_user_by_id(&ann.id).await.unwrap().unwrap();
+    rt.update_oidc_user(
+        "local:root",
+        &ann.id,
+        OidcUserPatch {
+            disabled: Some(false),
+            ..Default::default()
+        },
+        entry.revision,
+    )
+    .await
+    .unwrap();
+    let h3 = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("ann-1", "ann@example.org", true),
+        )
+        .await,
+    );
+    assert!(rt.resolve(&h3).await.is_some());
+    let mut entry = store.oidc_user_by_id(&ann.id).await.unwrap().unwrap();
+    let rev = entry.revision;
+    entry.disabled = true;
+    store.update_oidc_user(entry, rev).await.unwrap();
+    assert!(
+        rt.resolve(&h3).await.is_none(),
+        "the recheck reads the directory"
+    );
+
+    // Delete: entry, assignments and sessions go.
+    let entry = store.oidc_user_by_id(&ann.id).await.unwrap().unwrap();
+    let rev = entry.revision;
+    let mut enable = entry;
+    enable.disabled = false;
+    store.update_oidc_user(enable, rev).await.unwrap();
+    let h4 = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("ann-1", "ann@example.org", true),
+        )
+        .await,
+    );
+    rt.delete_oidc_user("local:root", &ann.id).await.unwrap();
+    assert!(rt.resolve(&h4).await.is_none());
+    assert!(store.endpoint_roles(&ann_subject).await.unwrap().is_empty());
+    assert!(matches!(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("ann-1", "ann@example.org", true)
+        )
+        .await,
+        OidcOutcome::NoAccess { .. }
+    ));
+    let got = hook.descriptions();
+    for want in [
+        "console OIDC user disabled",
+        "console OIDC user enabled",
+        "console OIDC user deleted",
+        "console OIDC sign-in refused: user disabled",
+    ] {
+        assert!(got.iter().any(|d| d == want), "{want} not in {got:?}");
+    }
+}
+
+/// The effective system role is the higher of the stored role and the
+/// claim mapping; claim-derived system-admin only through the explicit
+/// mapping, never through the default role.
+#[tokio::test(flavor = "multi_thread")]
+async fn oidc_effective_role_is_the_higher_of_stored_and_mapped() {
+    let idp_state = Arc::new(IdpState::default());
+    let idp = mock_idp(idp_state.clone()).await;
+    let (rt, store) = oidc_rt_store(&idp, &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "user")]).await;
+    // First sign-in through the default role: an entry with no stored role.
+    let h = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &["staff"],
+            person("cy-1", "cy@example.org", true),
+        )
+        .await,
+    );
+    assert_eq!(
+        rt.resolve(&h).await.unwrap().principal.role,
+        SystemRole::User
+    );
+    let entry = store
+        .oidc_user_by_subject(&idp, "cy-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(entry.role, None);
+    // Stored auditor > mapped user.
+    rt.update_oidc_user(
+        "local:root",
+        &entry.id,
+        OidcUserPatch {
+            role: Some(Some(SystemRole::Auditor)),
+            ..Default::default()
+        },
+        entry.revision,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rt.resolve(&h).await.unwrap().principal.role,
+        SystemRole::Auditor
+    );
+    // Mapped system-admin (explicit mapping) > stored auditor.
+    let h = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &["hfs-admin"],
+            person("cy-1", "cy@example.org", true),
+        )
+        .await,
+    );
+    assert_eq!(
+        rt.resolve(&h).await.unwrap().principal.role,
+        SystemRole::SystemAdmin
+    );
+    // A stored system-admin needs no claim at all.
+    let entry = store.oidc_user_by_id(&entry.id).await.unwrap().unwrap();
+    rt.update_oidc_user(
+        "local:root",
+        &entry.id,
+        OidcUserPatch {
+            role: Some(Some(SystemRole::SystemAdmin)),
+            ..Default::default()
+        },
+        entry.revision,
+    )
+    .await
+    .unwrap();
+    let h = session_of(
+        oidc_sign_in_as(&rt, &idp_state, &[], person("cy-1", "cy@example.org", true)).await,
+    );
+    assert_eq!(
+        rt.resolve(&h).await.unwrap().principal.role,
+        SystemRole::SystemAdmin
+    );
+    // With no stored role, a default never yields system-admin.
+    let (rt2, _) = oidc_rt_store(&idp, &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "system-admin")]).await;
+    assert!(matches!(
+        oidc_sign_in_as(
+            &rt2,
+            &idp_state,
+            &["staff"],
+            person("dee-1", "dee@example.org", true)
+        )
+        .await,
+        OidcOutcome::NoAccess { .. }
+    ));
+}
+
+/// `/admin/console/oidc-users`: create a pending entry (strict role names,
+/// 409 for a taken e-mail), read, update with If-Match (`role: null` = none
+/// stored), assign a server through the bindings API, delete.
+#[tokio::test]
+async fn admin_api_oidc_users() {
+    let (rt, _) = runtime(env(&[]), Some(BG), opts()).await;
+    let app = api_app(rt.clone());
+    let (s, _, _) = api_call(
+        &app,
+        Method::POST,
+        "/admin/console/oidc-users",
+        Some(serde_json::json!({"email": "ann@example.org", "role": "admin"})),
+        None,
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "legacy role names refused"
+    );
+    let (s, h, v) = api_call(
+        &app,
+        Method::POST,
+        "/admin/console/oidc-users",
+        Some(serde_json::json!({
+            "email": "ann@example.org", "role": "auditor", "displayName": "Ann",
+            "expiresInDays": 7
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(h[header::ETAG], "\"1\"");
+    assert_eq!(v["status"], "pending");
+    assert_eq!(v["source"], "oidc");
+    assert_eq!(v["role"], "auditor");
+    let id = v["id"].as_str().unwrap().to_string();
+    assert_eq!(v["subject"], format!("pending:{id}"));
+    let (s, _, v) = api_call(
+        &app,
+        Method::POST,
+        "/admin/console/oidc-users",
+        Some(serde_json::json!({"email": "ANN@example.org"})),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(v["issue"][0]["expression"][0], "email");
+    let (s, _, _) = api_call(
+        &app,
+        Method::POST,
+        "/admin/console/oidc-users",
+        Some(serde_json::json!({"email": "x@example.org", "expiresInDays": 0})),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    // Assign a server to the pending subject.
+    let subject = format!("pending:{id}");
+    let enc: String = url::form_urlencoded::byte_serialize(subject.as_bytes()).collect();
+    let (s, _, _) = api_call(
+        &app,
+        Method::PUT,
+        &format!("/admin/console/bindings/{enc}/lab"),
+        Some(serde_json::json!({"role": "editor"})),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, _, v) = api_call(&app, Method::GET, "/admin/console/oidc-users", None, None).await;
+    assert_eq!(v["users"].as_array().unwrap().len(), 1);
+    let path = format!("/admin/console/oidc-users/{id}");
+    let (s, _, _) = api_call(
+        &app,
+        Method::PUT,
+        &path,
+        Some(serde_json::json!({"disabled": true})),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::PRECONDITION_REQUIRED);
+    let (s, h, v) = api_call(
+        &app,
+        Method::PUT,
+        &path,
+        Some(serde_json::json!({"disabled": true, "role": null})),
+        Some(1),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(h[header::ETAG], "\"2\"");
+    assert_eq!(v["status"], "disabled");
+    assert!(v["role"].is_null(), "{v}");
+    let (s, _, _) = api_call(
+        &app,
+        Method::PUT,
+        &path,
+        Some(serde_json::json!({"disabled": false})),
+        Some(1),
+    )
+    .await;
+    assert_eq!(s, StatusCode::PRECONDITION_FAILED);
+    let (s, _, v) = api_call(&app, Method::GET, &path, None, None).await;
+    assert_eq!((s, v["revision"].as_u64()), (StatusCode::OK, Some(2)));
+    let (s, _, _) = api_call(&app, Method::DELETE, &path, None, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _, _) = api_call(&app, Method::GET, &path, None, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, _, v) = api_call(&app, Method::GET, "/admin/console/bindings", None, None).await;
+    assert!(v["bindings"].as_array().unwrap().is_empty(), "{v}");
 }

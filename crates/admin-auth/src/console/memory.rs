@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helios_endpoints::console::{
-    ConsoleAuthSettings, ConsoleRole, ConsoleStore, ConsoleStoreError, ConsoleUser, RoleBinding,
-    SystemRole,
+    ConsoleAuthSettings, ConsoleRole, ConsoleStore, ConsoleStoreError, ConsoleUser, OidcIdentity,
+    OidcUser, RoleBinding, SystemRole, normalize_email, oidc_subject, pending_subject,
 };
 
 #[derive(Default)]
@@ -20,6 +20,29 @@ struct Inner {
     /// a [`EndpointDirectory`] is attached (as the PostgreSQL store keys
     /// bindings), its name otherwise.
     bindings: BTreeMap<(String, String), ConsoleRole>,
+    /// The OIDC user directory.
+    oidc: Vec<OidcUser>,
+}
+
+impl Inner {
+    /// Moves (`to` `Some`) or drops every binding of subject `from`; a
+    /// binding the target already holds is kept.
+    fn move_bindings(&mut self, from: &str, to: Option<&str>) {
+        let moved: Vec<((String, String), ConsoleRole)> = self
+            .bindings
+            .iter()
+            .filter(|((s, _), _)| s == from)
+            .map(|(k, r)| (k.clone(), *r))
+            .collect();
+        for ((_, endpoint), role) in moved {
+            self.bindings.remove(&(from.to_string(), endpoint.clone()));
+            if let Some(to) = to {
+                self.bindings
+                    .entry((to.to_string(), endpoint))
+                    .or_insert(role);
+            }
+        }
+    }
 }
 
 /// The live endpoints, as the memory store sees them: name ↔ id of every
@@ -327,6 +350,212 @@ impl ConsoleStore for MemoryConsoleStore {
             .map(|_| ())
             .ok_or(ConsoleStoreError::NotFound)
     }
+
+    async fn list_oidc_users(&self) -> Result<Vec<OidcUser>, ConsoleStoreError> {
+        let mut users = self.lock().oidc.clone();
+        users.sort_by(|a, b| {
+            (a.email_norm().is_none(), a.email_norm(), &a.id).cmp(&(
+                b.email_norm().is_none(),
+                b.email_norm(),
+                &b.id,
+            ))
+        });
+        Ok(users)
+    }
+
+    async fn oidc_user_by_id(&self, id: &str) -> Result<Option<OidcUser>, ConsoleStoreError> {
+        Ok(self.lock().oidc.iter().find(|u| u.id == id).cloned())
+    }
+
+    async fn oidc_user_by_subject(
+        &self,
+        issuer: &str,
+        sub: &str,
+    ) -> Result<Option<OidcUser>, ConsoleStoreError> {
+        Ok(self
+            .lock()
+            .oidc
+            .iter()
+            .find(|u| u.issuer.as_deref() == Some(issuer) && u.sub.as_deref() == Some(sub))
+            .cloned())
+    }
+
+    async fn oidc_users_by_email(
+        &self,
+        email_norm: &str,
+    ) -> Result<Vec<OidcUser>, ConsoleStoreError> {
+        let mut v: Vec<OidcUser> = self
+            .lock()
+            .oidc
+            .iter()
+            .filter(|u| u.email_norm().as_deref() == Some(email_norm))
+            .cloned()
+            .collect();
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(v)
+    }
+
+    async fn create_pending_oidc_user(
+        &self,
+        mut user: OidcUser,
+    ) -> Result<OidcUser, ConsoleStoreError> {
+        let email = user
+            .email
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string();
+        let Some(norm) = normalize_email(&email) else {
+            return Err(ConsoleStoreError::Forbidden(
+                "a pending OIDC user needs an e-mail".into(),
+            ));
+        };
+        if user.pending_expires_at.is_none() {
+            return Err(ConsoleStoreError::Forbidden(
+                "a pending OIDC user needs an expiry".into(),
+            ));
+        }
+        let mut inner = self.lock();
+        if inner
+            .oidc
+            .iter()
+            .any(|u| !u.is_pending() && u.email_norm().as_deref() == Some(norm.as_str()))
+        {
+            return Err(ConsoleStoreError::DuplicateEmail(email));
+        }
+        if user.id.is_empty() {
+            user.id = uuid::Uuid::new_v4().to_string();
+        }
+        let now = Utc::now();
+        user.issuer = None;
+        user.sub = None;
+        user.email = Some(email);
+        user.email_verified = false;
+        user.first_login_at = None;
+        user.last_login_at = None;
+        user.revision = 1;
+        user.created_at = now;
+        user.updated_at = now;
+        inner.oidc.push(user.clone());
+        Ok(user)
+    }
+
+    async fn link_pending_oidc_user(
+        &self,
+        id: &str,
+        identity: &OidcIdentity,
+        at: DateTime<Utc>,
+    ) -> Result<Option<OidcUser>, ConsoleStoreError> {
+        let mut inner = self.lock();
+        if inner.oidc.iter().any(|u| {
+            u.issuer.as_deref() == Some(identity.issuer.as_str())
+                && u.sub.as_deref() == Some(identity.sub.as_str())
+        }) {
+            return Ok(None);
+        }
+        let Some(u) = inner
+            .oidc
+            .iter_mut()
+            .find(|u| u.id == id && u.is_pending() && !u.is_expired(at))
+        else {
+            return Ok(None);
+        };
+        u.issuer = Some(identity.issuer.clone());
+        u.sub = Some(identity.sub.clone());
+        u.email = identity.email.as_deref().map(|e| e.trim().to_string());
+        u.email_verified = identity.email_verified;
+        if u.display_name.is_none() {
+            u.display_name = identity.display_name.clone();
+        }
+        u.pending_expires_at = None;
+        u.first_login_at = Some(at);
+        u.last_login_at = Some(at);
+        u.revision += 1;
+        u.updated_at = Utc::now();
+        let linked = u.clone();
+        inner.move_bindings(
+            &pending_subject(id),
+            Some(&oidc_subject(&identity.issuer, &identity.sub)),
+        );
+        Ok(Some(linked))
+    }
+
+    async fn record_oidc_sign_in(
+        &self,
+        identity: &OidcIdentity,
+        at: DateTime<Utc>,
+    ) -> Result<OidcUser, ConsoleStoreError> {
+        let mut inner = self.lock();
+        let email = identity.email.as_deref().map(|e| e.trim().to_string());
+        if let Some(u) = inner.oidc.iter_mut().find(|u| {
+            u.issuer.as_deref() == Some(identity.issuer.as_str())
+                && u.sub.as_deref() == Some(identity.sub.as_str())
+        }) {
+            u.email = email;
+            u.email_verified = identity.email_verified;
+            if u.display_name.is_none() {
+                u.display_name = identity.display_name.clone();
+            }
+            u.last_login_at = Some(at);
+            return Ok(u.clone());
+        }
+        let now = Utc::now();
+        let user = OidcUser {
+            id: uuid::Uuid::new_v4().to_string(),
+            issuer: Some(identity.issuer.clone()),
+            sub: Some(identity.sub.clone()),
+            email,
+            email_verified: identity.email_verified,
+            display_name: identity.display_name.clone(),
+            role: None,
+            disabled: false,
+            pending_expires_at: None,
+            first_login_at: Some(at),
+            last_login_at: Some(at),
+            created_by: None,
+            revision: 1,
+            created_at: now,
+            updated_at: now,
+        };
+        inner.oidc.push(user.clone());
+        Ok(user)
+    }
+
+    async fn update_oidc_user(
+        &self,
+        user: OidcUser,
+        expected_revision: u64,
+    ) -> Result<OidcUser, ConsoleStoreError> {
+        let mut inner = self.lock();
+        let u = inner
+            .oidc
+            .iter_mut()
+            .find(|u| u.id == user.id)
+            .ok_or(ConsoleStoreError::NotFound)?;
+        if u.revision != expected_revision {
+            return Err(ConsoleStoreError::Conflict {
+                current: u.revision,
+            });
+        }
+        u.role = user.role;
+        u.disabled = user.disabled;
+        u.display_name = user.display_name;
+        u.revision += 1;
+        u.updated_at = Utc::now();
+        Ok(u.clone())
+    }
+
+    async fn delete_oidc_user(&self, id: &str) -> Result<OidcUser, ConsoleStoreError> {
+        let mut inner = self.lock();
+        let pos = inner
+            .oidc
+            .iter()
+            .position(|u| u.id == id)
+            .ok_or(ConsoleStoreError::NotFound)?;
+        let deleted = inner.oidc.remove(pos);
+        inner.move_bindings(&deleted.subject(), None);
+        Ok(deleted)
+    }
 }
 
 #[cfg(test)]
@@ -373,6 +602,14 @@ mod tests {
             updated_at: Utc::now(),
             last_login_at: None,
         }
+    }
+
+    /// The OIDC user directory behaves as the PostgreSQL store's does (the
+    /// same conformance runs in `helios-endpoints`' `pg_console` tests).
+    #[tokio::test]
+    async fn oidc_directory_conformance() {
+        let s = MemoryConsoleStore::with_endpoints(vec!["lab".into()]);
+        helios_endpoints::console::conformance::oidc_directory(&s, "lab").await;
     }
 
     #[tokio::test]

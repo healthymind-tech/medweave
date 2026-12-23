@@ -5,9 +5,18 @@
 //! POST    /admin/console/settings/$test-oidc      discovery probe of the OIDC client
 //! GET|POST /admin/console/users ; GET|PUT|DELETE /admin/console/users/{id}
 //! POST    /admin/console/users/{id}/$reset-password
+//! GET|POST /admin/console/oidc-users ; GET|PUT|DELETE /admin/console/oidc-users/{id}
 //! GET     /admin/console/bindings ; PUT|DELETE /admin/console/bindings/{subject}/{endpoint}
 //! GET     /admin/console/sessions ; DELETE /admin/console/sessions/{key}
 //! ```
+//!
+//! `/oidc-users` is the OIDC user directory (people who signed in through
+//! the identity provider, and pending entries pre-provisioned by e-mail:
+//! `POST` creates one). Their server assignments are ordinary bindings on
+//! the entry's `subject` (`oidc:{iss}|{sub}`, or `pending:{id}` until the
+//! first sign-in links it). Reads of users, OIDC users and bindings are
+//! open to auditors; everything else needs a system-admin
+//! ([`super::access::admin_api_requirement`]).
 //!
 //! Mounted by the server under its admin guard ([`crate::guard`]), which
 //! admits a console admin session (same-site + `X-CSRF-Token` on writes) or
@@ -26,11 +35,16 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use helios_endpoints::SecretInput;
-use helios_endpoints::console::{ConsoleAuthSettings, ConsoleRole, ConsoleUser, SystemRole};
+use helios_endpoints::console::{
+    ConsoleAuthSettings, ConsoleRole, ConsoleUser, OidcUser, SystemRole,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{ConsoleAuth, ConsoleError, NewUser, OidcSwitchCheck, UserPatch, settings};
+use super::{
+    ConsoleAuth, ConsoleError, NewPendingOidcUser, NewUser, OidcSwitchCheck, OidcUserPatch,
+    UserPatch, settings,
+};
 use crate::AdminUser;
 
 /// The router (state: the runtime).
@@ -49,6 +63,16 @@ pub fn router(console: Arc<ConsoleAuth>) -> Router {
         .route(
             "/admin/console/users/{id}/$reset-password",
             post(reset_password),
+        )
+        .route(
+            "/admin/console/oidc-users",
+            get(list_oidc_users).post(create_oidc_user),
+        )
+        .route(
+            "/admin/console/oidc-users/{id}",
+            get(get_oidc_user)
+                .put(update_oidc_user)
+                .delete(delete_oidc_user),
         )
         .route("/admin/console/bindings", get(list_bindings))
         .route(
@@ -139,6 +163,12 @@ pub fn error_response(e: ConsoleError) -> Response {
             "duplicate",
             &format!("user name {n:?} is taken"),
             Some("username"),
+        ),
+        ConsoleError::DuplicateEmail(e) => outcome(
+            StatusCode::CONFLICT,
+            "duplicate",
+            &format!("e-mail {e:?} already belongs to a console user"),
+            Some("email"),
         ),
         ConsoleError::Forbidden(m) => outcome(StatusCode::CONFLICT, "business-rule", &m, None),
         ConsoleError::Unavailable(m) => {
@@ -441,6 +471,167 @@ async fn reset_password(
 ) -> Response {
     match c.reset_password(&actor.0, &id).await {
         Ok(p) => json_response(StatusCode::OK, json!({"oneTimePassword": p})),
+        Err(e) => error_response(e),
+    }
+}
+
+/// An OIDC directory entry as the API shows it: the entry plus its binding
+/// `subject`, `source` (`oidc`) and `status` (`pending`, `expired`,
+/// `active`, `disabled`).
+pub fn oidc_user_json(u: &OidcUser) -> Value {
+    let mut v = serde_json::to_value(u).unwrap_or(Value::Null);
+    if let Some(o) = v.as_object_mut() {
+        o.insert("subject".into(), json!(u.subject()));
+        o.insert("source".into(), json!("oidc"));
+        o.insert("status".into(), json!(oidc_status(u)));
+    }
+    v
+}
+
+/// `pending`, `expired`, `disabled` or `active`.
+pub fn oidc_status(u: &OidcUser) -> &'static str {
+    if u.disabled {
+        "disabled"
+    } else if u.is_expired(chrono::Utc::now()) {
+        "expired"
+    } else if u.is_pending() {
+        "pending"
+    } else {
+        "active"
+    }
+}
+
+async fn list_oidc_users(State(c): State<Arc<ConsoleAuth>>) -> Response {
+    match c.list_oidc_users().await {
+        Ok(users) => json_response(
+            StatusCode::OK,
+            json!({"users": users.iter().map(oidc_user_json).collect::<Vec<_>>()}),
+        ),
+        Err(e) => error_response(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateOidcBody {
+    email: String,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default, deserialize_with = "strict_system_role")]
+    role: Option<SystemRole>,
+    /// Days the entry stays linkable (default `HFS_CONSOLE_OIDC_PENDING_DAYS`).
+    #[serde(default)]
+    expires_in_days: Option<u32>,
+}
+
+async fn create_oidc_user(
+    State(c): State<Arc<ConsoleAuth>>,
+    Extension(actor): Extension<AdminUser>,
+    Json(b): Json<CreateOidcBody>,
+) -> Response {
+    if b.expires_in_days.is_some_and(|d| !(1..=3650).contains(&d)) {
+        return outcome(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid",
+            "expiresInDays must be 1–3650",
+            Some("expiresInDays"),
+        );
+    }
+    match c
+        .create_pending_oidc_user(
+            &actor.0,
+            NewPendingOidcUser {
+                email: b.email,
+                display_name: b.display_name,
+                role: b.role,
+                expires_in: b
+                    .expires_in_days
+                    .map(|d| std::time::Duration::from_secs(u64::from(d) * 24 * 3600)),
+            },
+        )
+        .await
+    {
+        Ok(u) => with_etag(
+            json_response(StatusCode::CREATED, oidc_user_json(&u)),
+            u.revision,
+        ),
+        Err(e) => error_response(e),
+    }
+}
+
+async fn get_oidc_user(State(c): State<Arc<ConsoleAuth>>, Path(id): Path<String>) -> Response {
+    match c.store().oidc_user_by_id(&id).await {
+        Ok(Some(u)) => with_etag(
+            json_response(StatusCode::OK, oidc_user_json(&u)),
+            u.revision,
+        ),
+        Ok(None) => error_response(ConsoleError::NotFound),
+        Err(e) => error_response(e.into()),
+    }
+}
+
+/// `role`: a system role, or `null` (none stored: the identity provider's
+/// role mapping alone decides); absent keeps it.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdateOidcBody {
+    #[serde(default, deserialize_with = "strict_optional_system_role")]
+    role: Option<Option<SystemRole>>,
+    #[serde(default)]
+    disabled: Option<bool>,
+    #[serde(default, with = "double_option")]
+    display_name: Option<Option<String>>,
+}
+
+fn strict_optional_system_role<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<SystemRole>>, D::Error> {
+    strict_system_role(d).map(Some)
+}
+
+async fn update_oidc_user(
+    State(c): State<Arc<ConsoleAuth>>,
+    Extension(actor): Extension<AdminUser>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(b): Json<UpdateOidcBody>,
+) -> Response {
+    let Some(expected) = if_match(&headers) else {
+        return precondition_required();
+    };
+    match c
+        .update_oidc_user(
+            &actor.0,
+            &id,
+            OidcUserPatch {
+                role: b.role,
+                disabled: b.disabled,
+                display_name: b.display_name,
+            },
+            expected,
+        )
+        .await
+    {
+        Ok(u) => with_etag(
+            json_response(StatusCode::OK, oidc_user_json(&u)),
+            u.revision,
+        ),
+        Err(ConsoleError::Conflict(current)) => {
+            let mut r = error_response(ConsoleError::Conflict(current));
+            *r.status_mut() = StatusCode::PRECONDITION_FAILED;
+            r
+        }
+        Err(e) => error_response(e),
+    }
+}
+
+async fn delete_oidc_user(
+    State(c): State<Arc<ConsoleAuth>>,
+    Extension(actor): Extension<AdminUser>,
+    Path(id): Path<String>,
+) -> Response {
+    match c.delete_oidc_user(&actor.0, &id).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => error_response(e),
     }
 }

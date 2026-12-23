@@ -167,6 +167,12 @@ async fn build_runtime(
             .and_then(|v| v.trim().parse().ok())
             .map(Duration::from_secs)
             .unwrap_or(helios_admin_auth::console::STORE_OUTAGE_GRACE),
+        oidc_pending_ttl: std::env::var("HFS_CONSOLE_OIDC_PENDING_DAYS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|d| (1..=3650).contains(d))
+            .map(|d| Duration::from_secs(d * 24 * 3600))
+            .unwrap_or(helios_admin_auth::console::OIDC_PENDING_TTL),
     };
 
     #[cfg(feature = "postgres")]
