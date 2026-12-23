@@ -930,6 +930,19 @@ fn revision_rows(revs: Vec<helios_endpoints::store::EndpointRevision>) -> Vec<Re
     out
 }
 
+/// An audit row's "Who": `name (subject)`, the name alone when it already
+/// carries the subject (new events render `Name (local:alice)` themselves),
+/// the subject alone without a name.
+fn who_with_subject(name: &str, subject: &str) -> String {
+    if subject.is_empty() || name.contains(subject) {
+        name.to_string()
+    } else if name.is_empty() {
+        subject.to_string()
+    } else {
+        format!("{name} ({subject})")
+    }
+}
+
 /// AuditEvent rows from a search Bundle.
 /// How many "Recent activity" rows the endpoint home lists beside
 /// `revisions` configuration changes: three more, between four and six.
@@ -955,17 +968,19 @@ pub(crate) fn audit_rows(bundle: &serde_json::Value) -> Vec<AuditRow> {
                         .as_array()
                         .and_then(|a| a.first())
                         .map(|a| {
-                            let who = s(a["who"].get("display"));
-                            if who.is_empty() {
-                                let name = s(a.get("name"));
-                                if name.is_empty() {
-                                    s(a["who"].get("reference"))
-                                } else {
-                                    name
-                                }
-                            } else {
-                                who
-                            }
+                            // The name (display, name or reference) and
+                            // always the stable subject identifier with it:
+                            // a name alone is whatever the actor chose.
+                            let name = [
+                                s(a["who"].get("display")),
+                                s(a.get("name")),
+                                s(a["who"].get("reference")),
+                            ]
+                            .into_iter()
+                            .map(|v| v.trim().to_string())
+                            .find(|v| !v.is_empty())
+                            .unwrap_or_default();
+                            who_with_subject(&name, s(a["who"]["identifier"].get("value")).trim())
                         })
                         .unwrap_or_default();
                     let what = audit_what(r);
@@ -1157,6 +1172,13 @@ fn audit_kind_key(code: &str) -> &'static str {
         "transaction" => "mgr-audit-kind-transaction",
         "batch" => "mgr-audit-kind-batch",
         "operation" => "mgr-audit-kind-operation",
+        // Console account and role actions (`urn:helios:console:admin-action`).
+        "role-binding-set" => "mgr-audit-kind-role-binding-set",
+        "role-binding-removed" => "mgr-audit-kind-role-binding-removed",
+        "user-created" => "mgr-audit-kind-user-created",
+        "user-updated" => "mgr-audit-kind-user-updated",
+        "user-deleted" => "mgr-audit-kind-user-deleted",
+        "user-password-reset" => "mgr-audit-kind-user-password-reset",
         _ => "",
     }
 }
@@ -3406,6 +3428,37 @@ mod tests {
         assert_eq!(rows[1].agent, "svc");
         assert_eq!(rows[1].what, "Endpoint/lab");
         assert!(audit_rows(&serde_json::json!({})).is_empty());
+    }
+
+    /// "Who" always shows the stable subject next to the name the actor
+    /// controls — for older events from `who.identifier` — so nobody passes
+    /// for "admin" by choosing that display name.
+    #[test]
+    fn audit_who_shows_the_subject_with_the_name() {
+        let ev = |agent: serde_json::Value| {
+            audit_rows(&serde_json::json!({"entry": [{"resource": {
+                "resourceType": "AuditEvent", "agent": [agent]}}]}))
+            .remove(0)
+            .agent
+        };
+        // An older event: a chosen display name and the subject identifier.
+        assert_eq!(
+            ev(serde_json::json!({"who": {"display": "admin",
+                "identifier": {"value": "oidc:https://idp|mallory"}}})),
+            "admin (oidc:https://idp|mallory)"
+        );
+        // A new event renders `Name (subject)` itself: not doubled.
+        assert_eq!(
+            ev(serde_json::json!({"who": {"display": "Alice (local:alice)",
+                "identifier": {"value": "local:alice"}}})),
+            "Alice (local:alice)"
+        );
+        // The subject alone.
+        assert_eq!(
+            ev(serde_json::json!({"who": {"identifier": {"value": "admin"}}})),
+            "admin"
+        );
+        assert_eq!(who_with_subject("", ""), "");
     }
 
     #[test]

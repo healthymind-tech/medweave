@@ -702,6 +702,72 @@ pub async fn authenticate(
     }
 }
 
+/// Authentication of the admin tier (`/admin/**`, the cross-tenant console
+/// metrics): [`auth_middleware`], plus the console sign-in session.
+///
+/// A request with no `Authorization` whose cookie names a live console
+/// session (the [`helios_admin_auth::console::ConsoleAuth`] runtime the
+/// server puts on every request) is decided by the console's own admin API
+/// rule, [`helios_admin_auth::console::guard::admin_api`] — the one the
+/// server's admin guard applies in front of `/admin`: the session's system
+/// role and per-endpoint bindings
+/// ([`helios_admin_auth::console::access::admin_api_requirement`]), `404` for
+/// an endpoint the user holds no role on, and a same-site `Origin` plus the
+/// session's `X-CSRF-Token` on writes. An admitted request carries the
+/// [`helios_endpoints::ConsolePrincipal`] and no FHIR [`Principal`], so the
+/// tier's scope layers step aside and the routers' own authorizers (the
+/// endpoint admin API's `ConsoleAdminAuthorizer`) decide by role, as they do
+/// with FHIR auth off. Everything else — a bearer token, the administrator
+/// credential, no session — meets [`auth_middleware`] unchanged.
+///
+/// Only the admin tier mounts this: on the FHIR routes a console session is
+/// a credential solely through the per-endpoint layer
+/// (`crate::endpoint::auth`), mapped to SMART scopes there.
+pub async fn admin_auth_middleware(
+    State(auth_state): State<Arc<AuthMiddlewareState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    use helios_admin_auth::console::{ConsoleAuth, guard};
+    if !request.headers().contains_key(header::AUTHORIZATION)
+        && let Some(console) = request.extensions().get::<Arc<ConsoleAuth>>().cloned()
+        && console.resolve(request.headers()).await.is_some()
+    {
+        return match guard::admin_api(&console, request).await {
+            guard::AdminApiDecision::Admit(mut admitted) => {
+                if let Some(p) = admitted
+                    .extensions()
+                    .get::<helios_endpoints::ConsolePrincipal>()
+                    .cloned()
+                {
+                    admitted.extensions_mut().insert(console_audit_agent(&p));
+                }
+                next.run(admitted).await
+            }
+            guard::AdminApiDecision::Refuse(response) => response,
+            guard::AdminApiDecision::PasswordGate(back) => {
+                authenticate(&auth_state, back, next).await
+            }
+        };
+    }
+    authenticate(&auth_state, request, next).await
+}
+
+/// The audit agent of a console session: its subject under
+/// [`helios_endpoints::CONSOLE_ISSUER`], shown as its display name followed
+/// by that subject (`Name (local:alice)`, the subject alone without one).
+fn console_audit_agent(p: &helios_endpoints::ConsolePrincipal) -> helios_audit::AuditAgent {
+    helios_audit::AuditAgent {
+        subject: p.subject.clone(),
+        issuer: Some(helios_endpoints::CONSOLE_ISSUER.to_string()),
+        reference: None,
+        display: Some(crate::handlers::admin_endpoints::audit::who_label(
+            Some(&p.display_name),
+            &p.subject,
+        )),
+    }
+}
+
 /// [`authenticate`] without running the rest of the stack: the request with
 /// its principal (if any) to continue with, or the response that ends it.
 // The `Err` is the response that ends the request, returned at once.

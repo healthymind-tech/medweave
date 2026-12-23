@@ -246,6 +246,29 @@ fn admin_actor(user: &str, via: &str) -> Actor {
     }
 }
 
+/// The name a bearer caller's user goes by (`preferred_username`, else
+/// `name`, else none: the trail then shows the subject alone). Never the
+/// OAuth client, which many users may share: that is [`bearer_client_id`].
+fn bearer_user(p: &Principal) -> Option<String> {
+    claim(p, &["preferred_username", "name"])
+}
+
+/// The OAuth client a bearer token was issued to (`azp`, else `client_id`).
+fn bearer_client_id(p: &Principal) -> Option<String> {
+    claim(p, &["azp", "client_id"])
+}
+
+fn claim(p: &Principal, names: &[&str]) -> Option<String> {
+    names.iter().find_map(|claim| {
+        p.custom_claims
+            .get(*claim)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    })
+}
+
 fn denied(status: StatusCode, code: &'static str, message: &str) -> ApiError {
     ApiError::new(status, code, message)
 }
@@ -268,8 +291,8 @@ impl AdminAuthorizer for AdminCredentialAuthorizer {
             {
                 return Ok(Actor {
                     subject: format!("token:{}|{}", p.issuer, p.subject),
-                    display: None,
-                    via: "bearer".into(),
+                    display: bearer_user(p),
+                    via: super::audit::bearer_via(bearer_client_id(p).as_deref()),
                 });
             }
             return Err(denied(
