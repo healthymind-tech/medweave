@@ -15,7 +15,7 @@ use helios_admin_auth::console::{
 };
 use helios_admin_auth::store::postgres::PgAdminSessionStore;
 use helios_admin_auth::{AdminGate, AdminSettings, CookieSecure, CookieSpec};
-use helios_endpoints::console::ConsoleRole;
+use helios_endpoints::console::SystemRole;
 
 fn pool() -> Option<deadpool_postgres::Pool> {
     let Ok(host) = std::env::var("HFS_TEST_PG_HOST") else {
@@ -172,7 +172,7 @@ async fn postgres_integration_console_sessions_are_cluster_wide() {
             "t",
             NewUser {
                 username: name.clone(),
-                role: Some(ConsoleRole::Editor),
+                role: Some(SystemRole::Auditor),
                 password: Some("tidy-Lantern-41-orbit".into()),
                 ..Default::default()
             },
@@ -203,7 +203,7 @@ async fn postgres_integration_console_sessions_are_cluster_wide() {
     );
     assert_eq!(
         b.resolve(&h).await.unwrap().principal.role,
-        ConsoleRole::Editor
+        SystemRole::Auditor
     );
     let _ = b.logout(&h).await;
     assert!(a.resolve(&h).await.is_none(), "signed out everywhere");

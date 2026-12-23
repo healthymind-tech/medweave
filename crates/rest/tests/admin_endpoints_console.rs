@@ -1,8 +1,9 @@
 //! Console sign-in (P3) roles on the endpoint admin API, through
 //! `ConsoleAdminAuthorizer` with the console runtime on every request (as the
-//! hfs wiring puts it): viewer = read-only; an admin binding on one endpoint
-//! = writes to that endpoint only; global admin = everything (create,
-//! delete, `$rewrap` including the console's own secret); no session = the
+//! hfs wiring puts it): auditor = read-only everywhere; a user with an admin
+//! binding on one endpoint = writes to that endpoint only, every other
+//! endpoint `404`; system-admin = everything (create, delete, `$rewrap`
+//! including the console's own secret); no session = the
 //! credential authorizer (401 without a credential). Cookie writes need a
 //! same-site `Origin` and the session's `X-CSRF-Token`.
 
@@ -16,7 +17,7 @@ use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use helios_admin_auth::CookieSecure;
 use helios_admin_auth::console::testing::{env, runtime, session};
 use helios_admin_auth::console::{ConsoleAuth, ConsoleOptions, NewUser};
-use helios_endpoints::console::{ConsoleRole, ConsoleVia};
+use helios_endpoints::console::{ConsoleRole, ConsoleVia, SystemRole};
 use helios_persistence::backends::sqlite::{SqliteBackend, SqliteBackendConfig};
 use serde_json::{Value, json};
 use suite::{Harness, Options};
@@ -42,7 +43,7 @@ async fn console() -> Arc<ConsoleAuth> {
 }
 
 /// A local account `name` with `role`, signed in.
-async fn who(rt: &ConsoleAuth, name: &str, role: ConsoleRole) -> Who {
+async fn who(rt: &ConsoleAuth, name: &str, role: SystemRole) -> Who {
     let (mut user, _) = rt
         .create_user(
             "test",
@@ -139,7 +140,7 @@ async fn console_roles_on_the_admin_api() {
     assert_eq!(s, StatusCode::UNAUTHORIZED, "{o}");
 
     // Viewer: read-only.
-    let viewer = who(&rt, "vera", ConsoleRole::Viewer).await;
+    let viewer = who(&rt, "vera", SystemRole::Auditor).await;
     let (s, o) = call(
         &h,
         Some(&viewer),
@@ -187,7 +188,7 @@ async fn console_roles_on_the_admin_api() {
         .set_role_binding("local:eddy", "lab", ConsoleRole::Admin, "test")
         .await
         .unwrap();
-    let eddy = who(&rt, "eddy", ConsoleRole::Viewer).await;
+    let eddy = who(&rt, "eddy", SystemRole::User).await;
     let (s, o) = call(
         &h,
         Some(&eddy),
@@ -223,7 +224,8 @@ async fn console_roles_on_the_admin_api() {
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    // Other endpoints, delete and create need more.
+    // An endpoint eddy holds no role on does not exist for him; delete and
+    // create need a system-admin.
     let (s, _) = call(
         &h,
         Some(&eddy),
@@ -233,7 +235,7 @@ async fn console_roles_on_the_admin_api() {
         true,
     )
     .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(s, StatusCode::NOT_FOUND);
     let (s, _) = call(
         &h,
         Some(&eddy),
@@ -256,7 +258,7 @@ async fn console_roles_on_the_admin_api() {
     assert_eq!(s, StatusCode::FORBIDDEN);
 
     // Global admin: everything.
-    let ada = who(&rt, "ada", ConsoleRole::Admin).await;
+    let ada = who(&rt, "ada", SystemRole::SystemAdmin).await;
     let (s, o) = call(
         &h,
         Some(&ada),

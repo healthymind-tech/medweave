@@ -11,8 +11,8 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use helios_endpoints::{
-    Actor, ConsolePrincipal, ConsoleRole, EndpointName, EndpointRegistry, EndpointSpec,
-    EndpointStatus, EndpointStore, FhirRelease, MemoryEndpointStore,
+    Actor, ConsolePrincipal, EndpointName, EndpointRegistry, EndpointSpec, EndpointStatus,
+    EndpointStore, FhirRelease, MemoryEndpointStore, SystemRole,
 };
 use helios_ui::manager::{EndpointRouting, ManagerRuntime, StoreBackend, set_manager};
 use http_body_util::BodyExt;
@@ -33,7 +33,7 @@ async fn fixture() -> Fixture {
 
 /// The app with an optional console principal stamped on every request (what
 /// the P3 console guard will do).
-async fn fixture_as(role: Option<ConsoleRole>) -> Fixture {
+async fn fixture_as(role: Option<SystemRole>) -> Fixture {
     let guard = LOCK.lock().await;
     let store: Arc<dyn EndpointStore> = Arc::new(MemoryEndpointStore::new());
     store
@@ -263,7 +263,7 @@ async fn results_name_their_path_and_open() {
 
 #[tokio::test]
 async fn roles_hide_what_cannot_be_opened() {
-    let f = fixture_as(Some(ConsoleRole::Viewer)).await;
+    let f = fixture_as(Some(SystemRole::Auditor)).await;
     for q in ["new endpoint", "tenants", "packages"] {
         let (_, body) = get(
             &f.app,
@@ -283,7 +283,7 @@ async fn roles_hide_what_cannot_be_opened() {
     let (_, body) = get(&f.app, "/ui/find?part=static&q=jwks").await;
     assert!(body.contains("/ui/e/default/security#f-auth_jwks_url"));
     drop(f);
-    let f = fixture_as(Some(ConsoleRole::Admin)).await;
+    let f = fixture_as(Some(SystemRole::SystemAdmin)).await;
     let (_, body) = get(&f.app, "/ui/find?part=static&q=new+endpoint").await;
     assert!(body.contains("href=\"/ui/endpoints/new\""), "{body}");
 }

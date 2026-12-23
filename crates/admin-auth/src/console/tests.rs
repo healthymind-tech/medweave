@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use helios_endpoints::console::{ConsoleAuthMode, ConsoleRole, ConsoleStore};
+use helios_endpoints::console::{ConsoleAuthMode, ConsoleRole, ConsoleStore, SystemRole};
 use tower::ServiceExt;
 
 use super::guard::{GateOutcome, gate};
@@ -68,7 +68,7 @@ async fn local_rt(pairs: &[(&str, &str)]) -> (Arc<ConsoleAuth>, Arc<memory::Memo
 async fn add_user(
     rt: &ConsoleAuth,
     name: &str,
-    role: ConsoleRole,
+    role: SystemRole,
     password: &str,
 ) -> helios_endpoints::console::ConsoleUser {
     let (mut u, _) = rt
@@ -210,9 +210,9 @@ async fn local_mode_requires_sign_in_on_every_page() {
 #[tokio::test]
 async fn local_sign_in_session_roles_and_logout() {
     let (rt, _) = local_rt(&[]).await;
-    add_user(&rt, "vera", ConsoleRole::Viewer, "tidy-Lantern-41-orbit").await;
-    add_user(&rt, "eddie", ConsoleRole::Editor, "tidy-Lantern-41-orbit").await;
-    add_user(&rt, "ada", ConsoleRole::Admin, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "vera", SystemRole::Auditor, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "eddie", SystemRole::User, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "ada", SystemRole::SystemAdmin, "tidy-Lantern-41-orbit").await;
     let app = app(rt.clone());
 
     let viewer = sign_in(&rt, "VERA", "tidy-Lantern-41-orbit").await;
@@ -251,9 +251,23 @@ async fn local_sign_in_session_roles_and_logout() {
     .await;
     assert_eq!(r.status(), StatusCode::FORBIDDEN, "viewer cannot write");
 
+    // A user with an editor binding writes on that endpoint only.
+    rt.store()
+        .set_role_binding("local:eddie", "lab", ConsoleRole::Editor, "t")
+        .await
+        .unwrap();
     let editor = sign_in(&rt, "eddie", "tidy-Lantern-41-orbit").await;
     let ec = cookie_header(&editor);
     let et = csrf_of(&editor);
+    let r = send(
+        &app,
+        Method::POST,
+        "/ui/e/lab/data/Patient",
+        &ec,
+        &[("origin", ORIGIN), ("x-csrf-token", &et)],
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::OK);
     let r = send(
         &app,
         Method::POST,
@@ -262,7 +276,11 @@ async fn local_sign_in_session_roles_and_logout() {
         &[("origin", ORIGIN), ("x-csrf-token", &et)],
     )
     .await;
-    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(
+        r.status(),
+        StatusCode::FORBIDDEN,
+        "unscoped data writes need a system-admin"
+    );
     assert_eq!(
         send(&app, Method::GET, "/ui/packages", &ec, &[])
             .await
@@ -300,7 +318,13 @@ async fn local_sign_in_session_roles_and_logout() {
 #[tokio::test]
 async fn csrf_needs_same_origin_and_the_session_token() {
     let (rt, _) = local_rt(&[]).await;
-    add_user(&rt, "eddie", ConsoleRole::Editor, "tidy-Lantern-41-orbit").await;
+    add_user(
+        &rt,
+        "eddie",
+        SystemRole::SystemAdmin,
+        "tidy-Lantern-41-orbit",
+    )
+    .await;
     let app = app(rt.clone());
     let set = sign_in(&rt, "eddie", "tidy-Lantern-41-orbit").await;
     let c = cookie_header(&set);
@@ -385,7 +409,7 @@ async fn csrf_needs_same_origin_and_the_session_token() {
 #[tokio::test]
 async fn lockout_per_account_and_generic_errors() {
     let (rt, _) = local_rt(&[("HFS_CONSOLE_LOCKOUT_FAILURES", "3")]).await;
-    add_user(&rt, "bob", ConsoleRole::Viewer, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "bob", SystemRole::Auditor, "tidy-Lantern-41-orbit").await;
     for _ in 0..2 {
         assert!(matches!(
             rt.login_password(&site_headers(), None, "bob", "wrong")
@@ -426,7 +450,7 @@ async fn lockout_per_account_and_generic_errors() {
 #[tokio::test]
 async fn idle_and_absolute_expiry() {
     let (rt, store) = local_rt(&[]).await;
-    add_user(&rt, "bob", ConsoleRole::Viewer, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "bob", SystemRole::Auditor, "tidy-Lantern-41-orbit").await;
     let set = sign_in(&rt, "bob", "tidy-Lantern-41-orbit").await;
     let mut h = HeaderMap::new();
     h.insert(
@@ -458,8 +482,8 @@ async fn idle_and_absolute_expiry() {
 #[tokio::test]
 async fn disable_role_change_and_mode_switch_reach_sessions() {
     let (rt, _) = local_rt(&[]).await;
-    add_user(&rt, "ada", ConsoleRole::Admin, "tidy-Lantern-41-orbit").await;
-    let bob = add_user(&rt, "bob", ConsoleRole::Editor, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "ada", SystemRole::SystemAdmin, "tidy-Lantern-41-orbit").await;
+    let bob = add_user(&rt, "bob", SystemRole::User, "tidy-Lantern-41-orbit").await;
     let set = sign_in(&rt, "bob", "tidy-Lantern-41-orbit").await;
     let mut h = HeaderMap::new();
     h.insert(
@@ -468,14 +492,14 @@ async fn disable_role_change_and_mode_switch_reach_sessions() {
     );
     assert_eq!(
         rt.resolve(&h).await.unwrap().principal.role,
-        ConsoleRole::Editor
+        SystemRole::User
     );
     let bob = rt
         .update_user(
             "ada",
             &bob.id,
             UserPatch {
-                role: Some(ConsoleRole::Viewer),
+                role: Some(SystemRole::Auditor),
                 ..Default::default()
             },
             bob.revision,
@@ -484,8 +508,8 @@ async fn disable_role_change_and_mode_switch_reach_sessions() {
         .unwrap();
     assert_eq!(
         rt.resolve(&h).await.unwrap().principal.role,
-        ConsoleRole::Viewer,
-        "downgraded"
+        SystemRole::Auditor,
+        "changed"
     );
     rt.update_user(
         "ada",
@@ -509,13 +533,13 @@ async fn disable_role_change_and_mode_switch_reach_sessions() {
 #[tokio::test]
 async fn forced_password_change_and_policy() {
     let (rt, _) = local_rt(&[]).await;
-    add_user(&rt, "ada", ConsoleRole::Admin, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "ada", SystemRole::SystemAdmin, "tidy-Lantern-41-orbit").await;
     let (u, otp) = rt
         .create_user(
             "ada",
             NewUser {
                 username: "newbie".into(),
-                role: Some(ConsoleRole::Editor),
+                role: Some(SystemRole::Auditor),
                 ..Default::default()
             },
         )
@@ -719,7 +743,7 @@ fn app_of(rt: Arc<ConsoleAuth>) -> Router {
 #[tokio::test]
 async fn endpoint_bindings_raise_or_lower_the_role_per_endpoint() {
     let (rt, store) = local_rt(&[]).await;
-    add_user(&rt, "bob", ConsoleRole::Viewer, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "bob", SystemRole::Auditor, "tidy-Lantern-41-orbit").await;
     store
         .set_role_binding("local:bob", "lab", ConsoleRole::Editor, "t")
         .await
@@ -754,8 +778,8 @@ async fn endpoint_bindings_raise_or_lower_the_role_per_endpoint() {
 #[tokio::test]
 async fn admin_api_accepts_console_admins_with_csrf_and_break_glass_basic() {
     let (rt, _) = local_rt(&[]).await;
-    add_user(&rt, "ada", ConsoleRole::Admin, "tidy-Lantern-41-orbit").await;
-    add_user(&rt, "eddie", ConsoleRole::Editor, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "ada", SystemRole::SystemAdmin, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "eddie", SystemRole::User, "tidy-Lantern-41-orbit").await;
     let app = app(rt.clone());
     assert_eq!(
         send(&app, Method::GET, "/admin/packages", "", &[])
@@ -974,12 +998,22 @@ async fn admin_api_settings_and_users() {
     )
     .await;
     assert_eq!(s, StatusCode::CONFLICT);
-    // Create an admin through the API, then switch.
-    let (s, h, v) = api_call(
+    // The former global role names are refused, not silently mapped.
+    let (s, _, _) = api_call(
         &app,
         Method::POST,
         "/admin/console/users",
         Some(serde_json::json!({"username": "ada", "role": "admin"})),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    // Create a system-admin through the API, then switch.
+    let (s, h, v) = api_call(
+        &app,
+        Method::POST,
+        "/admin/console/users",
+        Some(serde_json::json!({"username": "ada", "role": "system-admin"})),
         None,
     )
     .await;
@@ -1046,7 +1080,7 @@ async fn admin_api_settings_and_users() {
         &app,
         Method::PUT,
         &format!("/admin/console/users/{id}"),
-        Some(serde_json::json!({"role": "viewer"})),
+        Some(serde_json::json!({"role": "auditor"})),
         Some(rev),
     )
     .await;
@@ -1158,7 +1192,7 @@ async fn mode_none_refuses_break_glass_off_and_anonymous_admin() {
         Err(ConsoleError::Invalid(_))
     ));
     let mut s = rt.settings();
-    s.anonymous_role = Some(ConsoleRole::Admin);
+    s.anonymous_role = Some(SystemRole::SystemAdmin);
     assert!(matches!(
         rt.save_settings("t", s, SecretInput::Keep, 0, OidcSwitchCheck::Probe)
             .await,
@@ -1309,7 +1343,7 @@ fn with_cookie(set: &HeaderValue) -> HeaderMap {
 async fn oidc_code_pkce_flow_role_mapping_refresh_and_logout() {
     let idp_state = Arc::new(IdpState::default());
     let idp = mock_idp(idp_state.clone()).await;
-    let rt = oidc_rt(&idp, &[]).await;
+    let rt = oidc_rt(&idp, &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "none")]).await;
     // The mock's access tokens live one second, so every resolve refreshes.
     *idp_state.refresh_roles.lock().unwrap() = vec!["hfs-editor".into()];
 
@@ -1361,7 +1395,8 @@ async fn oidc_code_pkce_flow_role_mapping_refresh_and_logout() {
         HeaderValue::from_str(&cookie_header(&cookies)).unwrap(),
     );
     let r = rt.resolve(&sh).await.unwrap();
-    assert_eq!(r.principal.role, ConsoleRole::Editor);
+    // The legacy editor mapping signs in read-only (auditor).
+    assert_eq!(r.principal.role, SystemRole::Auditor);
     assert_eq!(r.principal.display_name, "Olive IdP");
     assert_eq!(r.principal.subject, format!("oidc:{idp}|user-1"));
 
@@ -1371,7 +1406,7 @@ async fn oidc_code_pkce_flow_role_mapping_refresh_and_logout() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let r = rt.resolve(&sh).await.unwrap();
     assert!(*idp_state.refreshes.lock().unwrap() >= 1);
-    assert_eq!(r.principal.role, ConsoleRole::Admin);
+    assert_eq!(r.principal.role, SystemRole::SystemAdmin);
     // A refresh whose tokens map to no role ends the session.
     *idp_state.refresh_roles.lock().unwrap() = vec!["nobody".into()];
     let mut s = r.session.clone();
@@ -1411,7 +1446,7 @@ async fn oidc_code_pkce_flow_role_mapping_refresh_and_logout() {
 async fn oidc_sessions_follow_a_changed_role_mapping() {
     let idp_state = Arc::new(IdpState::default());
     let idp = mock_idp(idp_state.clone()).await;
-    let rt = oidc_rt(&idp, &[]).await;
+    let rt = oidc_rt(&idp, &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "none")]).await;
     // The mock's access tokens live one second: a refresh keeps the editor role.
     *idp_state.refresh_roles.lock().unwrap() = vec!["hfs-editor".into()];
     let (pending, url) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
@@ -1428,7 +1463,7 @@ async fn oidc_sessions_follow_a_changed_role_mapping() {
         HeaderValue::from_str(&cookie_header(&cookies)).unwrap(),
     );
     let r = rt.resolve(&sh).await.unwrap();
-    assert_eq!(r.principal.role, ConsoleRole::Editor);
+    assert_eq!(r.principal.role, SystemRole::Auditor);
     let tokens = r.session.oidc.clone().unwrap();
     assert_eq!(tokens.role_claim.as_deref(), Some("groups"));
     assert_eq!(tokens.role_values, vec!["hfs-editor".to_string()]);
@@ -1438,7 +1473,7 @@ async fn oidc_sessions_follow_a_changed_role_mapping() {
     // the IdP token is still valid, so no refresh happens.
     let stale = |values: &[&str], claim: &str| {
         let mut s = r.session.clone();
-        s.role = ConsoleRole::Admin;
+        s.role = SystemRole::SystemAdmin;
         let t = s.oidc.as_mut().unwrap();
         t.access_expires_unix = i64::MAX / 2;
         t.mapping_fp = Some("an-older-mapping".into());
@@ -1454,7 +1489,7 @@ async fn oidc_sessions_follow_a_changed_role_mapping() {
     let again = rt.resolve(&sh).await.unwrap();
     assert_eq!(
         again.principal.role,
-        ConsoleRole::Editor,
+        SystemRole::Auditor,
         "re-mapped under the current mapping"
     );
     assert_eq!(
@@ -1471,11 +1506,13 @@ async fn oidc_sessions_follow_a_changed_role_mapping() {
     assert!(rt.resolve(&sh).await.is_none());
 }
 
+/// No mapped claim value: the default role decides — `user` when unset
+/// (signed in, no endpoint until bound to one), refused with `none`.
 #[tokio::test(flavor = "multi_thread")]
-async fn oidc_without_a_matching_role_gets_no_access_unless_default_role() {
+async fn oidc_without_a_matching_role_defaults_to_user_unless_none() {
     let idp_state = Arc::new(IdpState::default());
     let idp = mock_idp(idp_state.clone()).await;
-    let rt = oidc_rt(&idp, &[]).await;
+    let rt = oidc_rt(&idp, &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "none")]).await;
     let (pending, url) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
     let (code, st) = authorize(&idp_state, &url, &["staff"]);
     assert!(matches!(
@@ -1483,6 +1520,25 @@ async fn oidc_without_a_matching_role_gets_no_access_unless_default_role() {
             .await,
         OidcOutcome::NoAccess { .. }
     ));
+    let rt = oidc_rt(&idp, &[]).await;
+    let (pending, url) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
+    let (code, st) = authorize(&idp_state, &url, &["staff"]);
+    let cookies = match rt
+        .complete_oidc(&with_cookie(&pending), None, Some(&code), Some(&st), None)
+        .await
+    {
+        OidcOutcome::Success { cookies, .. } => cookies,
+        other => panic!("{other:?}"),
+    };
+    let mut sh = HeaderMap::new();
+    sh.insert(
+        header::COOKIE,
+        HeaderValue::from_str(&cookie_header(&cookies)).unwrap(),
+    );
+    let p = rt.resolve(&sh).await.unwrap().principal;
+    assert_eq!(p.role, SystemRole::User);
+    assert!(!p.can_see("lab"), "a user sees no endpoint until bound");
+    // A legacy viewer default reads as auditor, never more.
     let rt = oidc_rt(&idp, &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "viewer")]).await;
     let (pending, url) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
     let (code, st) = authorize(&idp_state, &url, &["staff"]);
@@ -1571,7 +1627,7 @@ async fn switching_to_oidc_in_the_console_needs_a_passed_test_sign_in() {
         .complete_oidc(&with_cookie(&pending), None, Some(&code), Some(&st), None)
         .await
     {
-        OidcOutcome::Tested { role, .. } => assert_eq!(role, Some(ConsoleRole::Admin)),
+        OidcOutcome::Tested { role, .. } => assert_eq!(role, Some(SystemRole::SystemAdmin)),
         other => panic!("{other:?}"),
     }
     let passed = rt.resolve(&ah).await.unwrap().session.oidc_test_passed;
@@ -1598,12 +1654,12 @@ async fn switching_to_oidc_in_the_console_needs_a_passed_test_sign_in() {
 #[tokio::test]
 async fn resolver_trait_reads_the_cookie_header() {
     let (rt, _) = local_rt(&[]).await;
-    add_user(&rt, "bob", ConsoleRole::Editor, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "bob", SystemRole::User, "tidy-Lantern-41-orbit").await;
     let set = sign_in(&rt, "bob", "tidy-Lantern-41-orbit").await;
     let resolver: Arc<dyn helios_endpoints::console::ConsoleSessionResolver> = rt.clone();
     let p = resolver.resolve(&cookie_header(&set)).await.unwrap();
     assert_eq!(p.subject, "local:bob");
-    assert_eq!(p.role, ConsoleRole::Editor);
+    assert_eq!(p.role, SystemRole::User);
     assert!(resolver.resolve("hfs_console=bogus").await.is_none());
     assert!(resolver.resolve("").await.is_none());
 }
@@ -1733,7 +1789,7 @@ async fn client_secret_is_sealed_and_rewrapped_under_the_active_key() {
 #[tokio::test]
 async fn admin_api_viewers_read_endpoints_only() {
     let (rt, store) = local_rt(&[]).await;
-    let v = add_user(&rt, "vera", ConsoleRole::Viewer, "tidy-Lantern-41-orbit").await;
+    let v = add_user(&rt, "vera", SystemRole::Auditor, "tidy-Lantern-41-orbit").await;
     store
         .set_role_binding("local:vera", "lab", ConsoleRole::Admin, "t")
         .await
@@ -1794,7 +1850,7 @@ async fn console_actions_reach_the_audit_hook() {
     let hook = Arc::new(audit::MemoryAuditHook::default());
     assert!(rt.set_audit_hook(hook.clone()));
     assert!(!rt.set_audit_hook(hook.clone()), "installed once");
-    let bob = add_user(&rt, "bob", ConsoleRole::Editor, "tidy-Lantern-41-orbit").await;
+    let bob = add_user(&rt, "bob", SystemRole::User, "tidy-Lantern-41-orbit").await;
     assert!(matches!(
         rt.login_password(&site_headers(), None, "bob", "wrong")
             .await,
@@ -1933,7 +1989,7 @@ fn token_of(set: &[HeaderValue], name: &str) -> String {
 #[tokio::test]
 async fn https_sign_in_sets_host_cookies_and_ignores_the_plain_name() {
     let (rt, _) = local_rt_with(CookieSecure::Always, "https://hfs.test").await;
-    add_user(&rt, "vera", ConsoleRole::Viewer, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "vera", SystemRole::Auditor, "tidy-Lantern-41-orbit").await;
     let app = app(rt.clone());
 
     let mut site = HeaderMap::new();
@@ -2036,7 +2092,7 @@ async fn https_sign_in_sets_host_cookies_and_ignores_the_plain_name() {
 #[tokio::test]
 async fn http_sign_in_keeps_the_plain_names() {
     let (rt, _) = local_rt_with(CookieSecure::Auto, "http://hfs.test").await;
-    add_user(&rt, "vera", ConsoleRole::Viewer, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "vera", SystemRole::Auditor, "tidy-Lantern-41-orbit").await;
     let app = app(rt.clone());
 
     let set = sign_in(&rt, "vera", "tidy-Lantern-41-orbit").await;
@@ -2085,7 +2141,7 @@ async fn http_sign_in_keeps_the_plain_names() {
 #[tokio::test]
 async fn auto_mode_reads_the_host_cookie_without_https_evidence() {
     let (rt, _) = local_rt_with(CookieSecure::Auto, "http://hfs.test").await;
-    add_user(&rt, "vera", ConsoleRole::Viewer, "tidy-Lantern-41-orbit").await;
+    add_user(&rt, "vera", SystemRole::Auditor, "tidy-Lantern-41-orbit").await;
     let app = app(rt.clone());
 
     let mut h = HeaderMap::new();

@@ -13,7 +13,7 @@ use axum_test::TestServer;
 use helios_admin_auth::console::testing::{env, runtime, session};
 use helios_admin_auth::console::{ConsoleAuth, ConsoleOptions};
 use helios_auth::AuthConfig;
-use helios_endpoints::console::{ConsoleStore, ConsoleVia};
+use helios_endpoints::console::{ConsoleStore, ConsoleVia, SystemRole};
 use helios_endpoints::model::{AuthMode, ConsoleAccess, EndpointAuth};
 use helios_endpoints::{
     Actor, ConsoleRole, EndpointName, EndpointRegistry, EndpointSpec, EndpointStore, FhirRelease,
@@ -146,21 +146,29 @@ async fn real_console_sessions_act_on_the_fhir_api_by_role() {
     let mut cookies = std::collections::HashMap::new();
     let mut tokens = std::collections::HashMap::new();
     for (who, role) in [
-        ("viewer", ConsoleRole::Viewer),
-        ("editor", ConsoleRole::Editor),
-        ("admin", ConsoleRole::Admin),
-        ("bound", ConsoleRole::Viewer),
+        ("viewer", SystemRole::Auditor),
+        ("editor", SystemRole::User),
+        ("admin", SystemRole::SystemAdmin),
+        ("bound", SystemRole::Auditor),
+        ("outsider", SystemRole::User),
     ] {
         let subject = format!("oidc:https://idp|{who}");
         let (cookie, csrf) = session(&rt, &subject, role, ConsoleVia::Oidc, None).await;
         cookies.insert(who, cookie);
         tokens.insert(who, csrf);
     }
-    // A viewer bound as editor on `alpha`.
+    // An auditor bound as editor on `alpha`; a user bound as editor on
+    // `alpha` and `ro` (and nothing else).
     store
         .set_role_binding("oidc:https://idp|bound", "alpha", ConsoleRole::Editor, "t")
         .await
         .unwrap();
+    for ep in ["alpha", "ro"] {
+        store
+            .set_role_binding("oidc:https://idp|editor", ep, ConsoleRole::Editor, "t")
+            .await
+            .unwrap();
+    }
 
     let cookie = |who: &str| HeaderValue::from_str(&cookies[who]).unwrap();
     let get = |p: &'static str, who: &'static str| s.get(p).add_header(header::COOKIE, cookie(who));
@@ -239,6 +247,15 @@ async fn real_console_sessions_act_on_the_fhir_api_by_role() {
     assert_eq!(
         get("/closed/Patient", "admin").await.status_code(),
         StatusCode::UNAUTHORIZED
+    );
+    // A user without a role on the endpoint: not found, as an unknown one.
+    assert_eq!(
+        get("/alpha/Patient", "outsider").await.status_code(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        post("/alpha/Patient", "outsider", SITE).await.status_code(),
+        StatusCode::NOT_FOUND
     );
     // Forged and signed-out sessions are anonymous.
     let forged = s

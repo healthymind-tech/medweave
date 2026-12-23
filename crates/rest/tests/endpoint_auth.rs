@@ -16,7 +16,7 @@ use helios_auth::{AuthConfig, AuthError, AuthProvider, Principal, ScopeSet};
 use helios_endpoints::model::{AuthMode, ConsoleAccess, EndpointAuth, RateLimitSettings};
 use helios_endpoints::{
     Actor, ConsolePrincipal, ConsoleRole, ConsoleSessionResolver, EndpointName, EndpointRegistry,
-    EndpointSpec, EndpointStore, FhirRelease, ManagedBy, MemoryEndpointStore,
+    EndpointSpec, EndpointStore, FhirRelease, ManagedBy, MemoryEndpointStore, SystemRole,
     ensure_default_endpoint,
 };
 use helios_persistence::backends::sqlite::{SqliteBackend, SqliteBackendConfig};
@@ -772,20 +772,32 @@ struct FakeConsole;
 #[async_trait]
 impl ConsoleSessionResolver for FakeConsole {
     async fn resolve(&self, cookie_header: &str) -> Option<ConsolePrincipal> {
-        let role = if cookie_header.contains("hfs_console=editor")
+        // editor/tokened: a user with editor bindings on the test endpoints;
+        // viewer: an auditor (read-only everywhere); outsider: a user with
+        // no binding (sees no endpoint).
+        let (name, role, bound) = if cookie_header.contains("hfs_console=editor")
             || cookie_header.contains("hfs_console=tokened")
         {
-            ConsoleRole::Editor
+            ("editor", SystemRole::User, Some(ConsoleRole::Editor))
         } else if cookie_header.contains("hfs_console=viewer") {
-            ConsoleRole::Viewer
+            ("viewer", SystemRole::Auditor, None)
+        } else if cookie_header.contains("hfs_console=outsider") {
+            ("outsider", SystemRole::User, None)
         } else {
             return None;
         };
         Some(ConsolePrincipal {
-            subject: format!("local:{}", role.as_str()),
-            display_name: role.as_str().into(),
+            subject: format!("local:{name}"),
+            display_name: name.into(),
             role,
-            endpoint_roles: Default::default(),
+            endpoint_roles: bound
+                .map(|r| {
+                    ["alpha", "closed", "ro"]
+                        .into_iter()
+                        .map(|e| (e.to_string(), r))
+                        .collect()
+                })
+                .unwrap_or_default(),
             via: helios_endpoints::console::ConsoleVia::Local,
         })
     }
@@ -903,6 +915,27 @@ async fn a_console_session_acts_on_the_fhir_api_by_role_and_console_access() {
     // An unknown cookie is anonymous.
     assert_eq!(
         get("/alpha/Patient", "nobody").await.status_code(),
+        StatusCode::UNAUTHORIZED
+    );
+    // A console user without a role on the endpoint: it does not exist for
+    // them (404, like an unknown endpoint), for reads and writes alike.
+    let r = get("/alpha/Patient", "outsider").await;
+    assert_eq!(r.status_code(), StatusCode::NOT_FOUND, "{}", r.text());
+    assert!(
+        r.text().contains("no FHIR endpoint is served at"),
+        "{}",
+        r.text()
+    );
+    assert_eq!(
+        post("/alpha/Patient", "outsider")
+            .add_header(header::ORIGIN, HeaderValue::from_static("http://hfs.test"))
+            .await
+            .status_code(),
+        StatusCode::NOT_FOUND
+    );
+    // consoleAccess=off: the cookie is ignored altogether (no credential).
+    assert_eq!(
+        get("/closed/Patient", "outsider").await.status_code(),
         StatusCode::UNAUTHORIZED
     );
 }

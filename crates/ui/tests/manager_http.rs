@@ -16,7 +16,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use helios_endpoints::{
     Actor, AuthMode, ConsolePrincipal, ConsoleRole, EndpointName, EndpointRegistry, EndpointSpec,
-    EndpointStatus, EndpointStore, FhirRelease, MemoryEndpointStore,
+    EndpointStatus, EndpointStore, FhirRelease, MemoryEndpointStore, SystemRole,
 };
 use helios_ui::manager::{EndpointRouting, ManagerRuntime, StoreBackend, set_manager};
 use http_body_util::BodyExt;
@@ -36,7 +36,14 @@ async fn fixture() -> Fixture {
 
 /// The app with an optional console principal stamped on every request (what
 /// the P3 console guard will do).
-async fn fixture_as(role: Option<ConsoleRole>) -> Fixture {
+async fn fixture_as(role: Option<SystemRole>) -> Fixture {
+    fixture_bound(role, &[]).await
+}
+
+/// [`fixture_as`] with per-endpoint server roles on the principal.
+async fn fixture_bound(role: Option<SystemRole>, bindings: &[(&str, ConsoleRole)]) -> Fixture {
+    let endpoint_roles: std::collections::BTreeMap<String, ConsoleRole> =
+        bindings.iter().map(|(e, r)| (e.to_string(), *r)).collect();
     let guard = LOCK.lock().await;
     let store: Arc<dyn EndpointStore> = Arc::new(MemoryEndpointStore::new());
     store
@@ -76,15 +83,18 @@ async fn fixture_as(role: Option<ConsoleRole>) -> Fixture {
     );
     if let Some(role) = role {
         app = app.layer(axum::middleware::from_fn(
-            move |mut req: axum::extract::Request, next: axum::middleware::Next| async move {
-                req.extensions_mut().insert(ConsolePrincipal {
-                    subject: "local:test".into(),
-                    display_name: "Test".into(),
-                    role,
-                    endpoint_roles: Default::default(),
-                    via: helios_endpoints::console::ConsoleVia::Local,
-                });
-                next.run(req).await
+            move |mut req: axum::extract::Request, next: axum::middleware::Next| {
+                let endpoint_roles = endpoint_roles.clone();
+                async move {
+                    req.extensions_mut().insert(ConsolePrincipal {
+                        subject: "local:test".into(),
+                        display_name: "Test".into(),
+                        role,
+                        endpoint_roles,
+                        via: helios_endpoints::console::ConsoleVia::Local,
+                    });
+                    next.run(req).await
+                }
             },
         ));
     }
@@ -470,7 +480,7 @@ async fn a_typed_status_address_lands_on_the_endpoint_home() {
 
 #[tokio::test]
 async fn viewers_see_no_admin_actions_and_are_refused() {
-    let f = fixture_as(Some(ConsoleRole::Viewer)).await;
+    let f = fixture_as(Some(SystemRole::Auditor)).await;
     let (_, overview) = get(&f.app, "/ui").await;
     assert!(!overview.contains(r#"href="/ui/endpoints/new""#));
     let (_, config) = get(&f.app, "/ui/e/twcore/config").await;
@@ -484,9 +494,49 @@ async fn viewers_see_no_admin_actions_and_are_refused() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     // Admin sees everything.
     drop(f);
-    let f = fixture_as(Some(ConsoleRole::Admin)).await;
+    let f = fixture_as(Some(SystemRole::SystemAdmin)).await;
     let (_, overview) = get(&f.app, "/ui").await;
     assert!(overview.contains(r#"href="/ui/endpoints/new""#));
+}
+
+/// A `user` sees only the endpoints assigned to them, everywhere the
+/// console lists endpoints; a server admin manages that endpoint but never
+/// creates, duplicates or deletes one.
+#[tokio::test]
+async fn users_see_only_their_assigned_endpoints() {
+    let f = fixture_bound(Some(SystemRole::User), &[("twcore", ConsoleRole::Admin)]).await;
+    let (_, overview) = get(&f.app, "/ui").await;
+    assert!(overview.contains("/ui/e/twcore"), "{overview}");
+    assert!(
+        !overview.contains("/ui/e/default"),
+        "hidden endpoint listed"
+    );
+    assert!(!overview.contains(r#"href="/ui/endpoints/new""#));
+    let (_, home) = get(&f.app, "/ui/e/twcore").await;
+    assert!(
+        !home.contains("/ui/e/default"),
+        "hidden endpoint in the chrome"
+    );
+    assert!(
+        !home.contains("/duplicate"),
+        "server admin offered duplicate"
+    );
+    let (_, danger) = get(&f.app, "/ui/e/twcore/danger").await;
+    assert!(
+        !danger.contains("/ui/e/twcore/delete"),
+        "server admin offered delete"
+    );
+    let (status, _) = get(&f.app, "/ui/endpoints/new").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = post(&f.app, "/ui/endpoints", "name=x&display_name=X").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, about) = get(&f.app, "/ui/about").await;
+    assert!(about.contains(">1<"), "about counts hidden endpoints");
+    drop(f);
+    // No assignment: no endpoint at all.
+    let f = fixture_bound(Some(SystemRole::User), &[]).await;
+    let (_, overview) = get(&f.app, "/ui").await;
+    assert!(!overview.contains("/ui/e/twcore") && !overview.contains("/ui/e/default"));
 }
 
 #[tokio::test]

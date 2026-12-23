@@ -8,12 +8,19 @@
 
 use chrono::Utc;
 use helios_endpoints::console::{
-    ConsoleAuthMode, ConsoleAuthSettings, ConsoleRole, ConsoleStore, ConsoleStoreError, ConsoleUser,
+    ConsoleAuthMode, ConsoleAuthSettings, ConsoleRole, ConsoleStore, ConsoleStoreError,
+    ConsoleUser, SystemRole,
 };
 use helios_endpoints::pg_console::PgConsoleStore;
 use helios_persistence::backends::postgres::{PostgresBackend, PostgresConfig};
 
 async fn fresh_pool(prefix: &str) -> Option<deadpool_postgres::Pool> {
+    fresh_db(prefix).await.map(|(pool, _)| pool)
+}
+
+/// A fresh migrated database: its pool and its configuration (to migrate
+/// it again).
+async fn fresh_db(prefix: &str) -> Option<(deadpool_postgres::Pool, PostgresConfig)> {
     let Ok(host) = std::env::var("HFS_TEST_PG_HOST") else {
         eprintln!("HFS_TEST_PG_HOST unset; skipping {prefix}");
         return None;
@@ -37,7 +44,7 @@ async fn fresh_pool(prefix: &str) -> Option<deadpool_postgres::Pool> {
         .batch_execute(&format!("CREATE DATABASE {dbname}"))
         .await
         .expect("create database");
-    let backend = PostgresBackend::new(PostgresConfig {
+    let config = PostgresConfig {
         host,
         port,
         dbname,
@@ -45,14 +52,13 @@ async fn fresh_pool(prefix: &str) -> Option<deadpool_postgres::Pool> {
         password: Some("postgres".into()),
         max_connections: 4,
         ..Default::default()
-    })
-    .await
-    .expect("backend");
+    };
+    let backend = PostgresBackend::new(config.clone()).await.expect("backend");
     backend.init_schema().await.expect("migrations");
-    Some(backend.shared_pool())
+    Some((backend.shared_pool(), config))
 }
 
-fn user(name: &str, role: ConsoleRole) -> ConsoleUser {
+fn user(name: &str, role: SystemRole) -> ConsoleUser {
     ConsoleUser {
         id: String::new(),
         username: name.into(),
@@ -106,13 +112,13 @@ async fn postgres_integration_console_store_users_and_last_admin() {
     };
     let store = PgConsoleStore::new(pool.clone());
     let alice = store
-        .create_user(user("Alice", ConsoleRole::Admin))
+        .create_user(user("Alice", SystemRole::SystemAdmin))
         .await
         .unwrap();
     assert!(!alice.id.is_empty());
     assert_eq!(alice.revision, 1);
     assert_eq!(
-        store.create_user(user("alice", ConsoleRole::Viewer)).await,
+        store.create_user(user("alice", SystemRole::Auditor)).await,
         Err(ConsoleStoreError::DuplicateUsername("alice".into()))
     );
     assert_eq!(
@@ -126,7 +132,7 @@ async fn postgres_integration_console_store_users_and_last_admin() {
 
     // Last enabled admin: cannot demote, disable or delete.
     let mut demoted = alice.clone();
-    demoted.role = ConsoleRole::Viewer;
+    demoted.role = SystemRole::Auditor;
     demoted.password_hash = None;
     assert!(matches!(
         store.update_user(demoted.clone(), 1).await,
@@ -146,11 +152,11 @@ async fn postgres_integration_console_store_users_and_last_admin() {
     // With a second admin, demotion works; revision CAS is enforced; a
     // `None` hash keeps the stored one.
     let bob = store
-        .create_user(user("bob", ConsoleRole::Admin))
+        .create_user(user("bob", SystemRole::SystemAdmin))
         .await
         .unwrap();
     let updated = store.update_user(demoted.clone(), 1).await.unwrap();
-    assert_eq!(updated.role, ConsoleRole::Viewer);
+    assert_eq!(updated.role, SystemRole::Auditor);
     assert_eq!(updated.revision, 2);
     assert!(updated.password_hash.is_some());
     assert_eq!(
@@ -217,4 +223,129 @@ async fn postgres_integration_console_store_role_bindings() {
         Err(ConsoleStoreError::NotFound)
     );
     assert!(store.endpoint_roles("local:bob").await.unwrap().is_empty());
+}
+
+/// `hm-0070-console-system-roles` on a database written before system
+/// roles: admin → system-admin, viewer and editor → auditor (no global
+/// edit survives), revisions bumped, bindings kept, endpoint codes
+/// backfilled from the name and kept unique, old values refused after.
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_integration_console_system_roles_upgrade() {
+    let Some((pool, config)) = fresh_db("hm0070_upgrade").await else {
+        return;
+    };
+    {
+        let client = pool.get().await.unwrap();
+        // Back to the state before hm-0070: the old CHECK, the old values,
+        // endpoints without a code, the migration not recorded.
+        client
+            .batch_execute(
+                "DROP INDEX IF EXISTS uq_hfs_endpoints_code;
+                 ALTER TABLE hfs_console_users DROP CONSTRAINT hfs_console_users_role_check;
+                 ALTER TABLE hfs_console_users ADD CONSTRAINT hfs_console_users_role_check
+                     CHECK (role IN ('viewer','editor','admin'));
+                 DELETE FROM hm_schema_migrations WHERE name = 'hm-0070-console-system-roles';
+                 INSERT INTO hfs_console_users (id, username, role, disabled, must_change_password, revision)
+                 VALUES ('u1','ada','admin',false,false,3),
+                        ('u2','vera','viewer',false,false,1),
+                        ('u3','eddie','editor',false,false,7);
+                 INSERT INTO hfs_endpoints (id, name, path, tenant_id, status, managed_by, spec)
+                 VALUES ('e1','lab','lab','lab','enabled','ui','{}'::jsonb),
+                        ('e2','old','old','old','deleted','ui','{}'::jsonb),
+                        ('e3','ward','ward','ward','enabled','ui','{\"code\":\"ward-7\"}'::jsonb);",
+            )
+            .await
+            .expect("legacy rows");
+    }
+    let store = PgConsoleStore::new(pool.clone());
+    store
+        .set_role_binding("local:eddie", "lab", ConsoleRole::Editor, "t")
+        .await
+        .unwrap();
+    // Unknown stored values fail closed (the store refuses to read them).
+    assert!(store.user_by_name("ada").await.is_err());
+
+    // Start again: only hm-0070 is pending.
+    PostgresBackend::new(config)
+        .await
+        .expect("backend")
+        .init_schema()
+        .await
+        .expect("hm-0070");
+
+    let role = |name: &'static str| {
+        let store = &store;
+        async move { store.user_by_name(name).await.unwrap().unwrap() }
+    };
+    let ada = role("ada").await;
+    assert_eq!((ada.role, ada.revision), (SystemRole::SystemAdmin, 4));
+    let vera = role("vera").await;
+    assert_eq!((vera.role, vera.revision), (SystemRole::Auditor, 2));
+    let eddie = role("eddie").await;
+    assert_eq!(
+        (eddie.role, eddie.revision),
+        (SystemRole::Auditor, 8),
+        "the global editor is read-only now"
+    );
+    assert_eq!(
+        store
+            .endpoint_roles("local:eddie")
+            .await
+            .unwrap()
+            .get("lab"),
+        Some(&ConsoleRole::Editor),
+        "bindings are kept"
+    );
+
+    let client = pool.get().await.unwrap();
+    let note: Option<String> = client
+        .query_one(
+            "SELECT note FROM hm_schema_migrations WHERE name = 'hm-0070-console-system-roles'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(
+        note.unwrap().contains("eddie"),
+        "downgraded accounts listed"
+    );
+    let codes: Vec<(String, Option<String>)> = client
+        .query(
+            "SELECT name, spec->>'code' FROM hfs_endpoints ORDER BY name",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
+    assert_eq!(
+        codes,
+        vec![
+            ("lab".into(), Some("lab".into())),
+            ("old".into(), None),
+            ("ward".into(), Some("ward-7".into())),
+        ]
+    );
+    // The old values can no longer be stored; codes stay unique.
+    assert!(
+        client
+            .execute(
+                "UPDATE hfs_console_users SET role = 'editor' WHERE id = 'u2'",
+                &[]
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .execute(
+                "INSERT INTO hfs_endpoints (id, name, path, tenant_id, status, managed_by, spec)
+                 VALUES ('e4','lab2','lab2','lab2','enabled','ui','{\"code\":\"lab\"}'::jsonb)",
+                &[],
+            )
+            .await
+            .is_err()
+    );
 }
