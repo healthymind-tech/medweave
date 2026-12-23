@@ -40,6 +40,22 @@ migrations (container recreate + HFS startup); a release that adds indexes over
      `identifier=system|` on a value-less Identifier, code-less Codings,
      `:missing`, `:not`, `:text` on `Identifier.type.text`, ContactPoints no
      longer matched by `phone|`).
+   - **console system roles** (`hm-0070-console-system-roles`, the console
+     users and permissions release): after the upgrade, read the migration
+     note (`SELECT note FROM hm_schema_migrations WHERE name =
+     'hm-0070-console-system-roles'`) and the `WARN` lines it logged. Former
+     admins whose binding lowered their role on an endpoint stay
+     `system-admin` (more rights than before there) and former global
+     editors become read-only auditors: review each listed account at
+     Settings → Users. Unmatched OIDC users are refused unless
+     `HFS_CONSOLE_OIDC_DEFAULT_ROLE=user`; a stored legacy
+     `defaultRole: "admin"` now refuses them. Admin and console AuditEvents
+     move from the default tenant to `_hfs.admin-audit`: remove the old ones
+     with the SQL in [console-sign-in.md](console-sign-in.md#the-administration-trail).
+     Endpoint codes are never reused after a deletion (a recreated name
+     without an explicit code gets `{name}-2`). See
+     [console-sign-in.md](console-sign-in.md#upgrading-to-system-roles-migration-hm-0070)
+     and the go-live checklist's console items.
 2. **Build** the images (`remote-build.sh <checkout> <tag>`), push to the
    registry, note the tag.
 3. **Rehearse** on a copy of production (mandatory when step 1 found a schema

@@ -6,7 +6,7 @@ The HFS web console (`/ui`) supports three sign-in modes (design
 | Mode | Entry to `/ui` | Who gets which role |
 |---|---|---|
 | `none` (default) | open, as before | visitors get `anonymousRole` (default `auditor`; `none` = sign-in required); admin pages need the break-glass administrator |
-| `oidc` | **every page needs a session**: sign-in page → "Sign in with single sign-on" → IdP (Authorization Code + PKCE S256, `state`, `nonce`) | system role from a token claim (`roleClaim`, e.g. `realm_access.roles` or `groups`) through the role mapping; `defaultRole` (default `user`) when nothing matches; `none` = no access |
+| `oidc` | **every page needs a session**: sign-in page → "Sign in with single sign-on" → IdP (Authorization Code + PKCE S256, `state`, `nonce`) | system role from a token claim (`roleClaim`, e.g. `realm_access.roles` or `groups`) through the role mapping; when nothing matches: refused, unless `defaultRole` is set to `user` or `auditor` (never `system-admin`) |
 | `local` | **every page needs a session**: user name / password form | per built-in account (argon2id), set by admins |
 
 ## Roles: a system role and per-server assignments
@@ -57,12 +57,29 @@ stable key identity-provider groups will refer to (a later phase maps
 Keycloak groups to assignments by code); `PUT`/`PATCH` that change it are
 refused with `422` on field `code`.
 
-**FHIR authentication off is not protected by console roles.** Console
-roles govern the console and the console session's FHIR calls. An endpoint
-whose FHIR authentication mode is `off` (or inherits a server with
-`HFS_AUTH_ENABLED=false`) accepts anonymous FHIR requests from anyone who
-can reach it, whatever the console shows. The console marks such endpoints
-with a warning badge and the server logs a warning per endpoint at start.
+**Hiding is console-level only: endpoints need FHIR auth `full` for real
+isolation.** Console roles govern the console, the admin API and the
+console session's FHIR calls. The FHIR API itself answers by the
+endpoint's FHIR authentication mode, whatever the console shows:
+
+* auth `off` (set, or inherited from a server whose effective mode is off:
+  `HFS_AUTH_MODE=off`, or neither `HFS_AUTH_MODE` nor
+  `HFS_AUTH_ENABLED=true`) accepts anonymous reads **and writes** from anyone
+  who can reach the server;
+* auth `write-protect` accepts anonymous **reads**;
+* even with auth `full`, an anonymous caller can tell that an endpoint
+  exists: `GET /{endpoint}/metadata` (exempt from authentication) answers
+  `200` for an existing endpoint and `401` for an unknown path. The console's
+  `404` for hidden endpoints does not apply to the FHIR layer.
+
+So an endpoint that must stay private needs auth `full` with an identity
+provider. The console marks `off` endpoints "FHIR API open" and
+`write-protect` endpoints "FHIR reads open", and the server logs a warning
+naming them at start. Setting an endpoint's auth to `off` or
+`write-protect` (or removing its auth section while the server's mode is
+one of those) needs the **system-admin** role, not the endpoint's server
+admin role (`403` from the admin API, a field error in the console); the
+change is audited (`fhir-access-opened` detail) and logged at `WARN`.
 
 **Break-glass.** The `HFS_ADMIN_PASSWORD` administrator (user
 `HFS_ADMIN_USER`, default `admin`) can sign in in every mode at
@@ -94,7 +111,7 @@ always be repaired from the environment and a restart.
 | `HFS_CONSOLE_OIDC_SCOPES` | `oidc.scopes` | default `openid profile email` |
 | `HFS_CONSOLE_OIDC_ROLE_CLAIM` | `oidc.roleClaim` | dotted path; ID token first, then the access token |
 | `HFS_CONSOLE_OIDC_ADMIN_VALUES` / `_EDITOR_VALUES` / `_VIEWER_VALUES` | `oidc.roleMapping.*` | comma lists; the highest match wins. `ADMIN` → `system-admin`; `VIEWER` → `auditor`; `EDITOR` is deprecated and also maps to `auditor` (edit rights are per endpoint) |
-| `HFS_CONSOLE_OIDC_DEFAULT_ROLE` | `oidc.defaultRole` | system role when nothing matches: `user` (default; sees only assigned endpoints) \| `auditor` \| `none` (no access). `system-admin` is never accepted here (ignored with a warning from the environment, refused in the console) |
+| `HFS_CONSOLE_OIDC_DEFAULT_ROLE` | `oidc.defaultRole` | system role when nothing matches: unset or `none` = **refused** (the default, fail closed) \| `user` (signs in, sees only assigned endpoints) \| `auditor`. `system-admin`/`admin` and any invalid value also mean refused, with a startup warning; a default never yields `system-admin` (the console refuses to save it) |
 | `HFS_CONSOLE_SESSION_IDLE_MINUTES` | `sessionIdleMinutes` | default 480 |
 | `HFS_CONSOLE_SESSION_ABSOLUTE_HOURS` | `sessionAbsoluteHours` | default 24 |
 | `HFS_CONSOLE_BREAK_GLASS` | `breakGlass` | default `true` |
@@ -102,6 +119,7 @@ always be repaired from the environment and a restart.
 | `HFS_CONSOLE_LOCKOUT_FAILURES` / `_LOCKOUT_MINUTES` | `local.lockout*` | default 5 failures / 15 min, per client address **and** per account |
 | `HFS_CONSOLE_ALLOWED_ORIGINS` | `allowedOrigins` | extra origins accepted on writes |
 | `HFS_CONSOLE_PUBLIC_URL` | — | the console's public origin (default: the origin of `HFS_BASE_URL`); the OIDC redirect URI is `{origin}/ui/callback` |
+| `HFS_CONSOLE_STORE_OUTAGE_GRACE_SECONDS` | — | how long a cached session survives a session/account store outage after its last successful check (default 60); then it is refused until the store answers |
 | `HFS_CONSOLE_RECHECK_MS` | — | how long an instance trusts a session/settings snapshot (default 10000) — the cluster revocation bound |
 
 Legacy `HFS_UI_LOGIN_CLIENT_ID` / `_SECRET` / `_SCOPES` with
@@ -128,6 +146,7 @@ HFS_CONSOLE_OIDC_CLIENT_SECRET_FILE=/run/secrets/hfs-web
 HFS_CONSOLE_OIDC_ROLE_CLAIM=realm_access.roles
 HFS_CONSOLE_OIDC_ADMIN_VALUES=hfs-admin
 HFS_CONSOLE_OIDC_VIEWER_VALUES=hfs-auditor
+# Unmatched users are refused unless this is set:
 HFS_CONSOLE_OIDC_DEFAULT_ROLE=user
 ```
 
@@ -199,6 +218,16 @@ re-map the role; no role → the session ends), and sign-out sends the
 browser to the IdP's end-session endpoint. Admins see and end live
 sessions at Settings → Users.
 
+**Store outages fail closed.** When the session store or the account store
+cannot be read (a database restart, a rolling upgrade), an instance keeps
+serving a session from its cache for 60 s after it last verified it
+(`HFS_CONSOLE_STORE_OUTAGE_GRACE_SECONDS`), then refuses it
+until the store answers again; an instance with nothing cached (a fresh
+instance of a rolling upgrade) refuses at once. Before, a cached session
+stayed valid for the whole outage, so a disabled account or a revoked
+session kept working there. Role bindings that cannot be read already gave
+no endpoint access.
+
 ## CSRF
 
 1. `SameSite=Strict` session cookie.
@@ -240,7 +269,66 @@ of one endpoint need `viewer` on it (redacted); writes to it need the
 server `admin` role on it; creating, duplicating, deleting endpoints,
 provisioning retries, leftover data, the unnamed `$verify-*` probes,
 `$rewrap` and everything else need `system-admin`. An endpoint the caller
-holds no role on is `404`.
+holds no role on is `404`. A `409` for a taken name, path, code or tenant
+names the other endpoint only to callers who can see it ("already used by
+another endpoint" otherwise), and `GET /admin/endpoints/{name}/tenant`
+omits `purgeAllowed` for callers who cannot see every endpoint (it would
+reveal a hidden endpoint sharing the tenant). Opening an endpoint's FHIR
+API (auth `off`/`write-protect`) needs `system-admin`, see above.
+
+## The administration trail
+
+Console sign-ins and accounts, role bindings (endpoint and terminology),
+endpoint administration (create, edit, enable/disable, delete, purges) and
+sync jobs are recorded as AuditEvents in the tenant **`_hfs.admin-audit`**
+(`helios_audit::ADMIN_AUDIT_TENANT`). No endpoint can be bound to it
+(endpoint tenants never start with `_`) and the FHIR tenant door refuses it
+from every source (header, URL, token claim), so no endpoint's FHIR API or
+`/ui/e/{endpoint}/audit` page serves these events. Auditors and
+system-admins read it at **Administration log** (`/ui/admin-log`) or
+`GET /admin/audit` (FHIR searchset Bundle, `_count`, `cursor`).
+
+Before this change the same events were written to the **default
+tenant**, where anyone who could read the default endpoint's AuditEvents
+(its viewers, `GET /AuditEvent` on it) saw hidden endpoint names, ids,
+bindings and console accounts. Those older events are not moved. After
+upgrading, review and remove them (PostgreSQL, table audit store; the
+trail is append-only, so deletes need the maintenance switch):
+
+```sql
+BEGIN;
+SET LOCAL hfs.audit_maintenance = 'on';
+-- Inspect first: console/admin/sync events in the default tenant.
+SELECT id, recorded FROM audit_event
+ WHERE tenant_id = 'default'
+   AND (resource::text LIKE '%"source"%"console"%'
+        OR resource::text LIKE '%"sync-action"%'
+        OR resource::text LIKE '%"audit-operation"%"purge"%'
+        OR resource::text LIKE '%"Endpoint/%'
+        OR resource::text LIKE '%"ConsoleUser/%');
+-- Then delete the same rows (audit_event_ref first).
+DELETE FROM audit_event_ref r USING audit_event e
+ WHERE r.tenant_id = e.tenant_id AND r.id = e.id AND e.tenant_id = 'default'
+   AND (e.resource::text LIKE '%"source"%"console"%'
+        OR e.resource::text LIKE '%"sync-action"%'
+        OR e.resource::text LIKE '%"audit-operation"%"purge"%'
+        OR e.resource::text LIKE '%"Endpoint/%'
+        OR e.resource::text LIKE '%"ConsoleUser/%');
+DELETE FROM audit_event
+ WHERE tenant_id = 'default'
+   AND (resource::text LIKE '%"source"%"console"%'
+        OR resource::text LIKE '%"sync-action"%'
+        OR resource::text LIKE '%"audit-operation"%"purge"%'
+        OR resource::text LIKE '%"Endpoint/%'
+        OR resource::text LIKE '%"ConsoleUser/%');
+COMMIT;
+```
+
+Use your default tenant's id if it is not `default`, and keep a copy first
+if your retention policy requires it. Deployments whose audit sink is a
+file, CloudWatch or S3 keep those events where the sink put them: restrict
+access there. Until they are removed, restrict the default endpoint to
+auditors and system-admins.
 
 ## The FHIR API from the console
 
@@ -277,18 +365,32 @@ same way.
 | account `viewer` | `auditor` | read-only everywhere, as before |
 | account `editor` | `auditor` (**downgraded**) | there is no "write everywhere" role any more; mapping it to `system-admin` would escalate it, to `user` would hide every endpoint. Its existing bindings are kept, so an `editor` binding still grants writes there. Each downgraded account is logged at `WARN` and listed in the migration's note (`hm_schema_migrations`); re-grant writes with per-server `editor` assignments |
 | binding `viewer`/`editor`/`admin` on an endpoint | the same server role on that endpoint | — |
-| binding that **lowered** a global role | no effect any more | an assignment only raises (an auditor stays `viewer` at least; a system-admin has everything) |
+| binding that **lowered** a global role | no effect any more | an assignment only raises (an auditor stays `viewer` at least; a system-admin has everything). A former `admin` account bound as `viewer`/`editor` somewhere **stays `system-admin`** and so gains full rights there: hm-0070 logs each such case at `WARN` and lists it in the migration note (`REVIEW former admins …`); OIDC subjects with such a binding are listed as possible cases (`REVIEW OIDC subjects …`, their system role comes from the role mapping). Review every listed account: set its system role to `user` and keep the assignments it should have |
 | `anonymousRole` `viewer`/`editor` | `auditor` | |
-| `oidc.defaultRole` `viewer`/`editor` | `auditor`; a missing field now means `user` | |
+| `oidc.defaultRole` `viewer`/`editor` | `auditor` | read leniently at every load; the stored JSON is **not** rewritten |
+| `oidc.defaultRole` `admin` (legacy) or `system-admin` | refused (unmatched users cannot sign in) | a default never makes anyone a system-admin; `auditor` would still open every endpoint's data to every IdP user, so refusing is the safe reading. Map an admin claim value instead |
+| `oidc.defaultRole` missing | refused | fail closed; set `user` explicitly to let unmatched users sign in |
 | `HFS_CONSOLE_OIDC_EDITOR_VALUES` | maps to `auditor` | deprecated |
-| endpoints without a `code` | `code` = name; unique index `uq_hfs_endpoints_code` | |
+| endpoints without a `code` | `code` = name; unique index `uq_hfs_endpoints_code` over **every** row, deleted ones included | codes are never reused: a deleted endpoint keeps its code. A new endpoint under the same name created without a code gets the next free `{name}-2`, `{name}-3`, …; an explicit reused code is refused (`409` on field `code`). Endpoints deleted before hm-0070 have no code |
 
 **Breaking changes.**
 
-* OIDC users matching no role value used to be refused when only the
-  environment configured OIDC, and got `viewer` when a stored default said
-  so. Now the default is `user`: they can sign in but see no endpoint until
-  assigned. Set `HFS_CONSOLE_OIDC_DEFAULT_ROLE=none` to keep refusing them.
+* OIDC users matching no role value are **refused** unless
+  `HFS_CONSOLE_OIDC_DEFAULT_ROLE=user` (or the settings page's default
+  role) says otherwise; this also applies to stored settings without the
+  field and to a legacy `defaultRole: "admin"`, which used to make every
+  such user an administrator.
+* Former admins whose binding lowered their role on an endpoint are now
+  `system-admin` everywhere: review the accounts hm-0070 lists.
+* Admin, console and sync AuditEvents moved from the default tenant to
+  `_hfs.admin-audit` (see [The administration trail](#the-administration-trail));
+  clean up the old ones.
+* Endpoint codes are never reused after a deletion (a recreated name
+  without an explicit code gets `{name}-2`).
+* Setting an endpoint's FHIR auth to `off`/`write-protect` needs
+  `system-admin`.
+* Overview health tiles and `purgeAllowed` are shown only to callers who
+  see every endpoint.
 * Former global editors are read-only (see above).
 * Bindings no longer lower a role.
 * Duplicating, deleting, provisioning retries and the sync jobs page's
