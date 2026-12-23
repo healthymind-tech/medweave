@@ -562,8 +562,13 @@ async fn repair_partial_endpoint_code_index(
         return Ok(());
     }
     let tx = client.transaction().await.map_err(fail)?;
+    // This schema's index only (an unqualified name follows search_path).
     tx.batch_execute(
-        "DROP INDEX uq_hfs_endpoints_code;
+        "DO $repair$
+         BEGIN
+             EXECUTE format('DROP INDEX %I.%I', current_schema(), 'uq_hfs_endpoints_code');
+         END
+         $repair$;
          CREATE UNIQUE INDEX uq_hfs_endpoints_code ON hfs_endpoints ((spec->>'code'));",
     )
     .await
@@ -5977,8 +5982,15 @@ UPDATE hfs_endpoints
 -- Codes are never reused, even after a deletion: the index covers deleted
 -- rows. Endpoints deleted before this migration have no code (NULL). An
 -- earlier, unreleased revision of this migration built a partial index
--- (live rows only) under the same name: replace it.
-DROP INDEX IF EXISTS uq_hfs_endpoints_code;
+-- (live rows only) under the same name: replace it. Only this schema's: an
+-- unqualified DROP would follow search_path into another schema's index.
+DO $hm0070$
+BEGIN
+    IF to_regclass(format('%I.%I', current_schema(), 'uq_hfs_endpoints_code')) IS NOT NULL THEN
+        EXECUTE format('DROP INDEX %I.%I', current_schema(), 'uq_hfs_endpoints_code');
+    END IF;
+END
+$hm0070$;
 CREATE UNIQUE INDEX uq_hfs_endpoints_code
     ON hfs_endpoints ((spec->>'code'));
 "#;
