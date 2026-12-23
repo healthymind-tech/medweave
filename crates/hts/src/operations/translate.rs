@@ -76,6 +76,7 @@ pub(crate) async fn process_translate<B: TerminologyBackend>(
     state: &AppState<B>,
     params: Vec<Value>,
 ) -> Result<Value, HtsError> {
+    super::params::ensure_scalar_params_within_limit(&params)?;
     const CONCEPTS: [&str; 3] = [
         "codeableConcept",
         "sourceCodeableConcept",

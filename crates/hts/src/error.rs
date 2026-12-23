@@ -19,6 +19,7 @@
 //! | [`Conflict`] | 409 | `conflict` | `conflict` |
 //! | [`PreconditionFailed`] | 412 | `conflict` | `conflict` |
 //! | [`TooCostly`] | 422 | `too-costly` | `too-costly` |
+//! | [`Busy`] | 503 | `throttled` | `throttled` |
 //!
 //! [`NotFound`]: HtsError::NotFound
 //! [`NotSupported`]: HtsError::NotSupported
@@ -30,10 +31,11 @@
 //! [`PreconditionFailed`]: HtsError::PreconditionFailed
 //! [`TooCostly`]: HtsError::TooCostly
 //! [`Coded`]: HtsError::Coded
+//! [`Busy`]: HtsError::Busy
 
 use axum::{
     Json,
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header::RETRY_AFTER},
     response::{IntoResponse, Response},
 };
 use serde_json::json;
@@ -41,10 +43,13 @@ use thiserror::Error;
 
 /// All errors that the HTS service can produce.
 ///
-/// Each variant carries a human-readable diagnostic message that is embedded
-/// verbatim in the `OperationOutcome.issue[0].details.text` field of the HTTP
-/// response.  See the module-level documentation for the HTTP status code each
-/// variant maps to.
+/// Each variant carries a human-readable diagnostic message. For every
+/// variant except [`HtsError::Internal`] and [`HtsError::StorageError`] that
+/// message is embedded verbatim in the `OperationOutcome.issue[0].details.text`
+/// field of the HTTP response. The two server-fault variants are answered with
+/// [`SERVER_FAULT_MESSAGE`] and their message is written to the server log
+/// instead (upstream #3353). See the module-level documentation for the HTTP
+/// status code each variant maps to.
 #[derive(Debug, Error)]
 #[allow(dead_code)]
 pub enum HtsError {
@@ -103,6 +108,12 @@ pub enum HtsError {
     /// (`code-invalid` / `invalid-code` at `codeA`). Maps to HTTP 400.
     #[error("{}", .0.text)]
     Coded(Box<CodedIssue>),
+
+    /// The server is already running as much of this kind of work as it
+    /// allows at once (upstream #3332). The caller may retry. Maps to HTTP 503
+    /// with a `Retry-After` header and FHIR issue code `throttled`.
+    #[error("Server busy: {0}")]
+    Busy(String),
 }
 
 /// The issue carried by [`HtsError::Coded`].
@@ -118,7 +129,50 @@ pub struct CodedIssue {
     pub expression: Option<String>,
 }
 
+/// The text a response carries in place of the message of an
+/// [`HtsError::Internal`] or [`HtsError::StorageError`].
+pub const SERVER_FAULT_MESSAGE: &str = "The server could not complete the request because of an internal error. \
+     The detail was written to the server log.";
+
+/// The `Retry-After` value, in seconds, sent with [`HtsError::Busy`].
+pub const BUSY_RETRY_AFTER_SECS: u64 = 5;
+
 impl HtsError {
+    /// Whether this is a server-side fault whose message must not reach a
+    /// client: it can carry database driver or connection-pool text.
+    pub fn is_server_fault(&self) -> bool {
+        matches!(self, HtsError::Internal(_) | HtsError::StorageError(_))
+    }
+
+    /// The message to put in a response body.
+    ///
+    /// [`SERVER_FAULT_MESSAGE`] for a server fault, the variant's own message
+    /// otherwise.
+    pub fn client_message(&self) -> &str {
+        match self {
+            HtsError::Internal(_) | HtsError::StorageError(_) => SERVER_FAULT_MESSAGE,
+            HtsError::Coded(issue) => issue.text.as_str(),
+            HtsError::NotFound(msg)
+            | HtsError::NotSupported(msg)
+            | HtsError::InvalidRequest(msg)
+            | HtsError::VsInvalid(msg)
+            | HtsError::Conflict(msg)
+            | HtsError::PreconditionFailed(msg)
+            | HtsError::TooCostly(msg)
+            | HtsError::Busy(msg) => msg,
+        }
+    }
+
+    /// Writes the withheld message of a server fault to the log at `error`.
+    ///
+    /// Does nothing for the other variants. The event is recorded inside the
+    /// current request span, which names the method and path.
+    pub fn log_server_fault(&self) {
+        if self.is_server_fault() {
+            tracing::error!(error = %self, "HTS request failed with a server fault");
+        }
+    }
+
     /// The `too-costly` error for an expansion of `total` codes over `limit`.
     ///
     /// `subject` names what was expanded (`"ValueSet expansion"`,
@@ -132,6 +186,25 @@ impl HtsError {
              (HTS_MAX_EXPANSION_SIZE; the X-TOO-COSTLY-THRESHOLD header can move it \
              for one request, up to HTS_MAX_EXPANSION_SIZE_CEILING)"
         ))
+    }
+
+    /// Whether this is the refusal of an expansion for its size: more codes
+    /// (or hierarchy entries) than the limit in force.
+    ///
+    /// `$expand` reports these in tx.fhir.org's wording ("… expansion has too
+    /// many codes to produce (>N)"). Every other `too-costly` refusal — the
+    /// hierarchy-term budget of a compose, the hierarchy depth bound, an
+    /// abandoned request — keeps its own message, which names the real
+    /// reason.
+    pub fn is_expansion_size_refusal(&self) -> bool {
+        match self {
+            HtsError::TooCostly(msg) => {
+                msg.contains("exceeds the server limit of")
+                    || msg.contains("more than the limit of")
+                    || msg.contains("too many codes to produce")
+            }
+            _ => false,
+        }
     }
 
     /// An [`HtsError::Coded`] error.
@@ -161,6 +234,7 @@ impl HtsError {
             HtsError::Conflict(_) => StatusCode::CONFLICT,
             HtsError::PreconditionFailed(_) => StatusCode::PRECONDITION_FAILED,
             HtsError::TooCostly(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            HtsError::Busy(_) => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -202,8 +276,9 @@ impl HtsError {
             HtsError::NotSupported(msg) => ("not-supported", "not-supported", msg.as_str(), None),
             HtsError::InvalidRequest(msg) => ("invalid", "invalid-data", msg.as_str(), None),
             HtsError::VsInvalid(msg) => ("invalid", "vs-invalid", msg.as_str(), None),
-            HtsError::Internal(msg) | HtsError::StorageError(msg) => {
-                ("exception", "exception", msg.as_str(), None)
+            // The detail is logged (`log_server_fault`), never sent (#3353).
+            HtsError::Internal(_) | HtsError::StorageError(_) => {
+                ("exception", "exception", SERVER_FAULT_MESSAGE, None)
             }
             HtsError::Conflict(msg) | HtsError::PreconditionFailed(msg) => {
                 ("conflict", "conflict", msg.as_str(), None)
@@ -215,6 +290,7 @@ impl HtsError {
                 issue.expression.as_deref(),
             ),
             HtsError::TooCostly(_) => unreachable!("handled above"),
+            HtsError::Busy(msg) => ("throttled", "throttled", msg.as_str(), None),
         };
 
         // The message goes in `details.text` only, with the tx-issue-type
@@ -261,7 +337,14 @@ impl HtsError {
 /// [`HtsError::status`] with the [`HtsError::to_operation_outcome`] body.
 impl IntoResponse for HtsError {
     fn into_response(self) -> Response {
-        (self.status(), Json(self.to_operation_outcome())).into_response()
+        self.log_server_fault();
+        let mut response = (self.status(), Json(self.to_operation_outcome())).into_response();
+        if matches!(self, HtsError::Busy(_)) {
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(BUSY_RETRY_AFTER_SECS));
+        }
+        response
     }
 }
 
@@ -300,5 +383,63 @@ mod outcome_tests {
                 .get("diagnostics")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn server_faults_are_withheld_and_busy_is_a_retryable_503() {
+        let storage = HtsError::StorageError("connection lost to 10.0.0.5".into());
+        assert_eq!(storage.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let text = storage.to_operation_outcome()["issue"][0]["details"]["text"].clone();
+        assert_eq!(text, SERVER_FAULT_MESSAGE);
+        assert_eq!(storage.client_message(), SERVER_FAULT_MESSAGE);
+        let busy = HtsError::Busy("too many expansions".into()).into_response();
+        assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            busy.headers()
+                .get(RETRY_AFTER)
+                .and_then(|v| v.to_str().ok()),
+            Some(BUSY_RETRY_AFTER_SECS.to_string().as_str())
+        );
+    }
+
+    /// The refusals for size `$expand` rewords, and the other too-costly
+    /// refusals that keep their own reason. Each message is the one its
+    /// producer writes (`expansion_too_costly`, the SQLite and PostgreSQL
+    /// expansion caps, `operations::expand`'s implicit-set cap; the compose
+    /// budget, the closure cap, an abandoned request).
+    #[test]
+    fn only_size_refusals_are_expansion_size_refusals() {
+        for size in [
+            HtsError::expansion_too_costly("ValueSet expansion", 20, 10),
+            HtsError::TooCostly(
+                "ValueSet expansion contains 20 codes which exceeds the server limit of 10 \
+                 (set HTS_MAX_EXPANSION_SIZE to raise it)"
+                    .into(),
+            ),
+            HtsError::TooCostly(
+                "The value set 'http://x/vs' has 20 codes, more than the limit of 10".into(),
+            ),
+            // A stored expansion's cap (`stored_expansion`).
+            HtsError::TooCostly(
+                "The value set expansion has too many codes to produce (>10)".into(),
+            ),
+        ] {
+            assert!(size.is_expansion_size_refusal(), "{size}");
+        }
+        let half = json!({"property": "constraint", "op": "=",
+                          "value": vec!["<< 1"; 600].join(" OR ")});
+        let over_budget = json!({"include": [{"system": "s", "filter": [half.clone(), half]}]});
+        for other in [
+            crate::ecl::check_compose_focus_budget(&over_budget).unwrap_err(),
+            HtsError::TooCostly(
+                "$closure accepts at most 1000 concepts per request, got 1001".into(),
+            ),
+            HtsError::TooCostly(
+                "the request was abandoned before its database work finished".into(),
+            ),
+            HtsError::NotFound("exceeds the server limit of".into()),
+        ] {
+            assert!(!other.is_expansion_size_refusal(), "{other}");
+        }
     }
 }

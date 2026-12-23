@@ -80,6 +80,9 @@ pub(crate) fn prepare(system_url: &str, inc: &Value) -> Result<Option<Prepared>,
             }
             "constraint" => {}
             "" if op == "regex" => {}
+            // A regex on the concept's display (upstream #3317 on PostgreSQL;
+            // SNOMED CT's is rewritten to a description filter above).
+            "display" if op == "regex" => {}
             _ if known_props::is_known_filter(&f) => {}
             _ => properties.push(filters.len()),
         }

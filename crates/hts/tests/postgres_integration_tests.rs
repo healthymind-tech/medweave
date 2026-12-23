@@ -3078,6 +3078,51 @@ async fn compose_ops_not_in_on_concept_excludes_codes() {
     }
 }
 
+// ── Unranked content report ────────────────────────────────────────────────────
+
+/// A row with no `authority_rank` is counted and listed until it is ranked.
+#[tokio::test]
+async fn unranked_content_reports_rows_without_a_rank() {
+    use helios_hts::backends::UnrankedContent;
+
+    let backend = fresh_backend().await;
+    let (base, uid) = test_ctx!("unranked");
+    let url = format!("{base}CodeSystem/legacy");
+    let id = format!("unranked-{uid}");
+    let client = backend.pool().get().await.expect("connection");
+    client
+        .execute(
+            "INSERT INTO code_systems (id, url, created_at, updated_at) \
+             VALUES ($1, $2, 'x', 'x')",
+            &[&id, &url],
+        )
+        .await
+        .expect("insert unranked row");
+
+    let unranked = backend.unranked_content().await.expect("unranked content");
+    assert!(unranked.code_systems >= 1, "{unranked:?}");
+    assert!(!unranked.is_empty());
+    assert!(unranked.sample_urls.len() <= UnrankedContent::SAMPLE_LIMIT);
+    if unranked.sample_urls.len() < UnrankedContent::SAMPLE_LIMIT {
+        assert!(unranked.sample_urls.contains(&url), "{unranked:?}");
+    }
+
+    client
+        .execute(
+            "UPDATE code_systems SET authority_rank = 1 WHERE id = $1",
+            &[&id],
+        )
+        .await
+        .expect("rank the row");
+    let ranked = backend.unranked_content().await.expect("unranked content");
+    assert!(!ranked.sample_urls.contains(&url), "{ranked:?}");
+
+    client
+        .execute("DELETE FROM code_systems WHERE id = $1", &[&id])
+        .await
+        .expect("remove the row");
+}
+
 /// Startup's resource-id repair while another transaction writes: the writer
 /// has bumped the terminology epoch (as every write to the resource tables
 /// does, holding that row until commit) and then touches a row of a group the
@@ -3216,15 +3261,39 @@ fn the_longest_ecl_chains_evaluate_on_postgres() {
                     let max = helios_hts::ecl::parser::MAX_FOCUS_CONCEPTS;
                     let or = vec!["<< limb"; max].join(" OR ");
                     let and = vec!["<< body"; max].join(" AND ");
+                    // Two constraints share the compose budget of hierarchy
+                    // terms (upstream #3300), so each is half as long.
+                    let half = max / 2;
+                    let half_or = vec!["<< limb"; half].join(" OR ");
+                    let half_and = vec!["<< body"; half].join(" AND ");
                     let constraint = |ecl: &str| {
                         serde_json::json!({"property": "constraint", "op": "=", "value": ecl})
                     };
+                    // Two longest chains together are over that budget.
+                    let over = backend
+                        .expand(
+                            &ctx(),
+                            ExpandRequest {
+                                value_set: Some(serde_json::json!({
+                                    "resourceType": "ValueSet", "status": "active",
+                                    "compose": {"include": [{"system": cs, "filter": [
+                                        constraint(&or), constraint(&and)
+                                    ]}]}
+                                })),
+                                ..Default::default()
+                            },
+                        )
+                        .await;
+                    assert!(
+                        matches!(over, Err(HtsError::TooCostly(_))),
+                        "{over:?}"
+                    );
                     let mut out = Vec::new();
                     for filters in [
                         serde_json::json!([constraint(&or)]),
                         serde_json::json!([constraint(&and)]),
                         // The second constraint tests the first one's codes.
-                        serde_json::json!([constraint(&or), constraint(&and)]),
+                        serde_json::json!([constraint(&half_or), constraint(&half_and)]),
                     ] {
                         out.push(
                             compose_ops_expand(

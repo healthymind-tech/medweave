@@ -57,7 +57,9 @@ fn answers(port: u16) -> bool {
         return false;
     };
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-    if s.write_all(b"GET /metadata HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    // A loopback name: on a loopback bind the Host allow-list (upstream
+    // #3342, `HFS_ALLOWED_HOSTS` unset) answers any other name `421`.
+    if s.write_all(b"GET /metadata HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
         .is_err()
     {
         return false;

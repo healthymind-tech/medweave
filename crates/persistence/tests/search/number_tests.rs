@@ -229,3 +229,62 @@ async fn test_numeric_validation_suite_conditional_criteria() {
     )
     .await;
 }
+
+/// Upstream #3762: a decimal written with 16 or 17 significant digits is
+/// found by `eq` on itself as written and excluded by `ne` (the index used to
+/// hold it rounded to ~15 digits, and the `eq` range collapsed to nothing).
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn test_number_eq_on_a_value_beyond_f64_precision() {
+    let backend = create_sqlite_backend();
+    let tenant = TenantContext::new(
+        TenantId::new("number-beyond-f64"),
+        TenantPermissions::full_access(),
+    );
+    for (id, value) in [
+        ("r-full", json!(0.30000000000000004)),
+        ("r-lab", json!(63.502931800000006)),
+        ("r-other", json!(0.3)),
+    ] {
+        backend
+            .create(
+                &tenant,
+                "RiskAssessment",
+                json!({
+                    "resourceType": "RiskAssessment",
+                    "id": id,
+                    "status": "final",
+                    "prediction": [{"probabilityDecimal": value}]
+                }),
+                FhirVersion::default(),
+            )
+            .await
+            .expect("seed RiskAssessment");
+    }
+    let cases: [(&str, &[&str]); 6] = [
+        ("0.30000000000000004", &["r-full"]),
+        ("eq0.30000000000000004", &["r-full"]),
+        ("ne0.30000000000000004", &["r-lab", "r-other"]),
+        ("63.502931800000006", &["r-lab"]),
+        ("ne63.502931800000006", &["r-full", "r-other"]),
+        // Fewer digits keep the wider implicit range of the text.
+        ("0.3", &["r-full", "r-other"]),
+    ];
+    for (value, expected) in cases {
+        let query = SearchQuery::new("RiskAssessment").with_parameter(SearchParameter {
+            name: "probability".to_string(),
+            param_type: SearchParamType::Number,
+            modifier: None,
+            values: vec![SearchValue::parse(value)],
+            chain: vec![],
+            components: vec![],
+        });
+        let result = backend
+            .search(&tenant, &query.with_count(100))
+            .await
+            .unwrap_or_else(|e| panic!("search probability={value} failed: {e}"));
+        let mut ids: Vec<&str> = result.resources.items.iter().map(|r| r.id()).collect();
+        ids.sort();
+        assert_eq!(ids, expected, "probability={value}");
+    }
+}

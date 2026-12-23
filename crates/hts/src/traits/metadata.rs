@@ -45,4 +45,13 @@ pub trait TerminologyMetadata: Send + Sync {
     /// the store only through `POST /import`, the CLI importer or bootstrap
     /// (which bypass the persistence layer) are still addressable by id.
     fn resource_json_by_id(&self, resource_type: &str, id: &str) -> Option<serde_json::Value>;
+
+    /// The `authority_rank` of the normalized row a REST id addresses
+    /// (resolved like [`Self::resource_json_by_id`]); `None` when there is no
+    /// such row or no source ranked it. Used to refuse REST writes over
+    /// package-owned content (upstream #3430).
+    fn authority_rank_by_id(&self, resource_type: &str, id: &str) -> Option<i32> {
+        let _ = (resource_type, id);
+        None
+    }
 }

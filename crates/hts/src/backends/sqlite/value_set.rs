@@ -189,7 +189,11 @@ fn resolve_system_id_with_version_cached(
         .optional()
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
 
-    if let Some(ref rec) = row {
+    // Not for a dropped request: its statements may have been interrupted
+    // (upstream #3310).
+    if let Some(ref rec) = row
+        && !super::request_scope::cancelled()
+    {
         if let Ok(mut w) = cs_id_cache().write() {
             w.entry(database.into_owned())
                 .or_default()
@@ -524,7 +528,7 @@ impl ValueSetOperations for SqliteTerminologyBackend {
         let backend = self.clone();
 
         let probe_url_inner = probe_url_short_owned.clone();
-        super::blocking(move || {
+        super::request_blocking(move || {
             let probe_t_in_blocking = std::time::Instant::now();
             let probe_pre_spawn_ms =
                 probe_t_pre_spawn.elapsed().as_micros() as f64 / 1000.0;
@@ -1375,7 +1379,8 @@ impl ValueSetOperations for SqliteTerminologyBackend {
                         limit,
                     ));
                 }
-                let tree = build_hierarchical_expansion(&conn, filtered)?;
+                let tree =
+                    build_hierarchical_expansion(&conn, filtered, req.max_expansion_size)?;
                 return Ok(ExpandResponse {
                     total: Some(total),
                     offset: None,
@@ -1443,7 +1448,7 @@ impl ValueSetOperations for SqliteTerminologyBackend {
     ) -> Result<Option<String>, HtsError> {
         let backend = self.clone();
         let url = url.to_owned();
-        super::blocking(move || {
+        super::request_blocking(move || {
             let conn = backend
                 .pool()
                 .get()
@@ -1517,7 +1522,7 @@ impl ValueSetOperations for SqliteTerminologyBackend {
         let cache_key_owned = cache_key.clone();
         let validate_cache = self.validate_code_response_cache().clone();
 
-        super::blocking(move || {
+        super::request_blocking(move || {
             // Inner closure so we can capture the assembled response on every
             // success path (there are five `return ...` sites below) and write
             // it into `validate_cache` once after the work completes. Errors
@@ -2318,7 +2323,7 @@ impl ValueSetOperations for SqliteTerminologyBackend {
         }
         let pool = self.pool().clone();
 
-        super::blocking(move || {
+        super::request_blocking(move || {
             let mut conn = pool
                 .get()
                 .map_err(|e| HtsError::StorageError(format!("Pool error: {e}")))?;
@@ -2939,6 +2944,7 @@ fn expand_inline_filtered(
     plain_fts_cache: Option<(&str, &super::PlainFtsCache)>,
     truncated: &mut bool,
 ) -> Result<Vec<ExpansionContains>, HtsError> {
+    ecl::check_compose_focus_budget(compose)?;
     let empty_arr = vec![];
     let includes = compose["include"].as_array().unwrap_or(&empty_arr);
     let filter_lower = text_filter.to_lowercase();
@@ -3623,6 +3629,7 @@ fn compute_expansion_depth_inner(
 
     let mut compose: serde_json::Value = serde_json::from_str(raw)
         .map_err(|e| HtsError::Internal(format!("Failed to parse compose_json: {e}")))?;
+    ecl::check_compose_focus_budget(&compose)?;
     crate::stored_expansion::refuse_incomplete(&compose)?;
 
     // Apply force-system-version / system-version overrides from the request
@@ -5029,6 +5036,8 @@ fn apply_stored_filters(
             }
             if property == "code" || property == "concept" || property.is_empty() {
                 prev.retain(|c| regex.is_match(&c.code));
+            } else if property == "display" {
+                prev.retain(|c| c.display.as_deref().is_some_and(|d| regex.is_match(d)));
             } else {
                 let codes: Vec<String> = prev.iter().map(|c| c.code.clone()).collect();
                 let part_names = crate::loinc_filters::names_parts(system_url, property);
@@ -5925,6 +5934,37 @@ fn query_regex_match(
                 contains: vec![],
             })
             .collect())
+    } else if property == "display" {
+        // The concept's own display, matched whole (as on PostgreSQL).
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT code, display FROM concepts
+                  WHERE system_id = ?1 AND display IS NOT NULL ORDER BY code",
+            )
+            .map_err(|e| HtsError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([system_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|e| HtsError::StorageError(e.to_string()))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| HtsError::StorageError(e.to_string()))?;
+        Ok(rows
+            .into_iter()
+            .filter(|(_, display)| regex.is_match(display))
+            .map(|(code, display)| ExpansionContains {
+                system: system_url.to_owned(),
+                version: None,
+                code,
+                display: Some(display),
+                is_abstract: None,
+                inactive: None,
+                designations: vec![],
+                properties: vec![],
+                extensions: vec![],
+                contains: vec![],
+            })
+            .collect())
     } else {
         // Match against a named property value.  Pre-narrow at SQL to rows
         // that carry the property — the `idx_concept_properties_value` index
@@ -6255,6 +6295,8 @@ fn apply_compose_filters_to_candidates(
                 let regex = compile_vs_regex(value)?;
                 if property == "code" || property == "concept" || property.is_empty() {
                     candidates.retain(|c| regex.is_match(&c.code));
+                } else if property == "display" {
+                    candidates.retain(|c| c.display.as_deref().is_some_and(|d| regex.is_match(d)));
                 } else {
                     let codes: Vec<String> = candidates.iter().map(|c| c.code.clone()).collect();
                     let part_names =
@@ -6432,6 +6474,7 @@ fn try_multiinclude_hierarchy_page(
     if compose_needs_general_path(compose) {
         return Ok(None);
     }
+    ecl::check_compose_focus_budget(compose)?;
     let includes = match compose["include"].as_array() {
         Some(a) if a.len() >= 2 => a,
         _ => return Ok(None),
@@ -7265,42 +7308,50 @@ fn find_cs_for_implicit_vs(
 fn build_hierarchical_expansion(
     conn: &Connection,
     flat: Vec<ExpansionContains>,
+    max_nodes: Option<u32>,
 ) -> Result<Vec<ExpansionContains>, HtsError> {
     if flat.is_empty() {
         return Ok(flat);
     }
 
-    // Set of all (system_url, code) pairs in the expansion for fast membership checks.
-    let expansion_set: HashSet<(String, String)> = flat
+    let expansion_set: HashSet<crate::backends::hierarchy::ConceptKey> = flat
         .iter()
-        .map(|c| (c.system.clone(), c.code.clone()))
+        .map(|c| (c.system.clone(), c.code.clone(), c.version.clone()))
         .collect();
 
-    // For each unique system URL, pick the latest-versioned id so the
-    // hierarchy edges we walk reflect the most recent revision when the
-    // expansion combines codes from multiple versions of the same URL.
-    let system_urls: HashSet<String> = flat.iter().map(|c| c.system.clone()).collect();
-    let mut system_id_map: HashMap<String, String> = HashMap::new();
-    for sys_url in &system_urls {
+    // Use the version already resolved for each concept, including compose
+    // pins and request overrides. Only concepts with no version metadata keep
+    // the existing precedence fallback.
+    let systems: HashSet<(String, Option<String>)> = flat
+        .iter()
+        .map(|c| (c.system.clone(), c.version.clone()))
+        .collect();
+    let mut system_id_map: HashMap<(String, Option<String>), String> = HashMap::new();
+    for (sys_url, version) in &systems {
         let sql = format!(
-            "SELECT id FROM code_systems WHERE url = ?1 ORDER BY {} LIMIT 1",
+            "SELECT id FROM code_systems WHERE url = ?1 AND (?2 IS NULL OR version = ?2) \
+             ORDER BY {} LIMIT 1",
             crate::backends::cs_precedence_order_by("code_systems")
         );
         if let Some(id) = conn
-            .query_row_cached(&sql, [sys_url], |row| row.get::<_, String>(0))
+            .query_row_cached(&sql, rusqlite::params![sys_url, version], |row| {
+                row.get::<_, String>(0)
+            })
             .optional()
             .map_err(|e| HtsError::StorageError(e.to_string()))?
         {
-            system_id_map.insert(sys_url.clone(), id);
+            system_id_map.insert((sys_url.clone(), version.clone()), id);
         }
     }
 
     // For each system, query all parent-child edges; keep only those where
     // both endpoints are in the expansion.
-    // parent_to_children: (system_url, parent_code) → Vec<(system_url, child_code)>
-    let mut parent_to_children: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
+    let mut parent_to_children: HashMap<
+        crate::backends::hierarchy::ConceptKey,
+        Vec<crate::backends::hierarchy::ConceptKey>,
+    > = HashMap::new();
 
-    for (sys_url, sys_id) in &system_id_map {
+    for ((sys_url, version), sys_id) in &system_id_map {
         let mut stmt = conn
             .prepare_cached(
                 "SELECT parent_code, child_code
@@ -7318,8 +7369,8 @@ fn build_hierarchical_expansion(
             .map_err(|e| HtsError::StorageError(e.to_string()))?;
 
         for (parent_code, child_code) in edges {
-            let parent_key = (sys_url.clone(), parent_code);
-            let child_key = (sys_url.clone(), child_code);
+            let parent_key = (sys_url.clone(), parent_code, version.clone());
+            let child_key = (sys_url.clone(), child_code, version.clone());
             if expansion_set.contains(&parent_key) && expansion_set.contains(&child_key) {
                 parent_to_children
                     .entry(parent_key)
@@ -7329,12 +7380,7 @@ fn build_hierarchical_expansion(
         }
     }
 
-    // Shared with PostgreSQL; stops at back-edges (SNOMED CT RF2 leaves
-    // mutual parent/child pairs) and roots rootless cycles (upstream 8c1ce8fc8).
-    Ok(crate::backends::hierarchy::nest_expansion(
-        flat,
-        &parent_to_children,
-    ))
+    crate::backends::hierarchy::nest_expansion(flat, &parent_to_children, max_nodes)
 }
 
 /// Write computed expansion entries into the `value_set_expansions` cache.
@@ -7352,6 +7398,11 @@ fn populate_cache(
 ) -> Result<(), HtsError> {
     // BEGIN IMMEDIATE acquires the write lock upfront so concurrent callers
     // cannot both see an empty cache and then duplicate-write the expansion.
+    //
+    // `codes` computed for a request that has been dropped are not stored:
+    // the fill is shielded once it runs, so it must not start.
+    super::request_scope::check()?;
+    let _shield = super::request_scope::shield();
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
 
@@ -7596,7 +7647,12 @@ fn lookup_value_set_version(
         .ok()
         .flatten();
     if let Ok(mut w) = cache.write() {
-        w.insert(url.to_string(), v.clone());
+        super::bounded_cache_insert(
+            &mut *w,
+            url.to_string(),
+            v.clone(),
+            super::code_system::CS_URL_CACHE_MAX,
+        );
     }
     v
 }
@@ -7705,7 +7761,12 @@ fn cs_version_for_msg(
         .ok()
         .flatten();
     if let Ok(mut w) = cache.write() {
-        w.insert(system_url.to_string(), v.clone());
+        super::bounded_cache_insert(
+            &mut *w,
+            system_url.to_string(),
+            v.clone(),
+            super::code_system::CS_URL_CACHE_MAX,
+        );
     }
     v
 }
@@ -7737,7 +7798,12 @@ fn cs_content_for_url(
         .ok()
         .flatten();
     if let Ok(mut w) = cache.write() {
-        w.insert(system_url.to_string(), v.clone());
+        super::bounded_cache_insert(
+            &mut *w,
+            system_url.to_string(),
+            v.clone(),
+            super::code_system::CS_URL_CACHE_MAX,
+        );
     }
     v
 }
@@ -8977,6 +9043,11 @@ fn ensure_implicit_cache(conn: &Connection, url: &str, date: Option<&str>) -> Re
         None => None,
     };
 
+    // The fill is shielded from the cancellation of its request once it runs,
+    // so it is not started for a request already dropped: what that request
+    // computed so far may rest on an interrupted statement (upstream #3310).
+    super::request_scope::check()?;
+    let _shield = super::request_scope::shield();
     // BEGIN IMMEDIATE acquires the write lock upfront so concurrent callers
     // cannot both see an empty cache and then duplicate-write the expansion.
     conn.execute_batch("BEGIN IMMEDIATE")
@@ -9213,6 +9284,9 @@ fn ensure_implicit_index(
         trigram_idx,
     });
 
+    // An index built for a dropped request is not kept: the statements
+    // behind it may have been interrupted (upstream #3310).
+    super::request_scope::check()?;
     {
         let mut guard = index
             .write()
@@ -9475,6 +9549,7 @@ fn ensure_implicit_fts(conn: &Connection, url: &str) -> Result<i64, HtsError> {
 
     // BEGIN IMMEDIATE acquires the write lock upfront so concurrent VUs don't
     // each rebuild the same 350K-row index independently (mirrors ensure_concepts_fts).
+    let _shield = super::request_scope::shield();
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
     let built = (|| -> Result<i64, HtsError> {
@@ -9539,6 +9614,7 @@ fn ensure_concepts_fts(conn: &Connection, system_id: &str) -> Result<(), HtsErro
 
     // BEGIN IMMEDIATE acquires the write lock upfront so concurrent background
     // tasks don't each build the same index independently.
+    let _shield = super::request_scope::shield();
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(|e| HtsError::StorageError(e.to_string()))?;
 
@@ -9809,6 +9885,10 @@ fn populate_implicit_cache(
     url: &str,
     codes: &[ExpansionContains],
 ) -> Result<(), HtsError> {
+    // `codes` computed for a dropped request are not stored: the fill is
+    // shielded once it runs, so it must not start (upstream #3310).
+    super::request_scope::check()?;
+    let _shield = super::request_scope::shield();
     // BEGIN IMMEDIATE acquires the write lock upfront so concurrent callers
     // cannot both see an empty cache and then duplicate-write the expansion.
     conn.execute_batch("BEGIN IMMEDIATE")
@@ -10102,7 +10182,10 @@ fn populate_inline_compose_index(
         .collect();
 
     let concept_idx = Arc::new(build_concept_index_from_entries(entries));
-    if let Ok(mut guard) = index.write() {
+    // Not kept for a dropped request (upstream #3310).
+    if !super::request_scope::cancelled()
+        && let Ok(mut guard) = index.write()
+    {
         guard.entry(cache_key.to_string()).or_insert(concept_idx);
     }
 }
@@ -10167,7 +10250,10 @@ pub(crate) fn prebuild_inline_compose_index(conn: &Connection, index: &super::In
             .collect();
 
         let concept_idx = Arc::new(build_concept_index_from_entries(entries));
-        if let Ok(mut guard) = index.write() {
+        // Not kept for a dropped request (upstream #3310).
+        if !super::request_scope::cancelled()
+            && let Ok(mut guard) = index.write()
+        {
             guard.insert(key.clone(), concept_idx);
         }
         loaded += 1;
@@ -10219,7 +10305,10 @@ fn populate_property_cache(
         })
         .collect();
     let concept_idx = Arc::new(build_concept_index_from_entries(entries));
-    if let Ok(mut guard) = cache.write() {
+    // Not kept for a dropped request (upstream #3310).
+    if !super::request_scope::cancelled()
+        && let Ok(mut guard) = cache.write()
+    {
         guard.entry(cache_key.to_string()).or_insert(concept_idx);
     }
 }
@@ -10317,7 +10406,9 @@ fn load_plain_corpus_and_cache(
         // Store a zero-entry sentinel so subsequent requests (both the async
         // hot path and this function's own fast path) skip the COUNT query.
         let sentinel = Arc::new(build_concept_index_from_entries(vec![]));
-        if let Ok(mut guard) = cache.write() {
+        if !super::request_scope::cancelled()
+            && let Ok(mut guard) = cache.write()
+        {
             guard.entry(cache_key.to_string()).or_insert(sentinel);
         }
         tracing::debug!(
@@ -10377,7 +10468,10 @@ fn load_plain_corpus_and_cache(
         .collect();
 
     let concept_idx = Arc::new(build_concept_index_from_entries(entries));
-    if let Ok(mut guard) = cache.write() {
+    // Not kept for a dropped request (upstream #3310).
+    if !super::request_scope::cancelled()
+        && let Ok(mut guard) = cache.write()
+    {
         guard
             .entry(cache_key.to_string())
             .or_insert_with(|| concept_idx.clone());
@@ -10389,6 +10483,51 @@ fn load_plain_corpus_and_cache(
 
 #[cfg(test)]
 mod tests {
+    /// The URL-keyed caches behind `$validate-code` remember URLs that name
+    /// nothing, so they must refuse an oversized URL and hold a bounded number
+    /// of entries (#2936).
+    #[test]
+    fn url_keyed_message_caches_are_bounded() {
+        let backend = SqliteTerminologyBackend::in_memory().unwrap();
+        let conn = backend.pool().get().unwrap();
+        let lens = |b: &SqliteTerminologyBackend| {
+            [
+                b.vs_version_for_msg_cache().read().unwrap().len(),
+                b.cs_version_for_msg_cache().read().unwrap().len(),
+                b.cs_content_cache().read().unwrap().len(),
+                b.cs_abstract_prop_cache.read().unwrap().len(),
+                b.cs_inactive_prop_cache.read().unwrap().len(),
+            ]
+        };
+        let ask = |url: &str| {
+            lookup_value_set_version(&backend, &conn, url);
+            cs_version_for_msg(&backend, &conn, url);
+            cs_content_for_url(&backend, &conn, url);
+            super::super::code_system::cached_abstract_property_codes(&backend, &conn, url);
+            super::super::code_system::cached_inactive_property_codes(&backend, &conn, url);
+        };
+
+        let oversized = format!(
+            "http://example.org/{}",
+            "x".repeat(crate::backends::BACKEND_CACHE_MAX_KEY_BYTES)
+        );
+        ask(&oversized);
+        assert_eq!(lens(&backend), [0; 5], "an oversized URL is not stored");
+
+        ask("http://example.org/unknown");
+        assert_eq!(lens(&backend), [1; 5], "an ordinary URL is stored");
+
+        let max = super::super::code_system::CS_URL_CACHE_MAX;
+        for i in 0..max + 16 {
+            ask(&format!("http://example.org/unknown-{i}"));
+        }
+        assert_eq!(
+            lens(&backend),
+            [max; 5],
+            "the entry count stays at the bound"
+        );
+    }
+
     use super::*;
     use crate::backends::sqlite::SqliteTerminologyBackend;
     use crate::import::BundleImportBackend;
@@ -10397,6 +10536,60 @@ mod tests {
 
     fn backend() -> SqliteTerminologyBackend {
         SqliteTerminologyBackend::in_memory().expect("in-memory backend should initialise")
+    }
+
+    /// The helpers behind `$validate-code` read a failed statement as "no
+    /// row", and the statements of a dropped request are interrupted. Whatever
+    /// such a request works out must not reach a cache later requests read.
+    #[test]
+    fn an_abandoned_request_fills_no_shared_cache() {
+        let backend = backend();
+        let conn = backend.pool().get().unwrap();
+        let lens = |b: &SqliteTerminologyBackend| {
+            [
+                b.vs_version_for_msg_cache().read().unwrap().len(),
+                b.cs_version_for_msg_cache().read().unwrap().len(),
+                b.cs_content_cache().read().unwrap().len(),
+                b.cs_abstract_prop_cache.read().unwrap().len(),
+                b.cs_inactive_prop_cache.read().unwrap().len(),
+                b.cs_concept_abstract_cache.read().unwrap().len(),
+                b.cs_concept_inactive_cache.read().unwrap().len(),
+            ]
+        };
+        let ask = |url: &str| {
+            lookup_value_set_version(&backend, &conn, url);
+            cs_version_for_msg(&backend, &conn, url);
+            cs_content_for_url(&backend, &conn, url);
+            is_concept_abstract(&backend, &conn, url, "a");
+            is_concept_inactive(&backend, &conn, url, "a");
+        };
+
+        {
+            let _abandoned = super::super::request_scope::abandoned_for_test();
+            ask("http://example.org/cs");
+            assert_eq!(
+                lens(&backend),
+                [0; 7],
+                "an abandoned request stores nothing"
+            );
+
+            assert!(matches!(
+                populate_cache(&conn, "vs", &[]),
+                Err(HtsError::TooCostly(_))
+            ));
+            // The fork's implicit-expansion fills stand where upstream's
+            // `with_immediate_txn` does.
+            assert!(matches!(
+                populate_implicit_cache(&conn, "http://example.org/cs?fhir_vs", &[]),
+                Err(HtsError::TooCostly(_))
+            ));
+            assert!(conn.is_autocommit(), "no fill was started");
+        }
+
+        ask("http://example.org/cs");
+        assert_eq!(lens(&backend), [1; 7], "a request that is awaited does");
+        populate_implicit_cache(&conn, "http://example.org/cs?fhir_vs", &[])
+            .expect("a fill runs again");
     }
 
     #[test]
@@ -11351,6 +11544,64 @@ mod tests {
             }
           ]
         }"#
+    }
+
+    /// A CodeSystem whose concepts form one `parent` chain `len` long, and a
+    /// ValueSet including all of it.
+    fn bundle_with_parent_chain(len: usize) -> String {
+        let concepts: Vec<serde_json::Value> = (0..len)
+            .map(|i| {
+                let mut concept = serde_json::json!({ "code": format!("n{i:05}") });
+                if i > 0 {
+                    concept["property"] = serde_json::json!([
+                        { "code": "parent", "valueCode": format!("n{:05}", i - 1) }
+                    ]);
+                }
+                concept
+            })
+            .collect();
+        serde_json::json!({
+            "resourceType": "Bundle",
+            "type": "collection",
+            "entry": [
+                { "resource": {
+                    "resourceType": "CodeSystem",
+                    "id": "cs-chain",
+                    "url": "http://example.org/cs-chain",
+                    "status": "active",
+                    "content": "complete",
+                    "property": [{ "code": "parent", "type": "code" }],
+                    "concept": concepts
+                } },
+                { "resource": {
+                    "resourceType": "ValueSet",
+                    "id": "vs-chain",
+                    "url": "http://example.org/vs-chain",
+                    "status": "active",
+                    "compose": { "include": [{ "system": "http://example.org/cs-chain" }] }
+                } }
+            ]
+        })
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn expand_hierarchical_refuses_a_parent_chain_past_the_depth_bound() {
+        let b = backend();
+        b.import_bundle(&ctx(), bundle_with_parent_chain(400).as_bytes())
+            .await
+            .unwrap();
+        let request = |hierarchical| ExpandRequest {
+            url: Some("http://example.org/vs-chain".into()),
+            hierarchical,
+            ..Default::default()
+        };
+
+        let err = b.expand(&ctx(), request(Some(true))).await.unwrap_err();
+        assert!(matches!(err, HtsError::TooCostly(_)), "{err}");
+
+        let flat = b.expand(&ctx(), request(None)).await.unwrap();
+        assert_eq!(flat.total, Some(400));
     }
 
     #[tokio::test]
@@ -12870,6 +13121,77 @@ mod tests {
             codes,
             vec!["code1", "code2aI", "code2b", "code3"],
             "regex on property selects all concepts with prop value matching pattern"
+        );
+    }
+
+    /// A regex on `display` matches each concept's display as a whole, alone
+    /// and after another filter, as on PostgreSQL.
+    #[tokio::test]
+    async fn expand_inline_regex_filter_on_display() {
+        let b = backend();
+        let bundle = r#"{
+          "resourceType": "Bundle", "type": "collection",
+          "entry": [{
+            "resource": {
+              "resourceType": "CodeSystem",
+              "id": "cs-display-regex",
+              "url": "http://example.org/cs-display-regex",
+              "status": "active", "content": "complete",
+              "concept": [
+                { "code": "limb", "display": "Limb", "concept": [
+                  { "code": "arm", "display": "Arm" },
+                  { "code": "leg", "display": "Leg" }
+                ]},
+                { "code": "armchair", "display": "Armchair" },
+                { "code": "nodisplay" }
+              ]
+            }
+          }]
+        }"#;
+        b.import_bundle(&ctx(), bundle.as_bytes()).await.unwrap();
+
+        let expand = |filters: serde_json::Value| {
+            let b = &b;
+            async move {
+                let resp = b
+                    .expand(
+                        &ctx(),
+                        ExpandRequest {
+                            value_set: Some(serde_json::json!({
+                                "resourceType": "ValueSet",
+                                "compose": {"include": [{
+                                    "system": "http://example.org/cs-display-regex",
+                                    "filter": filters
+                                }]}
+                            })),
+                            count: Some(50),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let mut codes: Vec<String> = resp.contains.iter().map(|c| c.code.clone()).collect();
+                codes.sort();
+                codes
+            }
+        };
+        let display =
+            |v: &str| serde_json::json!({"property": "display", "op": "regex", "value": v});
+        assert_eq!(
+            expand(serde_json::json!([display("(Arm|Leg)")])).await,
+            ["arm", "leg"]
+        );
+        assert_eq!(
+            expand(serde_json::json!([display("Arm.*")])).await,
+            ["arm", "armchair"]
+        );
+        assert_eq!(
+            expand(serde_json::json!([
+                {"property": "concept", "op": "is-a", "value": "limb"},
+                display("Arm.*")
+            ]))
+            .await,
+            ["arm"]
         );
     }
 

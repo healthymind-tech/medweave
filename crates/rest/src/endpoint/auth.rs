@@ -798,7 +798,7 @@ async fn endpoint_auth(
     // Authorization.
     match &state {
         Some(state) => match authorize_request(state, request).await {
-            Ok((request, shared_types)) => run_authorized(request, shared_types, next).await,
+            Ok((request, shared_types)) => run_authorized(state, request, shared_types, next).await,
             Err(response) => response,
         },
         None => next.run(request).await,

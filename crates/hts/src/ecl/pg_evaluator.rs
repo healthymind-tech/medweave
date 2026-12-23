@@ -428,3 +428,41 @@ async fn fetch_ancestors(
     }
     Ok(map)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecl::{and_operands, or_operands, parser};
+
+    fn codes(operands: &[&EclExpr]) -> Vec<String> {
+        operands
+            .iter()
+            .map(|e| match e {
+                EclExpr::Focus {
+                    concept: FocusConcept::Id(id),
+                    ..
+                } => id.clone(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_chain_is_split_into_its_operands_in_order() {
+        let or = parser::parse("<< 1 OR << 2 OR 3").unwrap();
+        assert_eq!(codes(&or_operands(&or)), ["1", "2", "3"]);
+        let and = parser::parse("<< 1 AND << 2 AND 3").unwrap();
+        assert_eq!(codes(&and_operands(&and)), ["1", "2", "3"]);
+        // Another operator is one operand.
+        let single = parser::parse("<< 1").unwrap();
+        assert_eq!(codes(&or_operands(&single)), ["1"]);
+        assert_eq!(codes(&and_operands(&single)), ["1"]);
+    }
+
+    /// The longest chain the parser accepts is split without recursion.
+    #[test]
+    fn the_longest_chain_is_split_iteratively() {
+        let expr = parser::parse(&vec!["<< 1"; parser::MAX_FOCUS_CONCEPTS].join(" OR ")).unwrap();
+        assert_eq!(or_operands(&expr).len(), parser::MAX_FOCUS_CONCEPTS);
+    }
+}

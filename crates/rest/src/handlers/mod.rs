@@ -46,6 +46,7 @@ pub mod reindex;
 pub mod search;
 pub mod smart_discovery;
 pub mod sof;
+pub(crate) mod subscription_activation;
 pub(crate) mod subscription_authority;
 #[cfg(feature = "subscriptions")]
 pub mod subscriptions;

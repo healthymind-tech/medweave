@@ -55,6 +55,7 @@ mod concept_maps;
 mod concepts;
 mod ds_view;
 mod explore;
+mod framing;
 mod home;
 mod i18n;
 mod import;
@@ -79,6 +80,7 @@ use axum_htmx::AutoVaryLayer;
 use rust_embed::RustEmbed;
 use std::sync::Arc;
 
+pub use helios_ui_chrome::framing::{FrameAncestors, InvalidFrameAncestor};
 // `I18n` is re-exported for `tests/chrome_parity.rs`, which rebuilds the shared
 // account menu from the real Fluent catalogs and asserts the page contains it
 // (#799). `crates/ui` exports it for the same reason.
@@ -335,8 +337,27 @@ pub fn register_nav(admin: bool) {
 /// Mount this at `/ui` in the HTS binary so the routes below become
 /// `/ui/hts`, `/ui/hts/assets/*`, etc. Without an admin API there is nothing
 /// to sign in to, so this mounts no administrator guard.
+///
+/// No page may frame the UI: every response carries
+/// `Content-Security-Policy: frame-ancestors 'none'` and
+/// `X-Frame-Options: DENY`. Use [`router_with_frame_ancestors`] to let
+/// listed origins embed it.
 pub fn router(state: Arc<HtsUiState>) -> Router {
-    router_with_admin(state, None, helios_admin_auth::AdminGate::Open)
+    router_with_frame_ancestors(state, &FrameAncestors::none())
+}
+
+/// [`router`], letting the pages `frame_ancestors` names show it inside a
+/// frame (upstream #3355).
+pub fn router_with_frame_ancestors(
+    state: Arc<HtsUiState>,
+    frame_ancestors: &FrameAncestors,
+) -> Router {
+    router_with_admin_and_frame_ancestors(
+        state,
+        None,
+        helios_admin_auth::AdminGate::Open,
+        frame_ancestors,
+    )
 }
 
 /// [`router`] plus the HTS admin API nested at `/hts/api/admin`, so the
@@ -355,6 +376,21 @@ pub fn router_with_admin(
     admin: Option<Router>,
     gate: helios_admin_auth::AdminGate,
 ) -> Router {
+    router_with_admin_and_frame_ancestors(state, admin, gate, &FrameAncestors::none())
+}
+
+/// [`router_with_admin`], letting the pages `frame_ancestors` names show the
+/// UI inside a frame (`HTS_UI_FRAME_ANCESTORS`). Every response, htmx
+/// fragments and assets included, carries the matching
+/// `Content-Security-Policy: frame-ancestors …` and, where the policy has an
+/// equivalent, `X-Frame-Options`.
+pub fn router_with_admin_and_frame_ancestors(
+    state: Arc<HtsUiState>,
+    admin: Option<Router>,
+    gate: helios_admin_auth::AdminGate,
+    frame_ancestors: &FrameAncestors,
+) -> Router {
+    let framing_headers = framing::FramingHeaders::new(frame_ancestors);
     // HTS_CONSOLE_REQUIRE_LOGIN (P3): never open when sign-in is required.
     let gate = login::effective_gate(gate);
     let base = match admin {
@@ -374,6 +410,9 @@ pub fn router_with_admin(
         .merge(capability::routes())
         .merge(raw_json_fragment::concept_fragment_routes())
         .merge(raw_json_fragment::workbench_fragment_routes())
+        // Applied before the assets are nested, so it covers the pages and
+        // fragments and leaves the embedded assets cacheable.
+        .layer(axum::middleware::from_fn(no_store_pages))
         .nest_service("/hts/assets", ServeEmbed::<Assets>::new())
         // Anything else under the mount is a page that does not exist: answer
         // with the shell-wrapped not-found page rather than axum's empty 404,
@@ -399,6 +438,33 @@ pub fn router_with_admin(
         .layer(axum::Extension(gate))
         .layer(axum::middleware::from_fn(i18n::negotiate_locale))
         .layer(AutoVaryLayer)
+        // Outermost, so the guard's redirects and refusals carry it too.
+        .layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                framing::restrict_framing(framing_headers.clone(), request, next)
+            },
+        ))
+}
+
+/// Adds `Cache-Control: no-store` to every page and htmx fragment response
+/// that does not set its own, so the browser neither writes it to its HTTP
+/// cache nor keeps it in its back/forward cache: a Back navigation asks the
+/// server again.
+async fn no_store_pages(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let mut response = next.run(request).await;
+    if !response
+        .headers()
+        .contains_key(axum::http::header::CACHE_CONTROL)
+    {
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+    }
+    response
 }
 
 tokio::task_local! {

@@ -199,6 +199,19 @@ async fn run_migrate(_args: MigrateArgs) -> anyhow::Result<()> {
 
 // ── Server ────────────────────────────────────────────────────────────────────
 
+/// Warns at startup when the listener can be reached from other hosts (#3411):
+/// HTS reads are anonymous. Writes, `/import` and `$closure` need the admin
+/// sign-in or a SMART token in MedWeave, so the warning names reads only.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+fn warn_if_exposed(listener: &tokio::net::TcpListener) -> std::io::Result<()> {
+    helios_observability::exposure::warn_if_exposed(
+        "hts",
+        listener.local_addr()?.ip(),
+        "read all terminology content",
+    );
+    Ok(())
+}
+
 #[cfg(feature = "sqlite")]
 async fn run_server(config: HtsConfig) -> anyhow::Result<()> {
     if config.storage_backend == "postgres" {
@@ -226,6 +239,7 @@ async fn run_server(config: HtsConfig) -> anyhow::Result<()> {
     let background_bootstrap = helios_hts::bootstrap::store_has_content_sqlite(&backend);
     if !background_bootstrap {
         helios_hts::bootstrap::sync_and_finalize_sqlite(&backend, &config, false).await?;
+        warn_about_unranked_content(backend.unranked_content());
     }
 
     let resource_store = SqliteBackend::open(&config.database_url)
@@ -241,7 +255,8 @@ async fn run_server(config: HtsConfig) -> anyhow::Result<()> {
         .with_hts_pool(hts_pool)
         .with_max_expansion_size(config.max_expansion_size)
         .with_max_expansion_size_ceiling(config.max_expansion_size_ceiling)
-        .with_auto_supplements(config.auto_supplements);
+        .with_auto_supplements(config.auto_supplements)
+        .with_max_search_page_bytes(config.max_search_page_bytes);
     let audit = helios_hts::audit::init(&config, state.resource_store.clone()).await?;
     audit_startup(&audit, "sqlite").await;
     let state = state.with_audit(audit.clone());
@@ -260,10 +275,12 @@ async fn run_server(config: HtsConfig) -> anyhow::Result<()> {
             use helios_hts::traits::TerminologyCaches;
             let _ =
                 helios_hts::bootstrap::sync_and_finalize_sqlite(st.backend(), &config, true).await;
+            warn_about_unranked_content(st.backend().unranked_content());
             st.clear_expand_cache();
             st.backend().invalidate_caches();
         });
     }
+    warn_if_exposed(&listener)?;
     serving();
     axum::serve(
         listener,
@@ -316,6 +333,7 @@ async fn run_server_postgres(config: HtsConfig) -> anyhow::Result<()> {
     let background_bootstrap = helios_hts::bootstrap::store_has_content_postgres(&backend).await;
     if !background_bootstrap {
         helios_hts::bootstrap::sync_and_rebuild_postgres(&backend, &config, false).await?;
+        warn_about_unranked_content(backend.unranked_content().await);
     }
 
     let resource_store =
@@ -349,7 +367,8 @@ async fn run_server_postgres(config: HtsConfig) -> anyhow::Result<()> {
         .with_terminology_importer(Arc::new(backend.clone()))
         .with_max_expansion_size(config.max_expansion_size)
         .with_max_expansion_size_ceiling(config.max_expansion_size_ceiling)
-        .with_auto_supplements(config.auto_supplements);
+        .with_auto_supplements(config.auto_supplements)
+        .with_max_search_page_bytes(config.max_search_page_bytes);
     let audit = helios_hts::audit::init(&config, state.resource_store_pg.clone()).await?;
     audit_startup(&audit, "postgres").await;
     let state = state.with_audit(audit.clone());
@@ -407,10 +426,12 @@ async fn run_server_postgres(config: HtsConfig) -> anyhow::Result<()> {
             // answering from the rows it already has.
             let _ =
                 helios_hts::bootstrap::sync_and_rebuild_postgres(st.backend(), &config, true).await;
+            warn_about_unranked_content(st.backend().unranked_content().await);
             st.clear_expand_cache();
             st.backend().invalidate_caches();
         });
     }
+    warn_if_exposed(&listener)?;
     serving();
     axum::serve(
         listener,
@@ -426,6 +447,21 @@ async fn run_server_postgres(config: HtsConfig) -> anyhow::Result<()> {
     // After the drain, so spans from the draining requests are exported too.
     helios_observability::telemetry::shutdown();
     Ok(())
+}
+
+/// Warn about stored content that no import has ranked. Runs after the
+/// bootstrap sync, which ranks whatever the bootstrap directory re-imports. A
+/// failed check is logged and does not stop the server.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+fn warn_about_unranked_content(
+    unranked: Result<helios_hts::backends::UnrankedContent, helios_hts::error::HtsError>,
+) {
+    match unranked {
+        Ok(unranked) => {
+            unranked.warn_if_any();
+        }
+        Err(e) => tracing::warn!(error = %e, "could not check for unranked terminology content"),
+    }
 }
 
 /// Records the start-up `AuditEvent` (storage backend, audit settings).

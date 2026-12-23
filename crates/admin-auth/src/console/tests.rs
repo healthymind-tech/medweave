@@ -1833,3 +1833,303 @@ async fn console_actions_reach_the_audit_hook() {
     assert_eq!(signed_in.actor, "local:bob");
     assert_eq!(signed_in.via, "local");
 }
+
+/// Upstream #3351 in the console's own OIDC flow: a callback the server
+/// cannot complete because its side failed (here the token endpoint is out
+/// of reach) is `Unavailable` — the detail for the log, not the browser —
+/// while a callback the request got wrong stays `Failed` with its reason.
+#[tokio::test(flavor = "multi_thread")]
+async fn oidc_callback_server_side_failure_is_unavailable() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    // Nothing listens on port 1: the code exchange cannot connect.
+    let app = Router::new().route(
+        "/.well-known/openid-configuration",
+        get({
+            let base = base.clone();
+            move || async move {
+                axum::Json(serde_json::json!({
+                    "issuer": base,
+                    "authorization_endpoint": format!("{base}/authorize"),
+                    "token_endpoint": "http://127.0.0.1:1/token",
+                }))
+            }
+        }),
+    );
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let rt = oidc_rt(&base, &[]).await;
+
+    let (pending, url) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
+    let state = url::Url::parse(&url)
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .map(|(_, v)| v.into_owned())
+        .unwrap();
+    let h = with_cookie(&pending);
+    match rt
+        .complete_oidc(&h, None, Some("the-code"), Some(&state), None)
+        .await
+    {
+        OidcOutcome::Unavailable(detail) => {
+            assert!(detail.contains("token endpoint"), "{detail}")
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // A forged state is the request's own failure.
+    let (pending, _) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
+    let h = with_cookie(&pending);
+    assert!(matches!(
+        rt.complete_oidc(&h, None, Some("the-code"), Some("forged"), None)
+            .await,
+        OidcOutcome::Failed(_)
+    ));
+}
+
+// ------------------------------------------------- `__Host-` cookie names
+
+fn set_cookie_strings(set: &[HeaderValue]) -> Vec<String> {
+    set.iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect()
+}
+
+async fn local_rt_with(
+    cookie_secure: CookieSecure,
+    base: &str,
+) -> (Arc<ConsoleAuth>, Arc<memory::MemoryConsoleStore>) {
+    let options = ConsoleOptions {
+        public_base_url: base.into(),
+        recheck: Duration::from_secs(0),
+        cookie_secure,
+        ..Default::default()
+    };
+    runtime(
+        env(&[("HFS_CONSOLE_AUTH_MODE", "local")]),
+        Some(BG),
+        options,
+    )
+    .await
+}
+
+/// The session token a sign-in set, whatever the cookie's name.
+fn token_of(set: &[HeaderValue], name: &str) -> String {
+    set_cookie_strings(set)
+        .iter()
+        .find_map(|c| c.strip_prefix(&format!("{name}=")))
+        .map(|v| v.split(';').next().unwrap().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| panic!("no {name} in {set:?}"))
+}
+
+/// Over HTTPS the console cookies are `__Host-` cookies (`Secure`,
+/// `Path=/`, no `Domain`), the sign-in clears the plain-named cookies of an
+/// earlier session, and the plain name is not read: the same token under
+/// `hfs_console` is not a session (a cookie a sibling host could plant, or
+/// the cookie of a session from before the rename).
+#[tokio::test]
+async fn https_sign_in_sets_host_cookies_and_ignores_the_plain_name() {
+    let (rt, _) = local_rt_with(CookieSecure::Always, "https://hfs.test").await;
+    add_user(&rt, "vera", ConsoleRole::Viewer, "tidy-Lantern-41-orbit").await;
+    let app = app(rt.clone());
+
+    let mut site = HeaderMap::new();
+    site.insert(header::HOST, HeaderValue::from_static(HOST));
+    site.insert(header::ORIGIN, HeaderValue::from_static("https://hfs.test"));
+    let set = match rt
+        .login_password(&site, None, "vera", "tidy-Lantern-41-orbit")
+        .await
+    {
+        LoginResult::Success { cookies, .. } => cookies,
+        other => panic!("sign-in failed: {other:?}"),
+    };
+    let strings = set_cookie_strings(&set);
+    let session = strings
+        .iter()
+        .find(|c| c.starts_with(&format!("{HOST_SESSION_COOKIE}=")))
+        .expect("a __Host- session cookie");
+    assert!(
+        session.contains("Secure")
+            && session.contains("Path=/")
+            && session.contains("HttpOnly")
+            && !session.contains("Domain"),
+        "{session}"
+    );
+    let csrf = strings
+        .iter()
+        .find(|c| c.starts_with(&format!("{HOST_CSRF_COOKIE}=")))
+        .expect("a __Host- CSRF cookie");
+    assert!(
+        csrf.contains("Secure") && !csrf.contains("HttpOnly"),
+        "{csrf}"
+    );
+    for old in [SESSION_COOKIE, CSRF_COOKIE] {
+        assert!(
+            strings
+                .iter()
+                .any(|c| c.starts_with(&format!("{old}=;")) && c.contains("Max-Age=0")),
+            "the sign-in clears the old {old}: {strings:?}"
+        );
+    }
+
+    let token = token_of(&set, HOST_SESSION_COOKIE);
+    let host = format!("{HOST_SESSION_COOKIE}={token}");
+    assert_eq!(
+        send(&app, Method::GET, "/ui/resources", &host, &[])
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let plain = format!("{SESSION_COOKIE}={token}");
+    assert_ne!(
+        send(&app, Method::GET, "/ui/resources", &plain, &[])
+            .await
+            .status(),
+        StatusCode::OK,
+        "the plain name is not read over HTTPS"
+    );
+    // With both, the `__Host-` one is the session.
+    let both = format!("{SESSION_COOKIE}=planted; {host}");
+    assert_eq!(
+        send(&app, Method::GET, "/ui/resources", &both, &[])
+            .await
+            .status(),
+        StatusCode::OK
+    );
+
+    // Sign-out clears both pairs, the `__Host-` ones `Secure`.
+    let mut h = site.clone();
+    h.insert(header::COOKIE, HeaderValue::from_str(&host).unwrap());
+    let out = set_cookie_strings(&rt.logout(&h).await.cookies);
+    for name in [
+        SESSION_COOKIE,
+        CSRF_COOKIE,
+        HOST_SESSION_COOKIE,
+        HOST_CSRF_COOKIE,
+    ] {
+        assert!(
+            out.iter()
+                .any(|c| c.starts_with(&format!("{name}=;")) && c.contains("Max-Age=0")),
+            "{name}: {out:?}"
+        );
+    }
+    assert!(
+        out.iter()
+            .filter(|c| c.starts_with("__Host-"))
+            .all(|c| c.contains("Secure")),
+        "{out:?}"
+    );
+    assert_ne!(
+        send(&app, Method::GET, "/ui/resources", &host, &[])
+            .await
+            .status(),
+        StatusCode::OK,
+        "signed out"
+    );
+}
+
+/// Over plain HTTP a browser drops `__Host-` cookies, so the console keeps the
+/// plain names there and sign-in works as before.
+#[tokio::test]
+async fn http_sign_in_keeps_the_plain_names() {
+    let (rt, _) = local_rt_with(CookieSecure::Auto, "http://hfs.test").await;
+    add_user(&rt, "vera", ConsoleRole::Viewer, "tidy-Lantern-41-orbit").await;
+    let app = app(rt.clone());
+
+    let set = sign_in(&rt, "vera", "tidy-Lantern-41-orbit").await;
+    let strings = set_cookie_strings(&set);
+    assert!(
+        strings.iter().all(|c| !c.starts_with("__Host-")),
+        "{strings:?}"
+    );
+    assert!(
+        strings
+            .iter()
+            .any(|c| c.starts_with(&format!("{SESSION_COOKIE}=")) && !c.contains("Secure")),
+        "{strings:?}"
+    );
+    let token = token_of(&set, SESSION_COOKIE);
+    assert_eq!(
+        send(
+            &app,
+            Method::GET,
+            "/ui/resources",
+            &format!("{SESSION_COOKIE}={token}"),
+            &[]
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        csrf_cookie(&{
+            let mut h = HeaderMap::new();
+            h.insert(
+                header::COOKIE,
+                HeaderValue::from_str(&cookie_header(&set)).unwrap(),
+            );
+            h
+        }),
+        Some(csrf_of(&set))
+    );
+}
+
+/// `HFS_ADMIN_COOKIE_SECURE=auto` behind a TLS-terminating proxy that does
+/// not say so: the sign-in (whose `Origin` is `https://`) sets `__Host-`
+/// cookies, and a later request without any HTTPS evidence (a bookmark: no
+/// `Origin`, no `X-Forwarded-Proto`) still finds its session under that name.
+/// The plain name is read only on a request that would get plain cookies.
+#[tokio::test]
+async fn auto_mode_reads_the_host_cookie_without_https_evidence() {
+    let (rt, _) = local_rt_with(CookieSecure::Auto, "http://hfs.test").await;
+    add_user(&rt, "vera", ConsoleRole::Viewer, "tidy-Lantern-41-orbit").await;
+    let app = app(rt.clone());
+
+    let mut h = HeaderMap::new();
+    h.insert(header::HOST, HeaderValue::from_static(HOST));
+    h.insert(header::ORIGIN, HeaderValue::from_static("https://hfs.test"));
+    let set = match rt
+        .login_password(&h, None, "vera", "tidy-Lantern-41-orbit")
+        .await
+    {
+        LoginResult::Success { cookies, .. } => cookies,
+        other => panic!("sign-in failed: {other:?}"),
+    };
+    let token = token_of(&set, HOST_SESSION_COOKIE);
+    assert_eq!(
+        send(
+            &app,
+            Method::GET,
+            "/ui/resources",
+            &format!("{HOST_SESSION_COOKIE}={token}"),
+            &[]
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let plain = format!("{SESSION_COOKIE}={token}");
+    assert_ne!(
+        send(
+            &app,
+            Method::GET,
+            "/ui/resources",
+            &plain,
+            &[("x-forwarded-proto", "https")]
+        )
+        .await
+        .status(),
+        StatusCode::OK,
+        "an HTTPS request does not read the plain name"
+    );
+    assert_eq!(
+        send(&app, Method::GET, "/ui/resources", &plain, &[])
+            .await
+            .status(),
+        StatusCode::OK,
+        "a plain-HTTP request still does"
+    );
+}

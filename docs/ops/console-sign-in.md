@@ -109,8 +109,24 @@ create the first admin account at Settings → Users.
 
 ## Sessions
 
-Cookie `hfs_console` (`Path=/; HttpOnly; SameSite=Strict`, `Secure` over
-HTTPS — `HFS_ADMIN_COOKIE_SECURE` applies), a random 256-bit token; only its
+Cookie `__Host-hfs_console` when it is `Secure`, `hfs_console` when it is not
+(`Path=/; HttpOnly; SameSite=Strict`; `HFS_ADMIN_COOKIE_SECURE` decides:
+`true` always `Secure`, `false` never, `auto` when the sign-in came over
+HTTPS — `X-Forwarded-Proto: https`, an `https://` `Origin`/`Referer` — or
+`HFS_BASE_URL` is `https://`). A browser accepts a `__Host-` cookie only
+from this host over HTTPS, with `Path=/` and no `Domain`, so another host
+under the same parent domain cannot plant a session (upstream #3338, the
+same scheme as the HFS_AUTH web login's `__Host-hfs_session`); over plain
+HTTP it would drop such a cookie, so the plain name stays there and plain-HTTP
+sign-in (local development, an internal HTTP deployment) works as before. A
+request is signed in by `__Host-hfs_console` whenever it carries one, by
+`hfs_console` only when it would itself get plain cookies: on HTTPS the plain
+name is not read. Behind a TLS-terminating proxy set
+`HFS_ADMIN_COOKIE_SECURE=true` (or an `https://` `HFS_BASE_URL`), so every
+request agrees that cookies are `Secure`. Upgrading from a build before the
+rename signs every HTTPS console user out once (their `hfs_console` cookie is
+no longer read); the next sign-in clears the old cookies. The cookie holds a
+random 256-bit token; only its
 SHA-256 is stored, in `login_sessions` (`kind='console'`) on PostgreSQL —
 shared by every instance and surviving restarts — else in memory. Idle and
 absolute lifetimes as configured. A role change, a disabled account or a
@@ -130,7 +146,8 @@ sessions at Settings → Users.
 3. And the session's synchronizer token: header `X-CSRF-Token` or form
    field `_csrf`. The layout loads `/ui/assets/csrf.js`, which adds it to
    htmx requests, same-origin `fetch` writes and post forms from the
-   `hfs_csrf` cookie (readable by the page only, `SameSite=Strict`); the
+   `__Host-hfs_csrf` cookie (`hfs_csrf` over plain HTTP; readable by the
+   page only, `SameSite=Strict`); the
    server compares it with the token stored in the session.
 
 Requests with `Authorization` (scripts) are not cookie-authenticated and

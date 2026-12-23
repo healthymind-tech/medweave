@@ -47,6 +47,79 @@ use helios_terminology::{TerminologyService, TxError, TxRequest, TxResponse};
 use serde_json::{Value, json};
 use tracing::debug;
 
+/// Largest 2xx response body the client reads, in bytes after decompression.
+const DEFAULT_MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Environment variable overriding [`DEFAULT_MAX_RESPONSE_BYTES`], in bytes.
+const MAX_RESPONSE_BYTES_ENV: &str = "HFS_TERMINOLOGY_MAX_RESPONSE_BYTES";
+
+/// How much of a non-2xx response body is read, in bytes. The rest is not read.
+const ERROR_BODY_BYTES: usize = 64 * 1024;
+
+/// Resolves the 2xx response body limit from [`MAX_RESPONSE_BYTES_ENV`].
+///
+/// Falls back to [`DEFAULT_MAX_RESPONSE_BYTES`] when unset or unparseable.
+/// `0` means "no limit".
+fn max_response_bytes() -> u64 {
+    parse_max_response_bytes(std::env::var(MAX_RESPONSE_BYTES_ENV).ok().as_deref())
+}
+
+/// Pure half of [`max_response_bytes`], testable without the process
+/// environment.
+fn parse_max_response_bytes(raw: Option<&str>) -> u64 {
+    match raw.map(|raw| raw.trim().parse::<u64>()) {
+        Some(Ok(0)) => u64::MAX,
+        Some(Ok(bytes)) => bytes,
+        Some(Err(_)) | None => DEFAULT_MAX_RESPONSE_BYTES,
+    }
+}
+
+/// Why [`read_capped`] stopped before the end of a body.
+enum CappedReadError {
+    /// The body passed the limit (declared or streamed).
+    TooLarge,
+    /// The transfer failed.
+    Transfer(reqwest::Error),
+}
+
+/// Reads a 2xx response body of at most `max_bytes` decoded bytes, failing
+/// as soon as the limit is passed rather than after the whole body has been
+/// buffered. A `Content-Length` above the limit fails before any byte of the
+/// body is read.
+async fn read_capped(
+    mut response: reqwest::Response,
+    max_bytes: u64,
+) -> Result<bytes::Bytes, CappedReadError> {
+    if response
+        .content_length()
+        .is_some_and(|declared| declared > max_bytes)
+    {
+        return Err(CappedReadError::TooLarge);
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(CappedReadError::Transfer)? {
+        if (body.len() as u64).saturating_add(chunk.len() as u64) > max_bytes {
+            return Err(CappedReadError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body.into())
+}
+
+/// The first [`ERROR_BODY_BYTES`] decoded bytes of a non-2xx response body,
+/// or fewer when the body is shorter or the transfer fails. Nothing past them
+/// is read.
+async fn read_error_body(mut response: reqwest::Response) -> bytes::Bytes {
+    let mut body = Vec::new();
+    while body.len() < ERROR_BODY_BYTES
+        && let Ok(Some(chunk)) = response.chunk().await
+    {
+        let take = chunk.len().min(ERROR_BODY_BYTES - body.len());
+        body.extend_from_slice(&chunk[..take]);
+    }
+    body.into()
+}
+
 /// Errors that can occur when communicating with a terminology server.
 #[derive(Debug, thiserror::Error)]
 pub enum TerminologyError {
@@ -55,12 +128,27 @@ pub enum TerminologyError {
     Network(String),
 
     /// The server responded with a non-2xx status code.
-    #[error("Terminology server returned HTTP {status}: {body}")]
+    #[error("Terminology server returned HTTP {status}{}", detail_suffix(.detail))]
     ServerError {
         /// HTTP status code.
         status: u16,
-        /// Response body (truncated at 512 bytes for safety).
-        body: String,
+        /// What the response's OperationOutcome said went wrong, cut to a few
+        /// hundred characters; `None` when the body was anything else.
+        detail: Option<String>,
+        /// Whether the response says the expansion is too large: an
+        /// OperationOutcome with an issue whose code is `too-costly` (HTS:
+        /// expansion over `HTS_MAX_EXPANSION_SIZE`).
+        too_costly: bool,
+    },
+
+    /// A 2xx response body was larger than the configured limit and was not
+    /// read in full.
+    #[error(
+        "Terminology server response is larger than the {limit}-byte limit (HFS_TERMINOLOGY_MAX_RESPONSE_BYTES)"
+    )]
+    ResponseTooLarge {
+        /// The limit, in decoded bytes.
+        limit: u64,
     },
 
     /// The response body could not be parsed as expected.
@@ -89,7 +177,8 @@ impl TerminologyError {
                 TerminologyFailureKind::NotFound
             }
             TerminologyError::ServerError { status: 422, .. }
-            | TerminologyError::TooLarge { .. } => TerminologyFailureKind::TooCostly,
+            | TerminologyError::TooLarge { .. }
+            | TerminologyError::ResponseTooLarge { .. } => TerminologyFailureKind::TooCostly,
             TerminologyError::ServerError { .. }
             | TerminologyError::Network(_)
             | TerminologyError::Parse(_) => TerminologyFailureKind::Unavailable,
@@ -102,16 +191,10 @@ impl TerminologyError {
     ///
     /// [`ServerError`]: TerminologyError::ServerError
     pub fn server_diagnostics(&self) -> Option<String> {
-        let TerminologyError::ServerError { body, .. } = self else {
+        let TerminologyError::ServerError { detail, .. } = self else {
             return None;
         };
-        let outcome: Value = serde_json::from_str(body).ok()?;
-        let issue = outcome.get("issue")?.as_array()?.first()?;
-        issue
-            .get("diagnostics")
-            .and_then(Value::as_str)
-            .or_else(|| issue.pointer("/details/text").and_then(Value::as_str))
-            .map(str::to_string)
+        detail.clone()
     }
 
     /// What the client is told, for the expansion of `subject` (a ValueSet
@@ -134,6 +217,10 @@ impl TerminologyError {
                 "the expansion of '{subject}' has more than {max} codes, the most a search \
                  filter may carry (HFS_SEARCH_EXPANSION_MAX_CODES)"
             ),
+            TerminologyError::ResponseTooLarge { limit } => format!(
+                "the expansion of '{subject}' is larger than the {limit}-byte response limit \
+                 (HFS_TERMINOLOGY_MAX_RESPONSE_BYTES)"
+            ),
             TerminologyError::ServerError { .. }
             | TerminologyError::Network(_)
             | TerminologyError::Parse(_) => format!(
@@ -141,6 +228,99 @@ impl TerminologyError {
                  retry later"
             ),
         }
+    }
+}
+
+/// How much of a failed response's body the error carries, in characters.
+const ERROR_DETAIL_CHARS: usize = 500;
+
+/// How much of a failed response's body the debug log carries, in characters.
+const LOGGED_ERROR_BODY_CHARS: usize = 2048;
+
+fn detail_suffix(detail: &Option<String>) -> String {
+    match detail {
+        Some(detail) => format!(": {detail}"),
+        None => String::new(),
+    }
+}
+
+/// Turns a non-2xx terminology response into a [`TerminologyError::ServerError`].
+///
+/// The error reaches HFS clients (`$sqlquery-run` answers with it), so it
+/// carries the status and, for an OperationOutcome body, the text of its
+/// issues. Any other body is written to the debug log only, truncated.
+/// Only the first [`ERROR_BODY_BYTES`] of the body are looked at (the HTTP
+/// transport reads no more than that of an error response; the embedded
+/// service's answer is cut the same way).
+fn server_error(response: &TxResponse) -> TerminologyError {
+    let status = response.status;
+    let read = response.body.len().min(ERROR_BODY_BYTES);
+    let body = String::from_utf8_lossy(&response.body[..read]);
+    tracing::debug!(
+        status,
+        body = %truncate_chars(&body, LOGGED_ERROR_BODY_CHARS),
+        "terminology server returned an error response"
+    );
+    server_error_from_body(status, &body)
+}
+
+/// The [`TerminologyError::ServerError`] for a non-2xx response with `status`
+/// and `body`, the part of the response body that was read (at most
+/// [`ERROR_BODY_BYTES`]). What the error keeps of the body is read here; the
+/// body itself is not kept.
+pub(crate) fn server_error_from_body(status: u16, body: &str) -> TerminologyError {
+    TerminologyError::ServerError {
+        status,
+        detail: operation_outcome_text(body),
+        too_costly: is_too_costly(body),
+    }
+}
+
+/// Whether a terminology server's error response says the expansion is too
+/// large: a JSON body with an issue whose code is `too-costly`. A bare mention
+/// of `too-costly` — say, in a ValueSet URL echoed by a `404` — does not count.
+/// Nor does a response longer than [`ERROR_BODY_BYTES`]: `body` is then cut
+/// short and is not JSON.
+fn is_too_costly(body: &str) -> bool {
+    serde_json::from_str::<Value>(body).is_ok_and(|json| {
+        json["issue"].as_array().is_some_and(|issues| {
+            issues
+                .iter()
+                .any(|issue| issue["code"].as_str() == Some("too-costly"))
+        })
+    })
+}
+
+/// The `diagnostics` (else `details.text`) of each issue of an
+/// OperationOutcome `body`, joined and cut to [`ERROR_DETAIL_CHARS`].
+/// `None` for any other body (an HTML error page, a proxy's message, a stack
+/// trace) and for an OperationOutcome with no such text.
+fn operation_outcome_text(body: &str) -> Option<String> {
+    let outcome: Value = serde_json::from_str(body).ok()?;
+    if outcome["resourceType"] != "OperationOutcome" {
+        return None;
+    }
+    let texts: Vec<&str> = outcome["issue"]
+        .as_array()?
+        .iter()
+        .filter_map(|issue| {
+            issue["diagnostics"]
+                .as_str()
+                .or_else(|| issue["details"]["text"].as_str())
+        })
+        .filter(|text| !text.trim().is_empty())
+        .collect();
+    if texts.is_empty() {
+        return None;
+    }
+    Some(truncate_chars(&texts.join("; "), ERROR_DETAIL_CHARS))
+}
+
+/// `text` cut to at most `max` characters, with an ellipsis when cut.
+fn truncate_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_string(),
     }
 }
 
@@ -258,6 +438,11 @@ impl TerminologyServiceClient {
     /// previous silent `unwrap_or_default()` fallback could also discard the
     /// timeouts entirely; a client build failure is a startup-visible
     /// misconfiguration, not something to paper over.
+    ///
+    /// A 2xx response body larger than 64 MiB fails the call with
+    /// [`TerminologyError::ResponseTooLarge`] instead of being read; the limit
+    /// can be overridden with `HFS_TERMINOLOGY_MAX_RESPONSE_BYTES` (bytes; `0`
+    /// disables it). At most 64 KiB of any other response body is read.
     pub fn new(base_url: String) -> Self {
         Self::with_limits(base_url, ExpansionLimits::default())
     }
@@ -304,12 +489,16 @@ impl TerminologyServiceClient {
         &self.service
     }
 
-    /// Runs one request; a transport failure becomes [`TerminologyError::Network`].
+    /// Runs one request; a transport failure becomes [`TerminologyError::Network`],
+    /// a 2xx body over the transport's limit [`TerminologyError::ResponseTooLarge`].
     async fn send(&self, request: TxRequest) -> Result<TxResponse, TerminologyError> {
         self.service
             .call(request.with_timeout(self.timeout))
             .await
-            .map_err(|e| TerminologyError::Network(redact_urls_in(&tx_error_text(&e))))
+            .map_err(|e| match e {
+                TxError::ResponseTooLarge { limit } => TerminologyError::ResponseTooLarge { limit },
+                e => TerminologyError::Network(redact_urls_in(&tx_error_text(&e))),
+            })
     }
 
     /// Returns the configured base URL.
@@ -437,10 +626,7 @@ impl TerminologyServiceClient {
             .send(TxRequest::post_json("ValueSet/$expand", &body))
             .await?;
         if !response.is_success() {
-            return Err(TerminologyError::ServerError {
-                status: response.status,
-                body: truncated_body(&response),
-            });
+            return Err(server_error(&response));
         }
         serde_json::from_slice(&response.body)
             .map_err(|e| TerminologyError::Parse(redact_urls_in(&e.to_string())))
@@ -508,10 +694,7 @@ impl TerminologyServiceClient {
             return Ok(None);
         }
         if !response.is_success() {
-            return Err(TerminologyError::ServerError {
-                status: response.status,
-                body: truncated_body(&response),
-            });
+            return Err(server_error(&response));
         }
         serde_json::from_slice(&response.body)
             .map(Some)
@@ -523,20 +706,41 @@ impl TerminologyServiceClient {
 ///
 /// Expects the standard FHIR structure:
 /// ```json
-/// { "expansion": { "contains": [{ "system": "...", "code": "...", "display": "..." }] } }
+/// { "resourceType": "ValueSet",
+///   "expansion": { "contains": [{ "system": "...", "code": "...", "display": "..." }] } }
 /// ```
 ///
 /// Nested `contains` (a hierarchical expansion from a server that ignored
 /// `excludeNested`) are flattened, depth first, so every code is seen.
 fn extract_expansion_codes(value: &Value) -> Result<Vec<ExpandedCode>, TerminologyError> {
-    let contains = value
-        .pointer("/expansion/contains")
-        .and_then(|c| c.as_array())
+    if value.get("resourceType").and_then(Value::as_str) != Some("ValueSet") {
+        return Err(TerminologyError::Parse(
+            "ValueSet expansion response is not a ValueSet".to_string(),
+        ));
+    }
+    let expansion = value
+        .get("expansion")
+        .and_then(Value::as_object)
         .ok_or_else(|| {
-            TerminologyError::Parse(
-                "ValueSet expansion response is missing /expansion/contains".to_string(),
-            )
+            TerminologyError::Parse("ValueSet expansion response is missing /expansion".to_string())
         })?;
+    let contains: &[Value] = match expansion.get("contains") {
+        Some(contains) => contains.as_array().ok_or_else(|| {
+            TerminologyError::Parse(
+                "ValueSet expansion response has a /expansion/contains that is not an array"
+                    .to_string(),
+            )
+        })?,
+        None => match expansion.get("total").and_then(Value::as_u64) {
+            Some(total) if total > 0 => {
+                return Err(TerminologyError::Parse(format!(
+                    "ValueSet expansion response has no /expansion/contains but a total of \
+                     {total}"
+                )));
+            }
+            _ => &[],
+        },
+    };
 
     let mut codes = Vec::with_capacity(contains.len());
     collect_contains(contains, &mut codes);
@@ -789,18 +993,20 @@ pub fn tx_error_text(error: &TxError) -> String {
     }
 }
 
-fn truncated_body(response: &TxResponse) -> String {
-    String::from_utf8_lossy(&response.body)
-        .chars()
-        .take(512)
-        .collect()
-}
-
 /// [`HttpTransport`] over reqwest for [`RemoteTerminology`]: a 2 s connect
 /// timeout, the request's own deadline, and no proxy (the terminology server
 /// is a configured internal endpoint; see [`TerminologyServiceClient::new`]).
+///
+/// How much of a response is read is capped (upstream #3367): a 2xx body
+/// over `HFS_TERMINOLOGY_MAX_RESPONSE_BYTES` (64 MiB; `0` = no limit) fails
+/// the call with [`TxError::ResponseTooLarge`] — a declared `Content-Length`
+/// before any byte is read, a streamed body as soon as it passes the limit —
+/// and only the first 64 KiB of any other body are read. Every remote caller
+/// (search expansion, validation, SQL-on-FHIR, the console) goes through it.
 pub struct ReqwestTransport {
     client: reqwest::Client,
+    /// Largest 2xx body read, in decoded bytes.
+    max_response_bytes: u64,
 }
 
 impl ReqwestTransport {
@@ -812,7 +1018,15 @@ impl ReqwestTransport {
                 .no_proxy()
                 .build()
                 .expect("terminology HTTP client"),
+            max_response_bytes: max_response_bytes(),
         }
+    }
+
+    /// The same transport with an explicit 2xx body limit, in decoded bytes,
+    /// in place of `HFS_TERMINOLOGY_MAX_RESPONSE_BYTES`.
+    pub fn with_max_response_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_response_bytes = max_bytes;
+        self
     }
 
     /// The same transport under the outbound policy (SSRF guard): for the
@@ -829,6 +1043,7 @@ impl ReqwestTransport {
             )
             .build()
             .expect("terminology HTTP client"),
+            max_response_bytes: max_response_bytes(),
         }
     }
 }
@@ -885,13 +1100,21 @@ impl HttpTransport for ReqwestTransport {
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        let body = response.bytes().await.map_err(|e| {
-            if e.is_timeout() {
-                TxError::Timeout(request.timeout)
-            } else {
-                TxError::Unavailable(reqwest_error_chain(&e))
-            }
-        })?;
+        let body = if response.status().is_success() {
+            read_capped(response, self.max_response_bytes)
+                .await
+                .map_err(|e| match e {
+                    CappedReadError::TooLarge => TxError::ResponseTooLarge {
+                        limit: self.max_response_bytes,
+                    },
+                    CappedReadError::Transfer(e) if e.is_timeout() => {
+                        TxError::Timeout(request.timeout)
+                    }
+                    CappedReadError::Transfer(e) => TxError::Unavailable(reqwest_error_chain(&e)),
+                })?
+        } else {
+            read_error_body(response).await
+        };
         Ok(TxResponse {
             status,
             content_type,
@@ -900,11 +1123,22 @@ impl HttpTransport for ReqwestTransport {
     }
 }
 
+/// The transport of the server's own terminology client, shared by every
+/// caller.
+#[cfg(not(test))]
 fn shared_transport() -> Arc<dyn HttpTransport> {
     static TRANSPORT: std::sync::OnceLock<Arc<ReqwestTransport>> = std::sync::OnceLock::new();
     TRANSPORT
         .get_or_init(|| Arc::new(ReqwestTransport::new()))
         .clone()
+}
+
+/// Unit tests run each on a runtime of its own: a pooled connection made on a
+/// finished test's runtime fails the next request to a reused port ("runtime
+/// dropped the dispatch task"), so each test client gets its own transport.
+#[cfg(test)]
+fn shared_transport() -> Arc<dyn HttpTransport> {
+    Arc::new(ReqwestTransport::new())
 }
 
 fn guarded_transport() -> Arc<dyn HttpTransport> {
@@ -1500,9 +1734,57 @@ mod tests {
         assert_eq!(expansion_total(&response), None);
     }
 
+    /// FHIR lets an empty expansion omit `contains`; other terminology servers
+    /// do, and that is an empty expansion, not a failure (#3466).
+    #[test]
+    fn test_extract_empty_expansion_without_contains() {
+        let response = json!({"resourceType": "ValueSet", "expansion": {"total": 0}});
+        assert_eq!(extract_expansion_codes(&response).unwrap(), vec![]);
+
+        // No `total` either: still an expansion with nothing in it.
+        let response = json!({
+            "resourceType": "ValueSet",
+            "expansion": {"timestamp": "2026-01-01T00:00:00Z"}
+        });
+        assert_eq!(extract_expansion_codes(&response).unwrap(), vec![]);
+    }
+
+    /// A `total` that says codes exist with no `contains` to carry them is not
+    /// an empty expansion: reading it as one would narrow the search to nothing.
+    #[test]
+    fn test_extract_positive_total_without_contains_is_parse_error() {
+        let response = json!({"resourceType": "ValueSet", "expansion": {"total": 3}});
+        let result = extract_expansion_codes(&response);
+        assert!(
+            matches!(result, Err(TerminologyError::Parse(_))),
+            "{result:?}"
+        );
+    }
+
+    /// Anything that is not a ValueSet with an `expansion` object stays a parse
+    /// error, whatever else it carries.
+    #[test]
+    fn test_extract_non_expansion_bodies_are_parse_errors() {
+        for body in [
+            json!({"resourceType": "OperationOutcome", "issue": []}),
+            json!({"expansion": {"contains": [{"code": "A"}]}}),
+            json!({"resourceType": "ValueSet", "expansion": "none"}),
+            json!({"resourceType": "ValueSet", "expansion": {"contains": {"code": "A"}}}),
+            json!([]),
+            json!("ValueSet"),
+        ] {
+            let result = extract_expansion_codes(&body);
+            assert!(
+                matches!(result, Err(TerminologyError::Parse(_))),
+                "{body} -> {result:?}"
+            );
+        }
+    }
+
     #[test]
     fn test_extract_skips_empty_codes() {
         let response = json!({
+            "resourceType": "ValueSet",
             "expansion": {
                 "contains": [
                     {"system": "http://example.org/cs", "code": ""},
@@ -1519,6 +1801,7 @@ mod tests {
     #[test]
     fn test_extract_no_system() {
         let response = json!({
+            "resourceType": "ValueSet",
             "expansion": {
                 "contains": [{"code": "Z"}]
             }
@@ -1535,6 +1818,7 @@ mod tests {
     #[test]
     fn test_extract_flattens_nested_contains() {
         let response = json!({
+            "resourceType": "ValueSet",
             "expansion": {
                 "contains": [{
                     "system": "http://hl7.org/fhir/sid/icd-10-cm", "code": "E11",
@@ -1615,24 +1899,24 @@ mod tests {
 
     #[test]
     fn test_error_kinds_and_messages() {
-        let not_found = TerminologyError::ServerError {
-            status: 404,
-            body: json!({"resourceType": "OperationOutcome", "issue": [{"severity": "error",
+        let not_found = server_error_from_body(
+            404,
+            &json!({"resourceType": "OperationOutcome", "issue": [{"severity": "error",
                 "code": "not-found", "diagnostics": "ValueSet not found"}]})
             .to_string(),
-        };
+        );
         assert_eq!(not_found.kind(), TerminologyFailureKind::NotFound);
         assert_eq!(
             not_found.client_message("http://example.org/vs"),
             "'http://example.org/vs' is not known to the terminology server"
         );
 
-        let too_costly = TerminologyError::ServerError {
-            status: 422,
-            body: json!({"resourceType": "OperationOutcome", "issue": [{"severity": "error",
+        let too_costly = server_error_from_body(
+            422,
+            &json!({"resourceType": "OperationOutcome", "issue": [{"severity": "error",
                 "code": "too-costly", "diagnostics": "47162 codes exceeds the server limit"}]})
             .to_string(),
-        };
+        );
         assert_eq!(too_costly.kind(), TerminologyFailureKind::TooCostly);
         assert!(
             too_costly
@@ -1640,10 +1924,7 @@ mod tests {
                 .contains("47162 codes exceeds the server limit")
         );
 
-        let bad_request = TerminologyError::ServerError {
-            status: 400,
-            body: "not json".to_string(),
-        };
+        let bad_request = server_error_from_body(400, "not json");
         assert_eq!(bad_request.kind(), TerminologyFailureKind::NotFound);
         assert_eq!(
             bad_request.client_message("x"),
@@ -1656,10 +1937,7 @@ mod tests {
 
         for transient in [
             TerminologyError::Network("connection refused".into()),
-            TerminologyError::ServerError {
-                status: 500,
-                body: String::new(),
-            },
+            server_error_from_body(500, ""),
             TerminologyError::Parse("eof".into()),
         ] {
             assert_eq!(transient.kind(), TerminologyFailureKind::Unavailable);
@@ -1816,5 +2094,378 @@ mod tests {
         assert!(!message.contains("SECRET"), "query leaked: {message}");
         // reqwest names the URL; it is still there, redacted.
         assert!(message.contains("127.0.0.1:1"), "{message}");
+    }
+
+    // ─── error responses ────────────────────────────────────────────────────
+
+    /// One error per client method, each from a stub answering every request
+    /// with `502` and `body`.
+    async fn server_errors_for(body: String, content_type: &str) -> Vec<TerminologyError> {
+        use wiremock::matchers::any;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(502).set_body_raw(body, content_type))
+            .mount(&server)
+            .await;
+        let client = TerminologyServiceClient::new(server.uri());
+        let value_set = "http://example.org/ValueSet/vs";
+        vec![
+            client
+                .expand_value_set(value_set)
+                .await
+                .expect_err("expand_value_set"),
+            client
+                .expand_subsumption("http://example.org/cs", "A", "is-a")
+                .await
+                .expect_err("expand_subsumption"),
+            client
+                .expand_value_set_page(value_set, 0, 10)
+                .await
+                .expect_err("expand_value_set_page"),
+            client
+                .find_concept_map("http://example.org/ConceptMap/cm|1")
+                .await
+                .expect_err("find_concept_map"),
+        ]
+    }
+
+    #[tokio::test]
+    async fn test_server_error_does_not_relay_a_non_fhir_body() {
+        let page = "<html><body>internal-host.corp: stack trace at db.rs:12</body></html>";
+        for err in server_errors_for(page.to_string(), "text/html").await {
+            let message = err.to_string();
+            assert!(
+                matches!(
+                    err,
+                    TerminologyError::ServerError {
+                        status: 502,
+                        detail: None,
+                        too_costly: false
+                    }
+                ),
+                "{message}"
+            );
+            assert_eq!(message, "Terminology server returned HTTP 502");
+        }
+
+        let other = json!({"error": "upstream internal-host.corp refused"});
+        for err in server_errors_for(other.to_string(), "application/json").await {
+            assert_eq!(err.to_string(), "Terminology server returned HTTP 502");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_server_error_relays_operation_outcome_text_cut_short() {
+        let outcome = json!({
+            "resourceType": "OperationOutcome",
+            "issue": [
+                {"severity": "error", "code": "not-found",
+                 "diagnostics": "ValueSet http://example.org/ValueSet/vs not found"},
+                {"severity": "error", "code": "processing",
+                 "details": {"text": "expansion failed"}}
+            ]
+        });
+        for err in server_errors_for(outcome.to_string(), "application/fhir+json").await {
+            assert_eq!(
+                err.to_string(),
+                "Terminology server returned HTTP 502: \
+                 ValueSet http://example.org/ValueSet/vs not found; expansion failed"
+            );
+        }
+
+        let long = json!({
+            "resourceType": "OperationOutcome",
+            "issue": [{"severity": "error", "code": "processing", "diagnostics": "x".repeat(5000)}]
+        });
+        for err in server_errors_for(long.to_string(), "application/fhir+json").await {
+            let message = err.to_string();
+            assert!(
+                message.chars().count() < 600,
+                "{} chars",
+                message.chars().count()
+            );
+            assert!(message.ends_with('…'), "{message}");
+        }
+    }
+
+    #[test]
+    fn test_operation_outcome_text_ignores_other_bodies() {
+        let text = |body: Value| operation_outcome_text(&body.to_string());
+        assert_eq!(operation_outcome_text(""), None);
+        assert_eq!(operation_outcome_text("<html>oops</html>"), None);
+        assert_eq!(
+            text(json!({"resourceType": "Bundle", "issue": [{"diagnostics": "x"}]})),
+            None
+        );
+        assert_eq!(
+            text(json!({"resourceType": "OperationOutcome", "issue": [{"diagnostics": "  "}]})),
+            None
+        );
+        assert_eq!(
+            text(json!({"resourceType": "OperationOutcome", "issue": [{"diagnostics": "boom"}]})),
+            Some("boom".to_string())
+        );
+    }
+
+    /// Every client method reports a `too-costly` OperationOutcome as such,
+    /// and only by its issue code.
+    #[tokio::test]
+    async fn test_server_error_flags_a_too_costly_outcome() {
+        let too_costly = json!({
+            "resourceType": "OperationOutcome",
+            "issue": [{"severity": "error", "code": "too-costly",
+                       "diagnostics": "expansion has more than 1000 codes"}]
+        });
+        for err in server_errors_for(too_costly.to_string(), "application/fhir+json").await {
+            assert!(
+                matches!(
+                    err,
+                    TerminologyError::ServerError {
+                        status: 502,
+                        too_costly: true,
+                        ..
+                    }
+                ),
+                "{err}"
+            );
+        }
+
+        let not_found = json!({
+            "resourceType": "OperationOutcome",
+            "issue": [{"severity": "error", "code": "not-found",
+                       "diagnostics": "ValueSet http://example.org/too-costly not found"}]
+        });
+        for err in server_errors_for(not_found.to_string(), "application/fhir+json").await {
+            assert!(
+                matches!(
+                    err,
+                    TerminologyError::ServerError {
+                        too_costly: false,
+                        ..
+                    }
+                ),
+                "{err}"
+            );
+        }
+        assert!(!is_too_costly(""));
+        assert!(!is_too_costly(r#"<html>"code":"too-costly"</html>"#));
+    }
+
+    #[test]
+    fn test_truncate_chars_cuts_on_a_character_boundary() {
+        assert_eq!(truncate_chars("añb", 5), "añb");
+        assert_eq!(truncate_chars("añb", 2), "añ…");
+    }
+
+    // ─── response body limits ───────────────────────────────────────────────
+
+    #[test]
+    fn test_max_response_bytes_parsing_rules() {
+        assert_eq!(parse_max_response_bytes(None), DEFAULT_MAX_RESPONSE_BYTES);
+        assert_eq!(parse_max_response_bytes(Some("1048576")), 1_048_576);
+        assert_eq!(parse_max_response_bytes(Some(" 2048 ")), 2048);
+        assert_eq!(parse_max_response_bytes(Some("0")), u64::MAX);
+        for raw in ["", "abc", "-1", "1.5", "10MB"] {
+            assert_eq!(
+                parse_max_response_bytes(Some(raw)),
+                DEFAULT_MAX_RESPONSE_BYTES,
+                "{raw:?}"
+            );
+        }
+    }
+
+    /// Serves one connection: answers with `status_line` and a chunked body,
+    /// without a `Content-Length`, of up to `total` bytes of JSON whitespace.
+    /// Returns the base URL and a handle that yields how many body bytes were
+    /// written before the peer closed the connection.
+    async fn chunked_body_server(
+        status_line: &'static str,
+        total: usize,
+    ) -> (String, tokio::task::JoinHandle<usize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = socket.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let head = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/fhir+json\r\n\
+                 Transfer-Encoding: chunked\r\n\r\n"
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+
+            const CHUNK: usize = 16 * 1024;
+            let mut frame = format!("{CHUNK:x}\r\n").into_bytes();
+            frame.resize(frame.len() + CHUNK, b' ');
+            frame.extend_from_slice(b"\r\n");
+            let mut sent = 0;
+            while sent < total {
+                if socket.write_all(&frame).await.is_err() {
+                    return sent;
+                }
+                sent += CHUNK;
+            }
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+            sent
+        });
+        (uri, handle)
+    }
+
+    const STREAMED_BODY_BYTES: usize = 32 * 1024 * 1024;
+
+    /// A remote client whose HTTP transport reads 2xx bodies of at most
+    /// `max_bytes` (in place of `HFS_TERMINOLOGY_MAX_RESPONSE_BYTES`).
+    fn capped_client(uri: &str, max_bytes: u64) -> TerminologyServiceClient {
+        let transport: Arc<dyn HttpTransport> =
+            Arc::new(ReqwestTransport::new().with_max_response_bytes(max_bytes));
+        let remote = RemoteTerminology::new(uri, None, DEFAULT_REQUEST_TIMEOUT, transport).unwrap();
+        TerminologyServiceClient::from_service(
+            uri,
+            Arc::new(remote),
+            ExpansionLimits::default(),
+            DEFAULT_REQUEST_TIMEOUT,
+        )
+    }
+
+    #[tokio::test]
+    async fn test_success_body_declared_above_the_limit_fails_the_call() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let expansion = json!({
+            "resourceType": "ValueSet",
+            "expansion": {"contains": [{"system": "http://s", "code": "a"}]}
+        });
+        let length = serde_json::to_vec(&expansion).unwrap().len() as u64;
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(expansion.clone()))
+            .mount(&server)
+            .await;
+
+        let client = capped_client(&server.uri(), length);
+        let codes = client.expand_value_set("http://vs").await.unwrap();
+        assert_eq!(codes.len(), 1);
+
+        let client = capped_client(&server.uri(), length - 1);
+        let too_large = |result: Option<TerminologyError>| {
+            let err = result.expect("the body is above the limit");
+            assert!(
+                matches!(err, TerminologyError::ResponseTooLarge { limit } if limit == length - 1),
+                "{err}"
+            );
+            assert!(err.to_string().contains(MAX_RESPONSE_BYTES_ENV), "{err}");
+        };
+        too_large(client.expand_value_set("http://vs").await.err());
+        too_large(
+            client
+                .expand_subsumption("http://s", "a", "is-a")
+                .await
+                .err(),
+        );
+        too_large(client.expand_value_set_page("http://vs", 0, 10).await.err());
+        too_large(client.find_concept_map("http://cm").await.err());
+    }
+
+    #[tokio::test]
+    async fn test_streamed_success_body_is_dropped_once_it_passes_the_limit() {
+        let (uri, served) = chunked_body_server("200 OK", STREAMED_BODY_BYTES).await;
+        let client = capped_client(&uri, 64 * 1024);
+
+        let err = client
+            .find_concept_map("http://cm")
+            .await
+            .expect_err("the body is above the limit");
+
+        assert!(
+            matches!(err, TerminologyError::ResponseTooLarge { limit: 65536 }),
+            "{err}"
+        );
+        let sent = served.await.unwrap();
+        assert!(sent < STREAMED_BODY_BYTES, "the whole body was read");
+    }
+
+    #[tokio::test]
+    async fn test_only_the_start_of_an_error_body_is_read() {
+        let (uri, served) =
+            chunked_body_server("500 Internal Server Error", STREAMED_BODY_BYTES).await;
+        let client = TerminologyServiceClient::new(uri);
+
+        let err = client
+            .find_concept_map("http://cm")
+            .await
+            .expect_err("the server answered 500");
+
+        assert!(
+            matches!(
+                err,
+                TerminologyError::ServerError {
+                    status: 500,
+                    detail: None,
+                    too_costly: false
+                }
+            ),
+            "{err}"
+        );
+        let sent = served.await.unwrap();
+        assert!(sent < STREAMED_BODY_BYTES, "the whole body was read");
+    }
+
+    #[tokio::test]
+    async fn test_error_body_past_the_read_limit_is_not_relayed() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let outcome = |padding: usize| {
+            json!({
+                "resourceType": "OperationOutcome",
+                "issue": [{
+                    "severity": "error",
+                    "code": "too-costly",
+                    "diagnostics": "boom",
+                    "details": {"text": "x".repeat(padding)}
+                }]
+            })
+        };
+        for (padding, detail) in [
+            (ERROR_BODY_BYTES / 2, Some("boom".to_string())),
+            (2 * ERROR_BODY_BYTES, None),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(wiremock::matchers::any())
+                .respond_with(ResponseTemplate::new(422).set_body_json(outcome(padding)))
+                .mount(&server)
+                .await;
+
+            let client = TerminologyServiceClient::new(server.uri());
+            let err = client
+                .expand_value_set("http://vs")
+                .await
+                .expect_err("the server answered 422");
+
+            match err {
+                TerminologyError::ServerError {
+                    status,
+                    detail: got,
+                    too_costly,
+                } => {
+                    assert_eq!(status, 422);
+                    // Past the read limit the body is cut short: neither its
+                    // text nor its `too-costly` code is taken from it.
+                    assert_eq!(too_costly, detail.is_some(), "padding {padding}");
+                    assert_eq!(got, detail, "padding {padding}");
+                }
+                other => panic!("expected ServerError, got {other}"),
+            }
+        }
     }
 }

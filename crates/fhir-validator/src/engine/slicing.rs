@@ -36,7 +36,9 @@
 //! no `match` at all (a constraining slice) also matches nothing.
 
 use super::errors::{self, ErrorKind, Severity};
-use super::walk::{SchemaSet, WalkCtx, add_schemas_to_set, is_partial_match, validate_node};
+use super::walk::{
+    SchemaSet, WalkCtx, add_schemas_to_set, is_partial_match, is_slice_match, validate_node,
+};
 use crate::effects::{Deferred, SliceBinding};
 use crate::schema::{FhirSchema, Slice, Slicing};
 use indexmap::IndexMap;
@@ -435,7 +437,7 @@ fn slice_matches_in<'a>(ctx: Option<&WalkCtx<'a>>, slice: &Slice, item: &'a Valu
             };
         }
         return match match_.value.as_ref() {
-            Some(pattern) => is_partial_match(item, pattern),
+            Some(pattern) => is_slice_match(item, pattern),
             None => true,
         };
     }
@@ -443,10 +445,10 @@ fn slice_matches_in<'a>(ctx: Option<&WalkCtx<'a>>, slice: &Slice, item: &'a Valu
     // schema's pattern (or fixed) keyword rather than an explicit match.
     if let Some(schema) = &slice.schema {
         if let Some(pattern) = &schema.pattern {
-            return is_partial_match(item, pattern);
+            return is_slice_match(item, pattern);
         }
         if let Some(fixed) = &schema.fixed {
-            return is_partial_match(item, fixed);
+            return is_slice_match(item, fixed);
         }
     }
     false

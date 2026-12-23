@@ -163,7 +163,7 @@
           </div>
           <div class="ds-chart-pick__list">
             {% if picker.is_empty() && chart_unsupported %}
-            <p class="ds-chart-pick__none">{{ i18n.t("chart-counts-unsupported") }}</p>
+            <p class="ds-chart-pick__none">{{ i18n.t(figures_unknown_key) }}</p>
             {% else if picker.is_empty() && chart_waiting %}
             {# Waiting is not emptiness: "nothing to chart yet" would read as an
                empty tenant while its figures are still on their way (#1078). #}
@@ -223,9 +223,10 @@
   {% endif %}
 
   {% if chart_unsupported %}
-  {# #1078: this backend cannot count, so there is nothing to wait for and
-     no empty chart to show — only the fact. #}
-  <div class="ds-chart-empty">{{ i18n.t("chart-counts-unsupported") }}</div>
+  {# #1078: this backend cannot count — or the figures are withheld from
+     this request — so there is nothing to wait for and no empty chart to
+     show, only the fact. #}
+  <div class="ds-chart-empty">{{ i18n.t(figures_unknown_key) }}</div>
   {% else if chart_waiting %}
   <div class="ds-chart-empty">{{ i18n.t("chart-pending-empty") }}</div>
   {% else if !chart.has_data %}

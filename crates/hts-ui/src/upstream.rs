@@ -1415,6 +1415,11 @@ impl UpstreamClient {
     /// pull 20k resources over the wire to render one concept; the first
     /// page still resolves the common case in a single round trip.
     ///
+    /// **Follows the Bundle's `next` link, not the page length.** HTS ends a
+    /// page early when its entries would exceed `HTS_MAX_SEARCH_PAGE_BYTES`,
+    /// so a page may hold fewer rows than `_count` and still not be the
+    /// last. The next request starts at the number of rows read so far.
+    ///
     /// A targeted lookup would be better still, but HTS offers none that
     /// works from an id: `GET /{type}/{id}` 404s on bootstrap-imported
     /// resources and `?_id=` is silently ignored (it returns an unfiltered
@@ -1467,14 +1472,23 @@ impl UpstreamClient {
         /// Rows per request. Matches the pre-2026-08-28 single-shot size, so
         /// anything that resolved before still resolves in one round trip.
         const PAGE: usize = 1000;
-        /// Hard stop, in pages. 20,689 ValueSets is 21 pages; 40 leaves room
-        /// for a store to roughly double before this silently truncates
-        /// again. A malicious or broken upstream that always returns a full
-        /// page cannot spin this forever.
-        const MAX_PAGES: usize = 40;
+        /// Hard stop, in rows. 20,689 ValueSets is 21 full pages; 40,000
+        /// rows leaves room for a store to roughly double before this
+        /// silently truncates again.
+        const MAX_ROWS: usize = 40 * PAGE;
+        /// Hard stop, in requests. HTS ends a page early when its entries
+        /// would exceed `HTS_MAX_SEARCH_PAGE_BYTES`, so a page may hold far
+        /// fewer than `PAGE` rows and the row limit alone would allow one
+        /// request per row. A malicious or broken upstream that always
+        /// links to a next page cannot spin this forever.
+        const MAX_PAGES: usize = 400;
 
         let notfound_url = format!("{}/{}/{}", self.base_url, resource_type, id);
         let want = base_id(id);
+        // Rows read so far, which is also the offset of the next page: a
+        // page that ended early holds fewer rows than `_count`, so the
+        // offset must follow what was returned, not `PAGE`.
+        let mut offset = 0usize;
 
         // First a targeted `_id` search (HTS matches the logical id and the
         // version-qualified storage ids). An HTS that ignores `_id` answers
@@ -1483,27 +1497,23 @@ impl UpstreamClient {
         // only `id` and `url` are needed, and without it a ConceptMap page
         // was 25 MB of full resources — 5–6 s on production, past the 5 s
         // upstream timeout, so every ConceptMap detail page failed (UIF).
-        let mut urls = vec![(
-            format!(
-                "{}/{}?_id={}&_summary=true&_count=50",
-                self.base_url,
-                resource_type,
-                urlencoding_component(want)
-            ),
-            false,
-        )];
-        urls.extend((0..MAX_PAGES).map(|page| {
-            (
+        let mut targeted = true;
+        for _ in 0..=MAX_PAGES {
+            let list_url = if targeted {
                 format!(
-                    "{}/{}?_summary=true&_count={PAGE}&_offset={}",
+                    "{}/{}?_id={}&_summary=true&_count=50",
                     self.base_url,
                     resource_type,
-                    page * PAGE
-                ),
-                true,
-            )
-        }));
-        for (list_url, paging) in urls {
+                    urlencoding_component(want)
+                )
+            } else {
+                format!(
+                    "{}/{}?_summary=true&_count={PAGE}&_offset={offset}",
+                    self.base_url, resource_type
+                )
+            };
+            let paging = !targeted;
+            targeted = false;
             let response = self
                 .client
                 .get(&list_url)
@@ -1547,9 +1557,19 @@ impl UpstreamClient {
                 return Ok(found);
             }
 
-            // A short page is the last page. Stopping here keeps the common
-            // case — a store smaller than one page — at exactly one request.
-            if paging && entries.len() < PAGE {
+            if !paging {
+                continue;
+            }
+            // The last page has no `next` link. A page shorter than `PAGE`
+            // is not necessarily the last: HTS ends a page early at its byte
+            // limit (#3374) and links to the rest. Only an HTS from before
+            // #1537, which sends no links at all, is read by page length.
+            let more = match SearchPaging::from_bundle(&bundle).has_next {
+                Some(has_next) => has_next && !entries.is_empty(),
+                None => entries.len() >= PAGE,
+            };
+            offset += entries.len();
+            if !more || offset >= MAX_ROWS {
                 break;
             }
         }
