@@ -2578,6 +2578,51 @@ fn transient(status: u16) -> bool {
     status == 408 || status == 429 || status >= 500
 }
 
+/// A refusal that means the request never reached a terminology service
+/// willing to answer it: the server's Host allow-list (`421 Misdirected
+/// Request`, e.g. `HTS_ALLOWED_HOSTS` without the name HFS calls it by) or
+/// its credentials check (`401`, `407`). Like a transient failure it is
+/// nothing known about any code, and nothing to remember.
+fn misdirected(status: u16) -> bool {
+    matches!(status, 401 | 407 | 421)
+}
+
+/// Whether `body` is a FHIR resource (an OperationOutcome, Parameters ...):
+/// an answer of the terminology server itself rather than of whatever sits
+/// at the address (a proxy's or router's bare `404`).
+fn fhir_body(body: &str) -> bool {
+    serde_json::from_str::<Value>(body)
+        .is_ok_and(|v| v.get("resourceType").and_then(Value::as_str).is_some())
+}
+
+/// A non-2xx answer to a `$validate-code` call that is no answer about the
+/// code: [`misdirected`], a `403` (the operation itself is off limits), or a
+/// `404` / `405` without a FHIR body (no terminology endpoint at this
+/// address). An outage under `HFS_VALIDATION_TERMINOLOGY_FAIL`, never a
+/// verdict, never cached.
+fn endpoint_failure(status: u16, body: &str) -> bool {
+    misdirected(status) || status == 403 || (matches!(status, 404 | 405) && !fhir_body(body))
+}
+
+/// What an operator should check after an [`endpoint_failure`].
+fn endpoint_failure_hint(status: u16) -> &'static str {
+    match status {
+        421 => {
+            "the terminology server does not answer to the host name it is called by: \
+             add that name (the host of HFS_TERMINOLOGY_SERVER, e.g. `hts`) to its Host \
+             allow-list (HTS_ALLOWED_HOSTS)"
+        }
+        401 | 407 => {
+            "the terminology server refused the credentials: check HFS_TERMINOLOGY_SERVER_TOKEN"
+        }
+        403 => {
+            "the terminology server refused access: check HFS_TERMINOLOGY_SERVER_TOKEN and \
+             its access policy"
+        }
+        _ => "no terminology endpoint at this address: check HFS_TERMINOLOGY_SERVER",
+    }
+}
+
 /// Code systems defined by a grammar (UCUM, media types, language tags): a
 /// terminology server judges their codes by form, whatever CodeSystem
 /// resource (often a `content: not-present` stub) it holds.
@@ -2767,8 +2812,10 @@ impl RemoteTerminologyProvider {
         if !response.is_success() {
             // A server that does not offer the search (404, 405, 403…)
             // gives a lasting "cannot say", as if the system had content
-            // but was not complete; a transient failure gives nothing.
-            return (!transient(response.status)).then_some((false, false));
+            // but was not complete; a transient failure, or a refusal of
+            // the caller (421 Host allow-list, 401), gives nothing.
+            return (!transient(response.status) && !misdirected(response.status))
+                .then_some((false, false));
         }
         let bundle: Value = serde_json::from_slice(&response.body).ok()?;
         if bundle.get("resourceType").and_then(Value::as_str) != Some("Bundle") {
@@ -2818,9 +2865,9 @@ impl RemoteTerminologyProvider {
             .await
             .ok()?;
         if !response.is_success() {
-            // A refusal (4xx) is no "unknown system"; a transient failure
-            // is nothing known.
-            return (!transient(response.status)).then_some(false);
+            // A refusal (4xx) is no "unknown system"; a transient failure,
+            // or a refusal of the caller (421, 401), is nothing known.
+            return (!transient(response.status) && !misdirected(response.status)).then_some(false);
         }
         let body: Value = serde_json::from_slice(&response.body).ok()?;
         let verdict = Self::read_verdict(&check, &body).ok()?;
@@ -2848,8 +2895,9 @@ impl RemoteTerminologyProvider {
             .ok()?;
         if !response.is_success() {
             // No search here (a lasting answer: no compose to go by), or a
-            // transient failure (nothing known).
-            return (!transient(response.status)).then_some(Value::Null);
+            // transient failure or refusal of the caller (nothing known).
+            return (!transient(response.status) && !misdirected(response.status))
+                .then_some(Value::Null);
         }
         let bundle: Value = serde_json::from_slice(&response.body).ok()?;
         let entries = bundle.get("entry").and_then(Value::as_array)?;
@@ -3037,9 +3085,12 @@ impl RemoteTerminologyProvider {
         json!({ "resourceType": "Parameters", "parameter": parameter })
     }
 
-    /// Classifies a non-2xx answer: a `404`, or an OperationOutcome whose
-    /// issue says `not-found`, means the server does not know the value set;
-    /// anything else is treated as the service being unavailable.
+    /// Classifies a non-2xx answer: an [`endpoint_failure`] (421 from the
+    /// Host allow-list, 401/403, a bare 404 with no FHIR body) is the
+    /// service being unavailable, with what to check; a `404`, or an
+    /// OperationOutcome whose issue says `not-found`, means the server does
+    /// not know the value set; anything else is treated as the service being
+    /// unavailable.
     fn classify_failure(url: &str, status: reqwest::StatusCode, body: &str) -> TerminologyError {
         let mut message = format!("{} returned {status}", redact_url(url));
         // What the server said, when it answered with an OperationOutcome
@@ -3048,6 +3099,12 @@ impl RemoteTerminologyProvider {
         let said = Self::outcome_text(body);
         if !said.is_empty() {
             message = format!("{message}: {said}");
+        }
+        if endpoint_failure(status.as_u16(), body) {
+            return TerminologyError::new(format!(
+                "{message} ({})",
+                endpoint_failure_hint(status.as_u16())
+            ));
         }
         if status == reqwest::StatusCode::NOT_FOUND {
             return TerminologyError::unknown_value_set(message);
@@ -3332,7 +3389,13 @@ impl RemoteTerminologyProvider {
         // SNOMED US edition URI, malformed system ...) can produce no issue;
         // remember it as "nothing to report" so it is not asked again on
         // every validation.
-        if matches!(check, TxCheck::Coding(_)) && status.is_client_error() {
+        // A refusal of the call itself (the Host allow-list's 421, 401/403,
+        // no endpoint at the address) is no such answer: an outage, not
+        // remembered — remembering it made every code "valid" for minutes.
+        if matches!(check, TxCheck::Coding(_))
+            && status.is_client_error()
+            && !endpoint_failure(status.as_u16(), raw)
+        {
             let verdict = TxVerdict::valid();
             self.remember(key, verdict.clone());
             return Ok(verdict);
@@ -3572,16 +3635,22 @@ impl RemoteTerminologyProvider {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let complete = self.system_is_complete(system).await;
-            if complete != Some(true) {
+            let Some(complete) = complete else {
+                // Whether the "unknown code" is real is itself unknown (the
+                // code-system lookup failed): an outage under the failure
+                // policy, as for value-set answers, and not remembered.
+                self.cache.remove(&Self::cache_key(check, language));
+                return Err(TerminologyError::new(format!(
+                    "could not confirm that '{system}' does not define the code: a lookup on \
+                     the terminology server {} failed",
+                    redact_url(&self.base_url)
+                )));
+            };
+            if !complete {
                 let mut v = v.clone();
                 v.unknown_code = None;
-                // Remembered only when the server said the system is not
-                // complete; a failed lookup is not an answer to keep.
-                if complete.is_some() {
-                    self.remember(Self::cache_key(check, language), v.clone());
-                } else {
-                    self.cache.remove(&Self::cache_key(check, language));
-                }
+                // The server said the system is not complete: remembered.
+                self.remember(Self::cache_key(check, language), v.clone());
                 return Ok(v);
             }
             // Confirmed: the code system is complete and lacks the code.
@@ -3603,7 +3672,8 @@ impl RemoteTerminologyProvider {
                 // "no" remembered for minutes.
                 self.cache.remove(&Self::cache_key(check, None));
                 return Err(TerminologyError::new(format!(
-                    "could not confirm the answer for '{value_set}': a lookup on the terminology server failed"
+                    "could not confirm the answer for '{value_set}': a lookup on the terminology server {} failed",
+                    redact_url(&self.base_url)
                 )));
             }
         };
@@ -3747,6 +3817,9 @@ pub fn to_outcome_issue(error: &ValidationError) -> Issue {
         // A Bundle-internal URN reference no entry provides.
         ErrorKind::ReferenceUnresolved => IssueType::NotFound,
         ErrorKind::TerminologyBinding | ErrorKind::DisplayMismatch => IssueType::CodeInvalid,
+        // The terminology server could not answer (down, misrouted,
+        // refused): an outage, not invalid data.
+        ErrorKind::TerminologyUnavailable => IssueType::Exception,
         // An HL7-namespace code system nobody defines, a narrative link to
         // nothing, a best-practice recommendation: invalid content.
         ErrorKind::UnknownCodeSystem
@@ -4065,11 +4138,57 @@ mod remote_provider_tests {
     fn failures_are_classified() {
         use helios_fhir_validator::TerminologyErrorKind;
         let url = "http://hts/ValueSet/$validate-code";
+        // A bare 404 (no FHIR body) is no terminology server's answer: no
+        // endpoint at this address, an outage. HTS answers an unknown value
+        // set with an OperationOutcome.
+        let bare =
+            RemoteTerminologyProvider::classify_failure(url, reqwest::StatusCode::NOT_FOUND, "");
+        assert_eq!(bare.kind(), TerminologyErrorKind::Unavailable);
+        assert!(
+            bare.to_string()
+                .contains("no terminology endpoint at this address"),
+            "{bare}"
+        );
+        let with_outcome = json!({
+            "resourceType": "OperationOutcome",
+            "issue": [{ "severity": "error", "code": "not-found" }]
+        })
+        .to_string();
         assert_eq!(
-            RemoteTerminologyProvider::classify_failure(url, reqwest::StatusCode::NOT_FOUND, "")
-                .kind(),
+            RemoteTerminologyProvider::classify_failure(
+                url,
+                reqwest::StatusCode::NOT_FOUND,
+                &with_outcome
+            )
+            .kind(),
             TerminologyErrorKind::UnknownValueSet
         );
+        // A refusal of the caller is an outage whatever its body says: the
+        // Host allow-list (421, its OperationOutcome says `forbidden`), the
+        // credentials (401) or the access policy (403).
+        let refusal = json!({
+            "resourceType": "OperationOutcome",
+            "issue": [{ "severity": "error", "code": "forbidden",
+                        "diagnostics": "list the host in HTS_ALLOWED_HOSTS to allow it" }]
+        })
+        .to_string();
+        for (status, hint) in [
+            (421, "HTS_ALLOWED_HOSTS"),
+            (401, "HFS_TERMINOLOGY_SERVER_TOKEN"),
+            (403, "HFS_TERMINOLOGY_SERVER_TOKEN"),
+        ] {
+            let error = RemoteTerminologyProvider::classify_failure(
+                url,
+                reqwest::StatusCode::from_u16(status).unwrap(),
+                &refusal,
+            );
+            assert_eq!(error.kind(), TerminologyErrorKind::Unavailable, "{status}");
+            assert!(error.to_string().contains(hint), "{status}: {error}");
+            assert!(
+                error.to_string().contains("http://hts/"),
+                "{status}: {error}"
+            );
+        }
         let outcome = json!({
             "resourceType": "OperationOutcome",
             "issue": [{ "severity": "error", "code": "not-found" }]
@@ -4142,14 +4261,19 @@ mod remote_provider_tests {
             .to_string()
             .ends_with(": no such value set")
         );
+        // A proxy's HTML 404: no endpoint here, an outage with what to check.
+        let html = RemoteTerminologyProvider::classify_failure(
+            url,
+            reqwest::StatusCode::NOT_FOUND,
+            "<html>",
+        );
+        assert_eq!(html.kind(), TerminologyErrorKind::Unavailable);
         assert!(
-            RemoteTerminologyProvider::classify_failure(
-                url,
-                reqwest::StatusCode::NOT_FOUND,
-                "<html>"
-            )
-            .to_string()
-            .ends_with("returned 404 Not Found")
+            html.to_string().ends_with(
+                "returned 404 Not Found (no terminology endpoint at this address: check \
+                 HFS_TERMINOLOGY_SERVER)"
+            ),
+            "{html}"
         );
     }
 }

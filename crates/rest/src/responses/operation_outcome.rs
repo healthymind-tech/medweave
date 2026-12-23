@@ -66,6 +66,10 @@ pub enum IssueType {
     Processing,
     /// Transient error.
     Transient,
+    /// An unexpected internal error or a failed dependency (a child of
+    /// `transient`): e.g. a terminology check the terminology server could
+    /// not answer.
+    Exception,
     /// Security error.
     Security,
     /// Login required.
@@ -98,6 +102,7 @@ impl IssueType {
             IssueType::Duplicate => "duplicate",
             IssueType::Processing => "processing",
             IssueType::Transient => "transient",
+            IssueType::Exception => "exception",
             IssueType::Security => "security",
             IssueType::Login => "login",
             IssueType::Unknown => "unknown",

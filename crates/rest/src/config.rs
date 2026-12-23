@@ -58,7 +58,7 @@
 //! | `HFS_VALIDATION_SUPPRESS_CONSTRAINTS` | dom-6 | Comma-separated constraint ids to skip |
 //! | `HFS_VALIDATION_TERMINOLOGY` | auto | Required-binding checks: embedded (offline FHIR core value sets), remote (`$validate-code` against `HFS_TERMINOLOGY_SERVER`), or off; auto (the default) is remote when a terminology service is configured, else embedded |
 //! | `HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS` | 3000 | Per-check terminology timeout |
-//! | `HFS_VALIDATION_TERMINOLOGY_FAIL` | open | Terminology outage posture: open (warn) or closed (error) |
+//! | `HFS_VALIDATION_TERMINOLOGY_FAIL` | open | Terminology failure posture: open (warn), closed (error, outages included; an enforce write refused only for an outage is 503) or closed-required (unknown ValueSet error, outage warning) |
 //! | `HFS_VALIDATION_THREADS` | half the CPUs | Threads write-path validation runs on, off the async workers; a Bundle's entries are validated in parallel chunks on them. `0` validates on the request's task |
 //! | `HFS_VALIDATION_CHUNK_SIZE` | 16–32 by Bundle size | Bundle entries validated per pool job |
 //! | `HFS_VALIDATION_LOG_LINES_PER_KEY` | 5 | `log` mode: lines written per distinct issue (tenant, resource type, severity, kind, normalised path and message) and interval; further ones are only counted |

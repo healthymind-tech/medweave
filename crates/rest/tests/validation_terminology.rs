@@ -298,7 +298,9 @@ fn binding_issues(outcome: &Value) -> Vec<(String, String, String)> {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|i| i["code"] == "code-invalid")
+        // `code-invalid`: a verdict; `exception`: the check could not be
+        // performed (an outage).
+        .filter(|i| i["code"] == "code-invalid" || i["code"] == "exception")
         .map(|i| {
             (
                 i["severity"].as_str().unwrap().to_string(),
@@ -1250,4 +1252,307 @@ async fn auto_mode_without_a_terminology_server_checks_core_value_sets() {
         "no service judges the IG binding: {outcome:#}"
     );
     assert!(requests.lock().unwrap().is_empty());
+}
+
+// ---------------------------------------------------------------------
+// HFS_VALIDATION_TERMINOLOGY_FAIL=closed: outages refuse writes
+// ---------------------------------------------------------------------
+
+const LOINC: &str = "http://loinc.org";
+
+fn hfs_enforce(ts_url: &str, fail: &str) -> TestServer {
+    let backend = SqliteBackend::in_memory().expect("sqlite");
+    backend.init_schema().expect("schema");
+    let config = ServerConfig {
+        terminology_server: Some(ts_url.to_string()),
+        validation: ValidationConfig {
+            mode: "enforce".to_string(),
+            terminology: "remote".to_string(),
+            terminology_fail: fail.to_string(),
+            extensible_bindings: "off".to_string(),
+            ..Default::default()
+        },
+        request_timeout: 60,
+        ..ServerConfig::for_testing()
+    };
+    TestServer::new(create_app_with_config(backend, config)).expect("server")
+}
+
+fn lab(code: &str) -> Value {
+    json!({"resourceType": "Observation", "status": "final",
+           "code": {"coding": [{"system": LOINC, "code": code}]}})
+}
+
+/// A port nothing listens on.
+async fn dead_url() -> String {
+    let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", dead.local_addr().unwrap().port());
+    drop(dead);
+    url
+}
+
+/// The `exception` issues of an outcome: `(severity, text)`.
+fn outage_issues(outcome: &Value) -> Vec<(String, String)> {
+    outcome["issue"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| i["code"] == "exception")
+        .map(|i| {
+            (
+                i["severity"].as_str().unwrap_or_default().to_string(),
+                i["details"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .collect()
+}
+
+/// `closed` with the terminology server down: every write path refuses a
+/// resource with a code only the server can check — POST, PUT, conditional
+/// create and update, a transaction (as a whole) and a batch entry — with
+/// `503` and one `exception` error naming the server and the cause, and
+/// `$validate` reports the same error. A resource whose codes the embedded
+/// core value sets judge is still stored, and an open server stores the lab
+/// result unchecked (the old posture).
+#[tokio::test]
+async fn closed_refuses_writes_while_the_terminology_server_is_down() {
+    let dead = dead_url().await;
+    let server = hfs_enforce(&dead, "closed");
+    let host = dead.trim_start_matches("http://");
+
+    let check = |what: &str, status: u16, outcome: &Value| {
+        assert_eq!(status, 503, "{what}: {outcome:#}");
+        let outages = outage_issues(outcome);
+        assert_eq!(outages.len(), 1, "{what}: {outcome:#}");
+        assert_eq!(outages[0].0, "error", "{what}");
+        let text = &outages[0].1;
+        assert!(text.contains("could not be performed"), "{what}: {text}");
+        assert!(
+            text.contains("terminology server is unavailable"),
+            "{what}: {text}"
+        );
+        assert!(text.contains(host), "{what}: the server is named: {text}");
+        assert!(
+            text.contains("failed"),
+            "{what}: the cause is named: {text}"
+        );
+    };
+
+    let r = server.post("/Observation").json(&lab("2345-7")).await;
+    check("POST", r.status_code().as_u16(), &r.json());
+    assert!(
+        r.headers().get("retry-after").is_some(),
+        "POST: Retry-After"
+    );
+
+    let mut put = lab("2345-7");
+    put["id"] = json!("obs-1");
+    let r = server.put("/Observation/obs-1").json(&put).await;
+    check("PUT", r.status_code().as_u16(), &r.json());
+
+    let r = server
+        .post("/Observation")
+        .add_header("If-None-Exist", "identifier=urn:x|1")
+        .json(&lab("2345-7"))
+        .await;
+    check("conditional create", r.status_code().as_u16(), &r.json());
+
+    let r = server
+        .put("/Observation?identifier=urn:x|1")
+        .json(&lab("2345-7"))
+        .await;
+    check("conditional update", r.status_code().as_u16(), &r.json());
+
+    let bundle = |kind: &str| {
+        json!({"resourceType": "Bundle", "type": kind, "entry": [{
+            "fullUrl": "urn:uuid:7a1c5a6e-0000-4000-8000-000000000001",
+            "resource": lab("2345-7"),
+            "request": {"method": "POST", "url": "Observation"}
+        }]})
+    };
+    let r = server.post("/").json(&bundle("transaction")).await;
+    check("transaction", r.status_code().as_u16(), &r.json());
+
+    let r = server.post("/").json(&bundle("batch")).await;
+    r.assert_status_ok();
+    let body: Value = r.json();
+    let entry = &body["entry"][0]["response"];
+    assert!(
+        entry["status"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("503"),
+        "batch entry: {body:#}"
+    );
+    check("batch entry", 503, &entry["outcome"]);
+
+    let r = server
+        .post("/Observation/$validate")
+        .json(&lab("2345-7"))
+        .await;
+    r.assert_status_ok();
+    let outcome: Value = r.json();
+    let outages = outage_issues(&outcome);
+    assert_eq!(outages.len(), 1, "$validate: {outcome:#}");
+    assert_eq!(outages[0].0, "error", "$validate: {outcome:#}");
+
+    // Core codes only (Patient.gender): judged offline, stored.
+    let r = server
+        .post("/Patient")
+        .json(&json!({"resourceType": "Patient", "gender": "female"}))
+        .await;
+    assert_eq!(r.status_code().as_u16(), 201, "{}", r.text());
+
+    // `open`: the same lab result is stored unchecked.
+    let open = hfs_enforce(&dead, "open");
+    let r = open.post("/Observation").json(&lab("2345-7")).await;
+    assert_eq!(r.status_code().as_u16(), 201, "{}", r.text());
+}
+
+/// A terminology server that answers every request with `status` (and
+/// counts them): HTS behind a Host allow-list that lacks the name HFS calls
+/// it by (`421`), a credentials or access refusal (`401`, `403`), or no
+/// terminology endpoint at the address (a bare `404`).
+async fn start_refusing(status: u16) -> (String, Arc<Mutex<usize>>) {
+    let hits = Arc::new(Mutex::new(0usize));
+    let counter = Arc::clone(&hits);
+    let router = Router::new().fallback(move || {
+        let counter = Arc::clone(&counter);
+        async move {
+            *counter.lock().unwrap() += 1;
+            let status = StatusCode::from_u16(status).unwrap();
+            if status == StatusCode::NOT_FOUND {
+                return (status, String::new());
+            }
+            (
+                status,
+                json!({"resourceType": "OperationOutcome", "issue": [{
+                    "severity": "error", "code": "forbidden",
+                    "diagnostics": "the request names a host this server does not answer to; list the host in HTS_ALLOWED_HOSTS to allow it"
+                }]})
+                .to_string(),
+            )
+        }
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    (base_url, hits)
+}
+
+/// A refusal of the call itself is an outage, not an answer about the code:
+/// under `closed` the write is refused with `503` and an `exception` that
+/// names the status and what to check — the `421` used to be remembered as
+/// "nothing to report" for every Coding, so an unknown LOINC code was stored.
+/// It is not cached: the next write asks again.
+#[tokio::test]
+async fn misrouted_terminology_calls_are_outages_not_verdicts() {
+    for (status, said, hint) in [
+        (421u16, "421 Misdirected Request", "HTS_ALLOWED_HOSTS"),
+        (401, "401 Unauthorized", "HFS_TERMINOLOGY_SERVER_TOKEN"),
+        (403, "403 Forbidden", "HFS_TERMINOLOGY_SERVER_TOKEN"),
+        (
+            404,
+            "404 Not Found",
+            "no terminology endpoint at this address",
+        ),
+    ] {
+        let (url, hits) = start_refusing(status).await;
+        let server = hfs_enforce(&url, "closed");
+        for round in 0..2 {
+            let before = *hits.lock().unwrap();
+            let r = server.post("/Observation").json(&lab("zz-unknown")).await;
+            let outcome: Value = r.json();
+            assert_eq!(r.status_code().as_u16(), 503, "{status}: {outcome:#}");
+            let outages = outage_issues(&outcome);
+            assert_eq!(outages.len(), 1, "{status}: {outcome:#}");
+            assert_eq!(outages[0].0, "error");
+            let text = &outages[0].1;
+            assert!(text.contains(said), "{status}: {text}");
+            assert!(text.contains(hint), "{status}: {text}");
+            assert!(text.contains(&url), "{status}: the server is named: {text}");
+            assert!(
+                *hits.lock().unwrap() > before,
+                "{status} round {round}: asked again, not answered from a cache"
+            );
+        }
+    }
+
+    // A required binding on a bare code (an IG value set) refused with 421:
+    // an outage (`exception`), not "value set not found".
+    let (url, _) = start_refusing(421).await;
+    let server = hfs(&url, "remote", "closed");
+    upload_profile(&server).await;
+    let outcome = validate(&server, &patient("male", "M"), true).await;
+    let outages = outage_issues(&outcome);
+    assert_eq!(outages.len(), 1, "{outcome:#}");
+    assert_eq!(outages[0].0, "error");
+    assert!(outages[0].1.contains("421"), "{}", outages[0].1);
+}
+
+/// With the server up, `closed` changes no clinical answer: an unknown code
+/// of a complete code system and a code outside a required value set are
+/// invalid data (`422`, `code-invalid`), a code system the server does not
+/// know is a warning (stored), and a known code is stored.
+#[tokio::test]
+async fn closed_keeps_clinical_answers_when_the_server_answers() {
+    let unknown_system = "http://example.org/CodeSystem/nobody-knows";
+    let (ts_url, _) = start_mock(MockHts {
+        known: Arc::new(HashMap::from([
+            (LOINC.to_string(), vec!["2345-7".to_string()]),
+            (IG_VS.to_string(), vec!["M".to_string()]),
+        ])),
+        code_systems: Arc::new(HashMap::from([(LOINC.to_string(), "complete".to_string())])),
+        unknown_code_systems: Arc::new(vec![unknown_system.to_string()]),
+        ..MockHts::default()
+    })
+    .await;
+    let server = hfs_enforce(&ts_url, "closed");
+
+    let r = server.post("/Observation").json(&lab("2345-7")).await;
+    assert_eq!(r.status_code().as_u16(), 201, "known code: {}", r.text());
+
+    let r = server.post("/Observation").json(&lab("99999-9")).await;
+    let outcome: Value = r.json();
+    assert_eq!(r.status_code().as_u16(), 422, "unknown code: {outcome:#}");
+    assert!(outage_issues(&outcome).is_empty(), "{outcome:#}");
+    assert!(
+        outcome["issue"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["code"] == "code-invalid"
+                && i["severity"] == "error"
+                && i["details"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("Unknown code")),
+        "{outcome:#}"
+    );
+
+    let r = server
+        .post("/Observation")
+        .json(&json!({"resourceType": "Observation", "status": "final",
+                      "code": {"coding": [{"system": unknown_system, "code": "x"}]}}))
+        .await;
+    let text = r.text();
+    assert_eq!(r.status_code().as_u16(), 201, "unknown system: {text}");
+
+    // A code outside a required IG value set: invalid data.
+    let validating = hfs(&ts_url, "remote", "closed");
+    upload_profile(&validating).await;
+    let outcome = validate(&validating, &patient("male", "Q"), true).await;
+    assert!(outage_issues(&outcome).is_empty(), "{outcome:#}");
+    let issues = binding_issues(&outcome);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.0 == "error" && i.1 == "Patient.maritalStatus"),
+        "{outcome:#}"
+    );
 }

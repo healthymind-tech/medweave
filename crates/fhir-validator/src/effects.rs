@@ -332,7 +332,10 @@ pub enum TerminologyFailMode {
     /// (the default).
     #[default]
     Open,
-    /// Every failure is an error, outages included.
+    /// Every failure is an error, outages included. Code-system checks of
+    /// Codings (an unknown LOINC code on an example binding) the service
+    /// could not answer are one error per resource as well: with the
+    /// service down nothing about those codes is known.
     Closed,
     /// An unknown ValueSet ([`TerminologyErrorKind::UnknownValueSet`]) is an
     /// error — the binding could not have been satisfied by any deployment
@@ -1576,6 +1579,12 @@ async fn execute_terminology(
     }
 
     let mut map_code_invalid = vec![false; map_codes.len()];
+    // Code-system checks (Codings, listed and ConceptMap codes) the service
+    // could not answer: `(path, reason)`. Silently skipped unless the
+    // failure policy is `closed`, where they are one error (below).
+    let mut code_outages: Vec<(String, String)> = Vec::new();
+    // A required binding already reported an outage as an error.
+    let mut outage_reported = false;
     for (index, (asked, verdict)) in asked.iter().zip(verdicts).enumerate() {
         match asked {
             Asked::Binding {
@@ -1625,9 +1634,18 @@ async fn execute_terminology(
                     }
                     Err(e) if required => {
                         let severity = handlers.terminology_fail.severity(e.kind());
+                        // An outage says nothing about the data: its own
+                        // kind (OperationOutcome `exception`), so clients
+                        // and operators can tell it from an invalid code.
+                        let kind = if e.kind() == TerminologyErrorKind::Unavailable {
+                            outage_reported |= severity == Severity::Error;
+                            ErrorKind::TerminologyUnavailable
+                        } else {
+                            ErrorKind::TerminologyBinding
+                        };
                         errors.push(
                             ValidationError::new(
-                                ErrorKind::TerminologyBinding,
+                                kind,
                                 (*path).clone(),
                                 messages::terminology_unavailable(&binding.value_set, e.message()),
                             )
@@ -1641,6 +1659,11 @@ async fn execute_terminology(
             }
             Asked::SliceMember { .. } => {} // judged above
             Asked::MapCode { index, coding } => {
+                if let Err(e) = &verdict
+                    && e.kind() != TerminologyErrorKind::UnknownCodeSystem
+                {
+                    code_outages.push((map_codes[*index].path.clone(), e.message().to_string()));
+                }
                 if let Ok(TxVerdict {
                     unknown_code: Some(message),
                     unknown_system: false,
@@ -1680,6 +1703,11 @@ async fn execute_terminology(
                 }
             }
             Asked::Listed { path, coding } => {
+                if let Err(e) = &verdict
+                    && e.kind() != TerminologyErrorKind::UnknownCodeSystem
+                {
+                    code_outages.push((path.clone(), e.message().to_string()));
+                }
                 if let Ok(TxVerdict {
                     unknown_code: Some(message),
                     unknown_system: false,
@@ -1711,7 +1739,10 @@ async fn execute_terminology(
                         unknown_system: true,
                         ..TxVerdict::valid()
                     },
-                    Err(_) => continue,
+                    Err(e) => {
+                        code_outages.push((path.clone(), e.message().to_string()));
+                        continue;
+                    }
                 };
                 // A Quantity's unit system nobody here defines is not worth a
                 // note on every Quantity (UCUM without a terminology server).
@@ -1797,6 +1828,22 @@ async fn execute_terminology(
                 }
             }
         }
+    }
+
+    // `closed`: code-system checks the service could not answer are an
+    // error too — otherwise an unknown LOINC code is stored whenever the
+    // terminology server is down or refuses HFS (a `421` from its Host
+    // allow-list). One issue per resource, at the first unchecked coding,
+    // unless a required binding already reported the outage.
+    if handlers.terminology_fail == TerminologyFailMode::Closed
+        && !outage_reported
+        && let Some((path, reason)) = code_outages.first()
+    {
+        errors.push(ValidationError::new(
+            ErrorKind::TerminologyUnavailable,
+            path.clone(),
+            messages::terminology_codes_unavailable(code_outages.len(), reason),
+        ));
     }
 
     // ConceptMap codes the code system defines (or one not judged): each
