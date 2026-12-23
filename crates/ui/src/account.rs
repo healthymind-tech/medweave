@@ -102,6 +102,7 @@ pub(crate) fn error_text(i18n: &I18n, e: &ConsoleError) -> String {
             _ => i18n.t(p.message_id()),
         },
         ConsoleError::Conflict(_) => i18n.t("console-error-conflict"),
+        ConsoleError::DuplicateEmail(_) => i18n.t("console-oidc-duplicate"),
         ConsoleError::Unavailable(d) => {
             i18n.t_arg("console-error-unavailable", "detail", d.clone())
         }

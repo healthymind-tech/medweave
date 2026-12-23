@@ -183,4 +183,24 @@ console-users-access-all = All servers (administer)
 console-users-access-read-all = All servers (read-only)
 console-users-access-none = No server
 console-bindings-terminology = Terminology section
-console-bindings-subject-hint = local:username for built-in accounts; oidc:issuer|subject for identity-provider users.
+console-bindings-subject-hint = local:username for built-in accounts; oidc:issuer|subject for identity-provider users; pending:id for pre-provisioned users.
+
+# OIDC user directory (phase 2): pre-provisioning and sources.
+console-users-read-only = You can read this page; only a system-admin can change users and assignments.
+console-users-source = Source
+console-users-source-local = Built-in
+console-users-source-oidc = Identity provider
+console-users-status-pending = Pending
+console-users-status-expired = Expired
+console-users-expires = Linkable until { $date }
+console-users-assign = Assign servers
+console-oidc-role-idp = From the identity provider
+console-oidc-create = Pre-provision an identity-provider user
+console-oidc-create-desc = Grant a system role and server assignments before the person signs in. Their first sign-in links this entry when the identity provider confirms the same e-mail address as verified.
+console-oidc-not-oidc = Pending users are linked only when the sign-in mode is OpenID Connect.
+console-oidc-email-hint = The e-mail address of their identity-provider account; it must be verified there.
+console-oidc-days = Valid for (days)
+console-oidc-days-hint = An entry nobody signed in to by then can no longer be linked.
+console-oidc-created = Pending user created. Assign servers to it below.
+console-oidc-delete-confirm = Delete this user, their server assignments and sessions?
+console-oidc-duplicate = A console user already has this e-mail address.

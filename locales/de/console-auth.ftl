@@ -183,4 +183,24 @@ console-users-access-all = Alle Server (verwalten)
 console-users-access-read-all = Alle Server (nur lesen)
 console-users-access-none = Kein Server
 console-bindings-terminology = Terminologie-Bereich
-console-bindings-subject-hint = local:Benutzername für integrierte Konten; oidc:Aussteller|Subjekt für Benutzer des Identitätsanbieters.
+console-bindings-subject-hint = local:Benutzername für integrierte Konten; oidc:Aussteller|Subjekt für Benutzer des Identitätsanbieters; pending:ID für vorab angelegte Benutzer.
+
+# OIDC user directory (phase 2): pre-provisioning and sources.
+console-users-read-only = Sie können diese Seite lesen; nur ein System-Admin kann Benutzer und Zuweisungen ändern.
+console-users-source = Quelle
+console-users-source-local = Integriert
+console-users-source-oidc = Identitätsanbieter
+console-users-status-pending = Ausstehend
+console-users-status-expired = Abgelaufen
+console-users-expires = Verknüpfbar bis { $date }
+console-users-assign = Server zuweisen
+console-oidc-role-idp = Vom Identitätsanbieter
+console-oidc-create = Benutzer des Identitätsanbieters vorab anlegen
+console-oidc-create-desc = Systemrolle und Serverzuweisungen vergeben, bevor sich die Person anmeldet. Ihre erste Anmeldung verknüpft diesen Eintrag, wenn der Identitätsanbieter dieselbe E-Mail-Adresse als verifiziert bestätigt.
+console-oidc-not-oidc = Ausstehende Benutzer werden nur verknüpft, wenn der Anmeldemodus OpenID Connect ist.
+console-oidc-email-hint = Die E-Mail-Adresse ihres Kontos beim Identitätsanbieter; sie muss dort verifiziert sein.
+console-oidc-days = Gültig für (Tage)
+console-oidc-days-hint = Ein Eintrag, mit dem sich bis dahin niemand angemeldet hat, kann nicht mehr verknüpft werden.
+console-oidc-created = Ausstehender Benutzer angelegt. Weisen Sie ihm unten Server zu.
+console-oidc-delete-confirm = Diesen Benutzer, seine Serverzuweisungen und Sitzungen löschen?
+console-oidc-duplicate = Ein Konsolenbenutzer hat diese E-Mail-Adresse bereits.

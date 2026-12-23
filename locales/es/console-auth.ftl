@@ -183,4 +183,24 @@ console-users-access-all = Todos los servidores (administrar)
 console-users-access-read-all = Todos los servidores (solo lectura)
 console-users-access-none = Ningún servidor
 console-bindings-terminology = Sección de terminología
-console-bindings-subject-hint = local:usuario para cuentas integradas; oidc:emisor|sujeto para usuarios del proveedor de identidad.
+console-bindings-subject-hint = local:usuario para cuentas integradas; oidc:emisor|sujeto para usuarios del proveedor de identidad; pending:id para usuarios preaprovisionados.
+
+# OIDC user directory (phase 2): pre-provisioning and sources.
+console-users-read-only = Puede leer esta página; solo un administrador del sistema puede cambiar usuarios y asignaciones.
+console-users-source = Origen
+console-users-source-local = Integrada
+console-users-source-oidc = Proveedor de identidad
+console-users-status-pending = Pendiente
+console-users-status-expired = Caducado
+console-users-expires = Vinculable hasta { $date }
+console-users-assign = Asignar servidores
+console-oidc-role-idp = Del proveedor de identidad
+console-oidc-create = Preaprovisionar un usuario del proveedor de identidad
+console-oidc-create-desc = Conceda un rol de sistema y asignaciones de servidor antes de que la persona inicie sesión. Su primer inicio de sesión vincula esta entrada cuando el proveedor de identidad confirma la misma dirección de correo como verificada.
+console-oidc-not-oidc = Los usuarios pendientes solo se vinculan cuando el modo de inicio de sesión es OpenID Connect.
+console-oidc-email-hint = La dirección de correo de su cuenta en el proveedor de identidad; debe estar verificada allí.
+console-oidc-days = Válido durante (días)
+console-oidc-days-hint = Una entrada con la que nadie haya iniciado sesión para entonces ya no se puede vincular.
+console-oidc-created = Usuario pendiente creado. Asígnele servidores abajo.
+console-oidc-delete-confirm = ¿Eliminar este usuario, sus asignaciones de servidor y sus sesiones?
+console-oidc-duplicate = Un usuario de la consola ya tiene esta dirección de correo.
