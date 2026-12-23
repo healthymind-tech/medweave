@@ -246,6 +246,22 @@ fn admin_actor(user: &str, via: &str) -> Actor {
     }
 }
 
+/// The name a bearer caller goes by in the administration trail: its OAuth
+/// client (`client_id`, `azp`), else its user name, else its subject.
+fn bearer_client(p: &Principal) -> String {
+    ["client_id", "azp", "preferred_username", "name"]
+        .iter()
+        .find_map(|claim| {
+            p.custom_claims
+                .get(*claim)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+        })
+        .unwrap_or(p.subject.as_str())
+        .to_string()
+}
+
 fn denied(status: StatusCode, code: &'static str, message: &str) -> ApiError {
     ApiError::new(status, code, message)
 }
@@ -268,7 +284,7 @@ impl AdminAuthorizer for AdminCredentialAuthorizer {
             {
                 return Ok(Actor {
                     subject: format!("token:{}|{}", p.issuer, p.subject),
-                    display: None,
+                    display: Some(bearer_client(p)),
                     via: "bearer".into(),
                 });
             }

@@ -49,6 +49,19 @@ pub struct AdminEvent<'a> {
     pub details: Vec<(&'static str, String)>,
 }
 
+/// The name an admin event shows for `actor` (`agent.name` and
+/// `agent.who.display`): its display name, else its subject, never empty —
+/// the administration trail's "Who" column reads these, not the identifier.
+pub fn actor_name(actor: &Actor) -> String {
+    [actor.display.as_deref(), Some(actor.subject.as_str())]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("unknown")
+        .to_string()
+}
+
 impl AdminAudit {
     /// Events into `sink` (or the log), stamped with `source` as observer, in
     /// [`helios_audit::ADMIN_AUDIT_TENANT`]. `_default_tenant` is no longer
@@ -75,7 +88,8 @@ impl AdminAudit {
             // DICOM "Application Activity" (the package manager's admin
             // events use it too).
             .event_code(helios_audit::balp::event_codes::APPLICATION_ACTIVITY)
-            .agent(&actor.subject, actor.display.clone(), true)
+            .agent(&actor.subject, Some(actor_name(actor)), true)
+            .agent_display(actor_name(actor), None)
             .detail("via", actor.via.clone());
         if let Some(name) = event.endpoint {
             b = b.resource("Endpoint", name);
@@ -124,7 +138,8 @@ impl AdminAudit {
             .action(AuditAction::Delete)
             .outcome(event.outcome)
             .outcome_desc(event.description.clone())
-            .agent(&actor.subject, actor.display.clone(), true)
+            .agent(&actor.subject, Some(actor_name(actor)), true)
+            .agent_display(actor_name(actor), None)
             .detail("via", actor.via.clone())
             .detail("audit-operation", "purge")
             .detail("tenant", event.tenant.to_string())

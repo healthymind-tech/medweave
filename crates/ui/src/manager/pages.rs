@@ -955,17 +955,18 @@ pub(crate) fn audit_rows(bundle: &serde_json::Value) -> Vec<AuditRow> {
                         .as_array()
                         .and_then(|a| a.first())
                         .map(|a| {
-                            let who = s(a["who"].get("display"));
-                            if who.is_empty() {
-                                let name = s(a.get("name"));
-                                if name.is_empty() {
-                                    s(a["who"].get("reference"))
-                                } else {
-                                    name
-                                }
-                            } else {
-                                who
-                            }
+                            // Display, name, reference, then the subject
+                            // identifier: older events (and the HTTP events
+                            // of the break-glass credential) carry only that.
+                            [
+                                s(a["who"].get("display")),
+                                s(a.get("name")),
+                                s(a["who"].get("reference")),
+                                s(a["who"]["identifier"].get("value")),
+                            ]
+                            .into_iter()
+                            .find(|v| !v.trim().is_empty())
+                            .unwrap_or_default()
                         })
                         .unwrap_or_default();
                     let what = audit_what(r);
@@ -1157,6 +1158,13 @@ fn audit_kind_key(code: &str) -> &'static str {
         "transaction" => "mgr-audit-kind-transaction",
         "batch" => "mgr-audit-kind-batch",
         "operation" => "mgr-audit-kind-operation",
+        // Console account and role actions (`urn:helios:console:admin-action`).
+        "role-binding-set" => "mgr-audit-kind-role-binding-set",
+        "role-binding-removed" => "mgr-audit-kind-role-binding-removed",
+        "user-created" => "mgr-audit-kind-user-created",
+        "user-updated" => "mgr-audit-kind-user-updated",
+        "user-deleted" => "mgr-audit-kind-user-deleted",
+        "user-password-reset" => "mgr-audit-kind-user-password-reset",
         _ => "",
     }
 }

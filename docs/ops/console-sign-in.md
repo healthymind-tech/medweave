@@ -276,6 +276,21 @@ omits `purgeAllowed` for callers who cannot see every endpoint (it would
 reveal a hidden endpoint sharing the tenant). Opening an endpoint's FHIR
 API (auth `off`/`write-protect`) needs `system-admin`, see above.
 
+The console session works on the admin API whatever the FHIR auth mode.
+With `HFS_AUTH_MODE=full` (or `write-protect`) the admin tier's
+authentication accepts, besides a bearer token and the break-glass
+credential, a request that sends no `Authorization` and whose cookie names
+a live console session (local, OIDC or break-glass sign-in). It applies the
+same rule as the admin guard: the system role and per-endpoint bindings
+above, `404` for an endpoint the caller holds no role on, and a same-site
+`Origin` plus the session's `X-CSRF-Token` on every write (`403` without).
+A request with no session and no token is `401`. An `Authorization` header
+always wins over the cookie, and bearer tokens are checked exactly as
+before. This applies to the admin tier only: on the FHIR routes a console
+session is a credential only through an endpoint's `consoleAccess`, mapped
+to SMART scopes. Before this release, such a request under auth `full` got
+`401 Missing Authorization header`.
+
 ## The administration trail
 
 Console sign-ins and accounts, role bindings (endpoint and terminology),
@@ -287,6 +302,16 @@ from every source (header, URL, token claim), so no endpoint's FHIR API or
 `/ui/e/{endpoint}/audit` page serves these events. Auditors and
 system-admins read it at **Administration log** (`/ui/admin-log`) or
 `GET /admin/audit` (FHIR searchset Bundle, `_count`, `cursor`).
+
+Every event names its actor in `agent.name` and `agent.who.display` (the
+**Who** column): the break-glass account, the local or OIDC subject (or the
+account's display name), or a bearer client (its `client_id`/`azp` claim,
+else its user name or subject). The subject is also kept in
+`agent.who.identifier`. Role-binding and account changes carry a readable
+action in `subtype` (system `urn:helios:console:admin-action`):
+`role-binding-set`, `role-binding-removed`, `user-created`, `user-updated`
+(role or status changes), `user-deleted`, `user-password-reset`. Before,
+a binding change showed as a bare "Update Endpoint/…" with no **Who**.
 
 The trail also takes:
 

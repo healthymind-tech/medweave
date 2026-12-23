@@ -349,14 +349,28 @@ impl ConsoleAudit {
             A::Delete => AuditAction::Delete,
             A::Execute => AuditAction::Execute,
         };
+        // The trail's "Who" reads the agent's name and `who.display`: never
+        // leave them empty (the break-glass account and API callers come
+        // with a subject only).
+        let name = [event.actor_display.as_deref(), Some(event.actor.as_str())]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .unwrap_or("unknown")
+            .to_string();
         let mut b = helios_audit::AuditEventBuilder::new(self.source.clone())
             .action(action)
             .outcome(if event.success { "0" } else { "4" })
             .outcome_desc(event.description.clone())
             .event_code(helios_audit::balp::event_codes::APPLICATION_ACTIVITY)
-            .agent(&event.actor, event.actor_display.clone(), true)
+            .agent(&event.actor, Some(name.clone()), true)
+            .agent_display(name, None)
             .detail("via", event.via.clone())
             .detail("source", "console");
+        if let Some(kind) = console_action_kind(event) {
+            b = b.subtype_code(kind);
+        }
         if let Some((kind, id)) = &event.entity {
             b = b.resource(kind, id);
         }
@@ -367,6 +381,39 @@ impl ConsoleAudit {
         // viewers would read every account, binding and endpoint name).
         b.tenant(helios_audit::ADMIN_AUDIT_TENANT).build()
     }
+}
+
+/// Code system of the console's account and role actions
+/// (`AuditEvent.subtype`).
+pub const CONSOLE_ACTION_SYSTEM: &str = "urn:helios:console:admin-action";
+
+/// A readable `AuditEvent.subtype` for console account and role actions, in
+/// place of the bare restful `update`/`delete` (the administration trail
+/// showed a binding change as "Update Endpoint/lab"): role bindings on an
+/// endpoint or a terminology scope, and console accounts, whose updates
+/// carry role changes.
+fn console_action_kind(
+    event: &helios_admin_auth::console::ConsoleAuditEvent,
+) -> Option<helios_audit::balp::EventCode> {
+    use helios_admin_auth::console::ConsoleAuditAction as A;
+    let (code, display) = match (event.entity.as_ref().map(|(k, _)| k.as_str()), event.action) {
+        (Some("Endpoint" | "Scope"), A::Create | A::Update) => {
+            ("role-binding-set", "Role binding set")
+        }
+        (Some("Endpoint" | "Scope"), A::Delete) => ("role-binding-removed", "Role binding removed"),
+        (Some("ConsoleUser"), A::Create) => ("user-created", "Console user created"),
+        (Some("ConsoleUser"), A::Update) if event.description.contains("password") => {
+            ("user-password-reset", "Console user password reset")
+        }
+        (Some("ConsoleUser"), A::Update) => ("user-updated", "Console user updated"),
+        (Some("ConsoleUser"), A::Delete) => ("user-deleted", "Console user deleted"),
+        _ => return None,
+    };
+    Some(helios_audit::balp::EventCode {
+        system: CONSOLE_ACTION_SYSTEM,
+        code,
+        display,
+    })
 }
 
 #[async_trait::async_trait]
@@ -415,6 +462,15 @@ mod tests {
             audit.build_event(
                 &ConsoleAuditEvent::new("mallory", ConsoleAuditAction::Execute, "sign-in failed")
                     .failed(),
+            ),
+            audit.build_event(
+                &ConsoleAuditEvent::new(
+                    "admin",
+                    ConsoleAuditAction::Update,
+                    "console role binding set",
+                )
+                .entity("Endpoint", "lab")
+                .detail("role", "viewer"),
             ),
             crate::manager::sync::sync_event(
                 "Device/hfs",
@@ -519,6 +575,64 @@ mod tests {
             *sink.0.lock().unwrap(),
             vec![Some(helios_audit::ADMIN_AUDIT_TENANT.to_string())]
         );
+    }
+
+    /// Every console event names its actor in the trail's "Who" (the agent's
+    /// name and `who.display`), the break-glass account's API calls — which
+    /// carry a bare subject — included; role bindings and account changes
+    /// carry a readable action, not the bare restful `update`.
+    #[test]
+    fn console_events_name_their_actor_and_label_role_changes() {
+        use helios_admin_auth::console::{ConsoleAuditAction as A, ConsoleAuditEvent};
+        let audit = ConsoleAudit::new(Arc::new(helios_audit::NullSink), "Device/hfs", "default");
+        let cases = [
+            (
+                ConsoleAuditEvent::new("admin", A::Update, "console role binding set")
+                    .entity("Endpoint", "lab")
+                    .detail("subject", "local:bob")
+                    .detail("role", "viewer"),
+                "admin",
+                Some("role-binding-set"),
+            ),
+            (
+                ConsoleAuditEvent::new("admin", A::Delete, "console role binding removed")
+                    .entity("Scope", "terminology"),
+                "admin",
+                Some("role-binding-removed"),
+            ),
+            (
+                ConsoleAuditEvent::new("local:root", A::Update, "console user updated")
+                    .display("Root")
+                    .entity("ConsoleUser", "bob")
+                    .detail("role", "auditor"),
+                "Root",
+                Some("user-updated"),
+            ),
+            (
+                ConsoleAuditEvent::new("local:root", A::Update, "console user password reset")
+                    .entity("ConsoleUser", "bob"),
+                "local:root",
+                Some("user-password-reset"),
+            ),
+            (
+                ConsoleAuditEvent::new("oidc:https://idp|42", A::Execute, "console sign-in"),
+                "oidc:https://idp|42",
+                None,
+            ),
+        ];
+        for (event, who, kind) in cases {
+            let v = serde_json::to_value(audit.build_event(&event)).unwrap();
+            assert_eq!(v["agent"][0]["who"]["display"], who, "{v}");
+            assert_eq!(v["agent"][0]["name"], who, "{v}");
+            match kind {
+                Some(code) => {
+                    assert_eq!(v["subtype"][0]["system"], CONSOLE_ACTION_SYSTEM, "{v}");
+                    assert_eq!(v["subtype"][0]["code"], code, "{v}");
+                    assert!(v["subtype"][0]["display"].as_str().is_some(), "{v}");
+                }
+                None => assert_ne!(v["subtype"][0]["system"], CONSOLE_ACTION_SYSTEM, "{v}"),
+            }
+        }
     }
 
     #[test]
