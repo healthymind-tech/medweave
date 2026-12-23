@@ -5,10 +5,12 @@
 //! get `anonymousRole`), `oidc` (Authorization Code + PKCE against any
 //! OpenID Connect IdP, roles mapped from token claims) and `local` (built-in
 //! accounts with argon2id passwords). In `oidc` and `local` **every** `/ui`
-//! page needs a session. Roles are `viewer < editor < admin`, global with
-//! optional per-endpoint bindings. The `HFS_ADMIN_PASSWORD` administrator is
-//! the break-glass account in every mode (`/ui/login?local=1`) unless
-//! `breakGlass` is off.
+//! page needs a session. Roles have two axes: a system role (`user <
+//! auditor < system-admin`) and per-endpoint server roles (`viewer < editor
+//! < admin`) from role bindings; an endpoint a user holds no role on is
+//! invisible to them ([`access`]). The `HFS_ADMIN_PASSWORD` administrator is
+//! the break-glass account — always a system-admin — in every mode
+//! (`/ui/login?local=1`) unless `breakGlass` is off.
 //!
 //! [`ConsoleAuth`] is the single runtime: settings (database + environment
 //! pins), server-side sessions (`login_sessions`, `kind='console'`), the
@@ -58,7 +60,7 @@ use axum::http::{HeaderMap, HeaderValue};
 use chrono::Utc;
 use helios_endpoints::console::{
     ConsoleAuthMode, ConsoleAuthSettings, ConsolePrincipal, ConsoleRole, ConsoleSessionResolver,
-    ConsoleStore, ConsoleStoreError, ConsoleUser, ConsoleVia,
+    ConsoleStore, ConsoleStoreError, ConsoleUser, ConsoleVia, SystemRole,
 };
 use helios_endpoints::{OutboundPolicy, SecretInput, SecretKeyRing};
 use sha2::{Digest, Sha256};
@@ -273,8 +275,8 @@ pub enum OidcOutcome {
     /// A "Test sign-in" round trip completed; the result is recorded in the
     /// admin's session.
     Tested {
-        /// Mapped role (`None` = this user would get no access).
-        role: Option<ConsoleRole>,
+        /// Mapped system role (`None` = this user would be refused).
+        role: Option<SystemRole>,
         /// The tested user.
         display: String,
         /// Cookies (pending cleared).
@@ -329,8 +331,8 @@ pub struct NewUser {
     pub display_name: Option<String>,
     /// E-mail.
     pub email: Option<String>,
-    /// Role.
-    pub role: Option<ConsoleRole>,
+    /// System role (`None` = `user`: no endpoint until bound to one).
+    pub role: Option<SystemRole>,
     /// Initial password; `None` = generate a one-time password.
     pub password: Option<String>,
 }
@@ -342,8 +344,8 @@ pub struct UserPatch {
     pub display_name: Option<Option<String>>,
     /// E-mail (`Some(None)` clears).
     pub email: Option<Option<String>>,
-    /// Role.
-    pub role: Option<ConsoleRole>,
+    /// System role.
+    pub role: Option<SystemRole>,
     /// Disabled.
     pub disabled: Option<bool>,
 }
@@ -785,7 +787,19 @@ impl ConsoleAuth {
         if s.mode != ConsoleAuthMode::None {
             return None;
         }
-        s.anonymous_role.map(|role| ConsolePrincipal {
+        let role = match s.anonymous_role {
+            // Never without the development switch, however it was set
+            // (an environment pin is not validated like a save).
+            Some(SystemRole::SystemAdmin) if !self.env.allow_anonymous_admin => {
+                tracing::warn!(
+                    "anonymousRole system-admin without HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN=true; \
+                     anonymous visitors get no access"
+                );
+                None
+            }
+            other => other,
+        };
+        role.map(|role| ConsolePrincipal {
             subject: "anonymous".into(),
             display_name: String::new(),
             role,
@@ -841,10 +855,19 @@ impl ConsoleAuth {
                 let roles = if session.via == ConsoleVia::BreakGlass {
                     BTreeMap::new()
                 } else {
-                    self.store
-                        .endpoint_roles(&session.subject)
-                        .await
-                        .unwrap_or_default()
+                    // Fail closed: without the bindings the user has only
+                    // what the system role implies.
+                    match self.store.endpoint_roles(&session.subject).await {
+                        Ok(roles) => roles,
+                        Err(e) => {
+                            tracing::warn!(
+                                error = %e,
+                                subject = %session.subject,
+                                "console role bindings unavailable; the session gets no endpoint bindings"
+                            );
+                            BTreeMap::new()
+                        }
+                    }
                 };
                 let touched = cached_touch.unwrap_or_else(Instant::now);
                 self.cache_lock().insert(
@@ -1049,7 +1072,8 @@ impl ConsoleAuth {
                     let session = ConsoleSession {
                         subject: "admin".into(),
                         display_name: username.to_string(),
-                        role: ConsoleRole::Admin,
+                        // Break-glass is always a system-admin.
+                        role: SystemRole::SystemAdmin,
                         via: ConsoleVia::BreakGlass,
                         user_id: None,
                         user_revision: 0,
@@ -1574,7 +1598,9 @@ impl ConsoleAuth {
                 username,
                 display_name: clean(new.display_name),
                 email: clean(new.email),
-                role: new.role.unwrap_or(ConsoleRole::Viewer),
+                // Least privilege: a new account sees nothing until a
+                // system-admin assigns endpoints or a system role.
+                role: new.role.unwrap_or(SystemRole::User),
                 disabled: false,
                 must_change_password: true,
                 password_hash: Some(hash),
@@ -1915,11 +1941,12 @@ impl ConsoleAuth {
                         .list_users()
                         .await?
                         .into_iter()
-                        .filter(|u| u.role == ConsoleRole::Admin && !u.disabled)
+                        .filter(|u| u.role == SystemRole::SystemAdmin && !u.disabled)
                         .count();
                     if admins == 0 {
                         return Err(ConsoleError::Forbidden(
-                            "create an enabled admin account before switching to local sign-in"
+                            "create an enabled system-admin account before switching to local \
+                             sign-in"
                                 .into(),
                         ));
                     }
@@ -2158,7 +2185,7 @@ pub mod testing {
     pub async fn session(
         rt: &ConsoleAuth,
         subject: &str,
-        role: ConsoleRole,
+        role: SystemRole,
         via: ConsoleVia,
         user_id: Option<String>,
     ) -> (String, String) {

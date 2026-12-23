@@ -90,7 +90,12 @@ pub struct ListQuery {
 pub async fn list_handler(
     State(state): State<AdminEndpointsState>,
     Query(q): Query<ListQuery>,
+    request_extensions: axum::http::Extensions,
 ) -> ApiResult<Response> {
+    // A console user without a server-wide role lists only the endpoints
+    // they hold a role on (never deleted ones); the rest do not exist for
+    // them.
+    let visibility = super::authz::visibility(&request_extensions);
     let include: Vec<String> = q
         .include
         .unwrap_or_default()
@@ -111,6 +116,11 @@ pub async fn list_handler(
     let epoch = state.epoch().await?;
     let mut out = Vec::with_capacity(list.len());
     for e in &list {
+        if !visibility.sees_all()
+            && (e.spec.status == EndpointStatus::Deleted || !visibility.sees(e.name()))
+        {
+            continue;
+        }
         let mut v = view(&state, e);
         if stats && e.spec.status != EndpointStatus::Deleted {
             match state.tenant_stats(e).await {
@@ -386,9 +396,17 @@ pub struct DuplicateQuery {
 pub async fn tenant_usage_handler(
     State(state): State<AdminEndpointsState>,
     Path(name): Path<String>,
+    request_extensions: axum::http::Extensions,
 ) -> ApiResult<Response> {
-    let usage = state.tenant_usage(&name).await?;
+    let mut usage = state.tenant_usage(&name).await?;
     let allowed = usage.purge_allowed();
+    // Endpoints the caller cannot see are not named (nor are sync jobs,
+    // which name both ends); only deleting tells whether the data is shared.
+    let visibility = super::authz::visibility(&request_extensions);
+    if !visibility.sees_all() {
+        usage.shared_with.retain(|n| visibility.sees(n));
+        usage.sync_jobs.clear();
+    }
     let mut body = json!(usage);
     body["purgeAllowed"] = json!(allowed);
     Ok(Json(body).into_response())
@@ -495,12 +513,15 @@ fn auth_body(body: &[u8]) -> ApiResult<(Option<EndpointAuth>, Option<String>)> {
 pub async fn verify_auth_handler(
     State(state): State<AdminEndpointsState>,
     Path(name): Path<String>,
+    request_extensions: axum::http::Extensions,
     body: Bytes,
 ) -> ApiResult<Response> {
     let (auth, token) = auth_body(&body)?;
-    let report = state
+    let mut report = state
         .verify_endpoint_auth(Some(&name), auth, token.as_deref())
         .await?;
+    let visibility = super::authz::visibility(&request_extensions);
+    super::service::redact_endpoint_names(&mut report, |n| visibility.sees(n));
     Ok(Json(json!(report)).into_response())
 }
 

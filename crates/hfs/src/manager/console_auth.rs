@@ -79,14 +79,21 @@ pub fn public_origin(base_url: &str) -> String {
 }
 
 /// Builds (once) the runtime, or `None` when console sign-in is off.
+///
+/// # Errors
+///
+/// The server runs on PostgreSQL but the console's PostgreSQL session or
+/// lockout store cannot be opened. Startup fails rather than falling back
+/// to memory: per-process sessions would make sign-out, disabling a user
+/// and the sign-in lockout apply to one instance only.
 pub async fn build(
     base_url: &str,
     ui_enabled: bool,
     break_glass: AdminGate,
     audit: Option<ConsoleAudit>,
-) -> Option<Arc<ConsoleAuth>> {
+) -> Result<Option<Arc<ConsoleAuth>>, String> {
     if let Some(c) = CONSOLE.get() {
-        return c.clone();
+        return Ok(c.clone());
     }
     let env = EnvBootstrap::from_env();
     let console = if !enabled(&env) {
@@ -95,7 +102,7 @@ pub async fn build(
         warn!("console sign-in is configured but the web UI is not served; nothing to protect");
         None
     } else {
-        Some(build_runtime(env, base_url, break_glass).await)
+        Some(build_runtime(env, base_url, break_glass).await?)
     };
     if let (Some(c), Some(audit)) = (&console, audit) {
         // Console actions become FHIR AuditEvents in the server's sink.
@@ -109,7 +116,7 @@ pub async fn build(
         }
     }
     let _ = CONSOLE.set(console.clone());
-    console
+    Ok(console)
 }
 
 /// The console sign-in runtime of this process, once [`build`] ran (`None`
@@ -122,7 +129,7 @@ async fn build_runtime(
     env: EnvBootstrap,
     base_url: &str,
     break_glass: AdminGate,
-) -> Arc<ConsoleAuth> {
+) -> Result<Arc<ConsoleAuth>, String> {
     let admin = AdminSettings::from_env("HFS").allow_origin_of(base_url);
     let origin = public_origin(base_url);
     let key_ring = match helios_endpoints::SecretKeyRing::from_env() {
@@ -173,7 +180,7 @@ async fn build_runtime(
             (Ok(sessions), Ok(lockout)) => {
                 options.persistent = true;
                 info!(public_url = %origin, "console sign-in: PostgreSQL stores");
-                return ConsoleAuth::new(
+                return Ok(ConsoleAuth::new(
                     env,
                     Arc::new(helios_endpoints::pg_console::PgConsoleStore::new(pool)),
                     Arc::new(sessions),
@@ -181,12 +188,17 @@ async fn build_runtime(
                     break_glass,
                     options,
                 )
-                .await;
+                .await);
             }
-            (Err(e), _) | (_, Err(e)) => warn!(
-                error = %e,
-                "console sign-in: PostgreSQL stores unavailable; falling back to memory"
-            ),
+            // Fail closed: memory stores would keep accounts, role bindings
+            // and sessions per process, so a disabled user or a revoked
+            // session would stay valid on the other instances.
+            (Err(e), _) | (_, Err(e)) => {
+                return Err(format!(
+                    "console sign-in: the PostgreSQL session/lockout stores cannot be opened ({e}); \
+                     refusing to start with memory stores on a PostgreSQL deployment"
+                ));
+            }
         }
     }
 
@@ -194,7 +206,7 @@ async fn build_runtime(
         public_url = %origin,
         "console sign-in: memory stores (settings, accounts and sessions last until restart)"
     );
-    ConsoleAuth::new(
+    Ok(ConsoleAuth::new(
         env,
         Arc::new(MemoryConsoleStore::new()),
         Arc::new(MemorySessionStore::default()),
@@ -202,7 +214,7 @@ async fn build_runtime(
         break_glass,
         options,
     )
-    .await
+    .await)
 }
 
 /// Merges the console admin API. Call **before** the admin guard layer.

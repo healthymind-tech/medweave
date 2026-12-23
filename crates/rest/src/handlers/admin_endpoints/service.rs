@@ -1036,6 +1036,43 @@ impl AdminEndpointsState {
     }
 }
 
+/// Leaves out of a verification report the endpoints `sees` refuses: the
+/// `audience-shared` warning names the other endpoints that accept the same
+/// tokens, and a console user must not learn of an endpoint they hold no
+/// role on. A hidden one is still counted ("another endpoint"), since the
+/// warning itself is about this endpoint's own settings.
+pub fn redact_endpoint_names(report: &mut VerifyReport, sees: impl Fn(&str) -> bool) {
+    for step in report
+        .steps
+        .iter_mut()
+        .filter(|s| s.id == "audience-shared")
+    {
+        let Some(other) = step.params.get("other").cloned() else {
+            continue;
+        };
+        let names: Vec<&str> = other.split(", ").collect();
+        let hidden = names.iter().filter(|n| !sees(n)).count();
+        if hidden == 0 {
+            continue;
+        }
+        let mut shown: Vec<String> = names
+            .iter()
+            .filter(|n| sees(n))
+            .map(|n| n.to_string())
+            .collect();
+        shown.push(if hidden == 1 {
+            "another endpoint".to_string()
+        } else {
+            format!("{hidden} other endpoints")
+        });
+        let other = shown.join(", ");
+        step.detail = format!(
+            "Endpoint {other} has the same issuer and its audience does not tell them apart: a token for one is accepted by the other."
+        );
+        step.params.insert("other".into(), other);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

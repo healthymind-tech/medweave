@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helios_endpoints::console::{
     ConsoleAuthSettings, ConsoleRole, ConsoleStore, ConsoleStoreError, ConsoleUser, RoleBinding,
+    SystemRole,
 };
 
 #[derive(Default)]
@@ -50,7 +51,7 @@ fn would_leave_no_admin(users: &[ConsoleUser], id: &str, still_admin: bool) -> b
     if still_admin {
         return false;
     }
-    let enabled_admin = |u: &ConsoleUser| u.role == ConsoleRole::Admin && !u.disabled;
+    let enabled_admin = |u: &ConsoleUser| u.role == SystemRole::SystemAdmin && !u.disabled;
     let was = users.iter().any(|u| u.id == id && enabled_admin(u));
     let others = users
         .iter()
@@ -59,7 +60,8 @@ fn would_leave_no_admin(users: &[ConsoleUser], id: &str, still_admin: bool) -> b
     was && others == 0
 }
 
-const LAST_ADMIN: &str = "the last enabled admin account cannot be disabled, demoted or deleted";
+const LAST_ADMIN: &str =
+    "the last enabled system-admin account cannot be disabled, demoted or deleted";
 
 #[async_trait]
 impl ConsoleStore for MemoryConsoleStore {
@@ -138,7 +140,7 @@ impl ConsoleStore for MemoryConsoleStore {
         {
             return Err(ConsoleStoreError::DuplicateUsername(user.username));
         }
-        let still_admin = user.role == ConsoleRole::Admin && !user.disabled;
+        let still_admin = user.role == SystemRole::SystemAdmin && !user.disabled;
         if would_leave_no_admin(&inner.users, &user.id, still_admin) {
             // Checked after the existence/revision checks below in PG; keep
             // the same precedence here.
@@ -256,7 +258,7 @@ impl ConsoleStore for MemoryConsoleStore {
 mod tests {
     use super::*;
 
-    fn user(name: &str, role: ConsoleRole) -> ConsoleUser {
+    fn user(name: &str, role: SystemRole) -> ConsoleUser {
         ConsoleUser {
             id: String::new(),
             username: name.into(),
@@ -289,15 +291,15 @@ mod tests {
         );
 
         let alice = s
-            .create_user(user("Alice", ConsoleRole::Admin))
+            .create_user(user("Alice", SystemRole::SystemAdmin))
             .await
             .unwrap();
         assert_eq!(
-            s.create_user(user("ALICE", ConsoleRole::Viewer)).await,
+            s.create_user(user("ALICE", SystemRole::Auditor)).await,
             Err(ConsoleStoreError::DuplicateUsername("ALICE".into()))
         );
         let mut demote = alice.clone();
-        demote.role = ConsoleRole::Editor;
+        demote.role = SystemRole::Auditor;
         demote.password_hash = None;
         assert!(matches!(
             s.update_user(demote.clone(), 1).await,
@@ -308,11 +310,11 @@ mod tests {
             Err(ConsoleStoreError::Forbidden(_))
         ));
         let bob = s
-            .create_user(user("bob", ConsoleRole::Admin))
+            .create_user(user("bob", SystemRole::SystemAdmin))
             .await
             .unwrap();
         let u = s.update_user(demote.clone(), 1).await.unwrap();
-        assert_eq!((u.role, u.revision), (ConsoleRole::Editor, 2));
+        assert_eq!((u.role, u.revision), (SystemRole::Auditor, 2));
         assert_eq!(u.password_hash.as_deref(), Some("h"), "None keeps the hash");
         assert_eq!(
             s.update_user(demote, 1).await,

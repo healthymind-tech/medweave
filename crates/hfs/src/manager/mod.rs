@@ -224,7 +224,39 @@ pub async fn init_with(
         epoch = ctx.registry.snapshot().epoch(),
         "FHIR server manager is ON"
     );
+    warn_auth_off(
+        ctx.registry.snapshot().endpoints(),
+        helios_auth::AuthConfig::from_env().enabled,
+    );
     Ok(Some(ctx))
+}
+
+/// The endpoints whose FHIR API checks no credential: auth mode `off`, or
+/// inheriting the server's auth while `HFS_AUTH_ENABLED` is off.
+pub fn auth_off_endpoints(
+    endpoints: &[Arc<helios_endpoints::Endpoint>],
+    server_auth_enabled: bool,
+) -> Vec<String> {
+    endpoints
+        .iter()
+        .filter(|e| e.fhir_auth_off() || (e.spec.auth.is_none() && !server_auth_enabled))
+        .map(|e| e.name().to_string())
+        .collect()
+}
+
+/// Logs a warning naming every endpoint whose FHIR API is open
+/// ([`auth_off_endpoints`]). Console access rules do not protect such an
+/// endpoint: hiding it in the console is not access control, anyone who
+/// can reach the server can read and write its data.
+fn warn_auth_off(endpoints: &[Arc<helios_endpoints::Endpoint>], server_auth_enabled: bool) {
+    let open = auth_off_endpoints(endpoints, server_auth_enabled);
+    if !open.is_empty() {
+        warn!(
+            endpoints = %open.join(", "),
+            "FHIR authentication is off on these endpoints: their FHIR API admits every caller, \
+             whatever console roles say (console roles only govern the console)"
+        );
+    }
 }
 
 /// The ops bundle with the manager runtime attached (unchanged when off).

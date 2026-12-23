@@ -231,6 +231,20 @@ fn finish(mut obj: Map<String, Value>, mut issues: Vec<Issue>) -> ApiResult<Spec
         }
     }
     let (name_ok, path_ok) = check_name_and_path(&obj, &mut issues);
+    let code_ok = match obj.get("code") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(c)) => match helios_endpoints::EndpointCode::parse(c) {
+            Ok(_) => true,
+            Err(e) => {
+                issues.push(Issue::field("invalid", "code", format!("code: {e}")));
+                false
+            }
+        },
+        Some(_) => {
+            issues.push(Issue::field("invalid", "code", "code must be a string"));
+            false
+        }
+    };
     let mut v = Value::Object(obj);
     strip_secret_fields(&mut v, &mut issues);
     // Substitute placeholders for a bad name/path so the rest of the spec is
@@ -242,6 +256,9 @@ fn finish(mut obj: Map<String, Value>, mut issues: Vec<Issue>) -> ApiResult<Spec
     if !path_ok {
         let name = probe["name"].clone();
         set_path(&mut probe, "path", name);
+    }
+    if !code_ok {
+        remove_path(&mut probe, "code");
     }
     if probe.get("storage").is_none_or(Value::is_null) {
         issues.push(Issue::field("required", "storage", "storage is required"));
@@ -294,7 +311,28 @@ pub fn parse_create(mut obj: Map<String, Value>) -> ApiResult<SpecInput> {
 pub fn parse_replace(obj: Map<String, Value>, current: &EndpointSpec) -> ApiResult<SpecInput> {
     let mut input = finish(obj, Vec::new())?;
     carry_secrets(&mut input.spec, current);
+    keep_code(&mut input.spec, current)?;
     Ok(input)
+}
+
+/// The group code is fixed at creation (identity-provider groups refer to
+/// it): left out, the stored one is kept; a different one is refused.
+fn keep_code(spec: &mut EndpointSpec, current: &EndpointSpec) -> ApiResult<()> {
+    match (&spec.code, &current.code) {
+        (Some(new), Some(cur)) if new != cur => Err(ApiError::unprocessable(vec![Issue::field(
+            "invalid",
+            "code",
+            format!(
+                "code is immutable: it stays {cur} (identity-provider groups refer to it); \
+                 create a new endpoint for another code"
+            ),
+        )])),
+        (None, Some(cur)) => {
+            spec.code = Some(cur.clone());
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Body of `PATCH /admin/endpoints/{name}` (RFC 7396 JSON merge patch over
@@ -318,6 +356,7 @@ pub fn parse_patch(patch: Map<String, Value>, current: &EndpointSpec) -> ApiResu
     }
     let mut input = finish(obj, Vec::new())?;
     carry_secrets(&mut input.spec, current);
+    keep_code(&mut input.spec, current)?;
     Ok(input)
 }
 
@@ -360,6 +399,34 @@ mod tests {
 
     fn fields(e: &ApiError) -> Vec<String> {
         e.issues.iter().filter_map(|i| i.field.clone()).collect()
+    }
+
+    #[test]
+    fn code_is_set_on_create_and_immutable_after() {
+        let s = parse_create(obj(json!({"name": "lab", "code": "lab-01"}))).unwrap();
+        assert_eq!(s.spec.code(), "lab-01");
+        let e = parse_create(obj(json!({"name": "lab", "code": "Bad Code"}))).unwrap_err();
+        assert!(fields(&e).contains(&"code".to_string()), "{:?}", fields(&e));
+        let current = s.spec.clone();
+        // Left out: kept.
+        let r = parse_replace(
+            obj(json!({"name": "lab", "path": "lab", "displayName": "Lab",
+            "storage": {"kind": "tenant", "tenantId": "lab"}})),
+            &current,
+        )
+        .unwrap();
+        assert_eq!(r.spec.code(), "lab-01");
+        // Changed: refused, by PUT and PATCH alike.
+        let e = parse_replace(
+            obj(json!({"name": "lab", "path": "lab", "displayName": "Lab",
+            "code": "other", "storage": {"kind": "tenant", "tenantId": "lab"}})),
+            &current,
+        )
+        .unwrap_err();
+        assert_eq!(fields(&e), vec!["code"]);
+        let e = parse_patch(obj(json!({"code": "other"})), &current).unwrap_err();
+        assert_eq!(fields(&e), vec!["code"]);
+        assert!(parse_patch(obj(json!({"code": "lab-01"})), &current).is_ok());
     }
 
     #[test]

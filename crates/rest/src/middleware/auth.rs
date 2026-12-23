@@ -1905,7 +1905,7 @@ mod tests {
             &helios_endpoints::ConsolePrincipal {
                 subject: "local:ann".into(),
                 display_name: "Ann".into(),
-                role: helios_endpoints::ConsoleRole::Admin,
+                role: helios_endpoints::SystemRole::SystemAdmin,
                 endpoint_roles: Default::default(),
                 via: helios_endpoints::console::ConsoleVia::Local,
             },

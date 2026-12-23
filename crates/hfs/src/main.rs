@@ -1724,7 +1724,8 @@ async fn serve(
         admin_gate.clone(),
         console_audit,
     )
-    .await;
+    .await
+    .map_err(|e| anyhow::anyhow!(e))?;
 
     let app = attach_ui(
         app,

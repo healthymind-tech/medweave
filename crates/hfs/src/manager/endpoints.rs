@@ -113,9 +113,14 @@ pub async fn reconcile(
     let actor = Actor::bootstrap();
     let declared: std::collections::HashSet<String> =
         specs.iter().map(|s| s.name.as_str().to_string()).collect();
-    for spec in specs {
+    for mut spec in specs {
         let name = spec.name.as_str().to_string();
-        match store.get(&name).await? {
+        let current = store.get(&name).await?;
+        // A file without a group code keeps the stored one (immutable).
+        if let Some(cur) = &current {
+            helios_endpoints::store::fill_code(&mut spec, Some(cur));
+        }
+        match current {
             Some(current) if current.spec == spec => report.unchanged += 1,
             Some(current) => {
                 store

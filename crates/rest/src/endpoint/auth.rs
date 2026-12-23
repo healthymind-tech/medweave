@@ -826,10 +826,26 @@ async fn authenticate_endpoint(
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
         && let Some((console, csrf)) = resolver.resolve_with_csrf(&cookie).await
-        && let Some(scopes) = console
-            .role_for(effective.endpoint_name())
-            .data_scopes(effective.console_access)
     {
+        // A console user holding no role on this endpoint: it does not
+        // exist for them (the console hides it too), so the answer is the
+        // one for an unknown endpoint — never a 401/403 that confirms it.
+        let Some(role) = console.role_for(effective.endpoint_name()) else {
+            debug!(
+                sub = %console.subject,
+                endpoint = effective.endpoint_name(),
+                "console session without a role on this endpoint: not found"
+            );
+            let path = request
+                .extensions()
+                .get::<axum::extract::OriginalUri>()
+                .map(|u| u.path().to_string())
+                .unwrap_or_else(|| request.uri().path().to_string());
+            return Err(crate::endpoint::dispatch::not_found(&path));
+        };
+        let Some(scopes) = role.data_scopes(effective.console_access) else {
+            return authenticate_request(state, request).await;
+        };
         if !is_safe(request.method()) {
             if !hook.same_origin(request.headers()) {
                 warn!(sub = %console.subject, "cross-site console write refused");

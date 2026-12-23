@@ -26,7 +26,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use helios_endpoints::SecretInput;
-use helios_endpoints::console::{ConsoleAuthSettings, ConsoleRole, ConsoleUser};
+use helios_endpoints::console::{ConsoleAuthSettings, ConsoleRole, ConsoleUser, SystemRole};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -292,10 +292,29 @@ struct CreateBody {
     display_name: Option<String>,
     #[serde(default)]
     email: Option<String>,
-    #[serde(default)]
-    role: Option<ConsoleRole>,
+    #[serde(default, deserialize_with = "strict_system_role")]
+    role: Option<SystemRole>,
     #[serde(default)]
     password: Option<String>,
+}
+
+/// A system role in a request body: the current names only
+/// (`user`, `auditor`, `system-admin`). The pre-phase-1 `viewer`/`editor`/
+/// `admin` are refused (`422`) rather than silently mapped, so a script
+/// written for the old roles learns that they changed.
+fn strict_system_role<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<SystemRole>, D::Error> {
+    let raw: Option<String> = Option::deserialize(d)?;
+    raw.map(|r| {
+        SystemRole::parse(&r).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "role {r:?} is not a system role (user, auditor, system-admin); \
+                 server roles are granted per endpoint with a binding"
+            ))
+        })
+    })
+    .transpose()
 }
 
 async fn create_user(
@@ -352,8 +371,8 @@ struct UpdateBody {
     display_name: Option<Option<String>>,
     #[serde(default, with = "double_option")]
     email: Option<Option<String>>,
-    #[serde(default)]
-    role: Option<ConsoleRole>,
+    #[serde(default, deserialize_with = "strict_system_role")]
+    role: Option<SystemRole>,
     #[serde(default)]
     disabled: Option<bool>,
 }
