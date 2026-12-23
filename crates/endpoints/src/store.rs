@@ -179,9 +179,20 @@ pub fn check_write(
     actor: &Actor,
 ) -> Result<(), StoreError> {
     spec.validate()?;
+    if spec.code.is_none() {
+        // Stores fill it in (`fill_code`) before checking.
+        return Err(StoreError::Forbidden(
+            "an endpoint needs a group code".into(),
+        ));
+    }
     if let Some(cur) = replacing {
         if cur.spec.name != spec.name {
             return Err(StoreError::Forbidden("name is immutable".into()));
+        }
+        if cur.spec.code.is_some() && cur.spec.code != spec.code {
+            return Err(StoreError::Forbidden(
+                "code is immutable (identity-provider groups refer to it)".into(),
+            ));
         }
         if cur.spec.storage != spec.storage {
             return Err(StoreError::Forbidden(
@@ -226,6 +237,13 @@ pub fn check_write(
                 by: e.name().into(),
             });
         }
+        if e.code() == spec.code() {
+            return Err(StoreError::Duplicate {
+                field: "code",
+                value: spec.code().to_string(),
+                by: e.name().into(),
+            });
+        }
         if e.tenant_id() == spec.storage.tenant_id() {
             return Err(StoreError::Duplicate {
                 field: "storage.tenantId",
@@ -235,6 +253,20 @@ pub fn check_write(
         }
     }
     Ok(())
+}
+
+/// Completes a write's group code before [`check_write`]: a create without
+/// one gets its name ([`EndpointCode::from_name`]); an update without one
+/// keeps the stored code (`replacing`). An explicit code is left alone, so
+/// a change is refused by [`check_write`].
+pub fn fill_code(spec: &mut EndpointSpec, replacing: Option<&Endpoint>) {
+    if spec.code.is_some() {
+        return;
+    }
+    spec.code = match replacing.and_then(|cur| cur.spec.code.clone()) {
+        Some(code) => Some(code),
+        None => Some(crate::name::EndpointCode::from_name(&spec.name)),
+    };
 }
 
 /// In-memory [`EndpointStore`].
@@ -326,8 +358,9 @@ impl EndpointStore for MemoryEndpointStore {
         Ok(g.live_index(name).map(|i| g.endpoints[i].clone()))
     }
 
-    async fn create(&self, spec: EndpointSpec, actor: &Actor) -> Result<Endpoint, StoreError> {
+    async fn create(&self, mut spec: EndpointSpec, actor: &Actor) -> Result<Endpoint, StoreError> {
         let mut g = self.inner.lock().expect("store lock");
+        fill_code(&mut spec, None);
         check_write(&spec, &g.live(), None, actor)?;
         let now = Utc::now();
         let e = Endpoint {
@@ -348,7 +381,7 @@ impl EndpointStore for MemoryEndpointStore {
         &self,
         name: &str,
         expected_revision: u64,
-        spec: EndpointSpec,
+        mut spec: EndpointSpec,
         actor: &Actor,
     ) -> Result<Endpoint, StoreError> {
         let mut g = self.inner.lock().expect("store lock");
@@ -361,6 +394,7 @@ impl EndpointStore for MemoryEndpointStore {
                 current: cur.revision,
             });
         }
+        fill_code(&mut spec, Some(&cur));
         check_write(&spec, &g.live(), Some(&cur), actor)?;
         let e = Endpoint {
             revision: cur.revision + 1,
@@ -393,6 +427,7 @@ impl EndpointStore for MemoryEndpointStore {
         }
         let mut spec = cur.spec.clone();
         spec.status = status;
+        fill_code(&mut spec, Some(&cur));
         check_write(&spec, &g.live(), Some(&cur), actor)?;
         let e = Endpoint {
             revision: cur.revision + 1,

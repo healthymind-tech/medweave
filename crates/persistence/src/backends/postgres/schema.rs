@@ -81,7 +81,15 @@ pub const FORK_MIGRATIONS: &[&str] = &[
     FORK_IDP_ACCOUNTS,
     FORK_BULK_MANIFEST_ATTEMPTS,
     FORK_DROP_QUANTITY_HIGH_INDEXES,
+    FORK_CONSOLE_SYSTEM_ROLES,
 ];
+
+/// FHIR server manager, user and permission phase 1: console accounts get a
+/// **system role** (`user`, `auditor`, `system-admin`) instead of the global
+/// `viewer`/`editor`/`admin`, and every endpoint an immutable group `code`.
+/// The console access line owns `hm-0070`…`hm-0079`. See
+/// [`fork_console_system_roles`] for the mapping.
+pub const FORK_CONSOLE_SYSTEM_ROLES: &str = "hm-0070-console-system-roles";
 
 /// Drops upstream v56's `idx_search_quantity_high` and
 /// `idx_search_quantity_canonical_high` (#2602), which hold every quantity
@@ -489,6 +497,7 @@ async fn run_fork_migrations(client: &mut deadpool_postgres::Client) -> StorageR
             // the same idempotent step, so it is a no-op after the ladder.
             FORK_BULK_MANIFEST_ATTEMPTS => migrate_v56_to_v57(client).await?,
             FORK_DROP_QUANTITY_HIGH_INDEXES => fork_drop_quantity_high_indexes(client).await?,
+            FORK_CONSOLE_SYSTEM_ROLES => fork_console_system_roles(client).await?,
             other => return Err(pg_error(format!("Unknown fork migration: {other}"))),
         }
         client
@@ -5855,6 +5864,109 @@ async fn fork_console_auth(client: &deadpool_postgres::Client) -> StorageResult<
         )
         .await
         .map_err(|e| pg_error(format!("Fork migration {FORK_CONSOLE_AUTH} failed: {e}")))
+}
+
+/// SQL of fork migration [`FORK_CONSOLE_SYSTEM_ROLES`] (idempotent).
+///
+/// Accounts, mapped so that **nothing escalates**:
+///
+/// | before (global role) | after (system role) | why |
+/// |---|---|---|
+/// | `admin` | `system-admin` | the same powers (users, endpoints, settings, every endpoint) |
+/// | `viewer` | `auditor` | the same: read-only on every endpoint |
+/// | `editor` | `auditor` | **downgraded**: read-only on every endpoint. "Edit every endpoint, now and future" is not carried over; a system-admin grants edit per endpoint with a binding. Per-endpoint bindings the account already had are kept (they still add to the auditor's read access). |
+///
+/// The revision of every remapped account is bumped, so its live sessions
+/// re-read the role on their next request. The CHECK constraint then
+/// accepts only the new values (an unknown role can no longer be stored).
+///
+/// Endpoints: every endpoint that is not deleted gets `spec.code` = its
+/// name when it has none, and a partial unique index keeps codes unique
+/// among the endpoints that are not deleted (the same rule as names).
+pub const FORK_CONSOLE_SYSTEM_ROLES_SQL: &str = r#"
+DO $$
+DECLARE c RECORD;
+BEGIN
+    FOR c IN
+        SELECT conname FROM pg_constraint
+         WHERE conrelid = 'hfs_console_users'::regclass
+           AND contype = 'c'
+           AND pg_get_constraintdef(oid) LIKE '%role%'
+    LOOP
+        EXECUTE format('ALTER TABLE hfs_console_users DROP CONSTRAINT %I', c.conname);
+    END LOOP;
+END
+$$;
+UPDATE hfs_console_users
+   SET role = CASE role
+                  WHEN 'admin'  THEN 'system-admin'
+                  WHEN 'viewer' THEN 'auditor'
+                  WHEN 'editor' THEN 'auditor'
+              END,
+       revision = revision + 1,
+       updated_at = NOW()
+ WHERE role IN ('admin', 'viewer', 'editor');
+ALTER TABLE hfs_console_users
+    ADD CONSTRAINT hfs_console_users_role_check
+    CHECK (role IN ('user', 'auditor', 'system-admin'));
+
+UPDATE hfs_endpoints
+   SET spec = jsonb_set(spec, '{code}', to_jsonb(name))
+ WHERE status <> 'deleted' AND NOT (spec ? 'code');
+CREATE UNIQUE INDEX IF NOT EXISTS uq_hfs_endpoints_code
+    ON hfs_endpoints ((spec->>'code')) WHERE status <> 'deleted';
+"#;
+
+/// Fork migration `hm-0070-console-system-roles` ([`FORK_CONSOLE_SYSTEM_ROLES_SQL`]),
+/// in one transaction. The accounts downgraded from `editor` are logged at
+/// `WARN` and listed in `hm_schema_migrations.note`, so an operator can
+/// grant them per-endpoint edit rights again.
+async fn fork_console_system_roles(client: &mut deadpool_postgres::Client) -> StorageResult<()> {
+    let fail = |e: tokio_postgres::Error| {
+        pg_error(format!(
+            "Fork migration {FORK_CONSOLE_SYSTEM_ROLES} failed: {e}"
+        ))
+    };
+    let tx = client.transaction().await.map_err(fail)?;
+    let editors: Vec<String> = tx
+        .query(
+            "SELECT username FROM hfs_console_users WHERE role = 'editor' ORDER BY lower(username)",
+            &[],
+        )
+        .await
+        .map_err(fail)?
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    tx.batch_execute(FORK_CONSOLE_SYSTEM_ROLES_SQL)
+        .await
+        .map_err(fail)?;
+    let note = if editors.is_empty() {
+        "console roles: admin->system-admin, viewer->auditor; no editor accounts".to_string()
+    } else {
+        format!(
+            "console roles: admin->system-admin, viewer->auditor, editor->auditor (read-only; \
+             re-grant edit per endpoint): {}",
+            editors.join(", ")
+        )
+    };
+    tx.execute(
+        "INSERT INTO hm_schema_migrations (name, note) VALUES ($1, $2)
+         ON CONFLICT (name) DO UPDATE SET note = EXCLUDED.note",
+        &[&FORK_CONSOLE_SYSTEM_ROLES, &note],
+    )
+    .await
+    .map_err(fail)?;
+    tx.commit().await.map_err(fail)?;
+    if !editors.is_empty() {
+        tracing::warn!(
+            accounts = %editors.join(", "),
+            "console accounts with the former global editor role are now auditors \
+             (read-only on every endpoint); grant edit per endpoint with a role binding \
+             (Settings > Users)"
+        );
+    }
+    Ok(())
 }
 
 /// SQL of fork migration [`FORK_IDP_CORE`]. Every statement is idempotent.

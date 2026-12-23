@@ -181,6 +181,57 @@ impl<'de> Deserialize<'de> for EndpointName {
     }
 }
 
+/// An endpoint's **group code**: an immutable, unique slug, separate from
+/// the display name (which may change) and from the URL path (which may
+/// move). Identity-provider groups refer to it (phase 3 maps
+/// `/medweave/{code}/{role}`), so renaming an endpoint never breaks a
+/// mapping.
+///
+/// Grammar: the name grammar (`^[a-z][a-z0-9-]{0,62}$`, no trailing `-`)
+/// without the reserved list — a code is never a URL segment. Unique among
+/// the endpoints that are not deleted; it cannot change after creation.
+/// Endpoints created before codes existed got their name as code (fork
+/// migration `hm-0070-console-system-roles`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EndpointCode(String);
+
+impl EndpointCode {
+    /// Parses a code (grammar only).
+    pub fn parse(s: &str) -> Result<Self, SegmentError> {
+        check_segment_grammar(s)?;
+        Ok(Self(s.to_string()))
+    }
+
+    /// The code an endpoint created without one gets: its name.
+    pub fn from_name(name: &EndpointName) -> Self {
+        Self(name.as_str().to_string())
+    }
+
+    /// The code as a string.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for EndpointCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Serialize for EndpointCode {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for EndpointCode {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(d)?;
+        EndpointCode::parse(&raw).map_err(|e| serde::de::Error::custom(format!("code: {e}")))
+    }
+}
+
 /// The URL path segment an endpoint is served at, or the empty path of the
 /// default endpoint. Unlike the name it may change (a rename of the public
 /// URL); the routing snapshot picks the change up on its next reload.

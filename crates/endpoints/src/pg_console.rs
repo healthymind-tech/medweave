@@ -1,13 +1,15 @@
 //! PostgreSQL [`ConsoleStore`] (package P3, feature `postgres`).
 //!
-//! Tables come from fork migration `hm-0009-console-auth`
+//! Tables come from fork migrations `hm-0009-console-auth` and
+//! `hm-0070-console-system-roles` (system roles, endpoint group codes)
 //! (`crates/persistence/src/backends/postgres/schema.rs`):
 //! `hfs_console_settings` (one row, id 1), `hfs_console_users`,
 //! `hfs_console_role_bindings` (endpoint by id, FK to `hfs_endpoints`). Their
 //! statement triggers bump `hfs_config_epochs('console')`, so every instance
 //! learns of a change.
 //!
-//! Every write is a compare-and-set on `revision`; the "last enabled admin"
+//! Every write is a compare-and-set on `revision`; the "last enabled
+//! system-admin"
 //! rule is checked inside the writing transaction under a transaction-scoped
 //! advisory lock, so two concurrent demotions cannot both succeed.
 
@@ -18,6 +20,7 @@ use chrono::{DateTime, Utc};
 
 use crate::console::{
     ConsoleAuthSettings, ConsoleRole, ConsoleStore, ConsoleStoreError, ConsoleUser, RoleBinding,
+    SystemRole,
 };
 
 /// Serializes last-admin checks across instances ("HMCONADM").
@@ -37,7 +40,8 @@ fn user_from_row(row: &tokio_postgres::Row) -> Result<ConsoleUser, ConsoleStoreE
         username: row.get(1),
         display_name: row.get(2),
         email: row.get(3),
-        role: ConsoleRole::parse(&role)
+        // Unknown roles deny: the account is unreadable, so it cannot sign in.
+        role: SystemRole::parse(&role)
             .ok_or_else(|| unavailable(format!("stored role {role:?} is unknown")))?,
         password_hash: row.get(5),
         disabled: row.get(6),
@@ -76,8 +80,9 @@ impl PgConsoleStore {
     }
 }
 
-/// Refuses a change that leaves no enabled admin. `excluding` is the user
-/// being changed; `still_admin` whether it stays an enabled admin.
+/// Refuses a change that leaves no enabled system-admin. `excluding` is the
+/// user being changed; `still_admin` whether it stays an enabled
+/// system-admin.
 async fn check_last_admin(
     tx: &deadpool_postgres::Transaction<'_>,
     excluding: &str,
@@ -93,9 +98,9 @@ async fn check_last_admin(
         .query_one(
             "SELECT
                (SELECT COUNT(*) FROM hfs_console_users
-                 WHERE role = 'admin' AND NOT disabled AND id <> $1),
+                 WHERE role = 'system-admin' AND NOT disabled AND id <> $1),
                (SELECT COUNT(*) FROM hfs_console_users
-                 WHERE id = $1 AND role = 'admin' AND NOT disabled)",
+                 WHERE id = $1 AND role = 'system-admin' AND NOT disabled)",
             &[&excluding],
         )
         .await
@@ -104,7 +109,7 @@ async fn check_last_admin(
     let was_admin: i64 = row.get(1);
     if was_admin > 0 && others == 0 {
         return Err(ConsoleStoreError::Forbidden(
-            "the last enabled admin account cannot be disabled, demoted or deleted".into(),
+            "the last enabled system-admin account cannot be disabled, demoted or deleted".into(),
         ));
     }
     Ok(())
@@ -280,7 +285,7 @@ impl ConsoleStore for PgConsoleStore {
         check_last_admin(
             &tx,
             &user.id,
-            user.role == ConsoleRole::Admin && !user.disabled,
+            user.role == SystemRole::SystemAdmin && !user.disabled,
         )
         .await?;
         let row = tx

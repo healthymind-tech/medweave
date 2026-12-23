@@ -3,7 +3,7 @@
 //! The console (`/ui`, and through its session cookie the browser's own
 //! calls to the FHIR and admin APIs) has three modes ([`ConsoleAuthMode`]):
 //!
-//! * `none` — no sign-in; visitors get `anonymous_role` (default viewer).
+//! * `none` — no sign-in; visitors get `anonymous_role` (default auditor).
 //!   Administrative pages still need the break-glass administrator
 //!   (`HFS_ADMIN_PASSWORD`) — fail closed as today.
 //! * `oidc` — Authorization Code + PKCE against any OpenID Connect IdP
@@ -15,6 +15,21 @@
 //! break-glass administrator (`HFS_ADMIN_PASSWORD`) can always sign in on
 //! `/ui/login?local=1` unless `break_glass` is turned off, so a broken IdP
 //! configuration never locks the operator out.
+//!
+//! # Roles: two axes (phase 1 of the user and permission design)
+//!
+//! * [`SystemRole`] — what a user may do with the platform as a whole:
+//!   `system-admin` (users, endpoints, console settings; full access to
+//!   every endpoint), `auditor` (read-only on every endpoint) or `user`
+//!   (nothing by default).
+//! * [`ConsoleRole`] — the **server role** a user holds on one endpoint
+//!   (`viewer < editor < admin`), from a per-endpoint binding
+//!   (`hfs_console_role_bindings`).
+//!
+//! The effective role on an endpoint ([`ConsolePrincipal::role_for`]) is
+//! `admin` for a system-admin; otherwise the higher of the binding and (for
+//! an auditor) `viewer`; otherwise **none** — the endpoint does not exist
+//! for that user (every surface answers `404`).
 //!
 //! Settings live in `hfs_console_settings` (fork migration
 //! `hm-0009-console-auth`), editable by admins in the console; environment
@@ -44,15 +59,22 @@ pub enum ConsoleAuthMode {
     Local,
 }
 
-/// Console role, ordered by power (`Viewer < Editor < Admin`).
+/// Server role on one endpoint, ordered by power (`Viewer < Editor < Admin`).
+///
+/// Held per endpoint through a role binding; a [`SystemRole`] adds an
+/// implicit one (system-admin: admin everywhere; auditor: viewer
+/// everywhere). There is deliberately no "none" variant: no role on an
+/// endpoint is `None` from [`ConsolePrincipal::role_for`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConsoleRole {
-    /// Browse endpoints, data, config (secrets never shown), jobs, audit.
+    /// Browse the endpoint's data, config (secrets never shown), jobs, audit.
     Viewer,
     /// Viewer + write FHIR data through the console (editor, batch, imports).
     Editor,
-    /// Everything: endpoints, auth, users, packages, sync, purge.
+    /// Editor + the endpoint's own settings and operations (security,
+    /// validation, terminology, sync, purge, reindex). Never server-wide
+    /// administration: that needs [`SystemRole::SystemAdmin`].
     Admin,
 }
 
@@ -94,31 +116,129 @@ impl ConsoleRole {
     }
 }
 
+/// System role: what a console user may do with the platform as a whole
+/// (ordered `User < Auditor < SystemAdmin`).
+///
+/// Stored as `user`, `auditor`, `system-admin`. The pre-phase-1 global
+/// roles are still **read** (sessions, settings JSON and claim mappings
+/// written by older versions) and mapped so that nothing escalates — see
+/// [`SystemRole::parse_legacy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SystemRole {
+    /// No platform role: only the endpoints the user is bound to.
+    User,
+    /// Read-only on every endpoint (the former global "viewer").
+    Auditor,
+    /// Manages users, endpoints and console settings; admin everywhere.
+    SystemAdmin,
+}
+
+impl SystemRole {
+    /// Every system role, weakest first.
+    pub const ALL: [SystemRole; 3] = [
+        SystemRole::User,
+        SystemRole::Auditor,
+        SystemRole::SystemAdmin,
+    ];
+
+    /// Column / JSON value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SystemRole::User => "user",
+            SystemRole::Auditor => "auditor",
+            SystemRole::SystemAdmin => "system-admin",
+        }
+    }
+
+    /// Parses a current value (`user`, `auditor`, `system-admin`) only.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "user" => Some(SystemRole::User),
+            "auditor" => Some(SystemRole::Auditor),
+            "system-admin" => Some(SystemRole::SystemAdmin),
+            _ => None,
+        }
+    }
+
+    /// Parses a current value, or a pre-phase-1 global role mapped without
+    /// escalation (fork migration `hm-0070-console-system-roles` applies the
+    /// same mapping to stored accounts):
+    ///
+    /// | legacy global role | system role |
+    /// |---|---|
+    /// | `admin` | `system-admin` |
+    /// | `viewer` | `auditor` |
+    /// | `editor` | `auditor` — read-only everywhere: the former "edit every endpoint" is **not** carried over; grant edit per endpoint with a binding |
+    ///
+    /// Anything else is `None` (unknown roles deny).
+    pub fn parse_legacy(s: &str) -> Option<Self> {
+        Self::parse(s).or(match s {
+            "admin" => Some(SystemRole::SystemAdmin),
+            "viewer" | "editor" => Some(SystemRole::Auditor),
+            _ => None,
+        })
+    }
+
+    /// The server role this system role implies on **every** endpoint
+    /// (`None` for `user`).
+    pub fn implied_server_role(self) -> Option<ConsoleRole> {
+        match self {
+            SystemRole::User => None,
+            SystemRole::Auditor => Some(ConsoleRole::Viewer),
+            SystemRole::SystemAdmin => Some(ConsoleRole::Admin),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SystemRole {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(d)?;
+        SystemRole::parse_legacy(&raw).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unknown system role {raw:?} (expected user, auditor or system-admin)"
+            ))
+        })
+    }
+}
+
+impl std::fmt::Display for SystemRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Issuer stamped on principals derived from a console session.
 pub const CONSOLE_ISSUER: &str = "urn:helios:console";
 
-/// Maps IdP claim values to roles; the highest matching role wins.
+/// Maps IdP claim values to a [`SystemRole`]; the highest matching role
+/// wins. The JSON keys predate the two-axis model and are kept so stored
+/// settings and `HFS_CONSOLE_OIDC_*_VALUES` keep working:
+///
+/// * `admin` → `system-admin`;
+/// * `viewer` → `auditor`;
+/// * `editor` → `auditor` (deprecated: there is no global editor any more;
+///   edit rights are granted per endpoint).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RoleMapping {
-    /// Claim values granting admin (e.g. `hfs-admin`).
+    /// Claim values granting system-admin (e.g. `hfs-admin`).
     pub admin: Vec<String>,
-    /// Claim values granting editor.
+    /// Claim values granting auditor (deprecated alias of `viewer`).
     pub editor: Vec<String>,
-    /// Claim values granting viewer.
+    /// Claim values granting auditor.
     pub viewer: Vec<String>,
 }
 
 impl RoleMapping {
-    /// The highest role any of `values` maps to, else `default`.
-    pub fn resolve(&self, values: &[String], default: Option<ConsoleRole>) -> Option<ConsoleRole> {
+    /// The highest system role any of `values` maps to, else `default`
+    /// (`None` = the user is refused).
+    pub fn resolve(&self, values: &[String], default: Option<SystemRole>) -> Option<SystemRole> {
         let has = |list: &Vec<String>| values.iter().any(|v| list.contains(v));
         if has(&self.admin) {
-            Some(ConsoleRole::Admin)
-        } else if has(&self.editor) {
-            Some(ConsoleRole::Editor)
-        } else if has(&self.viewer) {
-            Some(ConsoleRole::Viewer)
+            Some(SystemRole::SystemAdmin)
+        } else if has(&self.editor) || has(&self.viewer) {
+            Some(SystemRole::Auditor)
         } else {
             default
         }
@@ -177,10 +297,18 @@ pub struct OidcClientSettings {
     /// Claim value → role.
     #[serde(default)]
     pub role_mapping: RoleMapping,
-    /// Role of a signed-in user no mapping matches; `None` = refused
-    /// ("you have no access to this console").
-    #[serde(default)]
-    pub default_role: Option<ConsoleRole>,
+    /// System role of a signed-in user no mapping matches; `None` = refused
+    /// ("you have no access to this console"). Default `user`: the user
+    /// signs in but sees no endpoint until bound to one
+    /// (`HFS_CONSOLE_OIDC_DEFAULT_ROLE`). Settings saved by older versions
+    /// with an explicit `null` keep refusing.
+    #[serde(default = "default_oidc_default_role")]
+    pub default_role: Option<SystemRole>,
+}
+
+/// The default of [`OidcClientSettings::default_role`]: `user`.
+pub fn default_oidc_default_role() -> Option<SystemRole> {
+    Some(SystemRole::User)
 }
 
 fn default_oidc_scopes() -> String {
@@ -219,10 +347,10 @@ impl Default for LocalAuthSettings {
 pub struct ConsoleAuthSettings {
     /// Mode.
     pub mode: ConsoleAuthMode,
-    /// Role of visitors in `none` mode (`None` = no access without the
-    /// break-glass sign-in). Never `admin` unless
+    /// System role of visitors in `none` mode (`None` = no access without
+    /// the break-glass sign-in). Never `system-admin` unless
     /// `HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN=true` (development only).
-    pub anonymous_role: Option<ConsoleRole>,
+    pub anonymous_role: Option<SystemRole>,
     /// OIDC client (`oidc` mode).
     pub oidc: Option<OidcClientSettings>,
     /// Local account policy (`local` mode).
@@ -242,7 +370,7 @@ impl Default for ConsoleAuthSettings {
     fn default() -> Self {
         Self {
             mode: ConsoleAuthMode::None,
-            anonymous_role: Some(ConsoleRole::Viewer),
+            anonymous_role: Some(SystemRole::Auditor),
             oidc: None,
             local: LocalAuthSettings::default(),
             session_idle_minutes: 480,
@@ -269,8 +397,8 @@ pub struct ConsoleUser {
     /// E-mail.
     #[serde(default)]
     pub email: Option<String>,
-    /// Global role.
-    pub role: ConsoleRole,
+    /// System role.
+    pub role: SystemRole,
     /// Disabled accounts cannot sign in; their sessions end within 10 s.
     #[serde(default)]
     pub disabled: bool,
@@ -313,12 +441,13 @@ pub struct ConsolePrincipal {
     pub subject: String,
     /// For the account menu.
     pub display_name: String,
-    /// Global role.
-    pub role: ConsoleRole,
-    /// Per-endpoint role bindings (endpoint name → role). A binding
-    /// replaces the global role on that endpoint (it may raise or lower it);
-    /// server-wide administration (endpoints, users, console settings)
-    /// always needs the global admin role.
+    /// System role.
+    pub role: SystemRole,
+    /// Per-endpoint server roles (endpoint name → role) from role bindings.
+    /// They only ever **add** to what the system role implies
+    /// ([`role_for`](Self::role_for)); server-wide administration
+    /// (endpoints, users, console settings) always needs
+    /// [`SystemRole::SystemAdmin`].
     #[serde(default)]
     pub endpoint_roles: BTreeMap<String, ConsoleRole>,
     /// How.
@@ -326,17 +455,42 @@ pub struct ConsolePrincipal {
 }
 
 impl ConsolePrincipal {
-    /// The role on `endpoint`.
-    pub fn role_for(&self, endpoint: &str) -> ConsoleRole {
-        self.endpoint_roles
-            .get(endpoint)
-            .copied()
-            .unwrap_or(self.role)
+    /// The effective server role on `endpoint`: `admin` for a system-admin;
+    /// otherwise the higher of the endpoint's binding and the auditor's
+    /// implied `viewer`; otherwise `None` — the endpoint is invisible to
+    /// this principal and every surface answers `404`.
+    pub fn role_for(&self, endpoint: &str) -> Option<ConsoleRole> {
+        let implied = self.role.implied_server_role();
+        if self.role == SystemRole::SystemAdmin {
+            return implied;
+        }
+        let bound = self.endpoint_roles.get(endpoint).copied();
+        match (bound, implied) {
+            (Some(b), Some(i)) => Some(b.max(i)),
+            (b, i) => b.or(i),
+        }
     }
 
-    /// Whether this principal may change server configuration.
-    pub fn is_admin(&self) -> bool {
-        self.role == ConsoleRole::Admin
+    /// Whether `endpoint` exists for this principal (any server role on it).
+    pub fn can_see(&self, endpoint: &str) -> bool {
+        self.role_for(endpoint).is_some()
+    }
+
+    /// Whether this principal holds at least `need` on `endpoint`.
+    pub fn has_on(&self, endpoint: &str, need: ConsoleRole) -> bool {
+        self.role_for(endpoint).is_some_and(|r| r >= need)
+    }
+
+    /// Whether this principal may change server configuration (users,
+    /// endpoints, console settings): a system-admin.
+    pub fn is_system_admin(&self) -> bool {
+        self.role == SystemRole::SystemAdmin
+    }
+
+    /// Whether every endpoint is visible to this principal without a
+    /// binding (auditor or system-admin).
+    pub fn sees_every_endpoint(&self) -> bool {
+        self.role >= SystemRole::Auditor
     }
 }
 
@@ -379,7 +533,7 @@ pub enum ConsoleStoreError {
     /// `409`.
     #[error("username {0:?} is taken")]
     DuplicateUsername(String),
-    /// `409`: e.g. demoting or disabling the last enabled admin.
+    /// `409`: e.g. demoting or disabling the last enabled system-admin.
     #[error("{0}")]
     Forbidden(String),
     /// `503`.
@@ -407,17 +561,18 @@ pub trait ConsoleStore: Send + Sync {
     /// Creates a user (id, revision, timestamps assigned by the store).
     async fn create_user(&self, user: ConsoleUser) -> Result<ConsoleUser, ConsoleStoreError>;
     /// CAS update of profile, role, flags and (when `Some`) the hash.
-    /// Refuses to leave no enabled admin.
+    /// Refuses to leave no enabled system-admin.
     async fn update_user(
         &self,
         user: ConsoleUser,
         expected_revision: u64,
     ) -> Result<ConsoleUser, ConsoleStoreError>;
-    /// Deletes a user (same last-admin rule) and ends their sessions.
+    /// Deletes a user (same last-system-admin rule) and ends their sessions.
     async fn delete_user(&self, id: &str) -> Result<(), ConsoleStoreError>;
     /// Stamps `last_login_at`.
     async fn record_login(&self, id: &str, at: DateTime<Utc>) -> Result<(), ConsoleStoreError>;
-    /// Per-endpoint role bindings of a subject (endpoint name → role).
+    /// Per-endpoint role bindings of a subject (endpoint name → role). An
+    /// error must make the caller deny (no bindings), never allow.
     async fn endpoint_roles(
         &self,
         subject: &str,
@@ -512,14 +667,67 @@ mod tests {
         let v = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
             m.resolve(&v(&["staff", "hfs-admin"]), None),
-            Some(ConsoleRole::Admin)
+            Some(SystemRole::SystemAdmin)
         );
-        assert_eq!(m.resolve(&v(&["staff"]), None), Some(ConsoleRole::Viewer));
+        assert_eq!(m.resolve(&v(&["staff"]), None), Some(SystemRole::Auditor));
+        // The legacy editor mapping no longer grants edit anywhere.
+        assert_eq!(
+            m.resolve(&v(&["hfs-editor"]), None),
+            Some(SystemRole::Auditor)
+        );
         assert_eq!(m.resolve(&v(&["other"]), None), None);
         assert_eq!(
-            m.resolve(&v(&["other"]), Some(ConsoleRole::Viewer)),
-            Some(ConsoleRole::Viewer)
+            m.resolve(&v(&["other"]), Some(SystemRole::User)),
+            Some(SystemRole::User)
         );
+    }
+
+    #[test]
+    fn system_roles_parse_and_map_legacy_values_without_escalation() {
+        for r in SystemRole::ALL {
+            assert_eq!(SystemRole::parse(r.as_str()), Some(r));
+            assert_eq!(SystemRole::parse_legacy(r.as_str()), Some(r));
+            let json = serde_json::to_string(&r).unwrap();
+            assert_eq!(json, format!("\"{}\"", r.as_str()));
+            assert_eq!(serde_json::from_str::<SystemRole>(&json).unwrap(), r);
+        }
+        assert_eq!(SystemRole::parse("admin"), None);
+        assert_eq!(
+            SystemRole::parse_legacy("admin"),
+            Some(SystemRole::SystemAdmin)
+        );
+        assert_eq!(
+            SystemRole::parse_legacy("viewer"),
+            Some(SystemRole::Auditor)
+        );
+        assert_eq!(
+            SystemRole::parse_legacy("editor"),
+            Some(SystemRole::Auditor)
+        );
+        for bad in ["", "none", "Admin", "root", "system_admin"] {
+            assert_eq!(SystemRole::parse_legacy(bad), None, "{bad}");
+            assert!(serde_json::from_str::<SystemRole>(&format!("\"{bad}\"")).is_err());
+        }
+        assert!(SystemRole::User < SystemRole::Auditor);
+        assert!(SystemRole::Auditor < SystemRole::SystemAdmin);
+    }
+
+    #[test]
+    fn oidc_default_role_is_user_but_a_stored_null_keeps_refusing() {
+        let o: OidcClientSettings =
+            serde_json::from_value(serde_json::json!({"issuer": "https://i", "clientId": "c"}))
+                .unwrap();
+        assert_eq!(o.default_role, Some(SystemRole::User));
+        let o: OidcClientSettings = serde_json::from_value(
+            serde_json::json!({"issuer": "https://i", "clientId": "c", "defaultRole": null}),
+        )
+        .unwrap();
+        assert_eq!(o.default_role, None);
+        let o: OidcClientSettings = serde_json::from_value(
+            serde_json::json!({"issuer": "https://i", "clientId": "c", "defaultRole": "viewer"}),
+        )
+        .unwrap();
+        assert_eq!(o.default_role, Some(SystemRole::Auditor));
     }
 
     #[test]
@@ -538,19 +746,49 @@ mod tests {
         assert!(claim_values(&c, "missing.path").is_empty());
     }
 
+    /// The effective-role rule of the two-axis model, for every system role
+    /// × binding (none / viewer / editor / admin).
     #[test]
-    fn principal_endpoint_roles() {
-        let mut p = ConsolePrincipal {
-            subject: "local:bob".into(),
-            display_name: "Bob".into(),
-            role: ConsoleRole::Viewer,
-            endpoint_roles: BTreeMap::new(),
-            via: ConsoleVia::Local,
+    fn principal_effective_roles() {
+        use ConsoleRole::*;
+        let principal = |role: SystemRole, bound: Option<ConsoleRole>| {
+            let mut p = ConsolePrincipal {
+                subject: "local:bob".into(),
+                display_name: "Bob".into(),
+                role,
+                endpoint_roles: BTreeMap::new(),
+                via: ConsoleVia::Local,
+            };
+            if let Some(b) = bound {
+                p.endpoint_roles.insert("lab".into(), b);
+            }
+            p
         };
-        p.endpoint_roles.insert("lab".into(), ConsoleRole::Editor);
-        assert_eq!(p.role_for("lab"), ConsoleRole::Editor);
-        assert_eq!(p.role_for("twcore"), ConsoleRole::Viewer);
-        assert!(!p.is_admin());
+        let cases: &[(SystemRole, Option<ConsoleRole>, Option<ConsoleRole>)] = &[
+            (SystemRole::User, None, None),
+            (SystemRole::User, Some(Viewer), Some(Viewer)),
+            (SystemRole::User, Some(Editor), Some(Editor)),
+            (SystemRole::User, Some(Admin), Some(Admin)),
+            (SystemRole::Auditor, None, Some(Viewer)),
+            (SystemRole::Auditor, Some(Viewer), Some(Viewer)),
+            (SystemRole::Auditor, Some(Editor), Some(Editor)),
+            (SystemRole::Auditor, Some(Admin), Some(Admin)),
+            (SystemRole::SystemAdmin, None, Some(Admin)),
+            // A binding never lowers a system-admin.
+            (SystemRole::SystemAdmin, Some(Viewer), Some(Admin)),
+        ];
+        for (role, bound, want) in cases {
+            let p = principal(*role, *bound);
+            assert_eq!(p.role_for("lab"), *want, "{role} bound {bound:?}");
+            assert_eq!(p.can_see("lab"), want.is_some(), "{role} bound {bound:?}");
+            // Another endpoint: only what the system role implies.
+            assert_eq!(p.role_for("other"), role.implied_server_role());
+        }
+        let user = principal(SystemRole::User, Some(Admin));
+        assert!(!user.is_system_admin() && !user.sees_every_endpoint());
+        assert!(user.has_on("lab", Admin) && !user.has_on("other", Viewer));
+        assert!(principal(SystemRole::Auditor, None).sees_every_endpoint());
+        assert!(principal(SystemRole::SystemAdmin, None).is_system_admin());
     }
 
     #[test]
@@ -560,7 +798,7 @@ mod tests {
             username: "alice".into(),
             display_name: None,
             email: None,
-            role: ConsoleRole::Admin,
+            role: SystemRole::SystemAdmin,
             disabled: false,
             must_change_password: false,
             password_hash: Some("$argon2id$v=19$secret".into()),
@@ -577,7 +815,13 @@ mod tests {
     fn settings_defaults_are_todays_behaviour() {
         let s: ConsoleAuthSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(s.mode, ConsoleAuthMode::None);
-        assert_eq!(s.anonymous_role, Some(ConsoleRole::Viewer));
+        assert_eq!(s.anonymous_role, Some(SystemRole::Auditor));
+        // Settings stored by older versions keep their meaning.
+        let s: ConsoleAuthSettings = serde_json::from_str(r#"{"anonymousRole":"editor"}"#).unwrap();
+        assert_eq!(s.anonymous_role, Some(SystemRole::Auditor));
+        assert!(
+            serde_json::from_str::<ConsoleAuthSettings>(r#"{"anonymousRole":"root"}"#).is_err()
+        );
         assert!(s.break_glass);
     }
 }

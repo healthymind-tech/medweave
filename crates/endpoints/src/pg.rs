@@ -30,7 +30,9 @@ use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 
 use crate::model::{Endpoint, EndpointSpec, EndpointStatus};
 use crate::registry::EndpointRegistry;
-use crate::store::{Actor, ChangeKind, EndpointRevision, EndpointStore, StoreError, check_write};
+use crate::store::{
+    Actor, ChangeKind, EndpointRevision, EndpointStore, StoreError, check_write, fill_code,
+};
 
 /// Advisory lock serializing endpoint writes across instances ("HFS\0ENDP").
 pub const WRITE_LOCK_KEY: i64 = 0x4846_5300_454e_4450;
@@ -70,6 +72,8 @@ fn map_db_error(e: tokio_postgres::Error, spec: Option<&EndpointSpec>) -> StoreE
             ("path", spec.path.as_str().to_string())
         } else if constraint.ends_with("_tenant") {
             ("storage.tenantId", spec.storage.tenant_id().to_string())
+        } else if constraint.ends_with("_code") {
+            ("code", spec.code().to_string())
         } else {
             ("name", spec.name.as_str().to_string())
         };
@@ -219,7 +223,8 @@ impl PgEndpointStore {
                 current: cur.revision,
             });
         }
-        let spec = make_spec(&cur);
+        let mut spec = make_spec(&cur);
+        fill_code(&mut spec, Some(&cur));
         let refs: Vec<&Endpoint> = live.iter().collect();
         check_write(&spec, &refs, Some(&cur), actor)?;
         let now = Utc::now();
@@ -312,7 +317,8 @@ impl EndpointStore for PgEndpointStore {
         row.as_ref().map(row_to_endpoint).transpose()
     }
 
-    async fn create(&self, spec: EndpointSpec, actor: &Actor) -> Result<Endpoint, StoreError> {
+    async fn create(&self, mut spec: EndpointSpec, actor: &Actor) -> Result<Endpoint, StoreError> {
+        fill_code(&mut spec, None);
         let mut client = self.client().await?;
         let tx = client.transaction().await.map_err(unavailable)?;
         tx.execute("SELECT pg_advisory_xact_lock($1)", &[&WRITE_LOCK_KEY])
