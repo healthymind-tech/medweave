@@ -14,7 +14,9 @@ use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use helios_admin_auth::console::{ConsoleAuth, ConsoleError, NewUser, Resolved, UserPatch};
+use helios_admin_auth::console::{
+    ConsoleAuth, ConsoleError, NewUser, Resolved, UserPatch, local_subject,
+};
 use helios_endpoints::console::{ConsoleAuthMode, ConsoleRole, RoleBinding, SystemRole};
 
 use crate::account::{error_text, via_label};
@@ -248,12 +250,13 @@ async fn render(
     let binding_subjects: Vec<helios_ui_chrome::ds::Opt> = users
         .iter()
         .map(|u| {
-            let subject = format!("local:{}", u.username);
+            // The stored form of a local subject is lowercase.
+            let subject = local_subject(&u.username);
             helios_ui_chrome::ds::Opt::new(subject.clone(), subject)
         })
         .collect();
     let access_of = |username: &str| -> Vec<(String, String)> {
-        let subject = format!("local:{username}");
+        let subject = local_subject(username);
         bindings
             .iter()
             .filter(|b| b.subject == subject)
@@ -558,7 +561,7 @@ pub(crate) async fn delete(
         .map(|_| "console-users-deleted".to_string());
     if result.is_ok()
         && let (Some(store), Some(name)) = (crate::terminology_console::scope_bindings(), username)
-        && let Err(e) = store.remove(&format!("local:{name}")).await
+        && let Err(e) = store.remove(&local_subject(&name)).await
     {
         tracing::warn!(error = %e, "removing the terminology binding of a deleted user failed");
     }
@@ -600,10 +603,7 @@ pub(crate) async fn bind(
 ) -> Response {
     let ctx = ctx!(state, locale, rv, rt, console, resolved, csrf);
     let f = form(&body);
-    let subject = f
-        .get("subject")
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
+    let subject = normalized_subject(f.get("subject").map(String::as_str).unwrap_or_default());
     let endpoint = f
         .get("endpoint")
         .map(|s| s.trim().to_string())
@@ -615,7 +615,12 @@ pub(crate) async fn bind(
         && let Some(store) = crate::terminology_console::scope_bindings()
     {
         let result = match store.set(&subject, role, &actor(&ctx)).await {
-            Ok(()) => Ok("console-bindings-saved".to_string()),
+            Ok(()) => {
+                ctx.console
+                    .scope_binding_changed(&actor(&ctx), &subject, &endpoint, Some(role))
+                    .await;
+                Ok("console-bindings-saved".to_string())
+            }
             Err(e) => Err(ConsoleError::Unavailable(e)),
         };
         return outcome(&ctx, result, None).await;
@@ -627,6 +632,17 @@ pub(crate) async fn bind(
         .map_err(ConsoleError::from)
         .map(|_| "console-bindings-saved".to_string());
     outcome(&ctx, result, None).await
+}
+
+/// A binding subject as stored: trimmed, and a local account's username
+/// lowercased ([`local_subject`]), so `local:Alice` and `local:alice` are one
+/// subject (sessions resolve bindings by the lowercase form).
+fn normalized_subject(raw: &str) -> String {
+    let raw = raw.trim();
+    match raw.strip_prefix("local:") {
+        Some(username) => local_subject(username),
+        None => raw.to_string(),
+    }
 }
 
 /// `POST /ui/settings/bindings/delete` (form: `subject`, `endpoint`).
@@ -643,13 +659,21 @@ pub(crate) async fn unbind(
 ) -> Response {
     let ctx = ctx!(state, locale, rv, rt, console, resolved, csrf);
     let f = form(&body);
-    let subject = f.get("subject").cloned().unwrap_or_default();
-    let endpoint = f.get("endpoint").cloned().unwrap_or_default();
+    let subject = normalized_subject(f.get("subject").map(String::as_str).unwrap_or_default());
+    let endpoint = f
+        .get("endpoint")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
     if endpoint == crate::terminology_console::TERMINOLOGY_SCOPE
         && let Some(store) = crate::terminology_console::scope_bindings()
     {
         let result = match store.remove(&subject).await {
-            Ok(()) => Ok("console-bindings-saved".to_string()),
+            Ok(()) => {
+                ctx.console
+                    .scope_binding_changed(&actor(&ctx), &subject, &endpoint, None)
+                    .await;
+                Ok("console-bindings-saved".to_string())
+            }
             Err(e) => Err(ConsoleError::Unavailable(e)),
         };
         return outcome(&ctx, result, None).await;
@@ -661,4 +685,21 @@ pub(crate) async fn unbind(
         .map_err(ConsoleError::from)
         .map(|_| "console-bindings-saved".to_string());
     outcome(&ctx, result, None).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalized_subject;
+
+    /// Bindings are stored under the lowercase local subject sessions
+    /// resolve them by; other subjects are kept as given (trimmed).
+    #[test]
+    fn binding_subjects_are_normalized() {
+        assert_eq!(normalized_subject(" local:Alice "), "local:alice");
+        assert_eq!(normalized_subject("local:bob"), "local:bob");
+        assert_eq!(
+            normalized_subject("oidc:https://idp.example|Sub-1"),
+            "oidc:https://idp.example|Sub-1"
+        );
+    }
 }

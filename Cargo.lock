@@ -4167,6 +4167,7 @@ dependencies = [
  "helios-admin-auth",
  "helios-auth",
  "helios-endpoints",
+ "helios-env-switch",
  "helios-fhir",
  "helios-fhir-validator",
  "helios-hts-ui",

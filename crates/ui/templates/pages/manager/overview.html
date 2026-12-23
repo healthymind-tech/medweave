@@ -53,6 +53,8 @@
 {% block kpis %}
 {#- Server health as one quiet line that wraps (G1-11): icon/dot, label,
     value; a problem turns its icon amber or red. -#}
+{#- Auditors and system-admins only (platform information). -#}
+{% if !health.is_empty() %}
 {% call ds::card(id="health-strip", dense=true) %}
   {% call ds::card_body(true) %}
     <h2 class="ds-visually-hidden">{{ i18n.t("mgr-health-title") }}</h2>
@@ -63,6 +65,7 @@
     {% endcall %}
   {% endcall %}
 {% endcall %}
+{% endif %}
 {% endblock %}
 
 {% block after %}

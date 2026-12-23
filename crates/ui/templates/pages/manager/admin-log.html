@@ -1,0 +1,37 @@
+{% extends "ds/pages/list.html" %}
+{% import "partials/components.html" as ui %}
+{% import "ds/macros.html" as ds %}
+{#- The administration trail (console sign-in and accounts, role bindings,
+    endpoint administration, sync jobs), newest first. Auditors and
+    system-admins only; kept in a tenant no FHIR endpoint serves. -#}
+{% block title %}{{ i18n.t("mgr-nav-admin-log") }} — {{ i18n.t("app-short-name") }}{% endblock %}
+{% block head_context %}{% include "partials/shell/context.html" %}{% endblock %}
+{% block head_title %}{{ i18n.t("mgr-nav-admin-log") }}{% endblock %}
+{% block head_sub %}{{ i18n.t("mgr-admin-log-lede") }}{% endblock %}
+
+{% block toolbar %}
+  {% call ds::card_head(i18n.t_arg("mgr-audit-latest", "count", rows.len())) %}{% endcall %}
+{% endblock %}
+
+{% block table %}
+  {% if !error.is_empty() %}
+  {% call ds::card_body() %}{% call ds::empty_state(i18n.t("mgr-audit-unavailable"), error.clone(), "alert") %}{% endcall %}{% endcall %}
+  {% else if rows.is_empty() %}
+  {% call ds::card_body() %}{% call ds::empty_state(i18n.t("mgr-audit-empty"), i18n.t("mgr-admin-log-empty"), "info") %}{% endcall %}{% endcall %}
+  {% else %}
+  {% let cols = [helios_ui_chrome::ds::Col::new(i18n.t("mgr-audit-col-time")), helios_ui_chrome::ds::Col::new(i18n.t("mgr-audit-col-event")), helios_ui_chrome::ds::Col::new(i18n.t("mgr-audit-col-entity")), helios_ui_chrome::ds::Col::new(i18n.t("mgr-audit-col-agent")), helios_ui_chrome::ds::Col::new(i18n.t("mgr-audit-col-outcome"))] %}
+  {% call ds::table(cols, i18n.t("mgr-nav-admin-log"), true, true) %}
+    {% for a in rows %}
+    <tr>
+      <td data-label="{{ i18n.t("mgr-audit-col-time") }}"><time class="ds-mono">{{ a.at }}</time></td>
+      <td data-label="{{ i18n.t("mgr-audit-col-event") }}">{{ self.kind_label(a) }}{% if !a.action_key.is_empty() %}<span class="ds-cell-sub">{{ i18n.t(a.action_key) }}</span>{% endif %}</td>
+      {% call ds::td_trunc(a.what, i18n.t("mgr-audit-col-entity"), true) %}{% endcall %}
+      {% call ds::td_trunc(a.agent, i18n.t("mgr-audit-col-agent")) %}{% endcall %}
+      <td data-label="{{ i18n.t("mgr-audit-col-outcome") }}">{% if a.outcome_ok %}{% call ds::badge("ok", i18n.t("mgr-outcome-ok")) %}{% endcall %}{% else %}{% call ds::badge("danger", i18n.t("mgr-outcome-failed"), "", a.outcome) %}{% endcall %}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  {% endcall %}
+  {% endif %}
+{% endblock %}
+
+{% block foot %}{% if !more_href.is_empty() %}<span></span>{% call ds::link_button(i18n.t("mgr-load-more"), more_href) %}{% endcall %}{% endif %}{% endblock %}

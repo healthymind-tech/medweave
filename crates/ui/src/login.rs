@@ -975,7 +975,13 @@ async fn denied(
                         ]
                         .contains(&need.as_str()) =>
                     {
-                        let label = i18n.t(&format!("mgr-role-{need}"));
+                        // `admin` is the server (endpoint) administrator,
+                        // not the system administrator: say so.
+                        let label = if need == "admin" {
+                            i18n.t("mgr-role-server-admin")
+                        } else {
+                            i18n.t(&format!("mgr-role-{need}"))
+                        };
                         i18n.t_arg("console-forbidden-text", "role", label)
                     }
                     _ => i18n.t("console-forbidden-direct"),

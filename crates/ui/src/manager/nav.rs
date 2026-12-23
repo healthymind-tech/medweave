@@ -254,6 +254,14 @@ fn builtin() -> Vec<NavItem> {
         ),
         item(
             Settings,
+            "admin-log",
+            "mgr-nav-admin-log",
+            "/ui/admin-log",
+            "activity",
+            30,
+        ),
+        item(
+            Settings,
             "account",
             "mgr-nav-account",
             "/ui/account",
@@ -295,7 +303,7 @@ fn builtin() -> Vec<NavItem> {
             "ep-config" | "ep-security" | "ep-validation" | "ep-terminology" => {
                 Some(("ep-settings", "mgr-nav-group-settings", "sliders"))
             }
-            "settings-auth" | "settings-users" | "tenants" => {
+            "settings-auth" | "settings-users" | "tenants" | "admin-log" => {
                 Some(("console-settings", "mgr-nav-group-console", "users"))
             }
             _ => None,

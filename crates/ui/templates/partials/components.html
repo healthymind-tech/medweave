@@ -290,7 +290,7 @@
   <span>{{ i18n.t(head.auth.key) }}{% if head.auth.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
   <span>{{ i18n.t(head.validation.key) }}{% if head.validation.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
   {% if head.env_managed %}<span class="ds-state ds-state--warn">{% call icon("lock") %}{% endcall %}{{ i18n.t("mgr-env-managed") }}</span>{% endif %}
-  {% if head.auth_off %}<span class="ds-state ds-state--warn" title="{{ i18n.t("mgr-auth-off-warning") }}">{% call icon("alert") %}{% endcall %}{{ i18n.t("mgr-auth-off-badge") }}</span>{% endif %}
+  {% if head.auth_off %}<span class="ds-state ds-state--warn" title="{{ i18n.t("mgr-auth-off-warning") }}">{% call icon("alert") %}{% endcall %}{{ i18n.t("mgr-auth-off-badge") }}</span>{% else if head.reads_open %}<span class="ds-state ds-state--warn" title="{{ i18n.t("mgr-auth-reads-open-warning") }}">{% call icon("alert") %}{% endcall %}{{ i18n.t("mgr-auth-reads-open-badge") }}</span>{% endif %}
   <span class="ds-page-meta__muted">r{{ head.revision }}&nbsp;·&nbsp;{{ i18n.t_arg("mgr-updated-at", "at", head.updated.clone()) }}{% if !head.updated_by.is_empty() %}&nbsp;·&nbsp;{{ head.updated_by }}{% endif %}</span>
 </div>
 {% endmacro %}
@@ -349,7 +349,7 @@
   <span>{{ i18n.t(head.auth.key) }}{% if head.auth.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
   <span>{{ i18n.t(head.validation.key) }}{% if head.validation.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
   {% if head.env_managed %}<span class="ds-state ds-state--warn">{% call icon("lock") %}{% endcall %}{{ i18n.t("mgr-env-managed") }}</span>{% endif %}
-  {% if head.auth_off %}<span class="ds-state ds-state--warn" title="{{ i18n.t("mgr-auth-off-warning") }}">{% call icon("alert") %}{% endcall %}{{ i18n.t("mgr-auth-off-badge") }}</span>{% endif %}
+  {% if head.auth_off %}<span class="ds-state ds-state--warn" title="{{ i18n.t("mgr-auth-off-warning") }}">{% call icon("alert") %}{% endcall %}{{ i18n.t("mgr-auth-off-badge") }}</span>{% else if head.reads_open %}<span class="ds-state ds-state--warn" title="{{ i18n.t("mgr-auth-reads-open-warning") }}">{% call icon("alert") %}{% endcall %}{{ i18n.t("mgr-auth-reads-open-badge") }}</span>{% endif %}
   <span class="ds-page-meta__muted">r{{ head.revision }}&nbsp;·&nbsp;{{ i18n.t_arg("mgr-updated-at", "at", head.updated.clone()) }}{% if !head.updated_by.is_empty() %}&nbsp;·&nbsp;{{ head.updated_by }}{% endif %}</span>
 </div>
 {% endmacro %}

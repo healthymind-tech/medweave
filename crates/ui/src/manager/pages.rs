@@ -41,6 +41,7 @@ pub(crate) fn routes() -> Router<WebState> {
         .route("/ui/e/{ep}/duplicate", get(duplicate_page).post(duplicate))
         .route("/ui/e/{ep}/sync", get(sync_page))
         .route("/ui/e/{ep}/audit", get(audit_page))
+        .route("/ui/admin-log", get(admin_log_page))
         .route("/ui/e/{ep}/history", get(history_page))
         .route("/ui/e/{ep}/subscriptions", get(to_data))
         .route("/ui/e/{ep}/bulk", get(to_data))
@@ -118,6 +119,9 @@ pub(crate) struct EpHeader {
     /// The FHIR API checks no credential (auth `off`, or inherited while
     /// the server's auth is off): console roles do not protect it.
     pub auth_off: bool,
+    /// The FHIR API reads anonymously (auth `write-protect`, set or
+    /// inherited): console roles do not protect its data from being read.
+    pub reads_open: bool,
     /// The requester administers the server: duplicate and delete are
     /// offered (a server admin manages the endpoint, never creates or
     /// deletes one).
@@ -129,6 +133,8 @@ impl EpHeader {
         Self {
             code: e.code().to_string(),
             auth_off: e.spec.auth.as_ref().map_or(env.auth_mode, |a| a.mode) == AuthMode::Off,
+            reads_open: e.spec.auth.as_ref().map_or(env.auth_mode, |a| a.mode)
+                == AuthMode::WriteProtect,
             system_admin: false,
             name: e.name().to_string(),
             display_name: e.spec.display_name.clone(),
@@ -559,7 +565,13 @@ pub(crate) async fn overview(
     // Only the endpoints this requester holds a role on; the others do not
     // exist for them (no card, no count, no health figure about them).
     let endpoints: Vec<Endpoint> = all.into_iter().filter(|e| c.sees(e.name())).collect();
-    let health = backend.health().await;
+    // Server health (database, terminology, instances, key ring, console)
+    // is platform information: auditors and system-admins only.
+    let health = if c.sees_all() {
+        health_tiles(&backend.health().await)
+    } else {
+        Vec::new()
+    };
     // Counts and stats for every endpoint concurrently: one slow tenant must
     // not serialize the page.
     let mut tasks = Vec::with_capacity(endpoints.len());
@@ -641,7 +653,7 @@ pub(crate) async fn overview(
         disabled,
         q: q.q,
         status_filter: q.status,
-        health: health_tiles(&health),
+        health,
         can_admin,
         flash_key,
         flash_arg,
@@ -1860,6 +1872,22 @@ pub(crate) async fn save_section(
         }
         return section_response(c, section, &e, &spec, errors, false, None, &others);
     }
+    // Opening the FHIR API to anonymous callers (auth off or write-protect,
+    // set or inherited) exposes data beyond the console's roles: the
+    // system-admin's decision, not a server admin's.
+    let mode = |s: &EndpointSpec| s.auth.as_ref().map_or(c.env.auth_mode, |a| a.mode);
+    let openness = |m: AuthMode| match m {
+        AuthMode::Full => 0,
+        AuthMode::WriteProtect => 1,
+        AuthMode::Off => 2,
+    };
+    if !c.system_admin && openness(mode(&spec)) > openness(mode(&e.spec)) {
+        errors.insert(
+            "auth.mode".into(),
+            c.i18n.t("mgr-auth-open-needs-system-admin"),
+        );
+        return section_response(c, section, &e, &spec, errors, false, None, &others);
+    }
     if let Some(blocked) = blocked {
         return section_response_full(
             c,
@@ -1895,16 +1923,10 @@ pub(crate) async fn save_section(
             err @ (BackendError::Invalid(_)
             | BackendError::Duplicate { .. }
             | BackendError::Forbidden(_)),
-        ) => section_response(
-            c,
-            section,
-            &e,
-            &spec,
-            err.field_errors(),
-            false,
-            None,
-            &others,
-        ),
+        ) => {
+            let errors = err.field_errors_for(|n| c.sees(n));
+            section_response(c, section, &e, &spec, errors, false, None, &others)
+        }
         Err(err) => unavailable(c, &err),
     }
 }
@@ -2220,6 +2242,79 @@ pub(crate) async fn audit_page(
         status: c.status,
         i18n: c.i18n,
         active_page: "ep-audit",
+    })
+}
+
+#[derive(Template)]
+#[template(path = "pages/manager/admin-log.html")]
+struct AdminLogPage {
+    status: Status,
+    i18n: I18n,
+    active_page: &'static str,
+    rows: Vec<AuditRow>,
+    error: String,
+    more_href: String,
+}
+
+impl AdminLogPage {
+    fn kind_label(&self, a: &AuditRow) -> String {
+        audit_label(&self.i18n, a)
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct AdminLogQuery {
+    #[serde(default)]
+    count: Option<u32>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+/// `GET /ui/admin-log` — the administration trail (console sign-in and
+/// accounts, role bindings, endpoint administration, sync jobs), newest
+/// first. Auditors and system-admins (the gate's rule); it lives in a tenant
+/// no endpoint serves, so endpoint audit pages never show it.
+pub(crate) async fn admin_log_page(
+    State(state): State<WebState>,
+    locale: RequestLocale,
+    rv: RequestVersion,
+    rt: RequestTenant,
+    Query(q): Query<AdminLogQuery>,
+) -> Response {
+    let c = ctx(&state, locale, rv, &rt);
+    // Defence in depth behind the gate: a user without a server-wide role.
+    if !c.sees_all() {
+        return forbidden(c);
+    }
+    let count = q.count.unwrap_or(50).clamp(10, 200);
+    let (rows, next, error) = match c.runtime.backend.admin_audit(count, q.cursor).await {
+        Ok((events, next)) => {
+            let bundle = serde_json::json!({
+                "entry": events
+                    .into_iter()
+                    .map(|r| serde_json::json!({ "resource": r }))
+                    .collect::<Vec<_>>(),
+            });
+            (audit_rows(&bundle), next, String::new())
+        }
+        Err(BackendError::NotImplemented) => {
+            (Vec::new(), None, c.i18n.t("mgr-admin-log-unavailable"))
+        }
+        Err(e) => (Vec::new(), None, format!("{e:?}")),
+    };
+    let more_href = next
+        .map(|n| {
+            let enc: String = form_urlencoded::byte_serialize(n.as_bytes()).collect();
+            format!("/ui/admin-log?count={count}&cursor={enc}")
+        })
+        .unwrap_or_default();
+    render(AdminLogPage {
+        rows,
+        error,
+        more_href,
+        status: c.status,
+        i18n: c.i18n,
+        active_page: "admin-log",
     })
 }
 
@@ -2712,7 +2807,7 @@ pub(crate) async fn create(
         }
         Err(err @ BackendError::Unavailable(_)) => unavailable(c, &err),
         Err(err) => {
-            let errors = err.field_errors();
+            let errors = err.field_errors_for(|n| c.sees(n));
             new_response(&state, c, nv, errors).await
         }
     }
@@ -3119,14 +3214,17 @@ pub(crate) async fn duplicate(
                 {
                     // The form has one name field: name = path = tenant.
                     let mut m = FieldErrors::new();
-                    m.insert(
-                        "name".into(),
+                    let message = if c.sees(&by) {
                         c.i18n
-                            .t_arg2("mgr-dup-tenant-in-use", "tenant", value, "endpoint", by),
-                    );
+                            .t_arg2("mgr-dup-tenant-in-use", "tenant", value, "endpoint", by)
+                    } else {
+                        c.i18n
+                            .t_arg("mgr-dup-tenant-in-use-hidden", "tenant", value)
+                    };
+                    m.insert("name".into(), message);
                     m
                 }
-                Err(err) => err.field_errors(),
+                Err(err) => err.field_errors_for(|n| c.sees(n)),
             }
         }
         Ok(_) => FieldErrors::new(),
