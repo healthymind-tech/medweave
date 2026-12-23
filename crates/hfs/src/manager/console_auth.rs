@@ -349,16 +349,14 @@ impl ConsoleAudit {
             A::Delete => AuditAction::Delete,
             A::Execute => AuditAction::Execute,
         };
-        // The trail's "Who" reads the agent's name and `who.display`: never
-        // leave them empty (the break-glass account and API callers come
-        // with a subject only).
-        let name = [event.actor_display.as_deref(), Some(event.actor.as_str())]
-            .into_iter()
-            .flatten()
-            .map(str::trim)
-            .find(|s| !s.is_empty())
-            .unwrap_or("unknown")
-            .to_string();
+        // The trail's "Who" reads the agent's name and `who.display`: the
+        // display name followed by the stable subject (`Name (local:alice)`),
+        // the subject alone without one — never empty, never only a name the
+        // actor chose.
+        let name = helios_rest::handlers::admin_endpoints::audit::who_label(
+            event.actor_display.as_deref(),
+            &event.actor,
+        );
         let mut b = helios_audit::AuditEventBuilder::new(self.source.clone())
             .action(action)
             .outcome(if event.success { "0" } else { "4" })
@@ -605,7 +603,7 @@ mod tests {
                     .display("Root")
                     .entity("ConsoleUser", "bob")
                     .detail("role", "auditor"),
-                "Root",
+                "Root (local:root)",
                 Some("user-updated"),
             ),
             (

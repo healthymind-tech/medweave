@@ -49,17 +49,44 @@ pub struct AdminEvent<'a> {
     pub details: Vec<(&'static str, String)>,
 }
 
-/// The name an admin event shows for `actor` (`agent.name` and
-/// `agent.who.display`): its display name, else its subject, never empty —
-/// the administration trail's "Who" column reads these, not the identifier.
+/// The "Who" an administration-trail event shows: the display `name`, which
+/// the actor (or its identity provider) controls, always followed by the
+/// stable `subject` — `Name (local:alice)`, `Name (oidc:{iss}|{sub})` —
+/// so nobody can pass for another account by picking its name. The subject
+/// alone when there is no name (or the name is the subject); never empty.
+pub fn who_label(name: Option<&str>, subject: &str) -> String {
+    let subject = subject.trim();
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    match (name, subject.is_empty()) {
+        (Some(n), false) if n != subject => format!("{n} ({subject})"),
+        (Some(n), _) => n.to_string(),
+        (None, false) => subject.to_string(),
+        (None, true) => "unknown".to_string(),
+    }
+}
+
+/// [`who_label`] of an [`Actor`] (`agent.name` and `agent.who.display`).
 pub fn actor_name(actor: &Actor) -> String {
-    [actor.display.as_deref(), Some(actor.subject.as_str())]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|s| !s.is_empty())
-        .unwrap_or("unknown")
-        .to_string()
+    who_label(actor.display.as_deref(), &actor.subject)
+}
+
+/// The `via` of a bearer caller acting through OAuth client `client`:
+/// `bearer;client={client}`. [`AdminAudit`] records the client as its own
+/// `client` detail (the actor is the token's user, never the client, which
+/// many users may share).
+pub fn bearer_via(client: Option<&str>) -> String {
+    match client.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) => format!("bearer;client={c}"),
+        None => "bearer".to_string(),
+    }
+}
+
+/// `(via, client)` of an actor's `via` (see [`bearer_via`]).
+fn split_via(via: &str) -> (&str, Option<&str>) {
+    match via.split_once(";client=") {
+        Some((v, c)) => (v, Some(c)),
+        None => (via, None),
+    }
 }
 
 impl AdminAudit {
@@ -89,8 +116,12 @@ impl AdminAudit {
             // events use it too).
             .event_code(helios_audit::balp::event_codes::APPLICATION_ACTIVITY)
             .agent(&actor.subject, Some(actor_name(actor)), true)
-            .agent_display(actor_name(actor), None)
-            .detail("via", actor.via.clone());
+            .agent_display(actor_name(actor), None);
+        let (via, client) = split_via(&actor.via);
+        b = b.detail("via", via.to_string());
+        if let Some(c) = client {
+            b = b.detail("client", c.to_string());
+        }
         if let Some(name) = event.endpoint {
             b = b.resource("Endpoint", name);
         }
@@ -140,12 +171,15 @@ impl AdminAudit {
             .outcome_desc(event.description.clone())
             .agent(&actor.subject, Some(actor_name(actor)), true)
             .agent_display(actor_name(actor), None)
-            .detail("via", actor.via.clone())
+            .detail("via", split_via(&actor.via).0.to_string())
             .detail("audit-operation", "purge")
             .detail("tenant", event.tenant.to_string())
             .detail("count", event.removed.to_string());
         if let Some(name) = event.endpoint {
             b = b.resource("Endpoint", name);
+        }
+        if let Some(c) = split_via(&actor.via).1 {
+            b = b.detail("client", c.to_string());
         }
         let built = b.tenant(self.tenant.clone()).build();
         match &self.sink {
@@ -188,6 +222,60 @@ pub(crate) mod tests {
         fn name(&self) -> &str {
             "capture"
         }
+    }
+
+    /// The trail's "Who" always carries the stable subject next to the
+    /// name the actor controls, and a bearer caller's OAuth client is a
+    /// detail of its own, not the actor.
+    #[tokio::test]
+    async fn who_carries_the_subject_and_the_client_is_a_detail() {
+        assert_eq!(
+            who_label(Some("Alice"), "local:alice"),
+            "Alice (local:alice)"
+        );
+        assert_eq!(
+            who_label(Some("admin"), "oidc:https://idp|42"),
+            "admin (oidc:https://idp|42)"
+        );
+        assert_eq!(who_label(Some("local:bob"), "local:bob"), "local:bob");
+        assert_eq!(who_label(None, "admin"), "admin");
+        assert_eq!(who_label(Some("  "), ""), "unknown");
+
+        let sink = Arc::new(CaptureSink::default());
+        let audit = AdminAudit::new(Some(sink.clone()), "Device/hfs", "default");
+        let actor = Actor {
+            subject: "token:https://idp|svc".into(),
+            display: Some("alice".into()),
+            via: bearer_via(Some("ops-client")),
+        };
+        audit
+            .record(
+                &actor,
+                AdminEvent {
+                    action: AuditAction::Update,
+                    outcome: "0",
+                    endpoint: Some("lab"),
+                    description: "updated".into(),
+                    details: vec![],
+                },
+            )
+            .await;
+        let events = sink.0.lock().unwrap();
+        let v = &events[0].1;
+        assert_eq!(
+            v["agent"][0]["who"]["display"], "alice (token:https://idp|svc)",
+            "{v}"
+        );
+        let details = v["entity"][0]["detail"].as_array().unwrap();
+        let detail = |k: &str| {
+            details
+                .iter()
+                .find(|d| d["type"] == k)
+                .and_then(|d| d["valueString"].as_str())
+                .map(str::to_string)
+        };
+        assert_eq!(detail("via").as_deref(), Some("bearer"), "{v}");
+        assert_eq!(detail("client").as_deref(), Some("ops-client"), "{v}");
     }
 
     #[tokio::test]

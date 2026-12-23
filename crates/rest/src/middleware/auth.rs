@@ -754,19 +754,17 @@ pub async fn admin_auth_middleware(
 }
 
 /// The audit agent of a console session: its subject under
-/// [`helios_endpoints::CONSOLE_ISSUER`], named by its display name (or the
-/// subject when it has none).
+/// [`helios_endpoints::CONSOLE_ISSUER`], shown as its display name followed
+/// by that subject (`Name (local:alice)`, the subject alone without one).
 fn console_audit_agent(p: &helios_endpoints::ConsolePrincipal) -> helios_audit::AuditAgent {
-    let display = p.display_name.trim();
     helios_audit::AuditAgent {
         subject: p.subject.clone(),
         issuer: Some(helios_endpoints::CONSOLE_ISSUER.to_string()),
         reference: None,
-        display: Some(if display.is_empty() {
-            p.subject.clone()
-        } else {
-            display.to_string()
-        }),
+        display: Some(crate::handlers::admin_endpoints::audit::who_label(
+            Some(&p.display_name),
+            &p.subject,
+        )),
     }
 }
 

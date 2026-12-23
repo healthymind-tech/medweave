@@ -70,8 +70,10 @@ pub(crate) fn sync_event(
     builder = if actor.is_empty() || actor == SYNC_DEVICE {
         builder.agent(SYNC_DEVICE, Some("HFS sync".into()), false)
     } else {
+        // The subject as the trail's "Who" too (`who.display`).
         builder
-            .agent(actor, None, true)
+            .agent(actor, Some(actor.to_string()), true)
+            .agent_display(actor, None)
             .secondary_agent(SYNC_DEVICE, Some("HFS sync".into()))
     };
     builder.build()

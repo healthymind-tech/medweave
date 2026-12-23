@@ -304,10 +304,16 @@ system-admins read it at **Administration log** (`/ui/admin-log`) or
 `GET /admin/audit` (FHIR searchset Bundle, `_count`, `cursor`).
 
 Every event names its actor in `agent.name` and `agent.who.display` (the
-**Who** column): the break-glass account, the local or OIDC subject (or the
-account's display name), or a bearer client (its `client_id`/`azp` claim,
-else its user name or subject). The subject is also kept in
-`agent.who.identifier`. Role-binding and account changes carry a readable
+**Who** column) as the display name followed by the stable subject, for
+example `Alice (local:alice)`, `Alice (oidc:{iss}|{sub})` or
+`ops-user (token:{iss}|{sub})`; the subject alone when there is no display
+name (the break-glass account shows as `admin`). A display name or an OIDC
+`name` claim is chosen by the user, so it is never shown without the
+subject. A bearer caller is the token's user (`preferred_username`, else
+`name`, then its `sub`), never its OAuth client: the client (`azp`, else
+`client_id`) is recorded as the event's `client` detail. The subject is
+also kept in `agent.who.identifier`, and the log appends it to the name of
+events recorded before this change. Role-binding and account changes carry a readable
 action in `subtype` (system `urn:helios:console:admin-action`):
 `role-binding-set`, `role-binding-removed`, `user-created`, `user-updated`
 (role or status changes), `user-deleted`, `user-password-reset`. Before,

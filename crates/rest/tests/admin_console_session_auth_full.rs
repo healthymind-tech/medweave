@@ -44,6 +44,7 @@ impl AuthProvider for StubProvider {
         }
         let mut claims = serde_json::Map::new();
         claims.insert("client_id".into(), json!("ops-client"));
+        claims.insert("preferred_username".into(), json!("ops-user"));
         Ok(Principal {
             subject: "svc".to_string(),
             issuer: "https://idp.example.com".to_string(),
@@ -451,8 +452,9 @@ async fn console_sessions_use_the_admin_api_under_full_auth() {
     let (st, o) = call(&s, Some(&admin), Method::GET, "/Patient", None, false).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED, "{o}");
 
-    // Every endpoint-administration event (DICOM 110100) names its actor —
-    // the console users and the bearer client.
+    // Every endpoint-administration event (DICOM 110100) names its actor
+    // by the stable subject (with the name, when there is one) — the console
+    // users and the bearer token's user; the OAuth client is a detail.
     let events = sink.0.lock().unwrap().clone();
     let admin_events: Vec<&Value> = events
         .iter()
@@ -467,9 +469,38 @@ async fn console_sessions_use_the_admin_api_under_full_auth() {
         let display = agent["who"]["display"].as_str().unwrap_or("");
         assert!(!display.trim().is_empty(), "no actor in {e}");
         assert!(!agent["name"].as_str().unwrap_or("").is_empty(), "{e}");
+        let subject = agent["who"]["identifier"]["value"].as_str().unwrap_or("");
+        assert!(
+            !subject.is_empty() && display.contains(subject),
+            "the subject is not shown in {e}"
+        );
         seen.push(display.to_string());
     }
-    for who in ["local:root", "local:labbie", "ops-client"] {
+    for who in [
+        "local:root",
+        "local:labbie",
+        "ops-user (token:https://idp.example.com|svc)",
+    ] {
         assert!(seen.iter().any(|d| d == who), "{who} not in {seen:?}");
     }
+    let bearer = admin_events
+        .iter()
+        .find(|e| {
+            e["agent"][0]["who"]["display"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("ops-user")
+        })
+        .unwrap();
+    let details = bearer["entity"][0]["detail"].as_array().unwrap();
+    assert!(
+        details
+            .iter()
+            .any(|d| d["type"] == "client" && d["valueString"] == "ops-client"),
+        "{bearer}"
+    );
+    assert!(
+        !seen.iter().any(|d| d.starts_with("ops-client")),
+        "the client is not the actor: {seen:?}"
+    );
 }
