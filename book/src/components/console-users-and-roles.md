@@ -82,7 +82,10 @@ To give someone access **before their first sign-in**:
 
 The first sign-in links the entry only when the token comes from the
 configured issuer, the e-mail is verified, it matches the entry's address
-(ignoring case) and exactly one unexpired entry has that address. If any of
+(ignoring case) and exactly one enabled, unexpired entry has that address.
+E-mails with non-ASCII characters never match and cannot be
+pre-provisioned, because lookalike letters can pass for another address.
+If any of
 these fails, nothing is linked: the administration log records why, and
 the sign-in falls back to the role mapping alone. An address that a linked
 user already has cannot be pre-provisioned again. Deleting a user removes
@@ -145,7 +148,10 @@ assignments. Nothing else is rewritten.
 - Existing OIDC users get an entry at their next sign-in, with no stored
   role, so their access does not change.
 - Sessions that started before the upgrade keep using the role mapping
-  until their next sign-in.
+  until their next sign-in, and disabling a user does not end them. The
+  server logs how many there are at startup. Revoke them under
+  **Settings → Users → Sessions** after upgrading, or revoke all console
+  sessions.
 - Auditors can now read the users page and the user and assignment lists
   of the admin API.
 - OIDC sign-in now fails when the console database cannot be read.

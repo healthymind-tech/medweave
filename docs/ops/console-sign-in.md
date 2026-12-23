@@ -203,9 +203,17 @@ these hold:
    (`HFS_CONSOLE_OIDC_ISSUER`, compared without a trailing slash);
 2. the ID token's `email_verified` is `true` (the boolean, or the string
    `"true"`);
-3. the token's e-mail equals the entry's, case-insensitively after
-   trimming;
-4. exactly one pending entry for that e-mail has not expired.
+3. the token's e-mail is ASCII and equals the entry's, ignoring ASCII
+   case, after trimming;
+4. exactly one pending entry for that e-mail is enabled and has not
+   expired.
+
+E-mails are compared with ASCII case folding only. An e-mail with any
+non-ASCII character is never matched or linked and cannot be
+pre-provisioned (`400`, audited as "console OIDC user pre-provisioning
+refused"). Unicode case folding maps lookalikes onto ASCII addresses
+(`\u212A` KELVIN SIGN + `ate@…` lowercases to `kate@…`), so such a
+token would otherwise take over another person's entry.
 
 Linking turns the entry into a normal user keyed by `(iss, sub)`; its
 bindings move from `pending:{id}` to `oidc:{iss}|{sub}` in the same
@@ -214,14 +222,21 @@ when no role claim maps, so a pre-provisioned user signs in with the
 default `defaultRole` (refused) too.
 
 When pending entries match the e-mail but a rule fails — unverified
-e-mail, another issuer, more than one match, all expired — **nothing is
-linked**: the refusal is written to the administration trail ("console
+e-mail, another issuer, more than one match, all expired or disabled — or
+the token's e-mail has a non-ASCII character, **nothing is linked**: the refusal is written to the administration trail ("console
 OIDC user not linked", with the reason) and logged at `WARN`, and the
 sign-in continues on the role mapping alone (refused by default).
 
-* A pending entry for an e-mail that a linked user already has, or that
-  another pending entry still waits for, is refused (`409`, field `email`).
-  Expired entries do not count.
+* A pending entry for an e-mail that a linked user has **verified**, or
+  that another pending entry still waits for, is refused (`409`, field
+  `email`), checked under the store's lock so concurrent creates make one
+  entry. Expired entries and unverified e-mails of linked users do not
+  count (anyone can claim an unverified address at the identity
+  provider).
+* Role bindings name somebody: `local:{username}` of an existing account,
+  `pending:{id}` of an entry still pending, or `oidc:{iss}|{sub}` of a
+  directory user whose issuer is the configured one; anything else is
+  refused (`409` from the admin API). Removing a binding is not checked.
 * Pending entries expire after `HFS_CONSOLE_OIDC_PENDING_DAYS` (default 30
   days) or `expiresInDays`; an expired entry stays listed ("Expired") until
   deleted and is never linked.
@@ -605,8 +620,12 @@ becomes `(subject, endpoint_id, source)`. Nothing is rewritten otherwise.
 * Existing OIDC users get their entry at their next sign-in (with no
   stored role: nothing changes for them). Sessions signed in before the
   upgrade keep working on the role mapping alone until they sign in again
-  (at most `sessionAbsoluteHours`); they cannot be disabled from the
-  directory before that — revoke them on the sessions list if needed.
+  (at most `sessionAbsoluteHours`): disabling or deleting the person in
+  the directory does **not** reach them. Startup logs how many there are
+  ("… OIDC session(s) began before the user directory …", `WARN`).
+  **Revoke them after upgrading**: on **Settings → Users → Sessions**
+  revoke every OIDC session that started before the upgrade, or simply
+  all console sessions (everyone signs in again).
 * Existing bindings on `oidc:{iss}|{sub}` subjects keep applying to those
   people.
 * New: `HFS_CONSOLE_OIDC_PENDING_DAYS` (default 30).
