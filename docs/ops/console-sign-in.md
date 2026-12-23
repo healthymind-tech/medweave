@@ -288,6 +288,20 @@ from every source (header, URL, token claim), so no endpoint's FHIR API or
 system-admins read it at **Administration log** (`/ui/admin-log`) or
 `GET /admin/audit` (FHIR searchset Bundle, `_count`, `cursor`).
 
+The trail also takes:
+
+* the request audit of every admin API call (`/admin`, `/admin/...`,
+  writes and refusals; reads are excluded by default) and of console
+  requests that resolve no endpoint tenant;
+* tenant deletes and purges, from `DELETE /admin/tenants/{id}` and from the
+  console's **Tenants** page (refused attempts included).
+
+`HFS_AUDIT_TENANT` does not redirect it: that tenant may be an endpoint's.
+`_hfs.admin-audit` is a reserved tenant id: it is never listed (Tenants
+page, `GET /admin/tenants`), and no path deregisters or purges it (the
+console, the admin API and the storage layer all refuse it). It is erased
+only by the retention settings or by the maintenance SQL below.
+
 Before this change the same events were written to the **default
 tenant**, where anyone who could read the default endpoint's AuditEvents
 (its viewers, `GET /AuditEvent` on it) saw hidden endpoint names, ids,
@@ -305,7 +319,8 @@ SELECT id, recorded FROM audit_event
         OR resource::text LIKE '%"sync-action"%'
         OR resource::text LIKE '%"audit-operation"%"purge"%'
         OR resource::text LIKE '%"Endpoint/%'
-        OR resource::text LIKE '%"ConsoleUser/%');
+        OR resource::text LIKE '%"ConsoleUser/%'
+        OR resource::text LIKE '%/admin/%');
 -- Then delete the same rows (audit_event_ref first).
 DELETE FROM audit_event_ref r USING audit_event e
  WHERE r.tenant_id = e.tenant_id AND r.id = e.id AND e.tenant_id = 'default'
@@ -313,14 +328,16 @@ DELETE FROM audit_event_ref r USING audit_event e
         OR e.resource::text LIKE '%"sync-action"%'
         OR e.resource::text LIKE '%"audit-operation"%"purge"%'
         OR e.resource::text LIKE '%"Endpoint/%'
-        OR e.resource::text LIKE '%"ConsoleUser/%');
+        OR e.resource::text LIKE '%"ConsoleUser/%'
+        OR e.resource::text LIKE '%/admin/%');
 DELETE FROM audit_event
  WHERE tenant_id = 'default'
    AND (resource::text LIKE '%"source"%"console"%'
         OR resource::text LIKE '%"sync-action"%'
         OR resource::text LIKE '%"audit-operation"%"purge"%'
         OR resource::text LIKE '%"Endpoint/%'
-        OR resource::text LIKE '%"ConsoleUser/%');
+        OR resource::text LIKE '%"ConsoleUser/%'
+        OR resource::text LIKE '%/admin/%');
 COMMIT;
 ```
 
