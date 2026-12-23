@@ -509,6 +509,67 @@ async fn run_fork_migrations(client: &mut deadpool_postgres::Client) -> StorageR
             .map_err(|e| pg_error(format!("Failed to record fork migration {name}: {e}")))?;
         tracing::info!(migration = *name, "Applied fork schema migration");
     }
+    repair_partial_endpoint_code_index(client).await
+}
+
+/// A database that applied an earlier, unreleased revision of hm-0070 kept
+/// `uq_hfs_endpoints_code` as a partial index over live rows; the released
+/// one covers deleted rows too (codes are never reused). Rebuilt here on
+/// every start, since a recorded migration never runs again; a no-op once
+/// the index is full. When deleted rows already share a code with another
+/// row the partial index stays (the store still refuses reusing a retired
+/// code) and the conflict is logged.
+async fn repair_partial_endpoint_code_index(
+    client: &mut deadpool_postgres::Client,
+) -> StorageResult<()> {
+    let fail =
+        |e: tokio_postgres::Error| pg_error(format!("Failed to repair uq_hfs_endpoints_code: {e}"));
+    let partial = client
+        .query_opt(
+            "SELECT 1 FROM pg_index i
+               JOIN pg_class c ON c.oid = i.indexrelid
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE c.relname = 'uq_hfs_endpoints_code'
+                AND n.nspname = current_schema()
+                AND i.indpred IS NOT NULL",
+            &[],
+        )
+        .await
+        .map_err(fail)?
+        .is_some();
+    if !partial {
+        return Ok(());
+    }
+    let shared: Vec<String> = client
+        .query(
+            "SELECT spec->>'code' FROM hfs_endpoints
+              WHERE spec->>'code' IS NOT NULL
+              GROUP BY 1 HAVING count(*) > 1 ORDER BY 1",
+            &[],
+        )
+        .await
+        .map_err(fail)?
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    if !shared.is_empty() {
+        tracing::warn!(
+            codes = %shared.join(", "),
+            "uq_hfs_endpoints_code stays partial: deleted endpoints share these codes \
+             with other endpoints (created by an unreleased revision of hm-0070); \
+             new endpoints still cannot reuse a deleted endpoint's code"
+        );
+        return Ok(());
+    }
+    let tx = client.transaction().await.map_err(fail)?;
+    tx.batch_execute(
+        "DROP INDEX uq_hfs_endpoints_code;
+         CREATE UNIQUE INDEX uq_hfs_endpoints_code ON hfs_endpoints ((spec->>'code'));",
+    )
+    .await
+    .map_err(fail)?;
+    tx.commit().await.map_err(fail)?;
+    tracing::info!("Rebuilt uq_hfs_endpoints_code over deleted endpoints too");
     Ok(())
 }
 
@@ -5914,8 +5975,11 @@ UPDATE hfs_endpoints
    SET spec = jsonb_set(spec, '{code}', to_jsonb(name))
  WHERE status <> 'deleted' AND NOT (spec ? 'code');
 -- Codes are never reused, even after a deletion: the index covers deleted
--- rows. Endpoints deleted before this migration have no code (NULL).
-CREATE UNIQUE INDEX IF NOT EXISTS uq_hfs_endpoints_code
+-- rows. Endpoints deleted before this migration have no code (NULL). An
+-- earlier, unreleased revision of this migration built a partial index
+-- (live rows only) under the same name: replace it.
+DROP INDEX IF EXISTS uq_hfs_endpoints_code;
+CREATE UNIQUE INDEX uq_hfs_endpoints_code
     ON hfs_endpoints ((spec->>'code'));
 "#;
 

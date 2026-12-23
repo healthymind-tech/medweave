@@ -408,3 +408,55 @@ async fn postgres_integration_console_system_roles_upgrade() {
             .is_err()
     );
 }
+
+/// A database migrated by an earlier, unreleased hm-0070 kept a partial
+/// `uq_hfs_endpoints_code` (live rows only). Startup rebuilds it over deleted
+/// rows too, unless deleted rows already share a code (then it stays partial
+/// and the start still succeeds).
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_integration_partial_code_index_is_rebuilt() {
+    let Some((pool, config)) = fresh_db("hm0070_index").await else {
+        return;
+    };
+    let client = pool.get().await.unwrap();
+    let partial = || async {
+        client
+            .query_one(
+                "SELECT i.indpred IS NOT NULL FROM pg_index i
+                   JOIN pg_class c ON c.oid = i.indexrelid
+                  WHERE c.relname = 'uq_hfs_endpoints_code'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+    };
+    assert!(!partial().await, "a fresh database gets the full index");
+    client
+        .batch_execute(
+            "DROP INDEX uq_hfs_endpoints_code;
+             CREATE UNIQUE INDEX uq_hfs_endpoints_code ON hfs_endpoints ((spec->>'code'))
+                 WHERE status <> 'deleted';
+             INSERT INTO hfs_endpoints (id, name, path, tenant_id, status, managed_by, spec)
+             VALUES ('e1','lab','lab','lab','enabled','ui','{\"code\":\"lab\"}'::jsonb),
+                    ('e0','lab','lab','lab','deleted','ui','{\"code\":\"lab\"}'::jsonb);",
+        )
+        .await
+        .unwrap();
+    let restart = || async {
+        PostgresBackend::new(config.clone())
+            .await
+            .expect("backend")
+            .init_schema()
+            .await
+            .expect("start")
+    };
+    restart().await;
+    assert!(partial().await, "a shared code keeps the partial index");
+    client
+        .batch_execute("DELETE FROM hfs_endpoints WHERE id = 'e0'")
+        .await
+        .unwrap();
+    restart().await;
+    assert!(!partial().await, "rebuilt over deleted rows");
+}
