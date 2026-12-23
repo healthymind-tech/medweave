@@ -227,11 +227,23 @@ pub async fn bootstrap_sync_sqlite(
     backend: &SqliteTerminologyBackend,
     config: &HtsConfig,
 ) -> anyhow::Result<()> {
+    let tracker = BootstrapTracker::Sqlite(backend);
+    seed_builtin_systems(&tracker, backend).await;
     let Some(dir) = resolve_bootstrap_dir(&config.bootstrap_dir) else {
         return Ok(());
     };
-    let tracker = BootstrapTracker::Sqlite(backend);
     bootstrap_sync(&tracker, backend, &dir, config).await
+}
+
+/// Write the built-in code systems ([`crate::builtin_systems`]) when the
+/// ledger shows they are missing or out of date. Runs on every writable
+/// start, bootstrap directory or not; a failure is logged and the start goes
+/// on (those systems then answer as unknown, as before they were built in).
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+async fn seed_builtin_systems(tracker: &BootstrapTracker<'_>, backend: &dyn BundleImportBackend) {
+    if let Err(e) = crate::builtin_systems::seed(tracker, backend).await {
+        tracing::error!(error = %e, "built-in code systems could not be written");
+    }
 }
 
 /// Runs the Postgres bootstrap sync under a session-scoped advisory lock
@@ -250,13 +262,14 @@ pub async fn bootstrap_sync_postgres(
     backend: &PostgresTerminologyBackend,
     config: &HtsConfig,
 ) -> anyhow::Result<()> {
-    let Some(dir) = resolve_bootstrap_dir(&config.bootstrap_dir) else {
-        return Ok(());
-    };
-
     let tracker = BootstrapTracker::Postgres(backend);
-    crate::backends::postgres::schema::with_bootstrap_lock(backend.pool(), || {
-        bootstrap_sync(&tracker, backend, &dir, config)
+    let dir = resolve_bootstrap_dir(&config.bootstrap_dir);
+    crate::backends::postgres::schema::with_bootstrap_lock(backend.pool(), || async {
+        seed_builtin_systems(&tracker, backend).await;
+        match &dir {
+            Some(dir) => bootstrap_sync(&tracker, backend, dir, config).await,
+            None => Ok(()),
+        }
     })
     .await
 }
@@ -412,9 +425,14 @@ impl BootstrapTracker<'_> {
         }
     }
 
+    /// The content hash previously recorded for ledger key `path`, if any.
+    pub(crate) async fn imported_hash(&self, path: &str) -> anyhow::Result<Option<String>> {
+        Ok(self.imported_record(path).await?.map(|r| r.content_hash))
+    }
+
     /// Record (insert or update) the content hash, size, mtime and applied
     /// language filter for `path`.
-    async fn record(
+    pub(crate) async fn record(
         &self,
         path: &str,
         hash: &str,
