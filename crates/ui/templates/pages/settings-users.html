@@ -4,12 +4,15 @@
 
 {#
   Settings → Users (package P3, crates/ui/src/console_users.rs): built-in
-  accounts (create, system role, disable, reset password, delete), the
-  servers each account is assigned to with a server role (role bindings),
-  and the live console sessions (revoke). Role and status
-  read as badges and are edited from the row menu (G5-29); accounts and
-  sessions filter and page at 25 (X2). One-time passwords are shown once,
-  right after they are generated.
+  accounts (create, system role, disable, reset password, delete), the OIDC
+  user directory (people who signed in through the identity provider, and
+  pending entries pre-provisioned by e-mail: create, stored role, disable,
+  delete), the servers each user is assigned to with a server role (role
+  bindings), and the live console sessions (revoke). Source, role and
+  status read as badges and are edited from the row menu (G5-29); users
+  and sessions filter and page at 25 (X2). One-time passwords are shown
+  once, right after they are generated. An auditor reads the page: every
+  form is a system-admin's (can_edit).
 #}
 
 {% block title %}{{ i18n.t("console-settings-users-title") }} — {{ i18n.t("app-title") }}{% endblock %}
@@ -29,11 +32,17 @@
 {% endif %}
 {% if let Some(message) = error %}<div id="users-error">{% call ds::alert("danger", "", message.clone()) %}{% endcall %}</div>{% endif %}
 {% if !local_mode %}{% call ds::alert("info", "", i18n.t("console-users-not-local")) %}{% endcall %}{% endif %}
+{% if !can_edit %}{% call ds::alert("info", "", i18n.t("console-users-read-only")) %}{% endcall %}{% endif %}
 {% endblock %}
 
 {% block toolbar %}
   {% call ds::card_head(i18n.t("console-users-list"), i18n.t("mgr-cs-users-desc"), "users-list") %}
-    {% call ds::link_button(i18n.t("console-users-create"), "#users-create", icon_name="plus") %}{% endcall %}
+    {% if can_edit %}
+    {% call ds::cluster("sm") %}
+      {% call ds::link_button(i18n.t("console-oidc-create"), "#users-oidc-create", icon_name="plus") %}{% endcall %}
+      {% call ds::link_button(i18n.t("console-users-create"), "#users-create", icon_name="plus") %}{% endcall %}
+    {% endcall %}
+    {% endif %}
   {% endcall %}
   {% call ds::toolbar(i18n.t("mgr-cs-filter-users"), "/ui/settings/users") %}
     {% call ds::search("uq", i18n.t("mgr-cs-filter-users"), filter.uq, i18n.t("mgr-cs-filter-users")) %}{% endcall %}
@@ -42,20 +51,23 @@
 {% endblock %}
 
 {% block table %}
-{% let user_cols = [helios_ui_chrome::ds::Col::new(i18n.t("admin-login-user")), helios_ui_chrome::ds::Col::new(i18n.t("console-users-system-role")), helios_ui_chrome::ds::Col::new(i18n.t("console-users-access")), helios_ui_chrome::ds::Col::new(i18n.t("console-users-status")), helios_ui_chrome::ds::Col::new(i18n.t("console-users-last-login")), helios_ui_chrome::ds::Col::actions(i18n.t("tenants-col-actions"))] %}
+{% let user_cols = [helios_ui_chrome::ds::Col::new(i18n.t("admin-login-user")), helios_ui_chrome::ds::Col::new(i18n.t("console-users-source")), helios_ui_chrome::ds::Col::new(i18n.t("console-users-system-role")), helios_ui_chrome::ds::Col::new(i18n.t("console-users-access")), helios_ui_chrome::ds::Col::new(i18n.t("console-users-status")), helios_ui_chrome::ds::Col::new(i18n.t("console-users-last-login")), helios_ui_chrome::ds::Col::actions(i18n.t("tenants-col-actions"))] %}
   <div id="users-table">
   {% call ds::table(user_cols, i18n.t("console-users-list"), false, true, users.is_empty(), i18n.t("console-users-empty")) %}
     {% for u in users %}
-    <tr data-user="{{ u.username }}">
-      <td class="ds-primary-cell" data-label="{{ i18n.t("admin-login-user") }}"><span class="ds-trunc ds-mono" title="{{ u.username }}">{{ u.username }}</span>{% if !u.display.is_empty() && u.display != u.username %}<span class="ds-cell-sub ds-trunc">{{ u.display }}</span>{% endif %}</td>
-      <td data-label="{{ i18n.t("console-users-system-role") }}">{% call ds::badge("accent", self.role_label(u.role.as_str())) %}{% endcall %}</td>
+    <tr data-user="{{ u.username }}" data-source="{{ u.kind }}">
+      <td class="ds-primary-cell" data-label="{{ i18n.t("admin-login-user") }}"><span class="ds-trunc{% if u.kind == "local" %} ds-mono{% endif %}" title="{{ u.subject }}">{{ u.username }}</span>{% if !u.email.is_empty() && u.email != u.username %}<span class="ds-cell-sub ds-trunc">{{ u.email }}</span>{% endif %}{% if !u.display.is_empty() && u.display != u.username %}<span class="ds-cell-sub ds-trunc">{{ u.display }}</span>{% endif %}</td>
+      <td data-label="{{ i18n.t("console-users-source") }}">{% if u.kind == "local" %}{% call ds::badge("muted", i18n.t("console-users-source-local")) %}{% endcall %}{% else %}{% call ds::badge("info", i18n.t("console-users-source-oidc")) %}{% endcall %}{% endif %}</td>
+      <td data-label="{{ i18n.t("console-users-system-role") }}">{% if u.role.is_empty() %}{% call ds::badge("muted", self.stored_role_label("")) %}{% endcall %}{% else %}{% call ds::badge("accent", self.role_label(u.role.as_str())) %}{% endcall %}{% endif %}</td>
       <td data-label="{{ i18n.t("console-users-access") }}">{% if u.role == "system-admin" %}{{ i18n.t("console-users-access-all") }}{% else if u.role == "auditor" && u.access.is_empty() %}{{ i18n.t("console-users-access-read-all") }}{% else if u.access.is_empty() %}<span class="ds-cell-sub">{{ i18n.t("console-users-access-none") }}</span>{% else %}{% call ds::cluster("xs") %}{% for (ep, role) in u.access %}{% call ds::badge("muted", format!("{} · {}", ep, self.role_label(role))) %}{% endcall %}{% endfor %}{% endcall %}{% endif %}</td>
-      <td data-label="{{ i18n.t("console-users-status") }}">{% if u.disabled %}{% call ds::badge("muted", i18n.t("mgr-cs-status-disabled"), "x") %}{% endcall %}{% else %}{% call ds::badge("ok", i18n.t("mgr-cs-status-active")) %}{% endcall %}{% endif %}</td>
+      <td data-label="{{ i18n.t("console-users-status") }}">{% if u.status == "disabled" %}{% call ds::badge("muted", i18n.t("mgr-cs-status-disabled"), "x") %}{% endcall %}{% else if u.status == "pending" %}{% call ds::badge("warn", i18n.t("console-users-status-pending"), "", i18n.t_arg("console-users-expires", "date", u.expires.clone())) %}{% endcall %}{% else if u.status == "expired" %}{% call ds::badge("danger", i18n.t("console-users-status-expired")) %}{% endcall %}{% else %}{% call ds::badge("ok", i18n.t("mgr-cs-status-active")) %}{% endcall %}{% endif %}</td>
       <td data-label="{{ i18n.t("console-users-last-login") }}">{% if u.last_login.is_empty() %}—{% else %}<time class="ds-mono">{{ u.last_login }}</time>{% endif %}</td>
       {% call ds::td_actions(i18n.t("tenants-col-actions")) %}
+        {% if can_edit %}
         <details class="menu menu--end">
           <summary class="ds-btn ds-btn--ghost">{% call ui::icon("pencil") %}{% endcall %}<span>{{ i18n.t("mgr-cs-edit") }}</span></summary>
           <div class="menu__panel ds-menu-form">
+            {% if u.kind == "local" %}
             <form method="post" action="/ui/settings/users/{{ u.id }}" class="ds-fieldset">
               {{ csrf_html|safe }}
               <input type="hidden" name="revision" value="{{ u.revision }}">
@@ -70,8 +82,25 @@
             </form>
             <form method="post" action="/ui/settings/users/{{ u.id }}/reset-password">{{ csrf_html|safe }}<button class="menu__option" type="submit">{% call ui::icon("key") %}{% endcall %}<span class="menu__option-text">{{ i18n.t("console-users-reset") }}</span></button></form>
             <form method="post" action="/ui/settings/users/{{ u.id }}/delete" data-confirm="{{ i18n.t("console-users-delete-confirm") }}">{{ csrf_html|safe }}<button class="menu__option menu__option--danger" type="submit">{% call ui::icon("trash") %}{% endcall %}<span class="menu__option-text">{{ i18n.t("console-users-delete") }}</span></button></form>
+            {% else %}
+            <form method="post" action="/ui/settings/oidc-users/{{ u.id }}" class="ds-fieldset">
+              {{ csrf_html|safe }}
+              <input type="hidden" name="revision" value="{{ u.revision }}">
+              <div class="ds-field">
+                <label class="ds-field__label" for="role-{{ u.id }}">{{ i18n.t("console-users-system-role") }}</label>
+                {% call ds::select("role", "", format!("role-{}", u.id)) %}
+                  {% for o in self.oidc_role_options(u.role.as_str()) %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+                {% endcall %}
+              </div>
+              <div class="ds-check"><input class="ds-check__input" type="checkbox" id="disabled-{{ u.id }}" name="disabled" value="true"{% if u.disabled %} checked{% endif %}><label class="ds-check__label" for="disabled-{{ u.id }}">{{ i18n.t("console-users-disabled") }}</label></div>
+              {% call ds::button(i18n.t("console-save"), "primary", "submit") %}{% endcall %}
+            </form>
+            <a class="menu__option" href="#users-bindings">{% call ui::icon("users") %}{% endcall %}<span class="menu__option-text">{{ i18n.t("console-users-assign") }}</span></a>
+            <form method="post" action="/ui/settings/oidc-users/{{ u.id }}/delete" data-confirm="{{ i18n.t("console-oidc-delete-confirm") }}">{{ csrf_html|safe }}<button class="menu__option menu__option--danger" type="submit">{% call ui::icon("trash") %}{% endcall %}<span class="menu__option-text">{{ i18n.t("console-users-delete") }}</span></button></form>
+            {% endif %}
           </div>
         </details>
+        {% endif %}
       {% endcall %}
     </tr>
     {% endfor %}
@@ -87,6 +116,21 @@
 
 {% block after %}
 
+{% if can_edit %}
+{% call ui::form_section("users-oidc-create", i18n.t("console-oidc-create"), i18n.t("console-oidc-create-desc")) %}
+  {% if !oidc_mode %}{% call ds::alert("info", "", i18n.t("console-oidc-not-oidc")) %}{% endcall %}{% endif %}
+  <form method="post" action="/ui/settings/oidc-users" id="oidc-create-form" class="ds-fieldset">
+    {{ csrf_html|safe }}
+    {% call ds::grid(2) %}
+      {% call ds::field_input(i18n.t("console-users-email"), "email", "", kind="email", required=true, hint=i18n.t("console-oidc-email-hint"), id="oc-email", wide=true) %}{% endcall %}
+      {% call ds::field_input(i18n.t("console-users-name"), "displayName", "", id="oc-displayName") %}{% endcall %}
+      {% call ds::field_select(i18n.t("console-users-system-role"), "role", self.system_role_options("user"), hint=i18n.t("console-users-system-role-hint"), id="oc-role") %}{% endcall %}
+      {% call ds::field_input(i18n.t("console-oidc-days"), "days", pending_days.to_string(), kind="number", hint=i18n.t("console-oidc-days-hint"), id="oc-days") %}{% endcall %}
+    {% endcall %}
+    {% call ds::cluster("sm", "end") %}{% call ds::button(i18n.t("console-oidc-create"), "primary", "submit", "plus") %}{% endcall %}{% endcall %}
+  </form>
+{% endcall %}
+
 {% call ui::form_section("users-create", i18n.t("console-users-create"), i18n.t("mgr-cs-create-desc")) %}
   <form method="post" action="/ui/settings/users" id="user-create-form" class="ds-fieldset">
     {{ csrf_html|safe }}
@@ -100,6 +144,7 @@
     {% call ds::cluster("sm", "end") %}{% call ds::button(i18n.t("console-users-create"), "primary", "submit", "plus") %}{% endcall %}{% endcall %}
   </form>
 {% endcall %}
+{% endif %}
 
 {% let binding_cols = [helios_ui_chrome::ds::Col::new(i18n.t("console-bindings-subject")), helios_ui_chrome::ds::Col::new(i18n.t("console-bindings-endpoint")), helios_ui_chrome::ds::Col::new(i18n.t("console-users-role")), helios_ui_chrome::ds::Col::actions(i18n.t("tenants-col-actions"))] %}
 <div id="users-bindings">
@@ -114,27 +159,31 @@
       <td data-label="{{ i18n.t("console-bindings-endpoint") }}">{{ b.endpoint }}</td>
       <td data-label="{{ i18n.t("console-users-role") }}">{% call ds::badge("accent", self.role_label(b.role.as_str())) %}{% endcall %}</td>
       {% call ds::td_actions(i18n.t("tenants-col-actions")) %}
+        {% if can_edit %}
         <form method="post" action="/ui/settings/bindings/delete">{{ csrf_html|safe }}
           <input type="hidden" name="subject" value="{{ b.subject }}"><input type="hidden" name="endpoint" value="{{ b.endpoint }}">
           {% call ds::button(i18n.t("console-users-delete"), "ghost", "submit", "trash", true) %}{% endcall %}
         </form>
+        {% endif %}
       {% endcall %}
     </tr>
     {% endfor %}
   {% endcall %}
   </div>
+  {% if can_edit %}
   {% call ds::card_foot() %}
   <form method="post" action="/ui/settings/bindings" class="ds-fieldset">
     {{ csrf_html|safe }}
     {% call ds::grid(3, "sm") %}
       {% call ds::field_input(i18n.t("console-bindings-subject"), "subject", "", required=true, placeholder="local:alice", mono=true, hint=i18n.t("console-bindings-subject-hint"), id="bind-subject", list="bind-subjects") %}{% endcall %}
-      <datalist id="bind-subjects">{% for o in self.subject_options() %}<option value="{{ o.value }}">{% endfor %}</datalist>
+      <datalist id="bind-subjects">{% for o in self.subject_options() %}<option value="{{ o.value }}">{{ o.label }}</option>{% endfor %}</datalist>
       {% call ds::field_select(i18n.t("console-bindings-endpoint"), "endpoint", binding_targets.clone(), id="bind-endpoint") %}{% endcall %}
       {% call ds::field_select(i18n.t("console-users-role"), "role", self.role_options("viewer"), id="bind-role") %}{% endcall %}
     {% endcall %}
     {% call ds::cluster("sm", "end") %}{% call ds::button(i18n.t("console-bindings-add"), "secondary", "submit", "plus") %}{% endcall %}{% endcall %}
   </form>
   {% endcall %}
+  {% endif %}
 {% endcall %}
 </div>
 
@@ -156,7 +205,7 @@
       {% call ds::td_trunc(s.client, i18n.t("console-sessions-client")) %}{% endcall %}
       <td data-label="{{ i18n.t("console-sessions-last-seen") }}"><time class="ds-mono">{{ s.last_seen }}</time></td>
       {% call ds::td_actions(i18n.t("tenants-col-actions")) %}
-        {% if s.current %}{% call ds::badge("ok", i18n.t("console-sessions-current")) %}{% endcall %}{% else %}<form method="post" action="/ui/settings/sessions/{{ s.key }}/revoke">{{ csrf_html|safe }}{% call ds::button(i18n.t("console-sessions-revoke"), "ghost", "submit") %}{% endcall %}</form>{% endif %}
+        {% if s.current %}{% call ds::badge("ok", i18n.t("console-sessions-current")) %}{% endcall %}{% else if can_edit %}<form method="post" action="/ui/settings/sessions/{{ s.key }}/revoke">{{ csrf_html|safe }}{% call ds::button(i18n.t("console-sessions-revoke"), "ghost", "submit") %}{% endcall %}</form>{% endif %}
       {% endcall %}
     </tr>
     {% endfor %}

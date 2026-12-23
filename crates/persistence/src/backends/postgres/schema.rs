@@ -82,6 +82,7 @@ pub const FORK_MIGRATIONS: &[&str] = &[
     FORK_BULK_MANIFEST_ATTEMPTS,
     FORK_DROP_QUANTITY_HIGH_INDEXES,
     FORK_CONSOLE_SYSTEM_ROLES,
+    FORK_CONSOLE_OIDC_DIRECTORY,
 ];
 
 /// FHIR server manager, user and permission phase 1: console accounts get a
@@ -90,6 +91,14 @@ pub const FORK_MIGRATIONS: &[&str] = &[
 /// The console access line owns `hm-0070`…`hm-0079`. See
 /// [`fork_console_system_roles`] for the mapping.
 pub const FORK_CONSOLE_SYSTEM_ROLES: &str = "hm-0070-console-system-roles";
+
+/// User and permission phase 2: the console's OIDC user directory
+/// (`hfs_console_oidc_users`: people who signed in through the identity
+/// provider, and pending entries a system-admin pre-provisioned by e-mail)
+/// and a `source` on role bindings (`manual` today; phase 3 adds bindings
+/// derived from identity-provider groups without another migration). See
+/// [`FORK_CONSOLE_OIDC_DIRECTORY_SQL`].
+pub const FORK_CONSOLE_OIDC_DIRECTORY: &str = "hm-0071-console-oidc-directory";
 
 /// Drops upstream v56's `idx_search_quantity_high` and
 /// `idx_search_quantity_canonical_high` (#2602), which hold every quantity
@@ -498,6 +507,14 @@ async fn run_fork_migrations(client: &mut deadpool_postgres::Client) -> StorageR
             FORK_BULK_MANIFEST_ATTEMPTS => migrate_v56_to_v57(client).await?,
             FORK_DROP_QUANTITY_HIGH_INDEXES => fork_drop_quantity_high_indexes(client).await?,
             FORK_CONSOLE_SYSTEM_ROLES => fork_console_system_roles(client).await?,
+            FORK_CONSOLE_OIDC_DIRECTORY => client
+                .batch_execute(FORK_CONSOLE_OIDC_DIRECTORY_SQL)
+                .await
+                .map_err(|e| {
+                    pg_error(format!(
+                        "Fork migration {FORK_CONSOLE_OIDC_DIRECTORY} failed: {e}"
+                    ))
+                })?,
             other => return Err(pg_error(format!("Unknown fork migration: {other}"))),
         }
         client
@@ -5993,6 +6010,78 @@ END
 $hm0070$;
 CREATE UNIQUE INDEX uq_hfs_endpoints_code
     ON hfs_endpoints ((spec->>'code'));
+"#;
+
+/// SQL of fork migration [`FORK_CONSOLE_OIDC_DIRECTORY`] (idempotent).
+///
+/// * `hfs_console_oidc_users` — one row per person who signed in through
+///   the console's identity provider (`issuer`, `sub`: the only key a later
+///   sign-in is matched by), or per **pending** entry (`issuer`/`sub` NULL,
+///   `email_norm` and `pending_expires_at` set) a system-admin created to
+///   pre-provision someone by e-mail. `role` NULL means no role is stored
+///   here: the identity provider's role mapping alone decides. Its
+///   statement trigger bumps `hfs_config_epochs('console')` like the other
+///   console tables.
+/// * `hfs_console_role_bindings.source` — `manual` (a system-admin's
+///   assignment, every existing row). The primary key becomes
+///   `(subject, endpoint_id, source)` so phase 3 can store an
+///   identity-provider-derived binding next to a manual one. Constraint
+///   lookups are pinned to this schema (an unqualified name would follow
+///   `search_path`).
+pub const FORK_CONSOLE_OIDC_DIRECTORY_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS hfs_console_oidc_users (
+    id                 TEXT PRIMARY KEY,
+    issuer             TEXT,
+    sub                TEXT,
+    email              TEXT,
+    email_norm         TEXT,
+    email_verified     BOOLEAN NOT NULL DEFAULT FALSE,
+    display_name       TEXT,
+    role               TEXT CHECK (role IS NULL OR role IN ('user', 'auditor', 'system-admin')),
+    disabled           BOOLEAN NOT NULL DEFAULT FALSE,
+    pending_expires_at TIMESTAMPTZ,
+    first_login_at     TIMESTAMPTZ,
+    last_login_at      TIMESTAMPTZ,
+    created_by         TEXT,
+    revision           BIGINT NOT NULL DEFAULT 1,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT hfs_console_oidc_users_identity CHECK ((issuer IS NULL) = (sub IS NULL)),
+    CONSTRAINT hfs_console_oidc_users_pending CHECK (
+        sub IS NOT NULL OR (email_norm IS NOT NULL AND pending_expires_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_hfs_console_oidc_users_identity
+    ON hfs_console_oidc_users (issuer, sub);
+CREATE INDEX IF NOT EXISTS ix_hfs_console_oidc_users_email
+    ON hfs_console_oidc_users (email_norm);
+DROP TRIGGER IF EXISTS trg_hfs_console_oidc_users_epoch ON hfs_console_oidc_users;
+CREATE TRIGGER trg_hfs_console_oidc_users_epoch
+    AFTER INSERT OR UPDATE OR DELETE ON hfs_console_oidc_users
+    FOR EACH STATEMENT EXECUTE FUNCTION hfs_bump_config_epoch('console');
+
+ALTER TABLE hfs_console_role_bindings
+    ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual';
+DO $hm0071$
+DECLARE
+    pk  TEXT;
+    def TEXT;
+BEGIN
+    SELECT conname, pg_get_constraintdef(oid) INTO pk, def
+      FROM pg_constraint
+     WHERE conrelid = to_regclass(format('%I.%I', current_schema(), 'hfs_console_role_bindings'))
+       AND contype = 'p';
+    IF pk IS NOT NULL AND def NOT LIKE '%source%' THEN
+        EXECUTE format('ALTER TABLE %I.%I DROP CONSTRAINT %I',
+                       current_schema(), 'hfs_console_role_bindings', pk);
+        pk := NULL;
+    END IF;
+    IF pk IS NULL THEN
+        EXECUTE format('ALTER TABLE %I.%I ADD CONSTRAINT %I PRIMARY KEY (subject, endpoint_id, source)',
+                       current_schema(), 'hfs_console_role_bindings',
+                       'hfs_console_role_bindings_pkey');
+    END IF;
+END
+$hm0071$;
 "#;
 
 /// Legacy role bindings that **lowered** a console role (before hm-0070 a

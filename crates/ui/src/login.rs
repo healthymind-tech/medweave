@@ -657,6 +657,18 @@ pub(crate) fn console_routes() -> Router<WebState> {
             "/ui/settings/sessions/{key}/revoke",
             post(crate::console_users::revoke_session),
         )
+        .route(
+            "/ui/settings/oidc-users",
+            post(crate::console_users::create_oidc),
+        )
+        .route(
+            "/ui/settings/oidc-users/{id}",
+            post(crate::console_users::update_oidc),
+        )
+        .route(
+            "/ui/settings/oidc-users/{id}/delete",
+            post(crate::console_users::delete_oidc),
+        )
         .route("/ui/settings/bindings", post(crate::console_users::bind))
         .route(
             "/ui/settings/bindings/delete",
@@ -2067,7 +2079,9 @@ mod console_tests {
     /// The gate matrix: every route × GET (and POST for the writing ones) ×
     /// {anonymous, user (no assignment), auditor, system-admin} × {none,
     /// local, oidc}. An endpoint the principal holds no role on is a 404
-    /// (as an unknown endpoint), never a 403.
+    /// (as an unknown endpoint), never a 403. In mode oidc the principals
+    /// are OIDC directory users (their stored role is their system role),
+    /// plus a disabled one, whose session no longer counts (sign-in again).
     #[tokio::test(flavor = "multi_thread")]
     async fn every_ui_route_is_gated_by_role_in_every_mode() {
         let routes = mounted_ui_routes();
@@ -2078,7 +2092,31 @@ mod console_tests {
                 pairs.push(("HFS_CONSOLE_OIDC_ISSUER", "http://127.0.0.1:1"));
                 pairs.push(("HFS_CONSOLE_OIDC_CLIENT_ID", "hfs-web"));
             }
-            let (rt, _) = runtime(env(&pairs), Some(BG), opts()).await;
+            let (rt, store) = runtime(env(&pairs), Some(BG), opts()).await;
+            // An OIDC directory entry with `role` stored; returns its id and
+            // subject.
+            let directory_user = |sub: String, role: SystemRole, disabled: bool| {
+                let store = store.clone();
+                async move {
+                    use helios_endpoints::console::{ConsoleStore, OidcIdentity};
+                    let identity = OidcIdentity {
+                        issuer: "http://127.0.0.1:1".into(),
+                        sub,
+                        email: None,
+                        email_verified: false,
+                        display_name: None,
+                    };
+                    let mut u = store
+                        .record_oidc_sign_in(&identity, chrono::Utc::now())
+                        .await
+                        .unwrap();
+                    let rev = u.revision;
+                    u.role = Some(role);
+                    u.disabled = disabled;
+                    let u = store.update_oidc_user(u, rev).await.unwrap();
+                    (u.id.clone(), u.subject())
+                }
+            };
             let app = app(rt.clone());
             let via = match mode {
                 "local" => ConsoleVia::Local,
@@ -2090,6 +2128,13 @@ mod console_tests {
             for role in SystemRole::ALL {
                 // In mode none only the break-glass administrator signs in.
                 if mode == "none" && role != SystemRole::SystemAdmin {
+                    continue;
+                }
+                if via == ConsoleVia::Oidc {
+                    let (id, subject) =
+                        directory_user(format!("u-{}", role.as_str()), role, false).await;
+                    let (c, t) = session(&rt, &subject, role, via, Some(id)).await;
+                    principals.push((role.as_str(), Some(role), c, t));
                     continue;
                 }
                 let user_id = if via == ConsoleVia::Local {
@@ -2115,6 +2160,14 @@ mod console_tests {
                 let subject = format!("{}:{}", mode, role.as_str());
                 let (c, t) = session(&rt, &subject, role, via, user_id).await;
                 principals.push((role.as_str(), Some(role), c, t));
+            }
+            if via == ConsoleVia::Oidc {
+                // Disabled in the directory: the session is refused like
+                // no session at all, whatever role it was signed in with.
+                let (id, subject) =
+                    directory_user("u-disabled".into(), SystemRole::SystemAdmin, true).await;
+                let (c, t) = session(&rt, &subject, SystemRole::SystemAdmin, via, Some(id)).await;
+                principals.push(("disabled", None, c, t));
             }
             let anonymous_role = rt.anonymous().map(|p| p.role);
             for path in &routes {
@@ -2609,7 +2662,7 @@ mod console_tests {
         let (cookie, _) = local_session(&rt, "viewer-1", SystemRole::Auditor).await;
         let r = call_h(
             &app,
-            "/ui/settings/users",
+            "/ui/settings/auth",
             &[(
                 header::COOKIE.as_str(),
                 &format!("{cookie}; hfs_theme=dark"),
@@ -2737,12 +2790,72 @@ mod console_tests {
         assert!(r.body.contains(r#"id="signin-form""#));
     }
 
+    /// The users page lists OIDC and pending users next to the built-in
+    /// accounts; a system-admin pre-provisions from it, an auditor only
+    /// reads it (no forms).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn users_page_lists_oidc_and_pending_users_read_only_for_auditors() {
+        let (rt, _) = runtime(env(&[("HFS_CONSOLE_AUTH_MODE", "local")]), Some(BG), opts()).await;
+        let app = app(rt.clone());
+        let pat = rt
+            .create_pending_oidc_user(
+                "t",
+                helios_admin_auth::console::NewPendingOidcUser {
+                    email: "pat@example.org".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let (admin, csrf) = local_session(&rt, "root-1", SystemRole::SystemAdmin).await;
+        let r = call(&app, Method::GET, "/ui/settings/users", &admin, "", None).await;
+        assert_eq!(r.status, StatusCode::OK);
+        assert!(r.body.contains("pat@example.org"), "{}", r.body);
+        assert!(r.body.contains(r#"data-source="oidc""#));
+        assert!(r.body.contains(r#"id="oidc-create-form""#));
+        assert!(
+            r.body
+                .contains(&format!(r#"action="/ui/settings/oidc-users/{}""#, pat.id))
+        );
+        assert!(r.body.contains(&format!(r#"value="{}""#, pat.subject())));
+        let r = call(
+            &app,
+            Method::POST,
+            "/ui/settings/oidc-users",
+            &admin,
+            &csrf,
+            Some("email=quin%40example.org&role=auditor&days=7"),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        assert!(r.body.contains("quin@example.org"));
+        let r = call(
+            &app,
+            Method::POST,
+            "/ui/settings/oidc-users",
+            &admin,
+            &csrf,
+            Some("email=QUIN%40example.org"),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::CONFLICT);
+        let (auditor, _) = local_session(&rt, "aud-1", SystemRole::Auditor).await;
+        let r = call(&app, Method::GET, "/ui/settings/users", &auditor, "", None).await;
+        assert_eq!(r.status, StatusCode::OK);
+        assert!(r.body.contains("pat@example.org"));
+        assert!(!r.body.contains(r#"id="oidc-create-form""#));
+        assert!(!r.body.contains("/ui/settings/oidc-users/"));
+        assert!(!r.body.contains(r#"action="/ui/settings/bindings""#));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn message_pages_role_csrf_callback_failure_and_no_access() {
         let (rt, _) = runtime(env(&[("HFS_CONSOLE_AUTH_MODE", "local")]), Some(BG), opts()).await;
         let app = app(rt.clone());
         let (cookie, _) = local_session(&rt, "viewer-1", SystemRole::Auditor).await;
-        let r = call(&app, Method::GET, "/ui/settings/users", &cookie, "", None).await;
+        // (An auditor reads the users page; console settings are a
+        // system-admin's.)
+        let r = call(&app, Method::GET, "/ui/settings/auth", &cookie, "", None).await;
         assert!(console_forbidden(&r));
         assert_standalone(&r.body);
         assert!(r.body.contains("auth-status--lock"));

@@ -496,16 +496,17 @@
     aria-invalid + aria-describedby wired). `id` defaults to f-{name}.
     field_input(label, name, value="", kind="text", hint="", error="",
                 required=false, placeholder="", disabled=false, mono=false, id="", autocomplete="off",
-                short=false)   short = 16ch (numbers, ports, minutes; audit X10)
+                short=false, list="", wide=false)   short = 16ch (numbers, ports, minutes; audit X10);
+                wide = the whole row of a settings section grid
     field_select(label, name, options, hint="", error="", required=false, disabled=false, id="")
     field_textarea(label, name, value="", rows=4, hint="", error="",
                    required=false, placeholder="", disabled=false, mono=false, id="")
     field_checkbox(label, name, checked=false, hint="", disabled=false, id="", value="on")
                    `value` for repeatable checkboxes sharing one name
 -#}
-{% macro field_input(label, name, value="", kind="text", hint="", error="", required=false, placeholder="", disabled=false, mono=false, id="", autocomplete="off", short=false, list="") %}
+{% macro field_input(label, name, value="", kind="text", hint="", error="", required=false, placeholder="", disabled=false, mono=false, id="", autocomplete="off", short=false, list="", wide=false) %}
 {%- let fid = helios_ui_chrome::ds::field_id(id, name) -%}
-<div class="ds-field{% if !error.is_empty() %} ds-field--error{% endif %}">
+<div class="ds-field{% if wide %} ds-field--wide{% endif %}{% if !error.is_empty() %} ds-field--error{% endif %}">
   <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="ds-field__req" aria-hidden="true">*</span>{% endif %}</label>
   <input class="ds-field__control{% if mono %} ds-mono{% endif %}{% if short %} ds-field__control--short{% endif %}" id="{{ fid }}" name="{{ name }}" type="{{ kind }}" value="{{ value }}" autocomplete="{{ autocomplete }}"
     {%- if required %} required aria-required="true"{% endif %}

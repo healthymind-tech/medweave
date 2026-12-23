@@ -1,10 +1,13 @@
-//! Settings → Users (`/ui/settings/users`, system-admin; package P3):
-//! built-in accounts and their system role (`user`, `auditor`,
+//! Settings → Users (`/ui/settings/users`; a system-admin changes it, an
+//! auditor reads it; package P3, user and permission phases 1–2): built-in
+//! accounts, the OIDC user directory (people who signed in through the
+//! identity provider, and pending entries pre-provisioned by e-mail before
+//! their first sign-in), each user's system role (`user`, `auditor`,
 //! `system-admin`), the servers each user is assigned to with a server role
 //! (`viewer`, `editor`, `admin`: role bindings), and live console sessions.
 //! Every action goes through [`ConsoleAuth`] — the same rules as the admin
-//! REST API (`/admin/console/users`, `/bindings`, `/sessions`) — and is
-//! audited there.
+//! REST API (`/admin/console/users`, `/oidc-users`, `/bindings`,
+//! `/sessions`) — and is audited there.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,9 +18,10 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use helios_admin_auth::console::{
-    ConsoleAuth, ConsoleError, NewUser, Resolved, UserPatch, local_subject,
+    ConsoleAuth, ConsoleError, NewPendingOidcUser, NewUser, OidcUserPatch, Resolved, UserPatch,
+    local_subject,
 };
-use helios_endpoints::console::{ConsoleAuthMode, ConsoleRole, RoleBinding, SystemRole};
+use helios_endpoints::console::{ConsoleAuthMode, ConsoleRole, OidcUser, RoleBinding, SystemRole};
 
 use crate::account::{error_text, via_label};
 use crate::csrf::CsrfField;
@@ -25,10 +29,23 @@ use crate::{I18n, RequestLocale, RequestTenant, RequestVersion, Status, WebState
 
 pub(crate) struct UserRow {
     pub(crate) id: String,
+    /// `local` (built-in account) or `oidc` (OIDC directory entry).
+    pub(crate) kind: &'static str,
+    /// Local: the user name; OIDC: the display name, else the e-mail,
+    /// else the subject.
     pub(crate) username: String,
     pub(crate) display: String,
+    pub(crate) email: String,
+    /// The binding subject (`local:…`, `oidc:{iss}|{sub}`, `pending:{id}`).
+    pub(crate) subject: String,
+    /// Stored system role; empty for an OIDC entry with none stored (the
+    /// identity provider's role mapping decides).
     pub(crate) role: String,
     pub(crate) disabled: bool,
+    /// `active`, `disabled`, `pending` or `expired`.
+    pub(crate) status: &'static str,
+    /// Pending entries: when they stop being linkable.
+    pub(crate) expires: String,
     pub(crate) revision: u64,
     pub(crate) last_login: String,
     /// The servers the account is assigned to (`endpoint (role)`).
@@ -62,6 +79,11 @@ struct UsersPage {
     binding_subjects: Vec<helios_ui_chrome::ds::Opt>,
     sessions: Vec<SessionRow>,
     local_mode: bool,
+    oidc_mode: bool,
+    /// A system-admin: the forms are shown (an auditor reads the page).
+    can_edit: bool,
+    /// Default validity of a pending OIDC user, days.
+    pending_days: u64,
     min_password_length: u8,
     notice: Option<String>,
     one_time_password: Option<String>,
@@ -169,6 +191,27 @@ impl UsersPage {
             .collect()
     }
 
+    /// System roles of an OIDC entry: none stored (the identity provider
+    /// decides), then the system roles.
+    fn oidc_role_options(&self, selected: &str) -> Vec<helios_ui_chrome::ds::Opt> {
+        let mut v = vec![
+            helios_ui_chrome::ds::Opt::new("", self.i18n.t("console-oidc-role-idp"))
+                .selected(selected.is_empty()),
+        ];
+        v.extend(self.system_role_options(selected));
+        v
+    }
+
+    /// The stored role's label (an OIDC entry with none: "from the identity
+    /// provider").
+    fn stored_role_label(&self, role: &str) -> String {
+        if role.is_empty() {
+            self.i18n.t("console-oidc-role-idp")
+        } else {
+            self.role_label(role)
+        }
+    }
+
     /// The subject datalist's id-safe options.
     fn subject_options(&self) -> &[helios_ui_chrome::ds::Opt] {
         &self.binding_subjects
@@ -202,7 +245,11 @@ async fn render(
 ) -> Response {
     let c = &ctx.console;
     let i18n = I18n::new(ctx.locale);
-    let (users, mut error) = match c.list_users().await {
+    let (users, error) = match c.list_users().await {
+        Ok(u) => (u, error),
+        Err(e) => (Vec::new(), error.or_else(|| Some(error_text(&i18n, &e)))),
+    };
+    let (oidc_users, mut error) = match c.list_oidc_users().await {
         Ok(u) => (u, error),
         Err(e) => (Vec::new(), error.or_else(|| Some(error_text(&i18n, &e)))),
     };
@@ -247,7 +294,7 @@ async fn render(
             i18n.t("console-bindings-terminology"),
         ));
     }
-    let binding_subjects: Vec<helios_ui_chrome::ds::Opt> = users
+    let mut binding_subjects: Vec<helios_ui_chrome::ds::Opt> = users
         .iter()
         .map(|u| {
             // The stored form of a local subject is lowercase.
@@ -255,8 +302,11 @@ async fn render(
             helios_ui_chrome::ds::Opt::new(subject.clone(), subject)
         })
         .collect();
-    let access_of = |username: &str| -> Vec<(String, String)> {
-        let subject = local_subject(username);
+    binding_subjects.extend(oidc_users.iter().map(|u| {
+        let label = oidc_label(u);
+        helios_ui_chrome::ds::Opt::new(u.subject(), label)
+    }));
+    let access_of = |subject: &str| -> Vec<(String, String)> {
         bindings
             .iter()
             .filter(|b| b.subject == subject)
@@ -285,16 +335,67 @@ async fn render(
     };
     let f = ctx.filter.clone();
     let uq = f.uq.trim().to_lowercase();
-    let users: Vec<_> = users
+    let fmt = |t: chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%d %H:%M UTC").to_string();
+    let now = chrono::Utc::now();
+    let mut rows: Vec<UserRow> = users
+        .into_iter()
+        .map(|u| {
+            let subject = local_subject(&u.username);
+            UserRow {
+                access: access_of(&subject),
+                kind: "local",
+                display: u.display_name.clone().unwrap_or_default(),
+                email: u.email.clone().unwrap_or_default(),
+                subject,
+                role: u.role.as_str().into(),
+                disabled: u.disabled,
+                status: if u.disabled { "disabled" } else { "active" },
+                expires: String::new(),
+                revision: u.revision,
+                last_login: u.last_login_at.map(fmt).unwrap_or_default(),
+                id: u.id,
+                username: u.username,
+            }
+        })
+        .collect();
+    rows.extend(oidc_users.into_iter().map(|u| {
+        let subject = u.subject();
+        UserRow {
+            access: access_of(&subject),
+            kind: "oidc",
+            username: oidc_label(&u),
+            display: u
+                .issuer
+                .as_deref()
+                .map(|i| format!("{i} · {}", u.sub.as_deref().unwrap_or_default()))
+                .unwrap_or_default(),
+            email: u.email.clone().unwrap_or_default(),
+            subject,
+            role: u.role.map(|r| r.as_str().to_string()).unwrap_or_default(),
+            disabled: u.disabled,
+            status: if u.disabled {
+                "disabled"
+            } else if u.is_expired(now) {
+                "expired"
+            } else if u.is_pending() {
+                "pending"
+            } else {
+                "active"
+            },
+            expires: u.pending_expires_at.map(fmt).unwrap_or_default(),
+            revision: u.revision,
+            last_login: u.last_login_at.map(fmt).unwrap_or_default(),
+            id: u.id,
+        }
+    }));
+    let users: Vec<UserRow> = rows
         .into_iter()
         .filter(|u| {
             uq.is_empty()
                 || u.username.to_lowercase().contains(&uq)
-                || u.display_name
-                    .as_deref()
-                    .unwrap_or("")
-                    .to_lowercase()
-                    .contains(&uq)
+                || u.display.to_lowercase().contains(&uq)
+                || u.email.to_lowercase().contains(&uq)
+                || u.subject.to_lowercase().contains(&uq)
         })
         .collect();
     let sq = f.sq.trim().to_lowercase();
@@ -328,28 +429,19 @@ async fn render(
         i18n,
         active_page: "settings-users",
         csrf_html: ctx.csrf.html(),
-        users: users
-            .into_iter()
-            .map(|u| UserRow {
-                access: access_of(&u.username),
-                display: u.display_name.clone().unwrap_or_default(),
-                role: u.role.as_str().into(),
-                disabled: u.disabled,
-                revision: u.revision,
-                last_login: u
-                    .last_login_at
-                    .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
-                    .unwrap_or_default(),
-                id: u.id,
-                username: u.username,
-            })
-            .collect(),
+        users,
         bindings,
         bindings_error,
         binding_targets,
         binding_subjects,
         sessions,
         local_mode: c.mode() == ConsoleAuthMode::Local,
+        oidc_mode: c.mode() == ConsoleAuthMode::Oidc,
+        can_edit: ctx
+            .resolved
+            .as_ref()
+            .is_some_and(|r| r.principal.is_system_admin()),
+        pending_days: c.options().oidc_pending_ttl.as_secs() / 86_400,
         min_password_length: c.settings().local.min_password_length,
         notice,
         one_time_password,
@@ -364,6 +456,16 @@ async fn render(
         axum::http::HeaderValue::from_static("no-store"),
     );
     response
+}
+
+/// How an OIDC entry is named in lists: its display name, else its e-mail,
+/// else its subject.
+fn oidc_label(u: &OidcUser) -> String {
+    u.display_name
+        .clone()
+        .filter(|d| !d.trim().is_empty())
+        .or_else(|| u.email.clone())
+        .unwrap_or_else(|| u.subject())
 }
 
 fn actor(ctx: &Ctx) -> String {
@@ -568,6 +670,121 @@ pub(crate) async fn delete(
     outcome(&ctx, result, None).await
 }
 
+/// `POST /ui/settings/oidc-users` — pre-provision an OIDC user by e-mail
+/// (form: `email`, `displayName`, `role`, `days`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn create_oidc(
+    State(state): State<WebState>,
+    locale: RequestLocale,
+    rv: RequestVersion,
+    rt: RequestTenant,
+    console: Console,
+    resolved: MaybeResolved,
+    csrf: CsrfField,
+    body: axum::body::Bytes,
+) -> Response {
+    let ctx = ctx!(state, locale, rv, rt, console, resolved, csrf);
+    let f = form(&body);
+    let role = match f.get("role").filter(|r| !r.is_empty()) {
+        Some(r) => match SystemRole::parse(r) {
+            Some(role) => Some(role),
+            None => return outcome(&ctx, Err(unknown_role()), None).await,
+        },
+        None => None,
+    };
+    let expires_in = match f.get("days").map(|d| d.trim()).filter(|d| !d.is_empty()) {
+        None => None,
+        Some(d) => match d.parse::<u64>().ok().filter(|d| (1..=3650).contains(d)) {
+            Some(d) => Some(std::time::Duration::from_secs(d * 86_400)),
+            None => {
+                return outcome(
+                    &ctx,
+                    Err(ConsoleError::Invalid(vec![
+                        helios_admin_auth::console::settings::SettingsError {
+                            field: "days",
+                            message: "1–3650 days".into(),
+                        },
+                    ])),
+                    None,
+                )
+                .await;
+            }
+        },
+    };
+    let new = NewPendingOidcUser {
+        email: f.get("email").cloned().unwrap_or_default(),
+        display_name: f.get("displayName").cloned(),
+        role,
+        expires_in,
+    };
+    let result = ctx
+        .console
+        .create_pending_oidc_user(&actor(&ctx), new)
+        .await
+        .map(|_| "console-oidc-created".to_string());
+    outcome(&ctx, result, None).await
+}
+
+/// `POST /ui/settings/oidc-users/{id}` — stored role and disabled flag.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn update_oidc(
+    State(state): State<WebState>,
+    locale: RequestLocale,
+    rv: RequestVersion,
+    rt: RequestTenant,
+    console: Console,
+    resolved: MaybeResolved,
+    csrf: CsrfField,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let ctx = ctx!(state, locale, rv, rt, console, resolved, csrf);
+    let f = form(&body);
+    let revision = f.get("revision").and_then(|r| r.parse().ok()).unwrap_or(0);
+    let role = match f.get("role") {
+        // Empty: none stored (the identity provider's mapping decides).
+        Some(r) if r.is_empty() => Some(None),
+        Some(r) => match SystemRole::parse(r) {
+            Some(role) => Some(Some(role)),
+            None => return outcome(&ctx, Err(unknown_role()), None).await,
+        },
+        None => None,
+    };
+    let patch = OidcUserPatch {
+        role,
+        disabled: Some(f.get("disabled").is_some_and(|v| v == "true")),
+        ..Default::default()
+    };
+    let result = ctx
+        .console
+        .update_oidc_user(&actor(&ctx), &id, patch, revision)
+        .await
+        .map(|_| "console-users-updated".to_string());
+    outcome(&ctx, result, None).await
+}
+
+/// `POST /ui/settings/oidc-users/{id}/delete` — the entry, its bindings
+/// and its sessions.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn delete_oidc(
+    State(state): State<WebState>,
+    locale: RequestLocale,
+    rv: RequestVersion,
+    rt: RequestTenant,
+    console: Console,
+    resolved: MaybeResolved,
+    csrf: CsrfField,
+    Path(id): Path<String>,
+) -> Response {
+    let ctx = ctx!(state, locale, rv, rt, console, resolved, csrf);
+    let result = ctx
+        .console
+        .delete_oidc_user(&actor(&ctx), &id)
+        .await
+        .map(|_| "console-users-deleted".to_string());
+    outcome(&ctx, result, None).await
+}
+
 /// `POST /ui/settings/sessions/{key}/revoke`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn revoke_session(
@@ -614,6 +831,9 @@ pub(crate) async fn bind(
     if endpoint == crate::terminology_console::TERMINOLOGY_SCOPE
         && let Some(store) = crate::terminology_console::scope_bindings()
     {
+        if let Err(e) = ctx.console.check_binding_subject(&subject).await {
+            return outcome(&ctx, Err(e.into()), None).await;
+        }
         let result = match store.set(&subject, role, &actor(&ctx)).await {
             Ok(()) => {
                 ctx.console

@@ -44,6 +44,7 @@
 pub mod access;
 pub mod api;
 pub mod audit;
+pub mod directory;
 pub mod guard;
 pub mod memory;
 pub mod oidc;
@@ -60,7 +61,7 @@ use axum::http::{HeaderMap, HeaderValue};
 use chrono::Utc;
 use helios_endpoints::console::{
     ConsoleAuthMode, ConsoleAuthSettings, ConsolePrincipal, ConsoleRole, ConsoleSessionResolver,
-    ConsoleStore, ConsoleStoreError, ConsoleUser, ConsoleVia, SystemRole,
+    ConsoleStore, ConsoleStoreError, ConsoleUser, ConsoleVia, SystemRole, effective_oidc_role,
 };
 use helios_endpoints::{OutboundPolicy, SecretInput, SecretKeyRing};
 use sha2::{Digest, Sha256};
@@ -73,6 +74,7 @@ use crate::{AdminGate, LoginOutcome};
 
 pub use access::Requirement;
 pub use audit::{ConsoleAuditAction, ConsoleAuditEvent, ConsoleAuditHook};
+pub use directory::{NewPendingOidcUser, OidcAdmission, OidcUserPatch};
 pub use password::PolicyViolation;
 pub use sessions::{ConsoleSession, ConsoleSessionStore, MemorySessionStore};
 pub use settings::{EnvBootstrap, SettingsError};
@@ -174,7 +176,13 @@ pub struct ConsoleOptions {
     /// revoked session must not stay valid for the length of an outage.
     /// Default [`STORE_OUTAGE_GRACE`].
     pub store_outage_grace: Duration,
+    /// How long a pre-provisioned (pending) OIDC user stays linkable
+    /// (`HFS_CONSOLE_OIDC_PENDING_DAYS`). Default [`OIDC_PENDING_TTL`].
+    pub oidc_pending_ttl: Duration,
 }
+
+/// Default [`ConsoleOptions::oidc_pending_ttl`]: 30 days.
+pub const OIDC_PENDING_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// Default [`ConsoleOptions::store_outage_grace`]: 60 s.
 pub const STORE_OUTAGE_GRACE: Duration = Duration::from_secs(60);
@@ -191,6 +199,7 @@ impl Default for ConsoleOptions {
             recheck: Duration::from_secs(10),
             persistent: false,
             store_outage_grace: STORE_OUTAGE_GRACE,
+            oidc_pending_ttl: OIDC_PENDING_TTL,
         }
     }
 }
@@ -208,6 +217,8 @@ pub enum ConsoleError {
     NotFound,
     /// `409`.
     Duplicate(String),
+    /// `409`: an OIDC directory entry already has this e-mail.
+    DuplicateEmail(String),
     /// `409`: refused by a rule (last admin, mode switch precondition).
     Forbidden(String),
     /// `503`.
@@ -228,6 +239,7 @@ impl std::fmt::Display for ConsoleError {
             Self::Conflict(r) => write!(f, "changed meanwhile (current revision {r})"),
             Self::NotFound => f.write_str("not found"),
             Self::Duplicate(n) => write!(f, "user name {n:?} is taken"),
+            Self::DuplicateEmail(e) => write!(f, "e-mail {e:?} already belongs to a console user"),
             Self::Forbidden(m) | Self::Unavailable(m) => f.write_str(m),
         }
     }
@@ -239,6 +251,7 @@ impl From<ConsoleStoreError> for ConsoleError {
             ConsoleStoreError::NotFound => Self::NotFound,
             ConsoleStoreError::Conflict { current } => Self::Conflict(current),
             ConsoleStoreError::DuplicateUsername(n) => Self::Duplicate(n),
+            ConsoleStoreError::DuplicateEmail(e) => Self::DuplicateEmail(e),
             ConsoleStoreError::Forbidden(m) => Self::Forbidden(m),
             ConsoleStoreError::Unavailable(m) => Self::Unavailable(m),
         }
@@ -991,13 +1004,44 @@ impl ConsoleAuth {
                 }
             }
             ConsoleVia::Oidc => {
+                // The directory entry first: deleted or disabled ends the
+                // session whatever the identity provider says. Sessions
+                // signed in before the directory existed have no entry id:
+                // the role mapping alone decides for them until they sign
+                // in again.
+                let stored = match session.user_id.clone() {
+                    None => None,
+                    Some(id) => match self.store.oidc_user_by_id(&id).await {
+                        Ok(Some(u)) if !u.disabled && u.subject() == session.subject => {
+                            Some(u.role)
+                        }
+                        Ok(_) => {
+                            tracing::info!(subject = %session.subject, "console OIDC user deleted or disabled; session ended");
+                            self.end_session(key).await;
+                            return Ended;
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "console user directory unavailable");
+                            return StoreUnavailable;
+                        }
+                    },
+                };
                 let Some(mut tokens) = session.oidc.clone() else {
+                    if let Some(Some(role)) = stored
+                        && role != session.role
+                    {
+                        session.role = role;
+                        let _ = self.put_session(key, session).await;
+                    }
                     return Valid;
                 };
-                // A changed role mapping takes effect now (no IdP round trip):
-                // the role is re-mapped from the claim values the session was
-                // signed in with. A changed claim path cannot be re-mapped from
-                // them, so that session must sign in again.
+                // The role is the higher of the stored one and what the
+                // current mapping makes of the claim values the session
+                // signed in (or last refreshed) with: a changed mapping or
+                // stored role takes effect now, without an IdP round trip.
+                // A changed claim path cannot be re-mapped from them, so
+                // that session must sign in again.
+                let mut changed = false;
                 if let Some(current) = self.settings().oidc.clone() {
                     let fp = oidc::mapping_fingerprint(&current);
                     if tokens.mapping_fp.as_deref() != Some(fp.as_str()) {
@@ -1005,19 +1049,7 @@ impl ConsoleAuth {
                             // Signed in before the values were recorded:
                             // adopt the current mapping from now on.
                             None => {}
-                            Some(claim) if claim == current.role_claim => {
-                                match current
-                                    .role_mapping
-                                    .resolve(&tokens.role_values, current.default_role)
-                                {
-                                    Some(role) => session.role = role,
-                                    None => {
-                                        tracing::info!(subject = %session.subject, "console OIDC role mapping changed: no role maps any more; session ended");
-                                        self.end_session(key).await;
-                                        return Ended;
-                                    }
-                                }
-                            }
+                            Some(claim) if claim == current.role_claim => {}
                             Some(_) => {
                                 tracing::info!(subject = %session.subject, "console OIDC role claim changed; session ended");
                                 self.end_session(key).await;
@@ -1025,9 +1057,30 @@ impl ConsoleAuth {
                             }
                         }
                         tokens.mapping_fp = Some(fp);
-                        session.oidc = Some(tokens.clone());
-                        let _ = self.put_session(key, session).await;
+                        changed = true;
                     }
+                    if tokens.role_claim.as_deref() == Some(current.role_claim.as_str()) {
+                        let mapped = current
+                            .role_mapping
+                            .resolve(&tokens.role_values, current.default_role);
+                        match effective_oidc_role(stored.flatten(), mapped) {
+                            Some(role) => {
+                                if role != session.role {
+                                    session.role = role;
+                                    changed = true;
+                                }
+                            }
+                            None => {
+                                tracing::info!(subject = %session.subject, "console OIDC role mapping changed: no role maps any more; session ended");
+                                self.end_session(key).await;
+                                return Ended;
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    session.oidc = Some(tokens.clone());
+                    let _ = self.put_session(key, session).await;
                 }
                 if tokens.access_expires_unix > unix_now() + 30 {
                     return Valid;
@@ -1042,17 +1095,20 @@ impl ConsoleAuth {
                 };
                 match runtime.client.refresh(&refresh).await {
                     Ok(t) => {
-                        let role = if t.id_claims.is_null() && t.access_claims.is_null() {
-                            Some(session.role)
+                        let fresh = !(t.id_claims.is_null() && t.access_claims.is_null());
+                        let role = if fresh {
+                            effective_oidc_role(
+                                stored.flatten(),
+                                oidc::map_role(&t, &runtime.settings),
+                            )
                         } else {
-                            oidc::map_role(&t, &runtime.settings)
+                            Some(session.role)
                         };
                         let Some(role) = role else {
                             self.end_session(key).await;
                             return Ended;
                         };
                         session.role = role;
-                        let fresh = !(t.id_claims.is_null() && t.access_claims.is_null());
                         session.oidc = Some(sessions::OidcSessionTokens {
                             role_values: if fresh {
                                 oidc::role_values(&t, &runtime.settings.role_claim)
@@ -1531,31 +1587,59 @@ impl ConsoleAuth {
             ),
             tokens.id_token.as_deref(),
         );
-        let Some(role) = role else {
-            tracing::warn!(user = %who, "console OIDC sign-in: no role maps; refused");
-            self.audit(
-                ConsoleAuditEvent::new(
-                    who.clone(),
-                    ConsoleAuditAction::Execute,
-                    "console OIDC sign-in refused: no role maps",
+        let identity = helios_endpoints::console::OidcIdentity {
+            issuer: principal.issuer.clone(),
+            sub: principal.subject.clone(),
+            email: principal.email.clone(),
+            email_verified: directory::email_verified(if tokens.id_claims.is_null() {
+                &tokens.access_claims
+            } else {
+                &tokens.id_claims
+            }),
+            display_name: Some(who.clone()),
+        };
+        let subject = helios_endpoints::console::oidc_subject(&identity.issuer, &identity.sub);
+        let admission = match self
+            .admit_oidc(&identity, role, &runtime.settings.issuer)
+            .await
+        {
+            Ok(a) => a,
+            // Fail closed: without the directory a disabled user could get in.
+            Err(e) => {
+                return OidcOutcome::Unavailable(format!(
+                    "console user directory unavailable: {e}"
+                ));
+            }
+        };
+        let (user, role) = match admission {
+            OidcAdmission::Admitted { user, role, .. } => (user, role),
+            refused => {
+                let what = match refused {
+                    OidcAdmission::Disabled => "console OIDC sign-in refused: user disabled",
+                    _ => "console OIDC sign-in refused: no role maps",
+                };
+                tracing::warn!(user = %who, %subject, "{what}");
+                self.audit(
+                    ConsoleAuditEvent::new(subject.clone(), ConsoleAuditAction::Execute, what)
+                        .via("oidc")
+                        .display(who.clone())
+                        .failed(),
                 )
-                .via("oidc")
-                .failed(),
-            )
-            .await;
-            return OidcOutcome::NoAccess {
-                display: who,
-                cookies: vec![clear],
-                end_session,
-            };
+                .await;
+                return OidcOutcome::NoAccess {
+                    display: who,
+                    cookies: vec![clear],
+                    end_session,
+                };
+            }
         };
         let session = ConsoleSession {
-            subject: format!("oidc:{}|{}", principal.issuer, principal.subject),
+            subject,
             display_name: who,
             role,
             via: ConsoleVia::Oidc,
-            user_id: None,
-            user_revision: 0,
+            user_id: Some(user.id.clone()),
+            user_revision: user.revision,
             csrf: String::new(),
             created_unix: 0,
             last_seen_unix: 0,
@@ -1748,9 +1832,14 @@ impl ConsoleAuth {
         current: &str,
         new: &str,
     ) -> Result<(), ConsoleError> {
-        let id = resolved.session.user_id.clone().ok_or_else(|| {
-            ConsoleError::Forbidden("only local accounts have a password here".into())
-        })?;
+        let id = resolved
+            .session
+            .user_id
+            .clone()
+            .filter(|_| resolved.session.via == ConsoleVia::Local)
+            .ok_or_else(|| {
+                ConsoleError::Forbidden("only local accounts have a password here".into())
+            })?;
         let mut user = self
             .store
             .user_by_id(&id)
@@ -1825,6 +1914,57 @@ impl ConsoleAuth {
         Ok(())
     }
 
+    /// Refuses a role-binding subject that names nobody, so an assignment
+    /// cannot wait for whoever later takes the name: `local:{username}` of
+    /// an existing account, `pending:{id}` of a pre-provisioned entry still
+    /// pending, or `oidc:{iss}|{sub}` of a directory entry whose issuer is
+    /// the configured console issuer. Removing a binding is never checked
+    /// (stale ones must stay removable).
+    pub async fn check_binding_subject(&self, subject: &str) -> Result<(), ConsoleStoreError> {
+        let bad = |why: &str| {
+            Err(ConsoleStoreError::Forbidden(format!(
+                "binding subject {subject:?}: {why}"
+            )))
+        };
+        if let Some(name) = subject.strip_prefix("local:") {
+            if name.trim().is_empty() {
+                return bad("no username");
+            }
+            return match self.store.user_by_name(name).await? {
+                Some(_) => Ok(()),
+                None => bad("no such local account"),
+            };
+        }
+        if let Some(id) = subject.strip_prefix("pending:") {
+            if id.trim().is_empty() {
+                return bad("no pre-provisioned entry id");
+            }
+            return match self.store.oidc_user_by_id(id).await? {
+                Some(u) if u.is_pending() => Ok(()),
+                _ => bad("no such pre-provisioned user"),
+            };
+        }
+        if let Some(rest) = subject.strip_prefix("oidc:") {
+            let Some((iss, sub)) = rest
+                .split_once('|')
+                .filter(|(i, s)| !i.is_empty() && !s.is_empty())
+            else {
+                return bad("not oidc:{issuer}|{sub}");
+            };
+            let Some(configured) = self.settings().oidc.map(|o| o.issuer) else {
+                return bad("OIDC sign-in is not configured");
+            };
+            if !directory::same_issuer(iss, &configured) {
+                return bad("not the configured console issuer");
+            }
+            return match self.store.oidc_user_by_subject(iss, sub).await? {
+                Some(_) => Ok(()),
+                None => bad("no such OIDC user (pre-provision them by e-mail instead)"),
+            };
+        }
+        bad("expected local:{username}, oidc:{issuer}|{sub} or pending:{id}")
+    }
+
     /// Sets a per-endpoint role binding (audited; the subject's cached
     /// sessions pick it up on their next request).
     pub async fn set_binding(
@@ -1834,6 +1974,7 @@ impl ConsoleAuth {
         endpoint: &str,
         role: ConsoleRole,
     ) -> Result<(), ConsoleStoreError> {
+        self.check_binding_subject(subject).await?;
         self.store
             .set_role_binding(subject, endpoint, role, actor)
             .await?;
@@ -1926,6 +2067,20 @@ impl ConsoleAuth {
             .collect();
         v.sort_by_key(|(_, s)| std::cmp::Reverse(s.last_seen_unix));
         Ok(v)
+    }
+
+    /// OIDC sessions that began before the user directory (fork migration
+    /// hm-0071): they carry no directory id, so their revalidation uses
+    /// the role mapping alone — a disable or delete in the directory does
+    /// not reach them. Startup logs the count at `WARN`; operators revoke
+    /// them (Settings → Users → Sessions) after upgrading.
+    pub async fn legacy_oidc_sessions(&self) -> Result<usize, ConsoleError> {
+        Ok(self
+            .list_sessions()
+            .await?
+            .iter()
+            .filter(|(_, s)| s.via == ConsoleVia::Oidc && s.user_id.is_none())
+            .count())
     }
 
     /// Ends one session by key.

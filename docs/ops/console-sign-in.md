@@ -6,7 +6,7 @@ The HFS web console (`/ui`) supports three sign-in modes (design
 | Mode | Entry to `/ui` | Who gets which role |
 |---|---|---|
 | `none` (default) | open, as before | visitors get `anonymousRole` (default `auditor`; `none` = sign-in required); admin pages need the break-glass administrator |
-| `oidc` | **every page needs a session**: sign-in page → "Sign in with single sign-on" → IdP (Authorization Code + PKCE S256, `state`, `nonce`) | system role from a token claim (`roleClaim`, e.g. `realm_access.roles` or `groups`) through the role mapping; when nothing matches: refused, unless `defaultRole` is set to `user` or `auditor` (never `system-admin`) |
+| `oidc` | **every page needs a session**: sign-in page → "Sign in with single sign-on" → IdP (Authorization Code + PKCE S256, `state`, `nonce`) | the higher of the role stored in the [OIDC user directory](#the-oidc-user-directory-and-pre-provisioning) and the system role a token claim (`roleClaim`, e.g. `realm_access.roles` or `groups`) maps to; with neither: refused, unless `defaultRole` is set to `user` or `auditor` (never `system-admin`). A disabled directory user is always refused |
 | `local` | **every page needs a session**: user name / password form | per built-in account (argon2id), set by admins |
 
 ## Roles: a system role and per-server assignments
@@ -119,6 +119,7 @@ always be repaired from the environment and a restart.
 | `HFS_CONSOLE_LOCKOUT_FAILURES` / `_LOCKOUT_MINUTES` | `local.lockout*` | default 5 failures / 15 min, per client address **and** per account |
 | `HFS_CONSOLE_ALLOWED_ORIGINS` | `allowedOrigins` | extra origins accepted on writes |
 | `HFS_CONSOLE_PUBLIC_URL` | — | the console's public origin (default: the origin of `HFS_BASE_URL`); the OIDC redirect URI is `{origin}/ui/callback` |
+| `HFS_CONSOLE_OIDC_PENDING_DAYS` | — | how long a pre-provisioned OIDC user stays linkable (default 30, 1–3650); per entry overridable at creation |
 | `HFS_CONSOLE_STORE_OUTAGE_GRACE_SECONDS` | — | how long a cached session survives a session/account store outage after its last successful check (default 60); then it is refused until the store answers |
 | `HFS_CONSOLE_RECHECK_MS` | — | how long an instance trusts a session/settings snapshot (default 10000) — the cluster revocation bound |
 
@@ -153,6 +154,151 @@ HFS_CONSOLE_OIDC_DEFAULT_ROLE=user
 Register `https://medweave.gugulu.tw/ui/callback` as a valid redirect URI of the
 client and `https://medweave.gugulu.tw/ui/login?signed_out=1` as a valid
 post-logout redirect URI.
+
+## The OIDC user directory and pre-provisioning
+
+In mode `oidc` every person who signs in is a real, manageable console
+user: an entry of the **OIDC user directory** (`hfs_console_oidc_users`,
+fork migration `hm-0071`). **Settings → Users** lists them with the
+built-in accounts (source "Identity provider", e-mail, last sign-in,
+status), and a system-admin can disable or delete them, change their
+stored system role and assign servers to them exactly as for built-in
+accounts. An auditor reads the page and changes nothing.
+
+| Field | |
+|---|---|
+| subject | `oidc:{iss}|{sub}` — the key of role bindings and sessions |
+| issuer, sub | from the ID token. **The only key** a later sign-in is matched by; never the e-mail |
+| email, email_verified, display name | from the last sign-in (display only once linked) |
+| first / last sign-in | |
+| system role | stored role, or none ("from the identity provider": the role mapping alone decides) |
+| disabled | refused at sign-in whatever the identity provider says; live sessions end at once on the instance that disabled it and within `HFS_CONSOLE_RECHECK_MS` on the others |
+| source | `oidc` |
+
+**Effective system role** = the higher of the stored role and the role
+claim mapping; `disabled` always wins and denies. A claim can make
+someone `system-admin` only through the explicit admin mapping
+(`HFS_CONSOLE_OIDC_ADMIN_VALUES`), never through `defaultRole`. Server
+assignments come from stored role bindings only (identity-provider groups
+are a later phase; bindings carry a `source` column, `manual` today, so
+that phase needs no migration).
+
+**First sign-in without an entry.** When no pre-provisioned entry links
+(below), the role mapping decides as before: a person it refuses gets no
+entry; a person it admits gets one with **no stored role**, so removing
+their role claim at the identity provider still locks them out (as
+before the directory) unless a system-admin stores a role for them.
+
+### Pre-provisioning: access before the first sign-in
+
+A system-admin creates a **pending** entry by e-mail — **Settings → Users
+→ Pre-provision an identity-provider user**, or
+`POST /admin/console/oidc-users` with `{"email", "role", "displayName",
+"expiresInDays"}` — and assigns servers to its subject `pending:{id}`
+(the bindings form, or `PUT /admin/console/bindings/pending:{id}/{endpoint}`).
+The person's first OIDC sign-in links the entry — once — when **all** of
+these hold:
+
+1. the token's issuer is the configured console issuer
+   (`HFS_CONSOLE_OIDC_ISSUER`, compared without a trailing slash);
+2. the ID token's `email_verified` is `true` (the boolean, or the string
+   `"true"`);
+3. the token's e-mail is ASCII and equals the entry's, ignoring ASCII
+   case, after trimming;
+4. exactly one pending entry for that e-mail is enabled and has not
+   expired.
+
+E-mails are compared with ASCII case folding only. An e-mail with any
+non-ASCII character is never matched or linked and cannot be
+pre-provisioned (`400`, audited as "console OIDC user pre-provisioning
+refused"). Unicode case folding maps lookalikes onto ASCII addresses
+(`\u212A` KELVIN SIGN + `ate@…` lowercases to `kate@…`), so such a
+token would otherwise take over another person's entry.
+
+Linking turns the entry into a normal user keyed by `(iss, sub)`; its
+bindings move from `pending:{id}` to `oidc:{iss}|{sub}` in the same
+transaction (terminology-scope bindings too). Its stored role applies even
+when no role claim maps, so a pre-provisioned user signs in with the
+default `defaultRole` (refused) too.
+
+When pending entries match the e-mail but a rule fails — unverified
+e-mail, another issuer, more than one match, all expired or disabled — or
+the token's e-mail has a non-ASCII character, **nothing is linked**: the refusal is written to the administration trail ("console
+OIDC user not linked", with the reason) and logged at `WARN`, and the
+sign-in continues on the role mapping alone (refused by default).
+
+* A pending entry for an e-mail that a linked user has **verified**, or
+  that another pending entry still waits for, is refused (`409`, field
+  `email`), checked under the store's lock so concurrent creates make one
+  entry. Expired entries and unverified e-mails of linked users do not
+  count (anyone can claim an unverified address at the identity
+  provider).
+* Role bindings name somebody: `local:{username}` of an existing account,
+  `pending:{id}` of an entry still pending, or `oidc:{iss}|{sub}` of a
+  directory user whose issuer is the configured one; anything else is
+  refused (`409` from the admin API). Removing a binding is not checked.
+* Pending entries expire after `HFS_CONSOLE_OIDC_PENDING_DAYS` (default 30
+  days) or `expiresInDays`; an expired entry stays listed ("Expired") until
+  deleted and is never linked.
+* After linking, the e-mail is never used again for matching: a person who
+  changes their e-mail at the identity provider keeps their own entry and
+  does not take over a pending entry for the new address, and someone who
+  gets their old address gets nothing of theirs.
+* Every create, link, refusal, disable/enable, role change and delete is
+  audited to the administration trail.
+* **Delete** is a hard delete of the entry and every binding of its
+  subject, and ends its sessions. A deleted person who signs in again
+  starts over (no stored role, no assignments).
+* Break-glass is unchanged.
+
+**Trust.** The console receives the ID token over the back channel from
+the token endpoint (TLS), so its claims are not signature-checked here
+(OIDC Core §3.1.3.7); JWKS signature verification is a later phase.
+Pre-provisioning trusts `email_verified` from the configured issuer only:
+require e-mail verification in the identity provider (Keycloak: realm
+**Login → Verify email**). The console refuses unverified addresses, but
+it cannot tell a provider that marks every address verified (or lets an
+administrator there set any address as verified): whoever controls the
+provider's e-mail claims controls who links a pending entry.
+
+**Changing the console issuer.** Entries are keyed by `(iss, sub)`, so
+after `HFS_CONSOLE_OIDC_ISSUER` changes (another realm, another host name
+for the same Keycloak) nobody matches their old entry: everyone signs in
+as a new user, without their stored role or assignments, and the old
+entries stay listed with their last sign-in. If the new issuer has the
+same subjects (the same realm under a new URL), move the entries and their
+bindings in one transaction before switching:
+
+```sql
+BEGIN;
+UPDATE hfs_console_role_bindings
+   SET subject = 'oidc:https://new.example/realms/r|' || split_part(subject, '|', 2)
+ WHERE subject LIKE 'oidc:https://old.example/realms/r|%';
+UPDATE hfs_console_oidc_users SET issuer = 'https://new.example/realms/r'
+ WHERE issuer = 'https://old.example/realms/r';
+COMMIT;
+```
+
+(also `hfs_console_scope_bindings` when the Terminology section is
+installed). A different realm has different subjects: pre-provision the
+people again by e-mail instead, and delete the old entries.
+
+### Keycloak: pre-provisioning someone
+
+1. Realm settings → **Login**: turn on **Verify email**, so an address a
+   user enters or changes is unverified until confirmed. Users → the
+   person → **Email verified** must be on (or let them verify it).
+2. Client `hfs-web` → **Client scopes**: the `email` scope is assigned
+   (default), so ID tokens carry `email` and `email_verified`; the console
+   requests `openid profile email` by default.
+3. In the console: **Settings → Users → Pre-provision an
+   identity-provider user**: their Keycloak e-mail, a system role
+   (`user` to see only assigned servers), validity. Then **Server
+   assignments**: subject `pending:{id}` (offered in the list), the
+   server, the server role.
+4. The person signs in with single sign-on: the entry turns "Active",
+   shows their Keycloak subject, and they see exactly the assigned
+   servers. No Keycloak role mapping is needed for them.
 
 ## Accounts (mode `local`)
 
@@ -251,9 +397,16 @@ GET|PUT /admin/console/settings              PUT needs If-Match: "<revision>"; s
 POST    /admin/console/settings/$test-oidc   discovery probe
 GET|POST /admin/console/users ; GET|PUT|DELETE /admin/console/users/{id}   (PUT: If-Match)
 POST    /admin/console/users/{id}/$reset-password
+GET|POST /admin/console/oidc-users ; GET|PUT|DELETE /admin/console/oidc-users/{id}   (PUT: If-Match)
 GET     /admin/console/bindings ; PUT|DELETE /admin/console/bindings/{subject}/{endpoint}
 GET     /admin/console/sessions ; DELETE /admin/console/sessions/{key}
 ```
+
+`/oidc-users` entries carry `subject`, `source` (`oidc`) and `status`
+(`pending`, `expired`, `active`, `disabled`); `PUT` takes `role` (a system
+role, or `null` for none stored), `disabled` and `displayName`. Reads of
+users, OIDC users and bindings need `auditor`; everything else under
+`/admin/console` needs `system-admin`.
 
 Credentials: a console admin session (with the CSRF token on writes), the
 break-glass `Authorization: Basic`/`Bearer <password>`, or — with
@@ -316,8 +469,12 @@ also kept in `agent.who.identifier`, and the log appends it to the name of
 events recorded before this change. Role-binding and account changes carry a readable
 action in `subtype` (system `urn:helios:console:admin-action`):
 `role-binding-set`, `role-binding-removed`, `user-created`, `user-updated`
-(role or status changes), `user-deleted`, `user-password-reset`. Before,
-a binding change showed as a bare "Update Endpoint/…" with no **Who**.
+(role or status changes), `user-deleted`, `user-password-reset`, and for
+the OIDC user directory `oidc-user-preprovisioned`, `oidc-user-linked`,
+`oidc-user-not-linked`, `oidc-user-updated`, `oidc-user-disabled`,
+`oidc-user-enabled`, `oidc-user-deleted`. Linking and link refusals name
+the person signing in (`Pat Lee (oidc:{iss}|{sub})`). Before, a binding
+change showed as a bare "Update Endpoint/…" with no **Who**.
 
 The trail also takes:
 
@@ -450,5 +607,37 @@ same way.
 
 **Revocation delay.** A role change, a removed assignment or a disabled
 account takes effect on the instance that made it at the next request and on
-the others within `HFS_CONSOLE_RECHECK_MS` (default 10 s). An OIDC user's
-system role is re-read from the IdP at token refresh only.
+the others within `HFS_CONSOLE_RECHECK_MS` (default 10 s). For an OIDC user
+the directory entry (stored role, disabled, deleted) is re-read at the same
+interval; their role claims are re-read from the IdP at token refresh.
+
+## Upgrading to the OIDC user directory (migration `hm-0071`)
+
+`hm-0071-console-oidc-directory` creates `hfs_console_oidc_users` and adds
+`source` (`manual`) to `hfs_console_role_bindings`, whose primary key
+becomes `(subject, endpoint_id, source)`. Nothing is rewritten otherwise.
+
+* Existing OIDC users get their entry at their next sign-in (with no
+  stored role: nothing changes for them). Sessions signed in before the
+  upgrade keep working on the role mapping alone until they sign in again
+  (at most `sessionAbsoluteHours`): disabling or deleting the person in
+  the directory does **not** reach them. Startup logs how many there are
+  ("… OIDC session(s) began before the user directory …", `WARN`).
+  **Revoke them after upgrading**: on **Settings → Users → Sessions**
+  revoke every OIDC session that started before the upgrade, or simply
+  all console sessions (everyone signs in again).
+* Existing bindings on `oidc:{iss}|{sub}` subjects keep applying to those
+  people.
+* New: `HFS_CONSOLE_OIDC_PENDING_DAYS` (default 30).
+
+**Changes in behaviour.**
+
+* The users page (`GET /ui/settings/users`) and the reads of
+  `/admin/console/users`, `/admin/console/oidc-users` and
+  `/admin/console/bindings` are open to **auditors** (read-only); before,
+  system-admin only.
+* An OIDC sign-in now needs the console database (the directory): when it
+  cannot be read, sign-in fails (`502`, fail closed) instead of going on.
+* An OIDC user with a stored role keeps at least that role when their role
+  claim disappears at the identity provider; disable or delete them to
+  lock them out.

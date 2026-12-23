@@ -179,4 +179,24 @@ console-users-access-all = 所有伺服器（管理）
 console-users-access-read-all = 所有伺服器（唯讀）
 console-users-access-none = 沒有伺服器
 console-bindings-terminology = 術語區
-console-bindings-subject-hint = 內建帳號為 local:帳號名稱；身分提供者使用者為 oidc:簽發者|subject。
+console-bindings-subject-hint = 內建帳號為 local:帳號名稱；身分提供者使用者為 oidc:簽發者|subject；預先建立的使用者為 pending:ID。
+
+# OIDC user directory (phase 2): pre-provisioning and sources.
+console-users-read-only = 您可以檢視此頁面；只有系統管理員能變更使用者與指派。
+console-users-source = 來源
+console-users-source-local = 內建
+console-users-source-oidc = 身分提供者
+console-users-status-pending = 待連結
+console-users-status-expired = 已過期
+console-users-expires = 可連結至 { $date }
+console-users-assign = 指派伺服器
+console-oidc-role-idp = 由身分提供者決定
+console-oidc-create = 預先建立身分提供者使用者
+console-oidc-create-desc = 在對方登入之前授予系統角色與伺服器指派。當身分提供者確認相同的電子郵件地址已驗證時，對方的第一次登入會連結此項目。
+console-oidc-not-oidc = 只有在登入模式為 OpenID Connect 時，待連結的使用者才會被連結。
+console-oidc-email-hint = 對方在身分提供者帳號的電子郵件地址；必須已在該處驗證。
+console-oidc-days = 有效期（天）
+console-oidc-days-hint = 到期前無人登入的項目將無法再被連結。
+console-oidc-created = 已建立待連結使用者。請在下方為其指派伺服器。
+console-oidc-delete-confirm = 要刪除此使用者、其伺服器指派與工作階段嗎？
+console-oidc-duplicate = 已有主控台使用者使用此電子郵件地址。

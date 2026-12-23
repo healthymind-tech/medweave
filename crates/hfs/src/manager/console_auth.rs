@@ -167,6 +167,12 @@ async fn build_runtime(
             .and_then(|v| v.trim().parse().ok())
             .map(Duration::from_secs)
             .unwrap_or(helios_admin_auth::console::STORE_OUTAGE_GRACE),
+        oidc_pending_ttl: std::env::var("HFS_CONSOLE_OIDC_PENDING_DAYS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|d| (1..=3650).contains(d))
+            .map(|d| Duration::from_secs(d * 24 * 3600))
+            .unwrap_or(helios_admin_auth::console::OIDC_PENDING_TTL),
     };
 
     #[cfg(feature = "postgres")]
@@ -185,7 +191,7 @@ async fn build_runtime(
             (Ok(sessions), Ok(lockout)) => {
                 options.persistent = true;
                 info!(public_url = %origin, "console sign-in: PostgreSQL stores");
-                return Ok(ConsoleAuth::new(
+                let console = ConsoleAuth::new(
                     env,
                     Arc::new(helios_endpoints::pg_console::PgConsoleStore::new(pool)),
                     Arc::new(sessions),
@@ -193,7 +199,18 @@ async fn build_runtime(
                     break_glass,
                     options,
                 )
-                .await);
+                .await;
+                // Sessions from before the OIDC user directory (hm-0071)
+                // are not checked against it: say how many are left.
+                if let Ok(n @ 1..) = console.legacy_oidc_sessions().await {
+                    warn!(
+                        sessions = n,
+                        "console sign-in: {n} OIDC session(s) began before the user directory \
+                         (hm-0071) and are not checked against it (disable/delete does not reach \
+                         them); revoke them under Settings > Users > Sessions"
+                    );
+                }
+                return Ok(console);
             }
             // Fail closed: memory stores would keep accounts, role bindings
             // and sessions per process, so a disabled user or a revoked
@@ -405,6 +422,24 @@ fn console_action_kind(
         }
         (Some("ConsoleUser"), A::Update) => ("user-updated", "Console user updated"),
         (Some("ConsoleUser"), A::Delete) => ("user-deleted", "Console user deleted"),
+        // The OIDC user directory (pre-provisioning, linking, disable).
+        (Some("ConsoleOidcUser"), A::Create) => {
+            ("oidc-user-preprovisioned", "OIDC user pre-provisioned")
+        }
+        (Some("ConsoleOidcUser"), A::Update) if event.description.contains("linked") => {
+            ("oidc-user-linked", "OIDC user linked")
+        }
+        (Some("ConsoleOidcUser"), A::Update) if event.description.contains("disabled") => {
+            ("oidc-user-disabled", "OIDC user disabled")
+        }
+        (Some("ConsoleOidcUser"), A::Update) if event.description.contains("enabled") => {
+            ("oidc-user-enabled", "OIDC user enabled")
+        }
+        (Some("ConsoleOidcUser"), A::Update) => ("oidc-user-updated", "OIDC user updated"),
+        (Some("ConsoleOidcUser"), A::Delete) => ("oidc-user-deleted", "OIDC user deleted"),
+        (Some("ConsoleOidcUser"), A::Execute) if !event.success => {
+            ("oidc-user-not-linked", "OIDC user not linked")
+        }
         _ => return None,
     };
     Some(helios_audit::balp::EventCode {
@@ -611,6 +646,39 @@ mod tests {
                     .entity("ConsoleUser", "bob"),
                 "local:root",
                 Some("user-password-reset"),
+            ),
+            (
+                ConsoleAuditEvent::new(
+                    "oidc:https://idp|42",
+                    A::Update,
+                    "console OIDC user linked",
+                )
+                .display("Pat Lee")
+                .entity("ConsoleOidcUser", "p1"),
+                "Pat Lee (oidc:https://idp|42)",
+                Some("oidc-user-linked"),
+            ),
+            (
+                ConsoleAuditEvent::new(
+                    "local:root",
+                    A::Create,
+                    "console OIDC user pre-provisioned",
+                )
+                .entity("ConsoleOidcUser", "p2"),
+                "local:root",
+                Some("oidc-user-preprovisioned"),
+            ),
+            (
+                ConsoleAuditEvent::new(
+                    "oidc:https://idp|43",
+                    A::Execute,
+                    "console OIDC user not linked",
+                )
+                .display("oidc:https://idp|43")
+                .entity("ConsoleOidcUser", "p3")
+                .failed(),
+                "oidc:https://idp|43",
+                Some("oidc-user-not-linked"),
             ),
             (
                 ConsoleAuditEvent::new("oidc:https://idp|42", A::Execute, "console sign-in"),

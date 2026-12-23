@@ -9,7 +9,7 @@
 use chrono::Utc;
 use helios_endpoints::console::{
     ConsoleAuthMode, ConsoleAuthSettings, ConsoleRole, ConsoleStore, ConsoleStoreError,
-    ConsoleUser, SystemRole,
+    ConsoleUser, OidcIdentity, OidcUser, SystemRole,
 };
 use helios_endpoints::pg_console::PgConsoleStore;
 use helios_persistence::backends::postgres::{PostgresBackend, PostgresConfig};
@@ -459,4 +459,276 @@ async fn postgres_integration_partial_code_index_is_rebuilt() {
         .unwrap();
     restart().await;
     assert!(!partial().await, "rebuilt over deleted rows");
+}
+
+/// The OIDC user directory on PostgreSQL passes the same conformance as the
+/// memory store (`helios-admin-auth`'s `oidc_directory_conformance`),
+/// terminology-scope bindings (hm-0012) of a pending entry included.
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_integration_console_oidc_directory() {
+    let Some(pool) = fresh_pool("hm0071_directory").await else {
+        return;
+    };
+    {
+        let client = pool.get().await.unwrap();
+        client
+            .batch_execute(
+                "INSERT INTO hfs_endpoints (id, name, path, tenant_id, status, managed_by, spec)
+                 VALUES ('e1', 'lab', 'lab', 'lab', 'enabled', 'ui', '{}'::jsonb);",
+            )
+            .await
+            .expect("insert endpoint");
+    }
+    let store = PgConsoleStore::new(pool.clone());
+    helios_endpoints::console::conformance::oidc_directory(&store, "lab").await;
+
+    // Concurrent pre-provisioning of one e-mail (separate connections):
+    // the duplicate check runs under the advisory lock, so exactly one
+    // pending entry is created.
+    let mut tasks = Vec::new();
+    for i in 0..8 {
+        let store = PgConsoleStore::new(pool.clone());
+        tasks.push(tokio::spawn(async move {
+            let now = Utc::now();
+            store
+                .create_pending_oidc_user(OidcUser {
+                    id: String::new(),
+                    issuer: None,
+                    sub: None,
+                    email: Some(
+                        if i % 2 == 0 {
+                            "race@example.org"
+                        } else {
+                            "RACE@example.org"
+                        }
+                        .into(),
+                    ),
+                    email_verified: false,
+                    display_name: None,
+                    role: Some(SystemRole::User),
+                    disabled: false,
+                    pending_expires_at: Some(now + chrono::Duration::days(1)),
+                    first_login_at: None,
+                    last_login_at: None,
+                    created_by: None,
+                    revision: 0,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await
+        }));
+    }
+    let mut created = 0;
+    for t in tasks {
+        match t.await.unwrap() {
+            Ok(_) => created += 1,
+            Err(ConsoleStoreError::DuplicateEmail(_)) => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+    assert_eq!(created, 1, "one pending entry per e-mail");
+    assert_eq!(
+        store
+            .oidc_users_by_email("race@example.org")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // A pending entry's terminology-scope binding moves with its endpoint
+    // bindings when the hm-0012 table exists.
+    let client = pool.get().await.unwrap();
+    client
+        .batch_execute(helios_persistence::backends::postgres::HM_0012_SQL)
+        .await
+        .expect("hm-0012");
+    let now = Utc::now();
+    let p = store
+        .create_pending_oidc_user(OidcUser {
+            id: String::new(),
+            issuer: None,
+            sub: None,
+            email: Some("tess@example.org".into()),
+            email_verified: false,
+            display_name: None,
+            role: Some(SystemRole::User),
+            disabled: false,
+            pending_expires_at: Some(now + chrono::Duration::days(1)),
+            first_login_at: None,
+            last_login_at: None,
+            created_by: None,
+            revision: 0,
+            created_at: now,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+    client
+        .execute(
+            "INSERT INTO hfs_console_scope_bindings (subject, scope, role) \
+             VALUES ($1, 'terminology', 'editor')",
+            &[&p.subject()],
+        )
+        .await
+        .unwrap();
+    let identity = OidcIdentity {
+        issuer: "https://idp.example".into(),
+        sub: "t-1".into(),
+        email: Some("tess@example.org".into()),
+        email_verified: true,
+        display_name: None,
+    };
+    let linked = store
+        .link_pending_oidc_user(&p.id, &identity, now)
+        .await
+        .unwrap()
+        .expect("linked");
+    let scoped: Vec<String> = client
+        .query("SELECT subject FROM hfs_console_scope_bindings", &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(scoped, vec![linked.subject()]);
+    store.delete_oidc_user(&linked.id).await.unwrap();
+    let left: i64 = client
+        .query_one("SELECT COUNT(*) FROM hfs_console_scope_bindings", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(left, 0, "a deleted user's scope bindings go too");
+}
+
+/// `hm-0071-console-oidc-directory` on a database written before it: the
+/// directory table appears, existing bindings become `manual` and keep
+/// working, the primary key includes the source, and the migration is
+/// idempotent.
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_integration_console_oidc_directory_upgrade() {
+    let Some((pool, config)) = fresh_db("hm0071_upgrade").await else {
+        return;
+    };
+    {
+        let client = pool.get().await.unwrap();
+        // Back to the state before hm-0071.
+        client
+            .batch_execute(
+                "DROP TABLE hfs_console_oidc_users;
+                 ALTER TABLE hfs_console_role_bindings DROP COLUMN source;
+                 ALTER TABLE hfs_console_role_bindings ADD PRIMARY KEY (subject, endpoint_id);
+                 DELETE FROM hm_schema_migrations WHERE name = 'hm-0071-console-oidc-directory';
+                 INSERT INTO hfs_endpoints (id, name, path, tenant_id, status, managed_by, spec)
+                 VALUES ('e1','lab','lab','lab','enabled','ui','{}'::jsonb);
+                 INSERT INTO hfs_console_role_bindings (subject, endpoint_id, role, created_by)
+                 VALUES ('local:bob', 'e1', 'editor', 't'),
+                        ('oidc:https://idp.example|u-1', 'e1', 'viewer', 't');",
+            )
+            .await
+            .expect("legacy state");
+    }
+    for _ in 0..2 {
+        PostgresBackend::new(config.clone())
+            .await
+            .expect("backend")
+            .init_schema()
+            .await
+            .expect("hm-0071");
+    }
+    // Idempotent on its own too.
+    pool.get()
+        .await
+        .unwrap()
+        .batch_execute(helios_persistence::backends::postgres::FORK_CONSOLE_OIDC_DIRECTORY_SQL)
+        .await
+        .expect("re-run");
+    let client = pool.get().await.unwrap();
+    let sources: Vec<(String, String)> = client
+        .query(
+            "SELECT subject, source FROM hfs_console_role_bindings ORDER BY subject",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
+    assert_eq!(
+        sources,
+        vec![
+            ("local:bob".to_string(), "manual".to_string()),
+            (
+                "oidc:https://idp.example|u-1".to_string(),
+                "manual".to_string()
+            ),
+        ]
+    );
+    let pk: String = client
+        .query_one(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint
+              WHERE conrelid = to_regclass(format('%I.%I', current_schema(), 'hfs_console_role_bindings'))
+                AND contype = 'p'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(pk, "PRIMARY KEY (subject, endpoint_id, source)");
+    let store = PgConsoleStore::new(pool.clone());
+    assert_eq!(
+        store.endpoint_roles("local:bob").await.unwrap().get("lab"),
+        Some(&ConsoleRole::Editor)
+    );
+    store
+        .set_role_binding("local:bob", "lab", ConsoleRole::Admin, "t")
+        .await
+        .expect("upsert on the new key");
+    assert_eq!(
+        store.endpoint_roles("local:bob").await.unwrap().get("lab"),
+        Some(&ConsoleRole::Admin)
+    );
+    // A binding of another source on the same pair is a separate row
+    // (phase 3) and is not what the manual API reads or removes.
+    client
+        .execute(
+            "INSERT INTO hfs_console_role_bindings (subject, endpoint_id, role, source)
+             VALUES ('local:bob', 'e1', 'viewer', 'claim')",
+            &[],
+        )
+        .await
+        .expect("a second source");
+    assert_eq!(store.list_role_bindings().await.unwrap().len(), 2);
+    store.delete_role_binding("local:bob", "lab").await.unwrap();
+    assert!(store.endpoint_roles("local:bob").await.unwrap().is_empty());
+    // The directory works on the upgraded database; its constraints hold.
+    assert!(store.list_oidc_users().await.unwrap().is_empty());
+    assert!(
+        client
+            .execute(
+                "INSERT INTO hfs_console_oidc_users (id, issuer) VALUES ('x', 'https://i')",
+                &[],
+            )
+            .await
+            .is_err(),
+        "issuer without sub"
+    );
+    assert!(
+        client
+            .execute("INSERT INTO hfs_console_oidc_users (id) VALUES ('y')", &[])
+            .await
+            .is_err(),
+        "a pending entry needs an e-mail and an expiry"
+    );
+    assert!(
+        client
+            .execute(
+                "INSERT INTO hfs_console_oidc_users (id, issuer, sub, role)
+                 VALUES ('z', 'https://i', 's', 'admin')",
+                &[],
+            )
+            .await
+            .is_err(),
+        "legacy role names are refused"
+    );
 }
