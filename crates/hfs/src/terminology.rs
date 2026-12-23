@@ -218,6 +218,11 @@ pub async fn start(
         TerminologyMode::Remote => settings.server_url.clone(),
         _ => None,
     };
+    if let Some(url) = &url
+        && closed_validation(config)
+    {
+        spawn_closed_validation_probe(Arc::clone(&service), url.clone());
+    }
     helios_rest::terminology::install_server_terminology(
         Arc::clone(&service),
         url,
@@ -707,6 +712,60 @@ async fn rate_limit(
     next.run(request).await
 }
 
+/// Whether write-path validation refuses writes on a terminology outage:
+/// `HFS_VALIDATION_TERMINOLOGY_FAIL=closed` with terminology checks on.
+fn closed_validation(config: &ServerConfig) -> bool {
+    let v = &config.validation;
+    v.terminology_fail == "closed" && !matches!(v.terminology.as_str(), "off" | "embedded")
+}
+
+/// What the startup probe of a remote terminology server found, as a
+/// warning for the operator; `None` when the server answered.
+fn closed_validation_warning(
+    url: &str,
+    answer: &Result<helios_terminology::TxResponse, helios_terminology::TxError>,
+) -> Option<String> {
+    let consequence = "with HFS_VALIDATION_TERMINOLOGY_FAIL=closed every write with a coded \
+                       value is refused (enforce) and $validate reports an error until it answers";
+    match answer {
+        Ok(r) if r.is_success() => None,
+        Ok(r) if r.status == 421 => Some(format!(
+            "terminology server {url} refuses this server's requests with 421 Misdirected Request: \
+             its Host allow-list (HTS_ALLOWED_HOSTS) lacks the name in HFS_TERMINOLOGY_SERVER; \
+             {consequence}"
+        )),
+        Ok(r) => Some(format!(
+            "terminology server {url} answered GET metadata with HTTP {}; {consequence}",
+            r.status
+        )),
+        Err(e) => Some(format!(
+            "terminology server {url} is unreachable ({e}); {consequence}"
+        )),
+    }
+}
+
+/// One `GET metadata` at startup when validation fails closed: a server that
+/// is down or refuses HFS (a `421` from its Host allow-list) is logged as a
+/// warning at once, not discovered through refused writes. Startup is never
+/// held up or blocked by it.
+fn spawn_closed_validation_probe(service: Arc<dyn TerminologyService>, url: String) {
+    let url = helios_observability::redact::redact_url(&url);
+    tokio::spawn(async move {
+        let answer = service
+            .call(
+                helios_terminology::TxRequest::get("metadata")
+                    .with_timeout(Duration::from_secs(10)),
+            )
+            .await;
+        match closed_validation_warning(&url, &answer) {
+            Some(warning) => warn!("{warning}"),
+            None => {
+                info!(server = %url, "terminology server answers; validation fails closed on outages")
+            }
+        }
+    });
+}
+
 /// Probe health every 15 s (`/health` component, `hfs_terminology_up`) and
 /// sample the permit and epoch gauges.
 fn spawn_health_probe(service: Arc<dyn TerminologyService>) {
@@ -738,6 +797,41 @@ mod tests {
 
     fn config() -> ServerConfig {
         ServerConfig::default()
+    }
+
+    #[test]
+    fn closed_validation_probe_names_the_cause() {
+        let response = |status: u16| {
+            Ok(helios_terminology::TxResponse {
+                status,
+                content_type: None,
+                body: Default::default(),
+            })
+        };
+        assert!(closed_validation_warning("http://hts:8090", &response(200)).is_none());
+        let misdirected = closed_validation_warning("http://hts:8090", &response(421)).unwrap();
+        assert!(misdirected.contains("421"), "{misdirected}");
+        assert!(misdirected.contains("HTS_ALLOWED_HOSTS"), "{misdirected}");
+        assert!(misdirected.contains("refused"), "{misdirected}");
+        let error = closed_validation_warning("http://hts:8090", &response(503)).unwrap();
+        assert!(error.contains("HTTP 503"), "{error}");
+        let down = closed_validation_warning(
+            "http://hts:8090",
+            &Err(helios_terminology::TxError::Unavailable(
+                "connection refused".into(),
+            )),
+        )
+        .unwrap();
+        assert!(down.contains("unreachable"), "{down}");
+        assert!(down.contains("http://hts:8090"), "{down}");
+
+        let mut c = config();
+        assert!(!closed_validation(&c), "the default is open");
+        c.validation.terminology_fail = "closed".into();
+        c.validation.terminology = "remote".into();
+        assert!(closed_validation(&c));
+        c.validation.terminology = "off".into();
+        assert!(!closed_validation(&c));
     }
 
     #[test]
