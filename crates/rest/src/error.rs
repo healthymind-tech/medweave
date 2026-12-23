@@ -808,7 +808,7 @@ impl RestError {
     /// same shape for the request-level `400`: the outcome is the payload.
     pub(crate) fn client_outcome(&self) -> (StatusCode, serde_json::Value) {
         if let RestError::ValidationFailed { outcome } = self {
-            return (StatusCode::UNPROCESSABLE_ENTITY, outcome.clone());
+            return (validation_failed_status(outcome), outcome.clone());
         }
         if let RestError::BundlePatchFailed { status, outcome } = self {
             return (*status, outcome.clone());
@@ -853,6 +853,36 @@ impl RestError {
 #[derive(Debug, Clone)]
 pub(crate) struct ForbiddenReason(pub(crate) String);
 
+/// The HTTP status of a rejected write: `422`, unless every error in the
+/// outcome is `exception` — validation could not be completed because a
+/// dependency (the terminology server, under
+/// `HFS_VALIDATION_TERMINOLOGY_FAIL=closed`) was unavailable, which says
+/// nothing about the data. That is `503`, so a client retries later instead
+/// of filing the message as invalid. A write with real errors next to an
+/// outage stays `422`.
+fn validation_failed_status(outcome: &serde_json::Value) -> StatusCode {
+    let mut errors = outcome
+        .get("issue")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|issue| {
+            matches!(
+                issue.get("severity").and_then(serde_json::Value::as_str),
+                Some("error" | "fatal")
+            )
+        })
+        .peekable();
+    if errors.peek().is_some()
+        && errors
+            .all(|issue| issue.get("code").and_then(serde_json::Value::as_str) == Some("exception"))
+    {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    }
+}
+
 impl IntoResponse for RestError {
     fn into_response(self) -> Response {
         // Both the HTTP body and a Bundle entry's `response.outcome` are
@@ -860,6 +890,22 @@ impl IntoResponse for RestError {
         // failure differently (#504). It also carries the `ValidationFailed`
         // pass-through that used to live here.
         let (status, operation_outcome) = self.client_outcome();
+
+        // A write refused only because terminology could not be checked
+        // (`503`, see `validation_failed_status`): retry later.
+        if matches!(self, RestError::ValidationFailed { .. })
+            && status == StatusCode::SERVICE_UNAVAILABLE
+        {
+            return (
+                status,
+                [(
+                    axum::http::header::RETRY_AFTER,
+                    axum::http::HeaderValue::from_static("30"),
+                )],
+                Json(operation_outcome),
+            )
+                .into_response();
+        }
 
         // Unauthorized additionally carries a Bearer challenge in the
         // WWW-Authenticate header.
@@ -1417,6 +1463,42 @@ pub type RestResult<T> = Result<T, RestError>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A write refused only because terminology could not be checked is
+    /// `503` with `Retry-After`; real errors (alone or next to an outage)
+    /// stay `422`.
+    #[test]
+    fn terminology_outage_rejections_are_503() {
+        let issue = |code: &str, severity: &str| serde_json::json!({"severity": severity, "code": code, "details": {"text": "x"}});
+        let failed = |issues: Vec<serde_json::Value>| RestError::ValidationFailed {
+            outcome: serde_json::json!({"resourceType": "OperationOutcome", "issue": issues}),
+        };
+        let outage = failed(vec![
+            issue("exception", "error"),
+            issue("code-invalid", "warning"),
+        ]);
+        assert_eq!(outage.client_outcome().0, StatusCode::SERVICE_UNAVAILABLE);
+        let response = outage.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::RETRY_AFTER)
+                .unwrap(),
+            "30"
+        );
+        for issues in [
+            vec![issue("code-invalid", "error")],
+            vec![issue("exception", "error"), issue("code-invalid", "error")],
+            vec![issue("exception", "warning")],
+        ] {
+            assert_eq!(
+                failed(issues.clone()).client_outcome().0,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{issues:?}"
+            );
+        }
+    }
 
     #[test]
     fn test_not_found_display() {
