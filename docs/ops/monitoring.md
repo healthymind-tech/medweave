@@ -95,13 +95,40 @@ Jaeger all-in-one, `postgres-exporter` v0.17.1, Prometheus v3.5.0 loading
 ## 4. Runbook
 
 ### HfsDown / HtsDown
-`/metrics` unreachable for 2 min. `docker compose ps`, `docker compose logs
+`/metrics` unreachable for 2 min. HTS down also refuses writes with coded
+values: see [Terminology outage](#terminology-outage). `docker compose ps`, `docker compose logs
 --tail 200 hfs`. Common causes: PostgreSQL down (`PostgresDown` fires too),
 startup migration still running (log shows `Applied fork schema migration` /
 migration lines; wait), schema newer than the image (log: `Database schema
 version N is newer than this build supports` — you started an older image
 after an upgrade; see [upgrade.md](upgrade.md) rollback), OOM kill (`dmesg`,
 `docker inspect --format '{{.State.OOMKilled}}'`).
+
+### Terminology outage
+With `HFS_VALIDATION_TERMINOLOGY_FAIL=closed` (production compose, Kubernetes
+config) HTS is a write dependency: while it is down, overloaded or refuses
+`hfs`, every write with a coded value HTS has to check is refused with `503`
+and an OperationOutcome issue of code `exception` that names the terminology
+server and the cause (`request to http://hts:8090/... failed`, `returned 421
+Misdirected Request`, `returned 401`); `$validate` reports the same error.
+Writes without such codes still succeed. The `hfs` log has `terminology
+request failed` warnings (and at startup `terminology server … is
+unreachable` / `… refuses this server's requests with 421`).
+
+1. Restore HTS: `docker compose ps hts`, `docker compose logs --tail 200 hts`
+   (see HfsDown / HtsDown). A `421` means `HTS_ALLOWED_HOSTS` is set without
+   the name `hfs` uses (`hts`): add it and restart `hts`. A `401`/`403` means
+   HTS refuses `HFS_TERMINOLOGY_SERVER_TOKEN` (the production compose sets it
+   and HTS's admin password from the same `ADMIN_PASSWORD`).
+2. Verify: `curl -H 'Host: hts:8090' http://<hts>/metadata` answers `200`; a
+   refused write retried by the sender now gets `201`. Nothing has to be
+   reset in `hfs`: outages are never cached.
+3. Only if HTS cannot be restored and writes must flow (decision of the
+   clinical/business owner, recorded in the incident ticket): set
+   `HFS_VALIDATION_TERMINOLOGY_FAIL=open` and restart `hfs`. Writes are then
+   **accepted with codes nobody checked** (a warning only). Set `closed` again
+   as soon as HTS is back, and run a validation scan
+   ([validation-scan.md](validation-scan.md)) over what was written meanwhile.
 
 ### HeliosRestarting
 More than two restarts in 30 min: crash loop. Check the last log lines before

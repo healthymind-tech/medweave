@@ -135,6 +135,11 @@ services:
       HFS_VALIDATION_STORED_PROFILES: "true"
       HFS_VALIDATION_TERMINOLOGY: remote   # core value sets locally, then HTS. LOINC, SNOMED CT and UCUM codes are
                                            # only checked in remote mode; "embedded" checks the FHIR core value sets only.
+      HFS_VALIDATION_TERMINOLOGY_FAIL: closed   # a hospital must not store codes nobody checked. If HTS is down or
+                                           # refuses hfs (421: HTS_ALLOWED_HOSTS without `hts`), writes with coded
+                                           # values are refused (503, OperationOutcome code `exception`) under
+                                           # enforce and $validate reports an error, until HTS answers again.
+                                           # Runbook: docs/ops/monitoring.md#terminology-outage.
       HFS_ADMIN_UI: "true"
       HFS_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       HFS_ADMIN_TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}

@@ -838,7 +838,11 @@ For the operator of a running MedWeave, before starting the new images:
   with the default `HFS_VALIDATION_TERMINOLOGY_FAIL=open` every terminology
   check is skipped with a warning, so a resource with an unknown LOINC code
   is stored (`201`) instead of refused (`422`); seen in the synthetic
-  rehearsal below. Check both: `curl -H 'Host: hts:8090'
+  rehearsal below. The production compose and Kubernetes config now set
+  `HFS_VALIDATION_TERMINOLOGY_FAIL=closed`: there such a write is refused
+  (`503`, OperationOutcome code `exception` naming the `421`) instead, and so
+  is every other write with a coded value HTS has to check, until `hts` is
+  listed. Check both: `curl -H 'Host: hts:8090'
   http://<hts>/metadata` and `curl -H 'Host: hfs:8080' http://<hfs>/metrics`
   are not `421`.
 - **Email Subscriptions**: if any are used, set

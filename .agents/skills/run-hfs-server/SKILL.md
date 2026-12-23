@@ -326,6 +326,16 @@ curl -H "X-Tenant-ID: clinic-a" http://localhost:8080/Patient
 curl http://localhost:8080/clinic-a/Patient
 ```
 
+## Clustering
+
+| Variable | Default | Description |
+|---|---|---|
+| `HFS_CLUSTER` | `false` | Declares this process one of N instances: flips cluster-safe defaults and fails fast on unsafe combinations |
+| `HFS_JOB_STORE_BACKEND` | `memory` (`database` under `HFS_CLUSTER`) | Unified async-job store selector (SoF export, reindex); parsed today, wired as the phases land |
+| `HFS_SUBSCRIPTIONS_FANOUT` | `memory` (`pg-notify` under `HFS_CLUSTER`) | Subscriptions cluster delivery (Phase 3): shared counters/tokens/outbox on the Postgres primary + LISTEN/NOTIFY fan-out; non-Postgres primaries warn and stay per-instance |
+
+`HFS_CLUSTER=true` refuses to boot on: a SQLite primary (F1), `HFS_AUTH_JTI_BACKEND=memory` with auth enabled (C1), `local-fs` bulk export/submit output (F2), `HFS_AUDIT_BACKEND=file` (F4), or an explicit `memory` job store. Design and status: `docs/cluster-capable-state-design.md`; operator guide: book chapter "Running HFS in a Cluster" (`book/src/ch15-cluster-deployment.md`). Under `HFS_CLUSTER=true` subscriptions additionally require `HFS_SUBSCRIPTIONS_FANOUT` unset or `pg-notify` and a Postgres primary.
+
 ## Behavior
 
 | Variable | Default | Description |
@@ -353,12 +363,26 @@ StructureDefinitions (per tenant) become validatable profiles on write.
 | `HFS_VALIDATION_SUPPRESS_CONSTRAINTS` | `dom-6` | Comma-separated constraint ids to skip |
 | `HFS_VALIDATION_TERMINOLOGY` | `auto` | Required-binding checks: `auto` (default: `remote` when a terminology service is configured, `HFS_TERMINOLOGY_SERVER` or the embedded HTS, else `embedded`); `off`; `embedded` (offline, the FHIR core value sets shipped with the validator; LOINC, SNOMED CT and UCUM codes are not checked); `remote` (embedded core value sets first, then `ValueSet/$validate-code` against the terminology service for every value set the pack cannot judge, with `url\|version` canonicals split into `url` + `valueSetVersion`); `remote-only` (every binding goes to the server). An explicit `remote` without a terminology service is a startup error |
 | `HFS_VALIDATION_TERMINOLOGY_TIMEOUT_MS` | `3000` | Per-check terminology timeout |
-| `HFS_VALIDATION_TERMINOLOGY_FAIL` | `open` | Terminology outage posture: `open` (warn) or `closed` (error) |
-| `HFS_VALIDATION_STORED_PROFILES` | `true` | Maintain per-tenant profile registries from stored StructureDefinitions |
+| `HFS_VALIDATION_TERMINOLOGY_FAIL` | `open` | Terminology failure posture: `open` (warn, write accepted unchecked), `closed` (error, outages included: a required binding or a Coding the server could not check — HTS down, `421` from `HTS_ALLOWED_HOSTS`, `401`/`403`, no endpoint — is an issue of code `exception`; an `enforce` write refused only for that is `503` + `Retry-After`, invalid codes stay `422`), or `closed-required` (a ValueSet the server does not know is an error, an outage is a warning). The production compose and Kubernetes config set `closed`; at startup `hfs` logs a warning if the remote server does not answer `GET metadata` |
+| `HFS_VALIDATION_STORED_PROFILES` | `true` | Maintain per-tenant profile registries from stored StructureDefinitions (registered on create/update, removed on delete) |
+| `HFS_VALIDATION_REHYDRATE` | `true` | Replay stored StructureDefinitions into the profile registries at startup (count and duration are logged) |
+| `HFS_VALIDATION_REHYDRATE_BATCH_SIZE` | `100` | StructureDefinitions per storage round-trip during startup rehydration |
+| `HFS_VALIDATION_REHYDRATE_WAIT_MS` | `60000` | While startup rehydration runs, validation (`$validate` and write-path checks) waits up to this long for it instead of answering from a partly filled registry |
+| `HFS_VALIDATION_THREADS` | half the CPUs (min 1) | Dedicated threads write-path validation (`log`/`enforce`) runs on, instead of the Tokio workers. The entries of a transaction Bundle are validated in parallel chunks on them; the pool size bounds validation parallelism across all requests. `0` validates on the request's task, one entry after the other |
+| `HFS_VALIDATION_CHUNK_SIZE` | 16–32, by Bundle size | Bundle entries validated per pool job |
+| `HFS_VALIDATION_LOG_LINES_PER_KEY` | `5` | `log` mode writes this many lines per distinct issue (tenant, resource type, severity, kind, path with indices normalised, message with numbers normalised) per interval; further ones are only counted. Identical issues within one request (a Bundle) are one line with `occurrences` |
+| `HFS_VALIDATION_LOG_INTERVAL_SECS` | `60` | Rate-limit interval of the `log` mode lines; each ends with one `… summary:` line per issue that had lines held back. `0` writes every line (no limit) |
+| `HFS_VALIDATION_LOG_MAX_KEYS` | `2000` | Distinct issues tracked per interval; the rest are counted together. Totals are on `/metrics`: `hfs_validation_log_issues_total{resource_type,severity}`, `hfs_validation_log_lines_suppressed_total` |
+| `HFS_VALIDATION_LOG_FILE` | unset (off) | Also append every finding (no rate limit) to this NDJSON file, one JSON object per line: `ts`, `tenant`, `endpoint`, `interaction`, `resource_type`, `resource_id`, `outcome` (`accepted`, or `rejected` for an `enforce` 422), `severity`, `kind`, `constraint`, `path`, `message`, `profiles`, `rule_source`, `request_id`; never resource content. Written off the request path through a bounded queue; a full queue drops and counts (`hfs_validation_findings_dropped_total`). Put it on a persistent volume, e.g. `/data/validation-findings.ndjson` |
+| `HFS_VALIDATION_LOG_FILE_MAX_MB` | `50` | Size at which the findings file rotates (`name.ndjson` → `name.1.ndjson` → …) |
+| `HFS_VALIDATION_LOG_FILE_MAX_FILES` | `10` | Findings files kept, the current one included |
+| `HFS_VALIDATION_LOG_FILE_QUEUE` | `10000` | Findings queued for the file writer before new ones are dropped |
+| `HFS_VALIDATION_SHADOW_CORE` | `false` | Let a stored StructureDefinition with a core canonical (`http://hl7.org/fhir/StructureDefinition/…`) override the embedded definition. Off, so importing `hl7.fhir.r4.core` cannot replace the base types |
 | `HFS_VALIDATION_XML_ELEMENT_ORDER` | `error` | XML bodies whose child elements are out of the order the FHIR definitions give (the HL7 validator's `Validation_VAL_Profile_OutOfOrder`; JSON has no element order): `error` (under `enforce` the write is refused with 422), `warning` (the write is accepted under `enforce`; `$validate`, `log` mode and the findings file report it as a warning, for a sender that is being fixed), or `off` (not reported anywhere, which hides the problem; prefer `warning`). Server-wide, not per endpoint |
 
-Note: tenant profile registries are in-memory and populated by
-StructureDefinition writes since process start (no startup warm-load yet).
+Note: stored profiles (`derivation: constraint`, extensions) are registered
+by canonical URL only — never by `name` — so an extension such as
+`rendering-xhtml` (`name: xhtml`) cannot shadow the `xhtml` type.
 
 ## API Endpoints
 
