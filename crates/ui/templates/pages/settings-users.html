@@ -122,7 +122,7 @@
   <form method="post" action="/ui/settings/oidc-users" id="oidc-create-form" class="ds-fieldset">
     {{ csrf_html|safe }}
     {% call ds::grid(2) %}
-      {% call ds::field_input(i18n.t("console-users-email"), "email", "", kind="email", required=true, hint=i18n.t("console-oidc-email-hint"), id="oc-email") %}{% endcall %}
+      {% call ds::field_input(i18n.t("console-users-email"), "email", "", kind="email", required=true, hint=i18n.t("console-oidc-email-hint"), id="oc-email", wide=true) %}{% endcall %}
       {% call ds::field_input(i18n.t("console-users-name"), "displayName", "", id="oc-displayName") %}{% endcall %}
       {% call ds::field_select(i18n.t("console-users-system-role"), "role", self.system_role_options("user"), hint=i18n.t("console-users-system-role-hint"), id="oc-role") %}{% endcall %}
       {% call ds::field_input(i18n.t("console-oidc-days"), "days", pending_days.to_string(), kind="number", hint=i18n.t("console-oidc-days-hint"), id="oc-days") %}{% endcall %}
