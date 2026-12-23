@@ -30,7 +30,10 @@ use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 
 use crate::model::{Endpoint, EndpointSpec, EndpointStatus};
 use crate::registry::EndpointRegistry;
-use crate::store::{Actor, ChangeKind, EndpointRevision, EndpointStore, StoreError, check_write};
+use crate::store::{
+    Actor, ChangeKind, EndpointRevision, EndpointStore, StoreError, avoid_retired_code,
+    check_code_not_retired, check_write, fill_code,
+};
 
 /// Advisory lock serializing endpoint writes across instances ("HFS\0ENDP").
 pub const WRITE_LOCK_KEY: i64 = 0x4846_5300_454e_4450;
@@ -70,6 +73,8 @@ fn map_db_error(e: tokio_postgres::Error, spec: Option<&EndpointSpec>) -> StoreE
             ("path", spec.path.as_str().to_string())
         } else if constraint.ends_with("_tenant") {
             ("storage.tenantId", spec.storage.tenant_id().to_string())
+        } else if constraint.ends_with("_code") {
+            ("code", spec.code().to_string())
         } else {
             ("name", spec.name.as_str().to_string())
         };
@@ -219,7 +224,8 @@ impl PgEndpointStore {
                 current: cur.revision,
             });
         }
-        let spec = make_spec(&cur);
+        let mut spec = make_spec(&cur);
+        fill_code(&mut spec, Some(&cur));
         let refs: Vec<&Endpoint> = live.iter().collect();
         check_write(&spec, &refs, Some(&cur), actor)?;
         let now = Utc::now();
@@ -312,15 +318,45 @@ impl EndpointStore for PgEndpointStore {
         row.as_ref().map(row_to_endpoint).transpose()
     }
 
-    async fn create(&self, spec: EndpointSpec, actor: &Actor) -> Result<Endpoint, StoreError> {
+    async fn create(&self, mut spec: EndpointSpec, actor: &Actor) -> Result<Endpoint, StoreError> {
+        let explicit = spec.code.is_some();
+        fill_code(&mut spec, None);
         let mut client = self.client().await?;
         let tx = client.transaction().await.map_err(unavailable)?;
         tx.execute("SELECT pg_advisory_xact_lock($1)", &[&WRITE_LOCK_KEY])
             .await
             .map_err(unavailable)?;
+        if !explicit {
+            // A defaulted code a deleted endpoint retired: the next free
+            // `{name}-N` (every row counts, deleted ones included).
+            let all = tx
+                .query(&format!("SELECT {COLUMNS} FROM hfs_endpoints"), &[])
+                .await
+                .map_err(unavailable)?
+                .iter()
+                .map(row_to_endpoint)
+                .collect::<Result<Vec<_>, _>>()?;
+            avoid_retired_code(&mut spec, false, &all.iter().collect::<Vec<_>>());
+        }
         let live = Self::live_in(&tx).await?;
         let refs: Vec<&Endpoint> = live.iter().collect();
         check_write(&spec, &refs, None, actor)?;
+        // Codes are never reused: a deleted endpoint keeps its code (the
+        // unique index `uq_hfs_endpoints_code` covers deleted rows too).
+        let retired = tx
+            .query(
+                &format!(
+                    "SELECT {COLUMNS} FROM hfs_endpoints
+                      WHERE status = 'deleted' AND spec->>'code' = $1"
+                ),
+                &[&spec.code().to_string()],
+            )
+            .await
+            .map_err(unavailable)?
+            .iter()
+            .map(row_to_endpoint)
+            .collect::<Result<Vec<_>, _>>()?;
+        check_code_not_retired(&spec, &retired.iter().collect::<Vec<_>>())?;
         let now = Utc::now();
         let e = Endpoint {
             id: uuid::Uuid::new_v4().to_string(),

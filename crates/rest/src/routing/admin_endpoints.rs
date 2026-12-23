@@ -94,6 +94,7 @@ pub const ROUTES: &[(&str, &str)] = &[
         "/admin/endpoints/{name}/validation-scans/{id}/export",
     ),
     ("POST", "/admin/secrets/$rewrap"),
+    ("GET", "/admin/audit"),
 ];
 
 /// The endpoint admin routes of the application (`build_app`): mounted only
@@ -127,23 +128,40 @@ where
         state.config().default_fhir_version,
         Some(packages.package_store()),
     );
-    let admin =
+    let builder =
         AdminEndpointsState::builder(Arc::clone(&runtime.store), Arc::clone(&runtime.registry))
             .env_defaults(None)
             .packages(Arc::clone(packages), package_upload_limit)
             .storage(
                 state.storage_arc(),
                 Some(Arc::clone(state.write_observer())),
-            )
-            .audit(
-                state.audit_sink().cloned(),
-                state.audit_source_observer(),
-                state.default_tenant(),
-            )
-            .server_base(state.base_url())
-            .duplicate(Arc::new(crate::handlers::admin_sync::SyncDuplicate))
-            .rewrap_participant(Arc::new(crate::handlers::admin_sync::SyncRewrap))
-            .build();
+            );
+    // With the dedicated audit store the events are table rows, not
+    // resources: search them there (the admin trail, endpoint audit pages),
+    // the storage search only for events written before the tables existed.
+    let builder = match state.audit_events() {
+        Some(table) => builder.audit_search(Arc::new(
+            crate::handlers::admin_endpoints::hooks::ReaderAuditSearch::new(
+                table.reader(),
+                Some(Arc::new(
+                    crate::handlers::admin_endpoints::hooks::StorageAuditSearch::new(
+                        state.storage_arc(),
+                    ),
+                )),
+            ),
+        )),
+        None => builder,
+    };
+    let admin = builder
+        .audit(
+            state.audit_sink().cloned(),
+            state.audit_source_observer(),
+            state.default_tenant(),
+        )
+        .server_base(state.base_url())
+        .duplicate(Arc::new(crate::handlers::admin_sync::SyncDuplicate))
+        .rewrap_participant(Arc::new(crate::handlers::admin_sync::SyncRewrap))
+        .build();
     // Publish it for the manager console (one state for both, so console
     // writes reach the same audit sink, statistics and audit search); a
     // second app on the same runtime reuses the first one's service.
@@ -208,6 +226,7 @@ pub fn routes(state: AdminEndpointsState) -> Router {
             post(h::purge_and_retry_handler),
         )
         .route("/admin/endpoints/{name}/audit", get(h::audit_handler))
+        .route("/admin/audit", get(h::admin_audit_handler))
         .route(
             "/admin/endpoints/{name}/packages",
             get(p::list_handler)
@@ -283,14 +302,19 @@ pub async fn authorize(
         let write = req.is_write();
         let endpoint = req.endpoint().map(str::to_string);
         (
-            state.inner().authorizer.authorize(req).await,
+            state.inner().authorizer.authorize_principal(req).await,
             write,
             endpoint,
         )
     };
     let (result, write, endpoint) = decision;
     let actor = match result {
-        Ok(actor) => actor,
+        Ok((actor, principal)) => {
+            if let Some(p) = principal {
+                request.extensions_mut().insert(p);
+            }
+            actor
+        }
         Err(e) => {
             if write {
                 let anonymous = Actor {
@@ -344,5 +368,66 @@ fn action_of(method: &axum::http::Method) -> AuditAction {
         axum::http::Method::DELETE => AuditAction::Delete,
         axum::http::Method::GET | axum::http::Method::HEAD => AuditAction::Read,
         _ => AuditAction::Update,
+    }
+}
+
+#[cfg(test)]
+mod access_rule_tests {
+    use super::ROUTES;
+    use axum::http::Method;
+    use helios_admin_auth::console::access::{ApiNeed, admin_api_requirement};
+    use helios_endpoints::SystemRole;
+
+    /// What each admin API route needs from a console session. A route added
+    /// to [`ROUTES`] without a line here fails the test: decide its role
+    /// explicitly (the rule's default for an unknown shape is system-admin).
+    fn expected(method: &str, path: &str) -> Option<&'static str> {
+        Some(match (method, path) {
+            ("GET", "/admin/endpoints") => "system:user (filtered)",
+            ("GET", "/admin/audit") => "system:auditor",
+            ("POST", "/admin/endpoints")
+            | ("POST", "/admin/endpoints/$verify-auth")
+            | ("POST", "/admin/endpoints/$verify-terminology")
+            | ("GET", "/admin/endpoints/$leftover-data")
+            | ("DELETE", "/admin/endpoints/$leftover-data/{tenant}")
+            | ("DELETE", "/admin/endpoints/{name}")
+            | ("POST", "/admin/endpoints/{name}/$duplicate")
+            | ("POST", "/admin/endpoints/{name}/provisioning/$purge-and-retry")
+            | ("POST", "/admin/secrets/$rewrap") => "system:system-admin",
+            ("GET", p) if p.starts_with("/admin/endpoints/{name}") => "endpoint:viewer",
+            ("PUT" | "PATCH" | "POST" | "DELETE", p)
+                if p.starts_with("/admin/endpoints/{name}") =>
+            {
+                "endpoint:admin"
+            }
+            _ => return None,
+        })
+    }
+
+    fn label(need: &ApiNeed) -> String {
+        match need {
+            ApiNeed::System(SystemRole::User) => "system:user (filtered)".into(),
+            ApiNeed::System(r) => format!("system:{}", r.as_str()),
+            ApiNeed::Endpoint(name, r) => {
+                assert_eq!(name, "x", "endpoint taken from the path");
+                format!("endpoint:{}", r.as_str())
+            }
+        }
+    }
+
+    #[test]
+    fn every_admin_api_route_has_its_intended_access_rule() {
+        for (method, path) in ROUTES {
+            let want = expected(method, path)
+                .unwrap_or_else(|| panic!("{method} {path}: no access rule decided"));
+            let concrete = path
+                .split('/')
+                .map(|s| if s.starts_with('{') { "x" } else { s })
+                .collect::<Vec<_>>()
+                .join("/");
+            let m = Method::from_bytes(method.as_bytes()).unwrap();
+            let got = label(&admin_api_requirement(&m, &concrete));
+            assert_eq!(got, want, "{method} {path}");
+        }
     }
 }

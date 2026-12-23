@@ -156,6 +156,23 @@ mod endpoints_postgres_tests {
         assert!(epoch >= 7, "epoch {epoch}");
     }
 
+    /// Role bindings follow their endpoint (deletion drops them, codes are
+    /// never reused); the memory console store runs the same conformance
+    /// over the registry (helios-admin-auth `console::memory`).
+    #[tokio::test]
+    async fn postgres_integration_console_bindings_follow_endpoints() {
+        let db = fresh_database().await;
+        let backend = instance(&db).await;
+        let store = PgEndpointStore::new(backend.shared_pool());
+        let console = helios_endpoints::pg_console::PgConsoleStore::new(backend.shared_pool());
+        helios_endpoints::store::conformance::bindings_follow_endpoints(
+            &store,
+            &console,
+            &helios_endpoints::store::conformance::NoRefresh,
+        )
+        .await;
+    }
+
     #[tokio::test]
     async fn postgres_integration_pg_store_concurrent_writers() {
         let db = fresh_database().await;

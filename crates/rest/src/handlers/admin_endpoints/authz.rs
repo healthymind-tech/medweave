@@ -82,6 +82,64 @@ impl AdminRequest<'_> {
 pub trait AdminAuthorizer: Send + Sync {
     /// `Ok(actor)` admits the request; `Err` is the response to send.
     async fn authorize(&self, request: AdminRequest<'_>) -> Result<Actor, ApiError>;
+
+    /// [`authorize`](Self::authorize), plus the console user the request
+    /// was admitted for, when it was a console session: the handlers show
+    /// that user only the endpoints they can see ([`visibility`]).
+    async fn authorize_principal(
+        &self,
+        request: AdminRequest<'_>,
+    ) -> Result<(Actor, Option<ConsolePrincipal>), ApiError> {
+        self.authorize(request).await.map(|a| (a, None))
+    }
+}
+
+/// Which endpoints an admin API caller may know about.
+#[derive(Debug, Clone)]
+pub enum Visibility {
+    /// Every endpoint: the administrator credential, an admin token, a
+    /// system-admin or auditor console session.
+    All,
+    /// Only the endpoints this console user holds a role on; the others are
+    /// left out of lists and their names redacted.
+    Only(ConsolePrincipal),
+}
+
+impl Visibility {
+    /// Whether the caller may know `endpoint` exists.
+    pub fn sees(&self, endpoint: &str) -> bool {
+        match self {
+            Visibility::All => true,
+            Visibility::Only(p) => p.can_see(endpoint),
+        }
+    }
+
+    /// Whether the caller may know every endpoint.
+    pub fn sees_all(&self) -> bool {
+        matches!(self, Visibility::All)
+    }
+}
+
+/// The [`Visibility`] of an admitted admin API request: a console session
+/// (the [`ConsolePrincipal`] extension the console guard or
+/// [`ConsoleAdminAuthorizer`] inserted) sees what its roles allow; any other
+/// admitted caller is an administrator and sees everything.
+pub fn visibility(extensions: &Extensions) -> Visibility {
+    match extensions.get::<ConsolePrincipal>() {
+        Some(p) if !p.sees_every_endpoint() => Visibility::Only(p.clone()),
+        _ => Visibility::All,
+    }
+}
+
+/// Whether the admitted caller may open an endpoint's FHIR API to anonymous
+/// callers (auth `off` or `write-protect`, [`super::service::opens_fhir_access`]):
+/// a system-admin console session, or a caller with no console session (the
+/// administrator credential, an admin token). A server admin of the endpoint
+/// may not: that decision exposes data beyond the endpoint's console roles.
+pub fn may_open_fhir_access(extensions: &Extensions) -> bool {
+    extensions
+        .get::<ConsolePrincipal>()
+        .is_none_or(|p| p.role == helios_endpoints::console::SystemRole::SystemAdmin)
 }
 
 /// The pre-P3 authorizer: administrator credential or admin-scoped token.
@@ -290,10 +348,12 @@ impl AdminAuthorizer for AdminCredentialAuthorizer {
 /// Console sign-in (P3) in front of [`AdminCredentialAuthorizer`].
 ///
 /// A request with a live console session (`hfs_console` cookie) is decided
-/// by the console's role rules (`helios_admin_auth::console::access::admin_api_allows`:
-/// reads of `/admin/endpoints[/{name}/…]` need viewer; writes under
-/// `/admin/endpoints/{name}/…` except DELETE need admin on that endpoint —
-/// a binding may grant it; everything else needs global admin). A
+/// by the console's role rules (`helios_admin_auth::console::access::admin_api_requirement`:
+/// the endpoint list is open to every console user and filtered; reads of
+/// `/admin/endpoints/{name}/…` need viewer on `{name}`; writes under it,
+/// except delete, `$duplicate` and provisioning, need admin on that
+/// endpoint; everything else needs a system-admin). An endpoint the user
+/// holds no role on answers `404`, as an unknown endpoint does. A
 /// cookie-authenticated write must also be same-site and carry the session's
 /// `X-CSRF-Token` (checked here too, so the API is safe without the hfs
 /// guard in front). Requests without a console session fall through to the
@@ -341,22 +401,29 @@ fn console_actor(p: &ConsolePrincipal) -> Actor {
 #[async_trait]
 impl AdminAuthorizer for ConsoleAdminAuthorizer {
     async fn authorize(&self, request: AdminRequest<'_>) -> Result<Actor, ApiError> {
+        self.authorize_principal(request).await.map(|(a, _)| a)
+    }
+
+    async fn authorize_principal(
+        &self,
+        request: AdminRequest<'_>,
+    ) -> Result<(Actor, Option<ConsolePrincipal>), ApiError> {
         let console = self
             .console
             .clone()
             .or_else(|| request.extensions.get::<Arc<ConsoleAuth>>().cloned());
         let Some(console) = console else {
-            return self.fallback.authorize(request).await;
+            return self.fallback.authorize_principal(request).await;
         };
         // An explicit credential (Basic / bearer) is not a console session.
         if request
             .headers
             .contains_key(axum::http::header::AUTHORIZATION)
         {
-            return self.fallback.authorize(request).await;
+            return self.fallback.authorize_principal(request).await;
         }
         let Some(resolved) = console.resolve(request.headers).await else {
-            return self.fallback.authorize(request).await;
+            return self.fallback.authorize_principal(request).await;
         };
         let p = &resolved.principal;
         if request.is_write() {
@@ -374,17 +441,18 @@ impl AdminAuthorizer for ConsoleAdminAuthorizer {
                 ));
             }
         }
-        if access::admin_api_allows(p, request.method, request.path) {
-            Ok(console_actor(p))
+        let need = access::admin_api_requirement(request.method, request.path);
+        if need.allows(p) {
+            Ok((console_actor(p), Some(p.clone())))
+        } else if let Some(name) = need.hidden_endpoint(p) {
+            // An endpoint this user holds no role on does not exist for
+            // them: the same answer as for an unknown endpoint.
+            Err(ApiError::endpoint_not_found(name))
         } else {
-            let (role, endpoint) = access::admin_api_requirement(request.method, request.path);
             Err(denied(
                 StatusCode::FORBIDDEN,
                 "forbidden",
-                &match endpoint {
-                    Some(e) => format!("this needs the {} role on endpoint {e}", role.as_str()),
-                    None => format!("this needs the {} role", role.as_str()),
-                },
+                &format!("this needs {}", need.describe()),
             ))
         }
     }

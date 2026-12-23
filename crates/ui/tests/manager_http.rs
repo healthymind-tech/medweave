@@ -16,7 +16,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use helios_endpoints::{
     Actor, AuthMode, ConsolePrincipal, ConsoleRole, EndpointName, EndpointRegistry, EndpointSpec,
-    EndpointStatus, EndpointStore, FhirRelease, MemoryEndpointStore,
+    EndpointStatus, EndpointStore, FhirRelease, MemoryEndpointStore, SystemRole,
 };
 use helios_ui::manager::{EndpointRouting, ManagerRuntime, StoreBackend, set_manager};
 use http_body_util::BodyExt;
@@ -36,7 +36,14 @@ async fn fixture() -> Fixture {
 
 /// The app with an optional console principal stamped on every request (what
 /// the P3 console guard will do).
-async fn fixture_as(role: Option<ConsoleRole>) -> Fixture {
+async fn fixture_as(role: Option<SystemRole>) -> Fixture {
+    fixture_bound(role, &[]).await
+}
+
+/// [`fixture_as`] with per-endpoint server roles on the principal.
+async fn fixture_bound(role: Option<SystemRole>, bindings: &[(&str, ConsoleRole)]) -> Fixture {
+    let endpoint_roles: std::collections::BTreeMap<String, ConsoleRole> =
+        bindings.iter().map(|(e, r)| (e.to_string(), *r)).collect();
     let guard = LOCK.lock().await;
     let store: Arc<dyn EndpointStore> = Arc::new(MemoryEndpointStore::new());
     store
@@ -76,15 +83,18 @@ async fn fixture_as(role: Option<ConsoleRole>) -> Fixture {
     );
     if let Some(role) = role {
         app = app.layer(axum::middleware::from_fn(
-            move |mut req: axum::extract::Request, next: axum::middleware::Next| async move {
-                req.extensions_mut().insert(ConsolePrincipal {
-                    subject: "local:test".into(),
-                    display_name: "Test".into(),
-                    role,
-                    endpoint_roles: Default::default(),
-                    via: helios_endpoints::console::ConsoleVia::Local,
-                });
-                next.run(req).await
+            move |mut req: axum::extract::Request, next: axum::middleware::Next| {
+                let endpoint_roles = endpoint_roles.clone();
+                async move {
+                    req.extensions_mut().insert(ConsolePrincipal {
+                        subject: "local:test".into(),
+                        display_name: "Test".into(),
+                        role,
+                        endpoint_roles,
+                        via: helios_endpoints::console::ConsoleVia::Local,
+                    });
+                    next.run(req).await
+                }
             },
         ));
     }
@@ -470,7 +480,7 @@ async fn a_typed_status_address_lands_on_the_endpoint_home() {
 
 #[tokio::test]
 async fn viewers_see_no_admin_actions_and_are_refused() {
-    let f = fixture_as(Some(ConsoleRole::Viewer)).await;
+    let f = fixture_as(Some(SystemRole::Auditor)).await;
     let (_, overview) = get(&f.app, "/ui").await;
     assert!(!overview.contains(r#"href="/ui/endpoints/new""#));
     let (_, config) = get(&f.app, "/ui/e/twcore/config").await;
@@ -484,9 +494,236 @@ async fn viewers_see_no_admin_actions_and_are_refused() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     // Admin sees everything.
     drop(f);
-    let f = fixture_as(Some(ConsoleRole::Admin)).await;
+    let f = fixture_as(Some(SystemRole::SystemAdmin)).await;
     let (_, overview) = get(&f.app, "/ui").await;
     assert!(overview.contains(r#"href="/ui/endpoints/new""#));
+}
+
+/// A `user` sees only the endpoints assigned to them, everywhere the
+/// console lists endpoints; a server admin manages that endpoint but never
+/// creates, duplicates or deletes one.
+#[tokio::test]
+async fn users_see_only_their_assigned_endpoints() {
+    let f = fixture_bound(Some(SystemRole::User), &[("twcore", ConsoleRole::Admin)]).await;
+    let (_, overview) = get(&f.app, "/ui").await;
+    assert!(overview.contains("/ui/e/twcore"), "{overview}");
+    assert!(
+        !overview.contains("/ui/e/default"),
+        "hidden endpoint listed"
+    );
+    assert!(!overview.contains(r#"href="/ui/endpoints/new""#));
+    let (_, home) = get(&f.app, "/ui/e/twcore").await;
+    assert!(
+        !home.contains("/ui/e/default"),
+        "hidden endpoint in the chrome"
+    );
+    assert!(
+        !home.contains("/duplicate"),
+        "server admin offered duplicate"
+    );
+    let (_, danger) = get(&f.app, "/ui/e/twcore/danger").await;
+    assert!(
+        !danger.contains("/ui/e/twcore/delete"),
+        "server admin offered delete"
+    );
+    let (status, _) = get(&f.app, "/ui/endpoints/new").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = post(&f.app, "/ui/endpoints", "name=x&display_name=X").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, about) = get(&f.app, "/ui/about").await;
+    assert_eq!(
+        about_endpoint_count(&about).as_deref(),
+        Some("1"),
+        "About counts only the endpoints the user is assigned to"
+    );
+    drop(f);
+    // No assignment: no endpoint at all.
+    let f = fixture_bound(Some(SystemRole::User), &[]).await;
+    let (_, overview) = get(&f.app, "/ui").await;
+    assert!(!overview.contains("/ui/e/twcore") && !overview.contains("/ui/e/default"));
+}
+
+/// Opening an endpoint's FHIR API to anonymous callers (auth `off` or
+/// `write-protect`, set or inherited) is a system-admin decision: the
+/// endpoint's server admin gets a field error and nothing is saved.
+#[tokio::test]
+async fn only_a_system_admin_opens_an_endpoints_fhir_api() {
+    let f = fixture_bound(Some(SystemRole::User), &[("twcore", ConsoleRole::Admin)]).await;
+    let cur = f.store.get("twcore").await.unwrap().unwrap();
+    let mut spec = cur.spec.clone();
+    let mut auth = helios_endpoints::EndpointAuth {
+        mode: AuthMode::Full,
+        issuer: Some("https://idp.example/r".into()),
+        jwks_url: Some("https://idp.example/c".into()),
+        ..Default::default()
+    };
+    auth.scopes.allow_user = true;
+    spec.auth = Some(auth);
+    let cur = f
+        .store
+        .update("twcore", cur.revision, spec, &Actor::bootstrap())
+        .await
+        .unwrap();
+    for body in [
+        format!(
+            "revision={}&auth_mode=off&scopes_allow_user=on&cors_inherit=on&rl_inherit=on",
+            cur.revision
+        ),
+        // Inheriting the server's mode (off here) opens it too.
+        format!(
+            "revision={}&auth_inherit=on&cors_inherit=on&rl_inherit=on",
+            cur.revision
+        ),
+    ] {
+        let (status, _, html) = post(&f.app, "/ui/e/twcore/security", &body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(
+            html.contains("needs the system administrator role"),
+            "{body}"
+        );
+        let stored = f.store.get("twcore").await.unwrap().unwrap();
+        assert_eq!(stored.revision, cur.revision, "{body}: nothing saved");
+        assert_eq!(stored.spec.auth.unwrap().mode, AuthMode::Full);
+    }
+}
+
+/// The "Endpoints" figure of the About page (`<dt>Endpoints</dt><dd>n</dd>`).
+fn about_endpoint_count(html: &str) -> Option<String> {
+    let doc = scraper::Html::parse_document(html);
+    let row = scraper::Selector::parse(".ds-dl__row").unwrap();
+    let dt = scraper::Selector::parse("dt").unwrap();
+    let dd = scraper::Selector::parse("dd").unwrap();
+    doc.select(&row).find_map(|r| {
+        let term: String = r.select(&dt).next()?.text().collect();
+        (term.trim() == "Endpoints")
+            .then(|| {
+                r.select(&dd)
+                    .next()
+                    .map(|d| d.text().collect::<String>().trim().to_string())
+            })
+            .flatten()
+    })
+}
+
+/// A `user` bound to one endpoint, through the **real** console gate and
+/// manager dispatcher (a signed-in session, not a stamped principal): every
+/// way of addressing another endpoint answers `404` like an unknown one —
+/// its URL, a data page scoped by `HX-Current-URL` or `Referer`, and the
+/// remembered `hm_ep` cookie never puts it in the chrome.
+#[tokio::test]
+async fn a_bound_user_gets_404_for_other_endpoints_through_the_real_gate() {
+    use helios_admin_auth::console::testing::{env, runtime, session};
+    use helios_admin_auth::console::{ConsoleOptions, NewUser};
+    let mut f = fixture_bound(None, &[]).await;
+    let (console, _) = runtime(
+        env(&[("HFS_CONSOLE_AUTH_MODE", "local")]),
+        Some("break-glass-password-1"),
+        ConsoleOptions {
+            public_base_url: "http://hfs.test".into(),
+            recheck: std::time::Duration::from_secs(0),
+            cookie_secure: helios_admin_auth::CookieSecure::Never,
+            ..Default::default()
+        },
+    )
+    .await;
+    let (ann, _) = console
+        .create_user(
+            "test",
+            NewUser {
+                username: "Ann".into(),
+                role: Some(SystemRole::User),
+                password: Some("tidy-Lantern-41-orbit".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    console
+        .set_binding("test", "local:ann", "twcore", ConsoleRole::Viewer)
+        .await
+        .unwrap();
+    let (cookie, _) = session(
+        &console,
+        "local:ann",
+        SystemRole::User,
+        helios_endpoints::console::ConsoleVia::Local,
+        Some(ann.id.clone()),
+    )
+    .await;
+    f.app = f.app.layer(axum::Extension(console));
+    let call = |uri: &str, extra: &[(&str, &str)]| {
+        let cookie = extra
+            .iter()
+            .find(|(k, _)| *k == "cookie")
+            .map(|(_, v)| v.to_string())
+            .unwrap_or_else(|| cookie.clone());
+        let mut b = Request::get(uri)
+            .header(header::HOST, "hfs.test")
+            .header(header::COOKIE, cookie);
+        for (k, v) in extra.iter().filter(|(k, _)| *k != "cookie") {
+            b = b.header(*k, *v);
+        }
+        let app = f.app.clone();
+        let req = b.body(Body::empty()).unwrap();
+        async move { send(&app, req).await }
+    };
+
+    // Its own endpoint is served.
+    let (status, _, home) = call("/ui/e/twcore", &[]).await;
+    assert_eq!(status, StatusCode::OK, "{home}");
+    // Another endpoint, by URL, answers like an unknown one.
+    let (unknown, _, _) = call("/ui/e/nosuch", &[]).await;
+    assert_eq!(unknown, StatusCode::NOT_FOUND);
+    for uri in [
+        "/ui/e/default",
+        "/ui/e/default/config",
+        "/ui/e/default/data",
+        "/ui/e/default/data/resources?type=Patient",
+        "/ui/e/lab",
+        "/ui/e/lab/audit",
+    ] {
+        let (status, _, _) = call(uri, &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    // An unscoped data page inherits the referring page's endpoint: hidden
+    // there means 404, whether the scope comes from htmx or the Referer.
+    for (name, value) in [
+        (
+            "hx-current-url",
+            "http://hfs.test/ui/e/default/data/resources",
+        ),
+        ("hx-current-url", "/ui/e/lab/data"),
+        ("referer", "http://hfs.test/ui/e/default/data/resources"),
+    ] {
+        let mut extra = vec![(name, value)];
+        if name == "hx-current-url" {
+            extra.push(("hx-request", "true"));
+        }
+        let (status, _, _) = call("/ui/resources?type=Patient", &extra).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{name}: {value}");
+    }
+    // ... and its own endpoint's scope is served.
+    let (status, _, _) = call(
+        "/ui/resources?type=Patient",
+        &[
+            ("hx-current-url", "/ui/e/twcore/data/resources"),
+            ("hx-request", "true"),
+        ],
+    )
+    .await;
+    assert_ne!(status, StatusCode::NOT_FOUND, "own endpoint scoped by htmx");
+    // A remembered endpoint (`hm_ep`) the user cannot see never reaches the
+    // chrome of a page outside any endpoint.
+    for remembered in ["default", "lab"] {
+        let c = format!("{cookie}; hm_ep={remembered}");
+        let (status, _, body) = call("/ui/about", &[("cookie", &c)]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            !body.contains(&format!("/ui/e/{remembered}")),
+            "hm_ep={remembered} leaked into the chrome"
+        );
+        assert_eq!(about_endpoint_count(&body).as_deref(), Some("1"));
+    }
 }
 
 #[tokio::test]

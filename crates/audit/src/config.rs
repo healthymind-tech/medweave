@@ -140,6 +140,13 @@ pub struct AuditConfig {
     /// on HFS, `false` on HTS). When off, `GET`/`HEAD` and read-only
     /// operations are not recorded.
     pub reads: bool,
+    /// Request events on admin paths (`/admin`, `/admin/...`) and on console
+    /// paths (`/ui/...`) that resolved no tenant go to the administration
+    /// trail ([`crate::ADMIN_AUDIT_TENANT`]) instead of the default tenant.
+    /// On for HFS, whose default tenant is an endpoint readable by that
+    /// endpoint's viewers; off for HTS (its own trail is the admin trail)
+    /// and by default.
+    pub admin_trail: bool,
 }
 
 /// How long stored audit events are kept (database backend).
@@ -291,6 +298,7 @@ impl AuditConfig {
             auth_events: env_switch(&k("AUTH_EVENTS"), false, true),
             retention: RetentionConfig::from_env(prefix),
             reads: env_switch(&k("READS"), prefix == "HFS", true),
+            admin_trail: prefix == "HFS",
         }
     }
 
@@ -336,6 +344,7 @@ impl fmt::Debug for AuditConfig {
             auth_events,
             retention,
             reads,
+            admin_trail,
         } = self;
         f.debug_struct("AuditConfig")
             .field("store", store)
@@ -363,6 +372,7 @@ impl fmt::Debug for AuditConfig {
             .field("auth_events", auth_events)
             .field("retention", retention)
             .field("reads", reads)
+            .field("admin_trail", admin_trail)
             .finish()
     }
 }
@@ -394,6 +404,7 @@ impl Default for AuditConfig {
             fallback_file: None,
             auth_events: false,
             reads: true,
+            admin_trail: false,
             retention: RetentionConfig {
                 days: None,
                 interval_hours: 24,
@@ -649,6 +660,8 @@ mod tests {
         let hfs = AuditConfig::from_env();
         assert_eq!(hfs.backend, AuditBackend::None, "prefixes do not leak");
         assert!(hfs.reads, "HFS reads are on by default");
+        assert!(hfs.admin_trail, "HFS admin requests go to the admin trail");
+        assert!(!hts.admin_trail, "HTS keeps its own trail");
         unsafe {
             env::set_var("HTS_AUDIT_READS", "true");
         }

@@ -79,14 +79,21 @@ pub fn public_origin(base_url: &str) -> String {
 }
 
 /// Builds (once) the runtime, or `None` when console sign-in is off.
+///
+/// # Errors
+///
+/// The server runs on PostgreSQL but the console's PostgreSQL session or
+/// lockout store cannot be opened. Startup fails rather than falling back
+/// to memory: per-process sessions would make sign-out, disabling a user
+/// and the sign-in lockout apply to one instance only.
 pub async fn build(
     base_url: &str,
     ui_enabled: bool,
     break_glass: AdminGate,
     audit: Option<ConsoleAudit>,
-) -> Option<Arc<ConsoleAuth>> {
+) -> Result<Option<Arc<ConsoleAuth>>, String> {
     if let Some(c) = CONSOLE.get() {
-        return c.clone();
+        return Ok(c.clone());
     }
     let env = EnvBootstrap::from_env();
     let console = if !enabled(&env) {
@@ -95,7 +102,7 @@ pub async fn build(
         warn!("console sign-in is configured but the web UI is not served; nothing to protect");
         None
     } else {
-        Some(build_runtime(env, base_url, break_glass).await)
+        Some(build_runtime(env, base_url, break_glass).await?)
     };
     if let (Some(c), Some(audit)) = (&console, audit) {
         // Console actions become FHIR AuditEvents in the server's sink.
@@ -109,7 +116,7 @@ pub async fn build(
         }
     }
     let _ = CONSOLE.set(console.clone());
-    console
+    Ok(console)
 }
 
 /// The console sign-in runtime of this process, once [`build`] ran (`None`
@@ -122,7 +129,7 @@ async fn build_runtime(
     env: EnvBootstrap,
     base_url: &str,
     break_glass: AdminGate,
-) -> Arc<ConsoleAuth> {
+) -> Result<Arc<ConsoleAuth>, String> {
     let admin = AdminSettings::from_env("HFS").allow_origin_of(base_url);
     let origin = public_origin(base_url);
     let key_ring = match helios_endpoints::SecretKeyRing::from_env() {
@@ -155,6 +162,11 @@ async fn build_runtime(
                 .unwrap_or(10_000),
         ),
         persistent: false,
+        store_outage_grace: std::env::var("HFS_CONSOLE_STORE_OUTAGE_GRACE_SECONDS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .map(Duration::from_secs)
+            .unwrap_or(helios_admin_auth::console::STORE_OUTAGE_GRACE),
     };
 
     #[cfg(feature = "postgres")]
@@ -173,7 +185,7 @@ async fn build_runtime(
             (Ok(sessions), Ok(lockout)) => {
                 options.persistent = true;
                 info!(public_url = %origin, "console sign-in: PostgreSQL stores");
-                return ConsoleAuth::new(
+                return Ok(ConsoleAuth::new(
                     env,
                     Arc::new(helios_endpoints::pg_console::PgConsoleStore::new(pool)),
                     Arc::new(sessions),
@@ -181,12 +193,17 @@ async fn build_runtime(
                     break_glass,
                     options,
                 )
-                .await;
+                .await);
             }
-            (Err(e), _) | (_, Err(e)) => warn!(
-                error = %e,
-                "console sign-in: PostgreSQL stores unavailable; falling back to memory"
-            ),
+            // Fail closed: memory stores would keep accounts, role bindings
+            // and sessions per process, so a disabled user or a revoked
+            // session would stay valid on the other instances.
+            (Err(e), _) | (_, Err(e)) => {
+                return Err(format!(
+                    "console sign-in: the PostgreSQL session/lockout stores cannot be opened ({e}); \
+                     refusing to start with memory stores on a PostgreSQL deployment"
+                ));
+            }
         }
     }
 
@@ -194,15 +211,24 @@ async fn build_runtime(
         public_url = %origin,
         "console sign-in: memory stores (settings, accounts and sessions last until restart)"
     );
-    ConsoleAuth::new(
+    // Bindings follow the endpoint registry (as the PostgreSQL store's
+    // follow `hfs_endpoints`): unknown or deleted endpoints are refused, a
+    // deleted endpoint's bindings go with it.
+    let accounts = match crate::idp::REGISTRY.get() {
+        Some(registry) => MemoryConsoleStore::with_directory(Arc::new(
+            helios_admin_auth::console::memory::RegistryDirectory(Arc::clone(registry)),
+        )),
+        None => MemoryConsoleStore::new(),
+    };
+    Ok(ConsoleAuth::new(
         env,
-        Arc::new(MemoryConsoleStore::new()),
+        Arc::new(accounts),
         Arc::new(MemorySessionStore::default()),
         Arc::new(helios_admin_auth::store::testing::MemoryStore::default()),
         break_glass,
         options,
     )
-    .await
+    .await)
 }
 
 /// Merges the console admin API. Call **before** the admin guard layer.
@@ -287,26 +313,26 @@ pub fn layer(app: axum::Router, console: Option<&Arc<ConsoleAuth>>) -> axum::Rou
 
 /// Console actions as FHIR `AuditEvent`s (design §5.2): same shape as the
 /// endpoint admin API's events (DICOM 110100 "Application Activity", agent =
-/// the console subject with a `via` detail), recorded in the **default**
-/// tenant; `entity.what` is the object (`ConsoleUser/{name}`,
+/// the console subject with a `via` detail), recorded in the administration
+/// trail's tenant ([`helios_audit::ADMIN_AUDIT_TENANT`]); `entity.what` is the object (`ConsoleUser/{name}`,
 /// `Endpoint/{name}` for role bindings, `ConsoleSettings/console`).
 pub struct ConsoleAudit {
     sink: Arc<dyn helios_audit::AuditSink>,
     source: String,
-    default_tenant: String,
 }
 
 impl ConsoleAudit {
-    /// Events into `sink`, observer `source`, tenant `default_tenant`.
+    /// Events into `sink`, observer `source`, in the administration trail.
+    /// `_default_tenant` is no longer used (console events used to land in
+    /// the default tenant, readable by its endpoint's viewers).
     pub fn new(
         sink: Arc<dyn helios_audit::AuditSink>,
         source: impl Into<String>,
-        default_tenant: impl Into<String>,
+        _default_tenant: impl Into<String>,
     ) -> Self {
         Self {
             sink,
             source: source.into(),
-            default_tenant: default_tenant.into(),
         }
     }
 
@@ -337,7 +363,9 @@ impl ConsoleAudit {
         for (k, v) in &event.details {
             b = b.detail(k, v.clone());
         }
-        b.tenant(self.default_tenant.clone()).build()
+        // The administration trail's tenant, never the default one (whose
+        // viewers would read every account, binding and endpoint name).
+        b.tenant(helios_audit::ADMIN_AUDIT_TENANT).build()
     }
 }
 
@@ -345,7 +373,9 @@ impl ConsoleAudit {
 impl helios_admin_auth::console::ConsoleAuditHook for ConsoleAudit {
     async fn record(&self, event: helios_admin_auth::console::ConsoleAuditEvent) {
         let built = self.build_event(&event);
-        self.sink.record_in(Some(&self.default_tenant), built).await;
+        self.sink
+            .record_in(Some(helios_audit::ADMIN_AUDIT_TENANT), built)
+            .await;
     }
 }
 
@@ -456,8 +486,43 @@ mod tests {
         }
     }
 
+    /// Console events land in the administration trail, never the default
+    /// tenant (whose endpoint viewers would read accounts and bindings).
+    #[tokio::test]
+    async fn console_events_go_to_the_admin_audit_tenant() {
+        use helios_admin_auth::console::{ConsoleAuditAction, ConsoleAuditEvent, ConsoleAuditHook};
+        #[derive(Default)]
+        struct Capture(std::sync::Mutex<Vec<Option<String>>>);
+        #[async_trait::async_trait]
+        impl helios_audit::AuditSink for Capture {
+            async fn record(&self, event: helios_audit::AuditEvent) {
+                self.record_in(None, event).await;
+            }
+            async fn record_in(&self, tenant: Option<&str>, _event: helios_audit::AuditEvent) {
+                self.0.lock().unwrap().push(tenant.map(str::to_string));
+            }
+            async fn flush(&self) {}
+            fn name(&self) -> &str {
+                "capture"
+            }
+        }
+        let sink = Arc::new(Capture::default());
+        let audit = ConsoleAudit::new(sink.clone(), "Device/hfs", "default");
+        audit
+            .record(ConsoleAuditEvent::new(
+                "local:root",
+                ConsoleAuditAction::Create,
+                "console user created",
+            ))
+            .await;
+        assert_eq!(
+            *sink.0.lock().unwrap(),
+            vec![Some(helios_audit::ADMIN_AUDIT_TENANT.to_string())]
+        );
+    }
+
     #[test]
-    fn console_events_are_admin_audit_events_in_the_default_tenant() {
+    fn console_events_are_admin_audit_events() {
         use helios_admin_auth::console::{ConsoleAuditAction, ConsoleAuditEvent};
         let audit = ConsoleAudit::new(Arc::new(helios_audit::NullSink), "Device/hfs", "default");
         let ok = audit.build_event(

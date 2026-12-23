@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use helios_auth::{LoginConfig, OidcCodeClient, OidcTokens};
 use helios_endpoints::OutboundPolicy;
-use helios_endpoints::console::{ConsoleRole, OidcClientSettings, claim_values};
+use helios_endpoints::console::{OidcClientSettings, SystemRole, claim_values};
 use sha2::{Digest, Sha256};
 
 /// HTTP timeout of discovery and token calls.
@@ -163,8 +163,10 @@ pub fn mapping_fingerprint(settings: &OidcClientSettings) -> String {
     format!("{:016x}", h.finish())
 }
 
-/// The role these tokens map to under `settings` (`None` = no access).
-pub fn map_role(tokens: &OidcTokens, settings: &OidcClientSettings) -> Option<ConsoleRole> {
+/// The system role these tokens map to under `settings` (`None` = refused).
+/// A user no mapping matches gets `defaultRole` (`user` unless configured:
+/// signed in, no endpoint until bound to one).
+pub fn map_role(tokens: &OidcTokens, settings: &OidcClientSettings) -> Option<SystemRole> {
     settings.role_mapping.resolve(
         &role_values(tokens, &settings.role_claim),
         settings.default_role,
@@ -213,7 +215,8 @@ mod tests {
             serde_json::json!({"sub": "u"}),
             serde_json::json!({"realm_access": {"roles": ["hfs-editor"]}}),
         );
-        assert_eq!(map_role(&t, &s), Some(ConsoleRole::Editor));
+        // The legacy editor mapping is read-only now.
+        assert_eq!(map_role(&t, &s), Some(SystemRole::Auditor));
         let t = tokens(
             serde_json::json!({"realm_access": {"roles": ["hfs-admin"]}}),
             serde_json::json!({"realm_access": {"roles": ["hfs-editor"]}}),
@@ -222,12 +225,14 @@ mod tests {
             role_values(&t, &s.role_claim),
             vec!["hfs-admin", "hfs-editor"]
         );
-        assert_eq!(map_role(&t, &s), Some(ConsoleRole::Admin));
+        assert_eq!(map_role(&t, &s), Some(SystemRole::SystemAdmin));
         let none = tokens(serde_json::json!({}), serde_json::Value::Null);
         assert_eq!(map_role(&none, &s), None);
         let mut d = s.clone();
-        d.default_role = Some(ConsoleRole::Viewer);
-        assert_eq!(map_role(&none, &d), Some(ConsoleRole::Viewer));
+        d.default_role = Some(SystemRole::User);
+        assert_eq!(map_role(&none, &d), Some(SystemRole::User));
+        d.default_role = Some(SystemRole::Auditor);
+        assert_eq!(map_role(&none, &d), Some(SystemRole::Auditor));
     }
 
     #[test]

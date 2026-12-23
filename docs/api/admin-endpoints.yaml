@@ -1057,6 +1057,35 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         "503": {$ref: "#/components/responses/Unavailable"}
 
+  /admin/audit:
+    get:
+      tags: [endpoints]
+      operationId: adminAudit
+      summary: The administration trail, newest first
+      description: |
+        AuditEvents of console sign-in and accounts, role bindings, endpoint
+        administration (including purges) and sync jobs, kept in the tenant
+        `_hfs.admin-audit`, which no FHIR endpoint serves. Console sessions
+        need the `auditor` or `system-admin` system role.
+      parameters:
+        - name: _count
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+        - name: cursor
+          in: query
+          description: Opaque cursor from the `next` link.
+          schema: {type: string}
+      responses:
+        "200":
+          description: A FHIR searchset Bundle (`next` link when there are more).
+          content:
+            application/fhir+json:
+              schema: {type: object}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "501": {$ref: "#/components/responses/NotImplemented"}
+
   /admin/secrets/$rewrap:
     post:
       tags: [secrets]

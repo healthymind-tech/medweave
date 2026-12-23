@@ -44,6 +44,7 @@ pub fn field_ref(path: &str) -> Option<(&'static str, &'static str, usize)> {
         "displayName" => ("mgr-field-display-name", "f-display_name", 0),
         "name" => ("mgr-field-name", "f-name", 0),
         "path" => ("mgr-field-path", "f-path", 0),
+        "code" => ("mgr-field-code", "f-code", 0),
         "storage.tenantId" => ("mgr-field-tenant", "f-tenant", 1),
         "fhirVersion" => ("mgr-field-fhir-version", "f-fhir_version", 1),
         "auth.mode" => ("mgr-field-auth-mode", "f-auth_mode", 2),
@@ -596,6 +597,16 @@ pub fn parse_new(form: &Form) -> Result<NewEndpoint, FieldErrors> {
     let mut spec = EndpointSpec::named(name, display);
     spec.path = path;
     spec.fhir_version = version;
+    // The group code: fixed at creation; the name when left empty.
+    let code_raw = form.get("code").trim();
+    if !code_raw.is_empty() {
+        match helios_endpoints::EndpointCode::parse(code_raw) {
+            Ok(code) => spec.code = Some(code),
+            Err(e) => {
+                errs.insert("code".into(), e.to_string());
+            }
+        }
+    }
     spec.description = form.opt("description");
     if form.get("data_source") == "adopt" {
         match form.opt("adopt_tenant") {
@@ -915,6 +926,16 @@ mod tests {
                 assert_eq!(spec.validation.unwrap().mode, ValidationMode::Log);
             }
             other => panic!("{other:?}"),
+        }
+        let errs = parse_new(&form("name=lab&display_name=Lab&code=Bad%20Code")).unwrap_err();
+        assert!(errs.contains_key("code"), "{errs:?}");
+        match parse_new(&form("name=lab&display_name=Lab&code=lab-01")).unwrap() {
+            NewEndpoint::Create(spec, _) => assert_eq!(spec.code(), "lab-01"),
+            _ => panic!("create"),
+        }
+        match parse_new(&form("name=lab&display_name=Lab")).unwrap() {
+            NewEndpoint::Create(spec, _) => assert_eq!(spec.code(), "lab"),
+            _ => panic!("create"),
         }
         let errs = parse_new(&form("name=UI&display_name=")).unwrap_err();
         assert!(errs.contains_key("name") && errs.contains_key("displayName"));

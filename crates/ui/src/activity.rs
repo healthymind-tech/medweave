@@ -8,10 +8,12 @@
 //! while a package job or rebuild runs), and at once on `hm:activity`
 //! (IG Packages fires it when it starts or cancels a job).
 //!
-//! Package jobs and rebuilds are counted on every endpoint (the switcher
-//! lists them all to every console user, a viewer included) and link to
-//! IG Packages → Jobs of the endpoint running them — the one with the most
-//! of them when several do (ties by name).
+//! Package jobs and rebuilds are counted on every endpoint the requester can
+//! see and link to IG Packages → Jobs of the endpoint running them — the one
+//! with the most of them when several do (ties by name). A console user
+//! without a server-wide role (system role `user`) sees only the work of the
+//! endpoints they are assigned to: no server-wide sync or scan counts, and
+//! terminology imports only with a terminology role.
 
 use askama::Template;
 use axum::{
@@ -188,8 +190,9 @@ fn endpoint_work(
     out
 }
 
-/// The package jobs and rebuilds of the console's endpoints.
-fn work() -> EndpointWork {
+/// The package jobs and rebuilds of the console's endpoints (those `sees`
+/// admits).
+fn work(sees: impl Fn(&str) -> bool) -> EndpointWork {
     let jobs = helios_observability::console_activity::active_jobs();
     if jobs.is_empty() {
         return EndpointWork::default();
@@ -200,6 +203,7 @@ fn work() -> EndpointWork {
             let endpoints: Vec<(String, String, String)> = snapshot
                 .endpoints()
                 .iter()
+                .filter(|e| sees(e.name()))
                 .map(|e| {
                     (
                         e.name().to_string(),
@@ -214,10 +218,13 @@ fn work() -> EndpointWork {
     }
 }
 
-async fn chip(locale: RequestLocale, headers: HeaderMap) -> Response {
+async fn chip(locale: RequestLocale, rt: crate::RequestTenant, headers: HeaderMap) -> Response {
+    let sees_all = rt.nav.visible.is_none();
     let imports = match crate::terminology_console::upstream() {
-        Some(up) => helios_hts_ui::active_jobs(up).await.unwrap_or(0) as u32,
-        None => 0,
+        Some(up) if rt.nav.roles.terminology.is_some() => {
+            helios_hts_ui::active_jobs(up).await.unwrap_or(0) as u32
+        }
+        _ => 0,
     };
     let (syncs, provs) = match helios_sync::global() {
         Some(s) => {
@@ -244,22 +251,33 @@ async fn chip(locale: RequestLocale, headers: HeaderMap) -> Response {
                 .await
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|p| p.state.is_live())
+                .filter(|p| p.state.is_live() && rt.nav.sees(&p.endpoint))
                 .collect();
-            (syncs, provs)
+            // Sync jobs are a server-wide page (auditors and up).
+            (if sees_all { syncs } else { 0 }, provs)
         }
         None => (0, Vec::new()),
     };
-    let scans = crate::validation_scan::live_count().await;
-    let work = work();
+    let scans = if sees_all {
+        crate::validation_scan::live_count().await
+    } else {
+        0
+    };
+    let work = work(|n| rt.nav.sees(n));
     let href = if let Some(p) = provs.first() {
         format!("/ui/e/{}", p.endpoint)
     } else if let Some(href) = work.href.clone() {
         href
-    } else if imports > 0 || (syncs == 0 && crate::terminology_console::installed()) {
+    } else if imports > 0
+        || (syncs == 0
+            && crate::terminology_console::installed()
+            && rt.nav.roles.terminology.is_some())
+    {
         "/ui/terminology/jobs".to_string()
-    } else {
+    } else if sees_all {
         "/ui/sync".to_string()
+    } else {
+        "/ui".to_string()
     };
     // The chip is a fragment for the topbar's htmx refresh. A plain browser
     // visit (typed URL, bookmark, a no-JS click) goes where the chip links

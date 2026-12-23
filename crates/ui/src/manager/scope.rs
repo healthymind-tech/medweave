@@ -90,6 +90,8 @@ const UNSCOPED: &[&str] = &[
     "/ui/status",
     // The console-wide search: one per server (its results name endpoints).
     "/ui/find",
+    // The topbar activity chip: console-wide, filtered by the principal.
+    "/ui/activity",
     // The design-system gallery (DESIGN.md): console-wide, never an
     // endpoint data page.
     "/ui/_design",
@@ -198,7 +200,9 @@ pub(crate) enum Decision {
     /// Leave the request alone.
     Pass,
     /// Scope to `endpoint` (explicit when named in the URL), optionally
-    /// rewriting the path.
+    /// rewriting the path. The endpoint may not exist when it was inherited
+    /// from the referring page: the request is then answered `404` (see
+    /// [`dispatch`]), never served on another endpoint.
     Scope {
         endpoint: String,
         explicit: bool,
@@ -247,7 +251,17 @@ pub(crate) fn decide(
     if UNSCOPED.iter().any(|p| under(path, p)) {
         return Decision::Pass;
     }
-    let referred = referring_endpoint(headers).filter(|n| exists(n));
+    // The referring page's endpoint, whether or not it exists: falling back
+    // to the default endpoint for a name that does not exist would tell a
+    // console user which names exist (a hidden endpoint answers 404).
+    // (Only for endpoint data pages: anything else is not about the
+    // endpoint and keeps the default.)
+    let data_page = path == "/ui"
+        || matches!(
+            helios_admin_auth::console::access::classify(method, path),
+            Some(helios_admin_auth::console::access::Rule::Data(_))
+        );
+    let referred = referring_endpoint(headers).filter(|n| exists(n) || data_page);
     if path == "/ui" {
         // The overview, unless this is the dashboard of an endpoint talking
         // to itself (its chart picker and live refresh address `/ui?…`).
@@ -305,17 +319,29 @@ pub(crate) async fn dispatch(
             explicit,
             rewrite_to,
         } => {
-            if let Some(found) = snapshot.by_name(&endpoint) {
-                // The console gate checks the role on this endpoint (the
-                // path it sees may no longer name it).
-                request.extensions_mut().insert(
-                    helios_admin_auth::console::access::ScopedEndpoint(found.name().to_string()),
-                );
-                request.extensions_mut().insert(EndpointScope {
-                    endpoint: found.clone(),
-                    routing: runtime.routing,
-                    explicit,
-                });
+            // The console gate checks the role on this endpoint (the path
+            // it sees may no longer name it).
+            request
+                .extensions_mut()
+                .insert(helios_admin_auth::console::access::ScopedEndpoint(
+                    endpoint.clone(),
+                ));
+            match snapshot.by_name(&endpoint) {
+                Some(found) => {
+                    request.extensions_mut().insert(EndpointScope {
+                        endpoint: found.clone(),
+                        routing: runtime.routing,
+                        explicit,
+                    });
+                }
+                // Inherited from a page of an endpoint that does not exist:
+                // the gate answers it like a hidden endpoint, and refuses it
+                // with 404 for those it lets through.
+                None => {
+                    request.extensions_mut().insert(
+                        helios_admin_auth::console::access::MissingEndpoint(endpoint.clone()),
+                    );
+                }
             }
             if let Some(path) = rewrite_to {
                 rewrite(&mut request, &path);
@@ -407,14 +433,31 @@ mod tests {
             decide_for(Method::GET, "/ui/editor?type=Patient&id=1", &from_twcore),
             Decision::Redirect("/ui/e/twcore/data/editor?type=Patient&id=1".into())
         );
-        // An unknown referring endpoint falls back to the default.
+        // An unknown referring endpoint keeps its name (it then answers
+        // 404, like a hidden one): falling back to the default would tell
+        // which names exist.
         let from_gone = [
             ("sec-fetch-mode", "navigate"),
             ("referer", "/ui/e/gone/config"),
         ];
         assert_eq!(
             decide_for(Method::GET, "/ui/batch", &from_gone),
-            Decision::Redirect("/ui/e/default/data/batch".into())
+            Decision::Redirect("/ui/e/gone/data/batch".into())
+        );
+        assert_eq!(
+            decide_for(
+                Method::POST,
+                "/ui/batch",
+                &[
+                    ("hx-request", "true"),
+                    ("hx-current-url", "/ui/e/gone/data")
+                ]
+            ),
+            Decision::Scope {
+                endpoint: "gone".into(),
+                explicit: false,
+                rewrite_to: None
+            }
         );
     }
 

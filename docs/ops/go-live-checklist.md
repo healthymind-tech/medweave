@@ -77,6 +77,10 @@ in the go-live ticket. "Owner" is a role; fill in names per site.
 - [ ] `Patient/$everything`, `$export` on hospital data volume within agreed time
 - [ ] `$validate` results reviewed for the TW Core profiles in use
 - [ ] Web consoles (`/ui`, `/ui/hts`) behind admin sign-in
+- [ ] Console roles reviewed after the `hm-0070` upgrade (manual step): every account listed in the `hm-0070-console-system-roles` note (`SELECT note FROM hm_schema_migrations WHERE name = 'hm-0070-console-system-roles'`, and the migration's `WARN` lines) checked by the security owner. "REVIEW former admins" are now `system-admin` on every endpoint although a binding used to limit them on one: change each to `user` with the assignments it should have, or record why it stays. "REVIEW OIDC subjects" may be escalated the same way if the role mapping makes them admins. Former global editors are read-only auditors until given per-endpoint `editor` assignments
+- [ ] Console OIDC: unmatched identity-provider users are refused unless `HFS_CONSOLE_OIDC_DEFAULT_ROLE=user` is a deliberate choice; no stored `defaultRole` relies on a legacy `admin` value
+- [ ] Every endpoint that holds patient data has FHIR auth `full` (console roles hide endpoints in the console only; `off`/`write-protect` endpoints are readable by anyone who reaches the server, and `/{endpoint}/metadata` reveals that an endpoint exists); the startup log lists no "FHIR authentication is off/write-protect" endpoint that should be private
+- [ ] Admin, console and sync AuditEvents written before the upgrade removed from the default tenant ([console-sign-in.md, The administration trail](console-sign-in.md#the-administration-trail)); new ones are in `_hfs.admin-audit`, read at `/ui/admin-log`
 - [ ] Load test at 2× expected peak: p95 and 5xx ratio within targets, `postgres_pool_waiting_callers` stays 0
 
 ## I. Cut-over day

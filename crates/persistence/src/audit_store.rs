@@ -21,9 +21,14 @@ pub use table::TableAuditStore;
 /// The tenant an audit event is stored in: the configured audit tenant, else
 /// the tenant of the audited request, else the default tenant — so that the
 /// events are searchable through the REST API of that tenant.
+///
+/// The administration trail ([`helios_audit::ADMIN_AUDIT_TENANT`]) is never
+/// redirected, not even by a configured audit tenant: that one may be an
+/// endpoint's tenant, whose viewers must not read the trail.
 pub fn audit_tenant(fixed: Option<&str>, request: Option<&str>, default: &str) -> TenantContext {
+    let admin = request.filter(|t| *t == helios_audit::ADMIN_AUDIT_TENANT);
     TenantContext::new(
-        crate::tenant::TenantId::new(fixed.or(request).unwrap_or(default)),
+        crate::tenant::TenantId::new(admin.or(fixed).or(request).unwrap_or(default)),
         crate::tenant::TenantPermissions::full_access(),
     )
 }
@@ -371,6 +376,24 @@ mod tests {
     use crate::backends::sqlite::SqliteBackend;
     use helios_audit::sinks::database::AuditStorage;
     use helios_fhir::FhirVersion;
+
+    /// A configured audit tenant takes every event except the
+    /// administration trail's.
+    #[test]
+    fn the_admin_trail_is_never_redirected() {
+        let t = |fixed, request| {
+            audit_tenant(fixed, request, "default")
+                .tenant_id()
+                .as_str()
+                .to_string()
+        };
+        let admin = helios_audit::ADMIN_AUDIT_TENANT;
+        assert_eq!(t(Some("lab"), Some(admin)), admin);
+        assert_eq!(t(None, Some(admin)), admin);
+        assert_eq!(t(Some("lab"), Some("acme")), "lab");
+        assert_eq!(t(None, Some("acme")), "acme");
+        assert_eq!(t(None, None), "default");
+    }
 
     fn event(
         id: &str,

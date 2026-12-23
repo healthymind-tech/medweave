@@ -62,6 +62,9 @@ pub const RESERVED_TENANT_SEGMENTS: &[&str] = &[
     "_system.user-settings",
     "_system.login-sessions",
     "_system.bulk-submit",
+    // The administration trail (console, admin API and sync AuditEvents):
+    // written by the server only, read through the console's admin log.
+    helios_audit::ADMIN_AUDIT_TENANT,
     // Relative-path segments. No backend resolves `..`, but a tenant id flows
     // into object keys and filesystem-shaped paths, where a normalising
     // intermediary would make `a/../b` and `b` the same location.
@@ -79,8 +82,19 @@ pub const RESERVED_TENANT_SEGMENTS: &[&str] = &[
 /// storage-layer lifecycle guard all ask "is *this id* reserved?" rather than
 /// "could this id be provisioned?", and for them a whole-id answer is the
 /// right one.
-pub const RESERVED_TENANT_IDS: &[&str] =
-    &[SYSTEM_TENANT, "tenants", "resources", "history", "bulk"];
+///
+/// [`helios_audit::ADMIN_AUDIT_TENANT`] is listed so that no request names it
+/// (the extractor's `403`), no console or API path deregisters or purges it
+/// ([`ensure_mutable_tenant`]) and no tenant list shows it: it holds the
+/// administration trail, which must not be erasable from the console.
+pub const RESERVED_TENANT_IDS: &[&str] = &[
+    SYSTEM_TENANT,
+    "tenants",
+    "resources",
+    "history",
+    "bulk",
+    helios_audit::ADMIN_AUDIT_TENANT,
+];
 
 /// Refuses a tenant-lifecycle mutation that targets a reserved tenant.
 ///
@@ -923,5 +937,16 @@ mod tests {
                 .to_string()
                 .contains("resources")
         );
+    }
+
+    /// The administration trail's tenant can be neither provisioned nor
+    /// deregistered or purged, and is never a valid request tenant.
+    #[test]
+    fn the_admin_audit_tenant_is_reserved() {
+        let id = helios_audit::ADMIN_AUDIT_TENANT;
+        assert!(TenantId::is_reserved(id));
+        assert!(TenantId::parse(id).is_err());
+        assert!(ensure_mutable_tenant(id).is_err());
+        assert!(ensure_mutable_tenant("acme").is_ok());
     }
 }

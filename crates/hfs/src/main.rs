@@ -1724,7 +1724,8 @@ async fn serve(
         admin_gate.clone(),
         console_audit,
     )
-    .await;
+    .await
+    .map_err(|e| anyhow::anyhow!(e))?;
 
     let app = attach_ui(
         app,
@@ -2405,6 +2406,52 @@ fn audit_ui_cross_site_refusals(sink: Arc<dyn AuditSink>) {
     });
 }
 
+/// Records every tenant delete or purge asked of the web UI's Tenants page
+/// (refused ones included) in the administration trail.
+#[cfg(feature = "ui")]
+fn audit_ui_tenant_removals(sink: Arc<dyn AuditSink>) {
+    let source_observer = AuditConfig::from_env().source_observer;
+    helios_ui::set_tenant_removal_recorder(move |removal: helios_ui::TenantRemoval| {
+        let sink = Arc::clone(&sink);
+        let event = tenant_removal_event(&source_observer, &removal);
+        async move {
+            sink.record_in(Some(helios_audit::ADMIN_AUDIT_TENANT), event)
+                .await;
+        }
+    });
+}
+
+/// The administration-trail `AuditEvent` of one Tenants-page delete.
+#[cfg(feature = "ui")]
+fn tenant_removal_event(
+    source_observer: &str,
+    removal: &helios_ui::TenantRemoval,
+) -> helios_audit::AuditEvent {
+    let what = if removal.purge {
+        "deleted and purged"
+    } else {
+        "deleted"
+    };
+    let desc = match &removal.error {
+        None => format!(
+            "tenant {} {what} from the console (deregistered={})",
+            removal.tenant, removal.deregistered
+        ),
+        Some(e) => format!("tenant {} not {what} from the console: {e}", removal.tenant),
+    };
+    let mut b = helios_audit::AuditEventBuilder::new(source_observer.to_string())
+        .action(helios_audit::AuditAction::Delete)
+        .outcome(if removal.error.is_none() { "0" } else { "4" })
+        .outcome_desc(desc)
+        .event_code(helios_audit::balp::event_codes::APPLICATION_ACTIVITY)
+        .detail("source", "console")
+        .detail("purge", removal.purge.to_string());
+    if let Some(actor) = &removal.actor {
+        b = b.agent(actor, None, true);
+    }
+    b.tenant(removal.tenant.clone()).build()
+}
+
 /// Builds the interactive-login session store when the web UI's IdP client is
 /// configured (`HFS_UI_LOGIN_CLIENT_ID`), resolving the authorize/token/
 /// end-session endpoints from explicit `HFS_SMART_*` settings or, failing
@@ -2807,6 +2854,8 @@ async fn run() -> anyhow::Result<()> {
     let (audit_sink, audit_state) = init_audit(&config, backend_mode).await?;
     #[cfg(feature = "ui")]
     audit_ui_cross_site_refusals(Arc::clone(&audit_sink));
+    #[cfg(feature = "ui")]
+    audit_ui_tenant_removals(Arc::clone(&audit_sink));
 
     // The terminology service (`HFS_TERMINOLOGY`): embedded HTS, a remote
     // server or off, installed for validation, search, SoF, FHIRPath, the
@@ -6186,6 +6235,45 @@ compile_error!("At least one database backend feature must be enabled");
 
 #[cfg(test)]
 mod tests {
+    /// A refused Tenants-page purge of the administration trail is itself an
+    /// event naming the attempt, its actor and its failure.
+    #[cfg(feature = "ui")]
+    #[test]
+    fn tenant_removals_become_admin_trail_events() {
+        let event = tenant_removal_event(
+            "Device/hfs",
+            &helios_ui::TenantRemoval {
+                tenant: helios_audit::ADMIN_AUDIT_TENANT.into(),
+                purge: true,
+                deregistered: false,
+                error: Some("refused: reserved".into()),
+                actor: Some("local:eve".into()),
+            },
+        );
+        let json = serde_json::to_string(&event).unwrap();
+        assert!(
+            json.contains("not deleted and purged from the console"),
+            "{json}"
+        );
+        assert!(json.contains("local:eve"), "{json}");
+        assert!(json.contains("\"4\""), "failure outcome: {json}");
+        let ok = tenant_removal_event(
+            "Device/hfs",
+            &helios_ui::TenantRemoval {
+                tenant: "acme".into(),
+                purge: false,
+                deregistered: true,
+                error: None,
+                actor: None,
+            },
+        );
+        let json = serde_json::to_string(&ok).unwrap();
+        assert!(
+            json.contains("tenant acme deleted from the console"),
+            "{json}"
+        );
+    }
+
     use super::*;
     use helios_audit::AuditConfig;
     use helios_rest::ServerConfig;

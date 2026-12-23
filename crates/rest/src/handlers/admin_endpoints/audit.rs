@@ -1,7 +1,9 @@
 //! Audit of endpoint administration.
 //!
 //! Every write of the endpoint admin API is recorded as an `AuditEvent` in
-//! the **default** tenant (design §5.2 / §8): `entity.what` = `Endpoint/{name}`,
+//! the administration trail's own tenant, [`helios_audit::ADMIN_AUDIT_TENANT`]
+//! (no endpoint serves it, so endpoint viewers cannot read hidden endpoints'
+//! names, ids or accounts from it): `entity.what` = `Endpoint/{name}`,
 //! the agent is the [`Actor`] (subject, display, how it authenticated), and
 //! details carry the revision and change. Successful writes are recorded by
 //! the handlers (they know the revision); refused writes (`4xx`/`5xx`) are
@@ -19,7 +21,7 @@ use helios_endpoints::Actor;
 pub struct AdminAudit {
     sink: Option<Arc<dyn AuditSink>>,
     source: String,
-    default_tenant: String,
+    tenant: String,
 }
 
 impl std::fmt::Debug for AdminAudit {
@@ -27,7 +29,7 @@ impl std::fmt::Debug for AdminAudit {
         f.debug_struct("AdminAudit")
             .field("sink", &self.sink.as_ref().map(|s| s.name().to_string()))
             .field("source", &self.source)
-            .field("default_tenant", &self.default_tenant)
+            .field("tenant", &self.tenant)
             .finish()
     }
 }
@@ -48,17 +50,19 @@ pub struct AdminEvent<'a> {
 }
 
 impl AdminAudit {
-    /// Events into `sink` (or the log), stamped with `source` as observer and
-    /// tagged with `default_tenant`.
+    /// Events into `sink` (or the log), stamped with `source` as observer, in
+    /// [`helios_audit::ADMIN_AUDIT_TENANT`]. `_default_tenant` is no longer
+    /// used: admin events used to land in the default tenant, where every
+    /// viewer of the default endpoint could read them.
     pub fn new(
         sink: Option<Arc<dyn AuditSink>>,
         source: impl Into<String>,
-        default_tenant: impl Into<String>,
+        _default_tenant: impl Into<String>,
     ) -> Self {
         Self {
             sink,
             source: source.into(),
-            default_tenant: default_tenant.into(),
+            tenant: helios_audit::ADMIN_AUDIT_TENANT.to_string(),
         }
     }
 
@@ -79,9 +83,9 @@ impl AdminAudit {
         for (k, v) in &event.details {
             b = b.detail(k, v.clone());
         }
-        let built = b.tenant(self.default_tenant.clone()).build();
+        let built = b.tenant(self.tenant.clone()).build();
         match &self.sink {
-            Some(sink) => sink.record_in(Some(&self.default_tenant), built).await,
+            Some(sink) => sink.record_in(Some(&self.tenant), built).await,
             None => tracing::info!(
                 actor = %actor.subject,
                 endpoint = event.endpoint.unwrap_or(""),
@@ -112,8 +116,8 @@ pub struct PurgeEvent<'a> {
 impl AdminAudit {
     /// Records a tenant purge by `actor`: ISO 21089 `destroy` (the code the
     /// storage purge events use), action `D`, entity `Endpoint/{name}`, the
-    /// tenant and count as details. In the default tenant like every admin
-    /// event: the purged tenant's own audit trail is gone with it.
+    /// tenant and count as details. In the administration trail like every
+    /// admin event: the purged tenant's own audit trail is gone with it.
     pub async fn record_purge(&self, actor: &Actor, event: PurgeEvent<'_>) {
         let mut b = AuditEventBuilder::new(self.source.clone())
             .event_code(helios_audit::balp::event_codes::DESTROY)
@@ -128,9 +132,9 @@ impl AdminAudit {
         if let Some(name) = event.endpoint {
             b = b.resource("Endpoint", name);
         }
-        let built = b.tenant(self.default_tenant.clone()).build();
+        let built = b.tenant(self.tenant.clone()).build();
         match &self.sink {
-            Some(sink) => sink.record_in(Some(&self.default_tenant), built).await,
+            Some(sink) => sink.record_in(Some(&self.tenant), built).await,
             None => tracing::info!(
                 actor = %actor.subject,
                 endpoint = event.endpoint.unwrap_or(""),
@@ -172,7 +176,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn events_go_to_the_default_tenant_with_the_endpoint_entity() {
+    async fn events_go_to_the_admin_audit_tenant_with_the_endpoint_entity() {
         let sink = Arc::new(CaptureSink::default());
         let audit = AdminAudit::new(Some(sink.clone()), "Device/hfs", "default");
         assert!(format!("{audit:?}").contains("capture"));
@@ -196,7 +200,11 @@ pub(crate) mod tests {
         {
             let events = sink.0.lock().unwrap();
             assert_eq!(events.len(), 1);
-            assert_eq!(events[0].0.as_deref(), Some("default"));
+            // Never the default tenant: its viewers must not read it.
+            assert_eq!(
+                events[0].0.as_deref(),
+                Some(helios_audit::ADMIN_AUDIT_TENANT)
+            );
             let text = events[0].1.to_string();
             assert!(text.contains("Endpoint/twcore"), "{text}");
             assert!(text.contains("revision"));

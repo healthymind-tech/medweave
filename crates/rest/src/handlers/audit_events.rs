@@ -82,6 +82,11 @@ impl AuditEventAdapter {
             legacy: parking_lot::Mutex::new(HashMap::new()),
         }
     }
+
+    /// The dedicated audit store itself.
+    pub fn reader(&self) -> Arc<dyn AuditEventReader> {
+        Arc::clone(&self.reader)
+    }
 }
 
 fn read_error(e: AuditReadError) -> RestError {

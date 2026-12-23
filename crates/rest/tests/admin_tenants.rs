@@ -1436,3 +1436,77 @@ async fn delete_with_purge_removes_output_files_first() {
     assert_eq!(retried.json::<Value>()["resources_removed"], 1);
     assert!(!tmp.path().join("acme").exists());
 }
+
+/// Tenant registrations, deletes and purges are recorded in the
+/// administration trail (`_hfs.admin-audit`), never in the default tenant
+/// or the changed tenant itself; and the trail's own tenant cannot be
+/// deleted or purged through this API.
+#[tokio::test]
+async fn tenant_changes_go_to_the_admin_trail_which_cannot_be_purged() {
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<(Option<String>, String)>>);
+    #[async_trait::async_trait]
+    impl helios_audit::AuditSink for Capture {
+        async fn record(&self, event: helios_audit::AuditEvent) {
+            self.record_in(None, event).await
+        }
+        async fn record_in(&self, tenant: Option<&str>, event: helios_audit::AuditEvent) {
+            self.0.lock().unwrap().push((
+                tenant.map(str::to_string),
+                serde_json::to_string(&event).unwrap(),
+            ));
+        }
+        async fn flush(&self) {}
+        fn name(&self) -> &str {
+            "capture"
+        }
+    }
+
+    let backend = SqliteBackend::in_memory().expect("backend");
+    backend.init_schema().expect("schema");
+    let sink = Arc::new(Capture::default());
+    let config = ServerConfig {
+        base_url: "http://localhost:8080".to_string(),
+        default_tenant: "default-tenant".to_string(),
+        seed_conformance: false,
+        ..ServerConfig::for_testing()
+    };
+    let state = helios_rest::AppState::with_auth_and_audit(
+        Arc::new(backend),
+        config,
+        helios_auth::AuthConfig::default(),
+        None,
+        Some(sink.clone() as Arc<dyn helios_audit::AuditSink>),
+        "Device/hfs",
+    );
+    let server = TestServer::new(helios_rest::routing::admin_tenants::routes(state)).unwrap();
+
+    server
+        .post("/admin/tenants")
+        .json(&json!({"id": "acme"}))
+        .await
+        .assert_status_success();
+    server
+        .delete("/admin/tenants/acme?purge=true")
+        .await
+        .assert_status_ok();
+    server
+        .delete(&format!(
+            "/admin/tenants/{}?purge=true",
+            helios_audit::ADMIN_AUDIT_TENANT
+        ))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+
+    let events = sink.0.lock().unwrap();
+    assert!(events.len() >= 2, "{events:?}");
+    for (tenant, _) in events.iter() {
+        assert_eq!(tenant.as_deref(), Some(helios_audit::ADMIN_AUDIT_TENANT));
+    }
+    assert!(
+        events
+            .iter()
+            .any(|(_, e)| e.contains("Deleted tenant acme")),
+        "{events:?}"
+    );
+}

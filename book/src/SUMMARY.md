@@ -15,6 +15,7 @@
 - [SQL-on-FHIR](ch06-sql-on-fhir.md)
 - [Natural-Language Search](components/natural-language-search.md)
 - [Web UI Self-Calls and Authentication](components/web-ui-self-calls.md)
+- [Console Users and Roles](components/console-users-and-roles.md)
 - [Identity Providers]()
   - [Microsoft Entra ID](identity-providers/entra-id.md)
   - [Okta](identity-providers/okta.md)

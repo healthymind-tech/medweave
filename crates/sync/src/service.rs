@@ -835,6 +835,9 @@ impl SyncService {
         let mut spec: EndpointSpec = src.spec.clone();
         spec.name = name.clone();
         spec.path = path;
+        // The group code is the source's identity, never copied: the copy
+        // gets its own (its name, filled in by the store).
+        spec.code = None;
         spec.storage = StorageBinding::Tenant {
             tenant_id: name.as_str().to_string(),
         };

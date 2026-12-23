@@ -12,7 +12,7 @@ use axum::body::Body;
 use axum::extract::{OriginalUri, Request};
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use helios_endpoints::console::{ConsolePrincipal, ConsoleRole, ConsoleVia};
+use helios_endpoints::console::{ConsolePrincipal, ConsoleVia};
 
 use super::access::{self, Requirement};
 use super::{CSRF_FIELD, CSRF_HEADER, ConsoleAuth, Resolved};
@@ -54,8 +54,18 @@ pub enum GateOutcome {
     Forbidden {
         /// Who.
         principal: ConsolePrincipal,
-        /// What was needed.
-        need: ConsoleRole,
+        /// The role that was needed (`system-admin`, `auditor`, or a server
+        /// role `admin`/`editor`/`viewer`).
+        need: &'static str,
+    },
+    /// The request is about an endpoint this principal cannot see (no
+    /// server role on it), or one that does not exist: answered exactly
+    /// like an unknown endpoint, so its existence is not revealed.
+    NotFound {
+        /// Who.
+        principal: ConsolePrincipal,
+        /// htmx request.
+        htmx: bool,
     },
     /// The account must change its password first.
     ChangePassword {
@@ -158,33 +168,56 @@ pub async fn gate(console: &ConsoleAuth, request: Request) -> GateOutcome {
         }
     };
 
-    let need = match &requirement {
-        Requirement::Public => None,
+    match &requirement {
+        Requirement::Public => {}
         Requirement::SignedIn => {
             if resolved.is_none() {
                 return sign_in(principal.is_some());
             }
-            None
         }
-        Requirement::Role(r) => Some((*r, None)),
-        Requirement::EndpointRole(ep, r) => Some((*r, Some(ep.clone()))),
-    };
-    if let Some((need, endpoint)) = need {
-        let Some(p) = &principal else {
-            return sign_in(false);
-        };
-        let have = match &endpoint {
-            Some(ep) => p.role_for(ep),
-            None => p.role,
-        };
-        if have < need {
-            if p.via == ConsoleVia::Anonymous {
-                return sign_in(true);
+        Requirement::Console => {
+            if principal.is_none() {
+                return sign_in(false);
             }
-            return GateOutcome::Forbidden {
-                principal: p.clone(),
-                need,
+        }
+        Requirement::System(need) => {
+            let Some(p) = &principal else {
+                return sign_in(false);
             };
+            if p.role < *need {
+                if p.via == ConsoleVia::Anonymous {
+                    return sign_in(true);
+                }
+                return GateOutcome::Forbidden {
+                    principal: p.clone(),
+                    need: need.as_str(),
+                };
+            }
+        }
+        Requirement::EndpointRole(ep, need) => {
+            let Some(p) = &principal else {
+                return sign_in(false);
+            };
+            match p.role_for(ep) {
+                Some(have) if have >= *need => {}
+                // An anonymous visitor may have more after signing in.
+                _ if p.via == ConsoleVia::Anonymous => return sign_in(true),
+                // Visible, role too low: the endpoint's existence is no
+                // secret to this user.
+                Some(_) => {
+                    return GateOutcome::Forbidden {
+                        principal: p.clone(),
+                        need: need.as_str(),
+                    };
+                }
+                // Not assigned: indistinguishable from an unknown endpoint.
+                None => {
+                    return GateOutcome::NotFound {
+                        principal: p.clone(),
+                        htmx,
+                    };
+                }
+            }
         }
     }
 
@@ -242,7 +275,15 @@ impl GateOutcome {
                 (
                     StatusCode::FORBIDDEN,
                     [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-                    format!("this page needs the {} role", need.as_str()),
+                    format!("this page needs the {need} role"),
+                )
+                    .into_response(),
+            ),
+            GateOutcome::NotFound { .. } => no_store(
+                (
+                    StatusCode::NOT_FOUND,
+                    [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                    "not found",
                 )
                     .into_response(),
             ),
@@ -344,7 +385,16 @@ pub async fn admin_api(console: &Arc<ConsoleAuth>, mut request: Request) -> Admi
         ));
     };
     let path = request.uri().path().to_string();
-    if !access::admin_api_allows(&resolved.principal, request.method(), &path) {
+    let need = access::admin_api_requirement(request.method(), &path);
+    if !need.allows(&resolved.principal) {
+        if let Some(name) = need.hidden_endpoint(&resolved.principal) {
+            // The endpoint admin API's own answer for an unknown endpoint.
+            return AdminApiDecision::Refuse(api_refusal(
+                StatusCode::NOT_FOUND,
+                "not-found",
+                &format!("endpoint {name} not found"),
+            ));
+        }
         return AdminApiDecision::Refuse(api_refusal(
             StatusCode::FORBIDDEN,
             "forbidden",

@@ -81,7 +81,15 @@ pub const FORK_MIGRATIONS: &[&str] = &[
     FORK_IDP_ACCOUNTS,
     FORK_BULK_MANIFEST_ATTEMPTS,
     FORK_DROP_QUANTITY_HIGH_INDEXES,
+    FORK_CONSOLE_SYSTEM_ROLES,
 ];
+
+/// FHIR server manager, user and permission phase 1: console accounts get a
+/// **system role** (`user`, `auditor`, `system-admin`) instead of the global
+/// `viewer`/`editor`/`admin`, and every endpoint an immutable group `code`.
+/// The console access line owns `hm-0070`…`hm-0079`. See
+/// [`fork_console_system_roles`] for the mapping.
+pub const FORK_CONSOLE_SYSTEM_ROLES: &str = "hm-0070-console-system-roles";
 
 /// Drops upstream v56's `idx_search_quantity_high` and
 /// `idx_search_quantity_canonical_high` (#2602), which hold every quantity
@@ -489,6 +497,7 @@ async fn run_fork_migrations(client: &mut deadpool_postgres::Client) -> StorageR
             // the same idempotent step, so it is a no-op after the ladder.
             FORK_BULK_MANIFEST_ATTEMPTS => migrate_v56_to_v57(client).await?,
             FORK_DROP_QUANTITY_HIGH_INDEXES => fork_drop_quantity_high_indexes(client).await?,
+            FORK_CONSOLE_SYSTEM_ROLES => fork_console_system_roles(client).await?,
             other => return Err(pg_error(format!("Unknown fork migration: {other}"))),
         }
         client
@@ -500,6 +509,72 @@ async fn run_fork_migrations(client: &mut deadpool_postgres::Client) -> StorageR
             .map_err(|e| pg_error(format!("Failed to record fork migration {name}: {e}")))?;
         tracing::info!(migration = *name, "Applied fork schema migration");
     }
+    repair_partial_endpoint_code_index(client).await
+}
+
+/// A database that applied an earlier, unreleased revision of hm-0070 kept
+/// `uq_hfs_endpoints_code` as a partial index over live rows; the released
+/// one covers deleted rows too (codes are never reused). Rebuilt here on
+/// every start, since a recorded migration never runs again; a no-op once
+/// the index is full. When deleted rows already share a code with another
+/// row the partial index stays (the store still refuses reusing a retired
+/// code) and the conflict is logged.
+async fn repair_partial_endpoint_code_index(
+    client: &mut deadpool_postgres::Client,
+) -> StorageResult<()> {
+    let fail =
+        |e: tokio_postgres::Error| pg_error(format!("Failed to repair uq_hfs_endpoints_code: {e}"));
+    let partial = client
+        .query_opt(
+            "SELECT 1 FROM pg_index i
+               JOIN pg_class c ON c.oid = i.indexrelid
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE c.relname = 'uq_hfs_endpoints_code'
+                AND n.nspname = current_schema()
+                AND i.indpred IS NOT NULL",
+            &[],
+        )
+        .await
+        .map_err(fail)?
+        .is_some();
+    if !partial {
+        return Ok(());
+    }
+    let shared: Vec<String> = client
+        .query(
+            "SELECT spec->>'code' FROM hfs_endpoints
+              WHERE spec->>'code' IS NOT NULL
+              GROUP BY 1 HAVING count(*) > 1 ORDER BY 1",
+            &[],
+        )
+        .await
+        .map_err(fail)?
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    if !shared.is_empty() {
+        tracing::warn!(
+            codes = %shared.join(", "),
+            "uq_hfs_endpoints_code stays partial: deleted endpoints share these codes \
+             with other endpoints (created by an unreleased revision of hm-0070); \
+             new endpoints still cannot reuse a deleted endpoint's code"
+        );
+        return Ok(());
+    }
+    let tx = client.transaction().await.map_err(fail)?;
+    // This schema's index only (an unqualified name follows search_path).
+    tx.batch_execute(
+        "DO $repair$
+         BEGIN
+             EXECUTE format('DROP INDEX %I.%I', current_schema(), 'uq_hfs_endpoints_code');
+         END
+         $repair$;
+         CREATE UNIQUE INDEX uq_hfs_endpoints_code ON hfs_endpoints ((spec->>'code'));",
+    )
+    .await
+    .map_err(fail)?;
+    tx.commit().await.map_err(fail)?;
+    tracing::info!("Rebuilt uq_hfs_endpoints_code over deleted endpoints too");
     Ok(())
 }
 
@@ -5857,6 +5932,201 @@ async fn fork_console_auth(client: &deadpool_postgres::Client) -> StorageResult<
         .map_err(|e| pg_error(format!("Fork migration {FORK_CONSOLE_AUTH} failed: {e}")))
 }
 
+/// SQL of fork migration [`FORK_CONSOLE_SYSTEM_ROLES`] (idempotent).
+///
+/// Accounts, mapped so that **nothing escalates**:
+///
+/// | before (global role) | after (system role) | why |
+/// |---|---|---|
+/// | `admin` | `system-admin` | the same powers (users, endpoints, settings, every endpoint) |
+/// | `viewer` | `auditor` | the same: read-only on every endpoint |
+/// | `editor` | `auditor` | **downgraded**: read-only on every endpoint. "Edit every endpoint, now and future" is not carried over; a system-admin grants edit per endpoint with a binding. Per-endpoint bindings the account already had are kept (they still add to the auditor's read access). |
+///
+/// The revision of every remapped account is bumped, so its live sessions
+/// re-read the role on their next request. The CHECK constraint then
+/// accepts only the new values (an unknown role can no longer be stored).
+///
+/// Endpoints: every endpoint that is not deleted gets `spec.code` = its
+/// name when it has none, and a partial unique index keeps codes unique
+/// among the endpoints that are not deleted (the same rule as names).
+pub const FORK_CONSOLE_SYSTEM_ROLES_SQL: &str = r#"
+DO $$
+DECLARE c RECORD;
+BEGIN
+    FOR c IN
+        SELECT conname FROM pg_constraint
+         WHERE conrelid = to_regclass(format('%I.%I', current_schema(), 'hfs_console_users'))
+           AND contype = 'c'
+           AND pg_get_constraintdef(oid) LIKE '%role%'
+    LOOP
+        EXECUTE format('ALTER TABLE hfs_console_users DROP CONSTRAINT %I', c.conname);
+    END LOOP;
+END
+$$;
+UPDATE hfs_console_users
+   SET role = CASE role
+                  WHEN 'admin'  THEN 'system-admin'
+                  WHEN 'viewer' THEN 'auditor'
+                  WHEN 'editor' THEN 'auditor'
+              END,
+       revision = revision + 1,
+       updated_at = NOW()
+ WHERE role IN ('admin', 'viewer', 'editor');
+ALTER TABLE hfs_console_users
+    ADD CONSTRAINT hfs_console_users_role_check
+    CHECK (role IN ('user', 'auditor', 'system-admin'));
+
+UPDATE hfs_endpoints
+   SET spec = jsonb_set(spec, '{code}', to_jsonb(name))
+ WHERE status <> 'deleted' AND NOT (spec ? 'code');
+-- Codes are never reused, even after a deletion: the index covers deleted
+-- rows. Endpoints deleted before this migration have no code (NULL). An
+-- earlier, unreleased revision of this migration built a partial index
+-- (live rows only) under the same name: replace it. Only this schema's: an
+-- unqualified DROP would follow search_path into another schema's index.
+DO $hm0070$
+BEGIN
+    IF to_regclass(format('%I.%I', current_schema(), 'uq_hfs_endpoints_code')) IS NOT NULL THEN
+        EXECUTE format('DROP INDEX %I.%I', current_schema(), 'uq_hfs_endpoints_code');
+    END IF;
+END
+$hm0070$;
+CREATE UNIQUE INDEX uq_hfs_endpoints_code
+    ON hfs_endpoints ((spec->>'code'));
+"#;
+
+/// Legacy role bindings that **lowered** a console role (before hm-0070 a
+/// binding replaced the global role on its endpoint, so an `admin` bound as
+/// `viewer` on one endpoint was a viewer there). System roles are not
+/// lowered by bindings, so these accounts gain rights: each is listed for a
+/// manual review. Local accounts whose global role was `admin` are certain;
+/// OIDC subjects (no stored role: the role mapping decides) are listed as
+/// possible.
+const FORK_CONSOLE_LOWERING_BINDINGS_SQL: &str = r#"
+SELECT b.subject, e.name, b.role,
+       EXISTS (SELECT 1 FROM hfs_console_users u
+                WHERE u.role = 'admin' AND 'local:' || lower(u.username) = b.subject) AS certain
+  FROM hfs_console_role_bindings b
+  JOIN hfs_endpoints e ON e.id = b.endpoint_id
+ WHERE e.status <> 'deleted'
+   AND b.role IN ('viewer', 'editor')
+   AND (b.subject NOT LIKE 'local:%'
+        OR EXISTS (SELECT 1 FROM hfs_console_users u
+                    WHERE u.role = 'admin' AND 'local:' || lower(u.username) = b.subject))
+ ORDER BY b.subject, e.name
+"#;
+
+/// Fork migration `hm-0070-console-system-roles` ([`FORK_CONSOLE_SYSTEM_ROLES_SQL`]),
+/// in one transaction. Logged at `WARN` and listed in
+/// `hm_schema_migrations.note` for a manual review:
+///
+/// * the accounts downgraded from `editor` (an operator grants them
+///   per-endpoint edit rights again);
+/// * the former global admins whose binding used to lower their role on an
+///   endpoint ([`FORK_CONSOLE_LOWERING_BINDINGS_SQL`]): they stay
+///   `system-admin` (every endpoint, full rights), which is more than they
+///   had there; OIDC subjects with such a binding are listed as possible
+///   cases (the role mapping decides their system role).
+///
+/// The console settings JSON (the OIDC role mapping and default role) is not
+/// rewritten: it is read leniently (`viewer`/`editor` mean `auditor`, `admin`
+/// means `system-admin` in the mapping) every time it is loaded.
+async fn fork_console_system_roles(client: &mut deadpool_postgres::Client) -> StorageResult<()> {
+    let fail = |e: tokio_postgres::Error| {
+        pg_error(format!(
+            "Fork migration {FORK_CONSOLE_SYSTEM_ROLES} failed: {e}"
+        ))
+    };
+    let tx = client.transaction().await.map_err(fail)?;
+    let editors: Vec<String> = tx
+        .query(
+            "SELECT username FROM hfs_console_users WHERE role = 'editor' ORDER BY lower(username)",
+            &[],
+        )
+        .await
+        .map_err(fail)?
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    // (subject, endpoint, bound role, certain)
+    let lowering: Vec<(String, String, String, bool)> = tx
+        .query(FORK_CONSOLE_LOWERING_BINDINGS_SQL, &[])
+        .await
+        .map_err(fail)?
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        .collect();
+    tx.batch_execute(FORK_CONSOLE_SYSTEM_ROLES_SQL)
+        .await
+        .map_err(fail)?;
+    let mut note = if editors.is_empty() {
+        "console roles: admin->system-admin, viewer->auditor; no editor accounts".to_string()
+    } else {
+        format!(
+            "console roles: admin->system-admin, viewer->auditor, editor->auditor (read-only; \
+             re-grant edit per endpoint): {}",
+            editors.join(", ")
+        )
+    };
+    let describe = |certain: bool| {
+        lowering
+            .iter()
+            .filter(|l| l.3 == certain)
+            .map(|(s, e, r, _)| format!("{s} ({r} on {e})"))
+            .collect::<Vec<_>>()
+    };
+    let (certain, possible) = (describe(true), describe(false));
+    if !certain.is_empty() {
+        note.push_str(&format!(
+            "; REVIEW former admins whose binding lowered their role, now system-admin on every \
+             endpoint: {}",
+            certain.join(", ")
+        ));
+    }
+    if !possible.is_empty() {
+        note.push_str(&format!(
+            "; REVIEW OIDC subjects whose binding lowered their role if the role mapping makes \
+             them system-admin: {}",
+            possible.join(", ")
+        ));
+    }
+    tx.execute(
+        "INSERT INTO hm_schema_migrations (name, note) VALUES ($1, $2)
+         ON CONFLICT (name) DO UPDATE SET note = EXCLUDED.note",
+        &[&FORK_CONSOLE_SYSTEM_ROLES, &note],
+    )
+    .await
+    .map_err(fail)?;
+    tx.commit().await.map_err(fail)?;
+    if !editors.is_empty() {
+        tracing::warn!(
+            accounts = %editors.join(", "),
+            "console accounts with the former global editor role are now auditors \
+             (read-only on every endpoint); grant edit per endpoint with a role binding \
+             (Settings > Users)"
+        );
+    }
+    for (subject, endpoint, role, certain) in &lowering {
+        if *certain {
+            tracing::warn!(
+                %subject, %endpoint, bound_role = %role,
+                "console upgrade: this former admin was limited to {role} on endpoint {endpoint} \
+                 by a role binding; system roles are not lowered by bindings, so the account is \
+                 now system-admin with full rights on every endpoint. Review it: change its \
+                 system role to user and keep the bindings it should have (Settings > Users)"
+            );
+        } else {
+            tracing::warn!(
+                %subject, %endpoint, bound_role = %role,
+                "console upgrade: this OIDC subject was bound as {role} on endpoint {endpoint}; \
+                 if the OIDC role mapping makes it system-admin it now has full rights on every \
+                 endpoint. Review the mapping (Settings > Sign-in)"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// SQL of fork migration [`FORK_IDP_CORE`]. Every statement is idempotent.
 pub const FORK_IDP_CORE_SQL: &str = r#"
 INSERT INTO hfs_config_epochs (scope) VALUES ('idp') ON CONFLICT (scope) DO NOTHING;
@@ -8645,7 +8915,7 @@ mod postgres_integration_migrations {
         let c0 = epoch("console").await;
         client
             .execute(
-                "INSERT INTO hfs_console_users (id, username, role) VALUES ('u1', 'Alice', 'admin')",
+                "INSERT INTO hfs_console_users (id, username, role) VALUES ('u1', 'Alice', 'system-admin')",
                 &[],
             )
             .await
@@ -8653,7 +8923,7 @@ mod postgres_integration_migrations {
         assert!(
             client
                 .execute(
-                    "INSERT INTO hfs_console_users (id, username, role) VALUES ('u2', 'alice', 'viewer')",
+                    "INSERT INTO hfs_console_users (id, username, role) VALUES ('u2', 'alice', 'auditor')",
                     &[],
                 )
                 .await

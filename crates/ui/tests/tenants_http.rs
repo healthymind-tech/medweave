@@ -1518,3 +1518,84 @@ async fn mutation_responses_keep_the_search_term() {
         "the issuer must outlive the rows it refreshes"
     );
 }
+
+/// The administration trail's tenant (`_hfs.admin-audit`) holds data but is
+/// never listed, and the page refuses to delete or purge it. Every delete
+/// request, refused or not, reaches the removal recorder (the server writes
+/// it to the administration trail).
+#[tokio::test]
+async fn the_admin_trail_tenant_is_hidden_and_cannot_be_erased() {
+    // `helios_audit::ADMIN_AUDIT_TENANT` (this crate does not depend on it).
+    const ADMIN_TRAIL: &str = "_hfs.admin-audit";
+    let seen: Arc<std::sync::Mutex<Vec<helios_ui::TenantRemoval>>> = Arc::default();
+    let sink = seen.clone();
+    helios_ui::set_tenant_removal_recorder(move |r| {
+        sink.lock().unwrap().push(r);
+        async {}
+    });
+
+    let store = store();
+    let trail = TenantContext::new(TenantId::new(ADMIN_TRAIL), TenantPermissions::full_access());
+    let created = store
+        .create(
+            &trail,
+            "AuditEvent",
+            serde_json::json!({"resourceType": "AuditEvent"}),
+            FhirVersion::R4,
+        )
+        .await
+        .expect("seed an admin trail event");
+    seed_patient(&store, "erasable").await;
+    let router = app(&store);
+
+    let all = wait_counts_settled(&router, "/ui/tenants/rows").await;
+    assert!(
+        !all.contains(ADMIN_TRAIL),
+        "the trail's tenant is not listed: {all}"
+    );
+    assert!(row_ids(&all).contains(&"erasable".to_string()));
+
+    let res = router
+        .clone()
+        .oneshot(
+            Request::delete(format!("/ui/tenants/{}?purge=true", ADMIN_TRAIL))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = body_text(res).await;
+    assert!(body.contains("alert"), "refused with a banner: {body}");
+    assert!(
+        store
+            .read(&trail, "AuditEvent", created.id())
+            .await
+            .unwrap()
+            .is_some(),
+        "the trail survives"
+    );
+
+    let res = router
+        .clone()
+        .oneshot(
+            Request::delete("/ui/tenants/erasable?purge=true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let seen = seen.lock().unwrap();
+    let refused = seen
+        .iter()
+        .find(|r| r.tenant == ADMIN_TRAIL)
+        .expect("the refused attempt is recorded");
+    assert!(refused.purge && !refused.deregistered);
+    assert!(refused.error.as_deref().unwrap().starts_with("refused"));
+    let done = seen
+        .iter()
+        .find(|r| r.tenant == "erasable")
+        .expect("the purge is recorded");
+    assert!(done.purge && done.error.is_none(), "{done:?}");
+}

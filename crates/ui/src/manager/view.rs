@@ -66,10 +66,26 @@ impl EnvDefaults {
                 .filter(|v| !v.is_empty())
         };
         Self {
-            auth_mode: match get("HFS_AUTH_MODE").as_deref() {
-                Some("write-protect") | Some("write_protect") => AuthMode::WriteProtect,
-                Some("full") | Some("on") | Some("required") => AuthMode::Full,
-                _ => AuthMode::Off,
+            // As helios-auth reads it: `HFS_AUTH_MODE` wins; without it the
+            // legacy `HFS_AUTH_ENABLED=true` means full; an unrecognised
+            // value reads as the protective setting (the server refuses to
+            // start on one anyway).
+            auth_mode: match get("HFS_AUTH_MODE") {
+                Some(raw) => match helios_auth::config::AuthMode::parse(&raw) {
+                    Some(helios_auth::config::AuthMode::Off) => AuthMode::Off,
+                    Some(helios_auth::config::AuthMode::WriteProtect) => AuthMode::WriteProtect,
+                    _ => AuthMode::Full,
+                },
+                None if helios_env_switch::switch_or(
+                    "HFS_AUTH_ENABLED",
+                    get("HFS_AUTH_ENABLED").as_deref(),
+                    false,
+                    true,
+                ) =>
+                {
+                    AuthMode::Full
+                }
+                None => AuthMode::Off,
             },
             auth_issuer: get("HFS_AUTH_ISSUER"),
             auth_audience: get("HFS_AUTH_AUDIENCE"),

@@ -3,28 +3,63 @@
 //! restart; the console says so).
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helios_endpoints::console::{
     ConsoleAuthSettings, ConsoleRole, ConsoleStore, ConsoleStoreError, ConsoleUser, RoleBinding,
+    SystemRole,
 };
 
 #[derive(Default)]
 struct Inner {
     settings: Option<(ConsoleAuthSettings, u64)>,
     users: Vec<ConsoleUser>,
-    /// (subject, endpoint name) → role.
+    /// (subject, endpoint key) → role. The key is the endpoint's **id** when
+    /// a [`EndpointDirectory`] is attached (as the PostgreSQL store keys
+    /// bindings), its name otherwise.
     bindings: BTreeMap<(String, String), ConsoleRole>,
 }
 
-/// See the module docs. `endpoints` lists the endpoint names bindings may
-/// name (`None` = any).
+/// The live endpoints, as the memory store sees them: name ↔ id of every
+/// endpoint that is not deleted. With one attached the memory store keys
+/// bindings by endpoint id, refuses bindings on unknown or deleted
+/// endpoints, and drops a deleted endpoint's bindings, exactly like the
+/// PostgreSQL store (whose bindings reference `hfs_endpoints.id`).
+pub trait EndpointDirectory: Send + Sync {
+    /// The id of the live endpoint named `name`.
+    fn id_of(&self, name: &str) -> Option<String>;
+    /// The name of the live endpoint with id `id`.
+    fn name_of(&self, id: &str) -> Option<String>;
+}
+
+/// [`EndpointDirectory`] over the endpoint registry's current snapshot.
+pub struct RegistryDirectory(pub Arc<helios_endpoints::EndpointRegistry>);
+
+impl EndpointDirectory for RegistryDirectory {
+    fn id_of(&self, name: &str) -> Option<String> {
+        self.0.snapshot().by_name(name).map(|e| e.id.clone())
+    }
+
+    fn name_of(&self, id: &str) -> Option<String> {
+        self.0
+            .snapshot()
+            .endpoints()
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.name().to_string())
+    }
+}
+
+/// See the module docs. Bindings are checked against an attached
+/// [`EndpointDirectory`] (deployments: the endpoint registry), else against
+/// `endpoints` (a fixed list of names, tests), else not at all.
 #[derive(Default)]
 pub struct MemoryConsoleStore {
     inner: Mutex<Inner>,
     endpoints: Option<Vec<String>>,
+    directory: OnceLock<Arc<dyn EndpointDirectory>>,
 }
 
 impl MemoryConsoleStore {
@@ -36,13 +71,61 @@ impl MemoryConsoleStore {
     /// An empty store accepting bindings only on `endpoints`.
     pub fn with_endpoints(endpoints: Vec<String>) -> Self {
         Self {
-            inner: Mutex::default(),
             endpoints: Some(endpoints),
+            ..Self::default()
         }
+    }
+
+    /// An empty store whose bindings follow `directory` (see
+    /// [`EndpointDirectory`]).
+    pub fn with_directory(directory: Arc<dyn EndpointDirectory>) -> Self {
+        let s = Self::default();
+        let _ = s.directory.set(directory);
+        s
+    }
+
+    /// Attaches the endpoint directory once (later calls are ignored). Do it
+    /// before the first binding is written.
+    pub fn attach_directory(&self, directory: Arc<dyn EndpointDirectory>) {
+        let _ = self.directory.set(directory);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The live bindings as (subject, endpoint name, role). Bindings on an
+    /// endpoint the directory no longer knows (deleted) are dropped for good,
+    /// so a later endpoint never inherits them.
+    fn live_bindings(&self) -> Vec<(String, String, ConsoleRole)> {
+        let mut inner = self.lock();
+        let Some(dir) = self.directory.get() else {
+            return inner
+                .bindings
+                .iter()
+                .map(|((s, e), r)| (s.clone(), e.clone(), *r))
+                .collect();
+        };
+        let mut out = Vec::new();
+        inner.bindings.retain(|(s, id), r| match dir.name_of(id) {
+            Some(name) => {
+                out.push((s.clone(), name, *r));
+                true
+            }
+            None => false,
+        });
+        out.sort();
+        out
+    }
+
+    /// The binding key of endpoint `name`, `None` when bindings may not name
+    /// it (unknown or deleted).
+    fn key_of(&self, name: &str) -> Option<String> {
+        match (self.directory.get(), &self.endpoints) {
+            (Some(dir), _) => dir.id_of(name),
+            (None, Some(known)) => known.iter().any(|e| e == name).then(|| name.to_string()),
+            (None, None) => Some(name.to_string()),
+        }
     }
 }
 
@@ -50,7 +133,7 @@ fn would_leave_no_admin(users: &[ConsoleUser], id: &str, still_admin: bool) -> b
     if still_admin {
         return false;
     }
-    let enabled_admin = |u: &ConsoleUser| u.role == ConsoleRole::Admin && !u.disabled;
+    let enabled_admin = |u: &ConsoleUser| u.role == SystemRole::SystemAdmin && !u.disabled;
     let was = users.iter().any(|u| u.id == id && enabled_admin(u));
     let others = users
         .iter()
@@ -59,7 +142,8 @@ fn would_leave_no_admin(users: &[ConsoleUser], id: &str, still_admin: bool) -> b
     was && others == 0
 }
 
-const LAST_ADMIN: &str = "the last enabled admin account cannot be disabled, demoted or deleted";
+const LAST_ADMIN: &str =
+    "the last enabled system-admin account cannot be disabled, demoted or deleted";
 
 #[async_trait]
 impl ConsoleStore for MemoryConsoleStore {
@@ -138,7 +222,7 @@ impl ConsoleStore for MemoryConsoleStore {
         {
             return Err(ConsoleStoreError::DuplicateUsername(user.username));
         }
-        let still_admin = user.role == ConsoleRole::Admin && !user.disabled;
+        let still_admin = user.role == SystemRole::SystemAdmin && !user.disabled;
         if would_leave_no_admin(&inner.users, &user.id, still_admin) {
             // Checked after the existence/revision checks below in PG; keep
             // the same precedence here.
@@ -200,23 +284,21 @@ impl ConsoleStore for MemoryConsoleStore {
         subject: &str,
     ) -> Result<BTreeMap<String, ConsoleRole>, ConsoleStoreError> {
         Ok(self
-            .lock()
-            .bindings
-            .iter()
-            .filter(|((s, _), _)| s == subject)
-            .map(|((_, e), r)| (e.clone(), *r))
+            .live_bindings()
+            .into_iter()
+            .filter(|(s, _, _)| s == subject)
+            .map(|(_, e, r)| (e, r))
             .collect())
     }
 
     async fn list_role_bindings(&self) -> Result<Vec<RoleBinding>, ConsoleStoreError> {
         Ok(self
-            .lock()
-            .bindings
-            .iter()
-            .map(|((s, e), r)| RoleBinding {
-                subject: s.clone(),
-                endpoint: e.clone(),
-                role: *r,
+            .live_bindings()
+            .into_iter()
+            .map(|(subject, endpoint, role)| RoleBinding {
+                subject,
+                endpoint,
+                role,
             })
             .collect())
     }
@@ -228,14 +310,8 @@ impl ConsoleStore for MemoryConsoleStore {
         role: ConsoleRole,
         _actor: &str,
     ) -> Result<(), ConsoleStoreError> {
-        if let Some(known) = &self.endpoints
-            && !known.iter().any(|e| e == endpoint)
-        {
-            return Err(ConsoleStoreError::NotFound);
-        }
-        self.lock()
-            .bindings
-            .insert((subject.into(), endpoint.into()), role);
+        let key = self.key_of(endpoint).ok_or(ConsoleStoreError::NotFound)?;
+        self.lock().bindings.insert((subject.into(), key), role);
         Ok(())
     }
 
@@ -244,9 +320,10 @@ impl ConsoleStore for MemoryConsoleStore {
         subject: &str,
         endpoint: &str,
     ) -> Result<(), ConsoleStoreError> {
+        let key = self.key_of(endpoint).ok_or(ConsoleStoreError::NotFound)?;
         self.lock()
             .bindings
-            .remove(&(subject.to_string(), endpoint.to_string()))
+            .remove(&(subject.to_string(), key))
             .map(|_| ())
             .ok_or(ConsoleStoreError::NotFound)
     }
@@ -256,7 +333,32 @@ impl ConsoleStore for MemoryConsoleStore {
 mod tests {
     use super::*;
 
-    fn user(name: &str, role: ConsoleRole) -> ConsoleUser {
+    /// The memory store's bindings follow the endpoint registry exactly as
+    /// the PostgreSQL store's follow `hfs_endpoints` (the same conformance
+    /// runs against PostgreSQL in helios-rest's `endpoints_postgres`).
+    #[tokio::test]
+    async fn bindings_follow_the_registry_like_postgres() {
+        use helios_endpoints::store::conformance::{Refresh, bindings_follow_endpoints};
+        use helios_endpoints::{
+            EndpointRegistry, EndpointSnapshot, EndpointStore, MemoryEndpointStore,
+        };
+        struct Reload(Arc<MemoryEndpointStore>, Arc<EndpointRegistry>);
+        #[async_trait]
+        impl Refresh for Reload {
+            async fn refresh(&self) {
+                self.1.reload_if_stale(self.0.as_ref()).await.unwrap();
+            }
+        }
+        let endpoints = Arc::new(MemoryEndpointStore::new());
+        let registry = Arc::new(EndpointRegistry::new(EndpointSnapshot::default()));
+        let console =
+            MemoryConsoleStore::with_directory(Arc::new(RegistryDirectory(Arc::clone(&registry))));
+        let reload = Reload(Arc::clone(&endpoints), registry);
+        bindings_follow_endpoints(endpoints.as_ref() as &dyn EndpointStore, &console, &reload)
+            .await;
+    }
+
+    fn user(name: &str, role: SystemRole) -> ConsoleUser {
         ConsoleUser {
             id: String::new(),
             username: name.into(),
@@ -289,15 +391,15 @@ mod tests {
         );
 
         let alice = s
-            .create_user(user("Alice", ConsoleRole::Admin))
+            .create_user(user("Alice", SystemRole::SystemAdmin))
             .await
             .unwrap();
         assert_eq!(
-            s.create_user(user("ALICE", ConsoleRole::Viewer)).await,
+            s.create_user(user("ALICE", SystemRole::Auditor)).await,
             Err(ConsoleStoreError::DuplicateUsername("ALICE".into()))
         );
         let mut demote = alice.clone();
-        demote.role = ConsoleRole::Editor;
+        demote.role = SystemRole::Auditor;
         demote.password_hash = None;
         assert!(matches!(
             s.update_user(demote.clone(), 1).await,
@@ -308,11 +410,11 @@ mod tests {
             Err(ConsoleStoreError::Forbidden(_))
         ));
         let bob = s
-            .create_user(user("bob", ConsoleRole::Admin))
+            .create_user(user("bob", SystemRole::SystemAdmin))
             .await
             .unwrap();
         let u = s.update_user(demote.clone(), 1).await.unwrap();
-        assert_eq!((u.role, u.revision), (ConsoleRole::Editor, 2));
+        assert_eq!((u.role, u.revision), (SystemRole::Auditor, 2));
         assert_eq!(u.password_hash.as_deref(), Some("h"), "None keeps the hash");
         assert_eq!(
             s.update_user(demote, 1).await,

@@ -692,12 +692,10 @@ impl Harness {
     }
 
     pub fn audited(&self, needle: &str) -> bool {
-        self.sink
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(t, e)| t.as_deref() == Some("default") && e.to_string().contains(needle))
+        self.sink.0.lock().unwrap().iter().any(|(t, e)| {
+            // The administration trail, never the default tenant.
+            t.as_deref() == Some(helios_audit::ADMIN_AUDIT_TENANT) && e.to_string().contains(needle)
+        })
     }
 }
 
@@ -1811,7 +1809,7 @@ impl Harness {
             .iter()
             .filter(|(t, e)| {
                 let text = e.to_string();
-                t.as_deref() == Some("default")
+                t.as_deref() == Some(helios_audit::ADMIN_AUDIT_TENANT)
                     && text.contains("\"destroy\"")
                     && text.contains(needle)
             })
@@ -2056,8 +2054,11 @@ pub async fn duplicate_preflight(h: &Harness, fake: &FakeDuplicate) {
     );
     assert_eq!(s, StatusCode::CONFLICT, "{o}");
     assert_eq!(o["issue"][0]["code"], "duplicate");
+    // The holder is never named in the message (the admin API does not
+    // know whether the caller may see it).
     assert!(
-        o.to_string().contains("already used by endpoint holder"),
+        o.to_string().contains("already used by another endpoint")
+            && !o.to_string().contains("holder"),
         "{o}"
     );
 

@@ -41,14 +41,16 @@ pub mod sync;
 
 pub use console::{
     CONSOLE_ISSUER, ConsoleAuthMode, ConsoleAuthSettings, ConsolePrincipal, ConsoleRole,
-    ConsoleSessionResolver, ConsoleStore, ConsoleUser,
+    ConsoleSessionResolver, ConsoleStore, ConsoleUser, SystemRole,
 };
 pub use model::{
     AuthMode, AuthProviderRef, ConsoleAccess, CorsSettings, Endpoint, EndpointAuth, EndpointSpec,
     EndpointStatus, FhirRelease, ManagedBy, RateLimitSettings, StorageBinding, TerminologyBinding,
     ValidationErrors, ValidationMode, ValidationSettings,
 };
-pub use name::{DEFAULT_ENDPOINT_NAME, EndpointName, EndpointPath, RESERVED_SEGMENTS};
+pub use name::{
+    DEFAULT_ENDPOINT_NAME, EndpointCode, EndpointName, EndpointPath, RESERVED_SEGMENTS,
+};
 pub use outbound::OutboundPolicy;
 pub use registry::{EndpointRegistry, ReloadError, run_watcher};
 pub use secret::{SealedSecret, SecretInput, SecretKeyRing};

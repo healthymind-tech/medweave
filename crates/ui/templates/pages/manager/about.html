@@ -13,7 +13,7 @@
   {% call ds::dl(true) %}
     {% call ds::dl_row(i18n.t("mgr-about-version"), true) %}v{{ status.version }}{% endcall %}
     {% call ds::dl_row(i18n.t("mgr-about-default-fhir")) %}FHIR {{ default_version }}{% endcall %}
-    {% call ds::dl_row(i18n.t("mgr-about-endpoints")) %}{{ i18n.num(endpoints.clone()) }}{% endcall %}
+    {% if let Some(n) = endpoints %}{% call ds::dl_row(i18n.t("mgr-about-endpoints")) %}{{ i18n.num(n.clone()) }}{% endcall %}{% endif %}
   {% endcall %}
 {% endblock %}
 

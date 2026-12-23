@@ -1,7 +1,10 @@
-//! Settings → Users (`/ui/settings/users`, admin; package P3): built-in
-//! accounts, per-endpoint role bindings and live console sessions. Every
-//! action goes through [`ConsoleAuth`] — the same rules as the admin REST
-//! API (`/admin/console/users`, `/bindings`, `/sessions`).
+//! Settings → Users (`/ui/settings/users`, system-admin; package P3):
+//! built-in accounts and their system role (`user`, `auditor`,
+//! `system-admin`), the servers each user is assigned to with a server role
+//! (`viewer`, `editor`, `admin`: role bindings), and live console sessions.
+//! Every action goes through [`ConsoleAuth`] — the same rules as the admin
+//! REST API (`/admin/console/users`, `/bindings`, `/sessions`) — and is
+//! audited there.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,8 +14,10 @@ use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use helios_admin_auth::console::{ConsoleAuth, ConsoleError, NewUser, Resolved, UserPatch};
-use helios_endpoints::console::{ConsoleAuthMode, ConsoleRole, RoleBinding};
+use helios_admin_auth::console::{
+    ConsoleAuth, ConsoleError, NewUser, Resolved, UserPatch, local_subject,
+};
+use helios_endpoints::console::{ConsoleAuthMode, ConsoleRole, RoleBinding, SystemRole};
 
 use crate::account::{error_text, via_label};
 use crate::csrf::CsrfField;
@@ -26,6 +31,8 @@ pub(crate) struct UserRow {
     pub(crate) disabled: bool,
     pub(crate) revision: u64,
     pub(crate) last_login: String,
+    /// The servers the account is assigned to (`endpoint (role)`).
+    pub(crate) access: Vec<(String, String)>,
 }
 
 pub(crate) struct SessionRow {
@@ -49,6 +56,10 @@ struct UsersPage {
     users: Vec<UserRow>,
     bindings: Vec<RoleBinding>,
     bindings_error: Option<String>,
+    /// What a binding can name: the endpoints, then the terminology scope.
+    binding_targets: Vec<helios_ui_chrome::ds::Opt>,
+    /// The built-in accounts, as binding subjects (`local:{username}`).
+    binding_subjects: Vec<helios_ui_chrome::ds::Opt>,
     sessions: Vec<SessionRow>,
     local_mode: bool,
     min_password_length: u8,
@@ -136,13 +147,31 @@ impl UsersPage {
         }
     }
 
+    /// Server roles (a binding on one endpoint).
     fn role_options(&self, selected: &str) -> Vec<helios_ui_chrome::ds::Opt> {
-        ["viewer", "editor", "admin"]
+        [ConsoleRole::Viewer, ConsoleRole::Editor, ConsoleRole::Admin]
             .iter()
             .map(|r| {
-                helios_ui_chrome::ds::Opt::new(*r, self.role_label(r)).selected(*r == selected)
+                helios_ui_chrome::ds::Opt::new(r.as_str(), self.role_label(r.as_str()))
+                    .selected(r.as_str() == selected)
             })
             .collect()
+    }
+
+    /// System roles (an account).
+    fn system_role_options(&self, selected: &str) -> Vec<helios_ui_chrome::ds::Opt> {
+        SystemRole::ALL
+            .iter()
+            .map(|r| {
+                helios_ui_chrome::ds::Opt::new(r.as_str(), self.role_label(r.as_str()))
+                    .selected(r.as_str() == selected)
+            })
+            .collect()
+    }
+
+    /// The subject datalist's id-safe options.
+    fn subject_options(&self) -> &[helios_ui_chrome::ds::Opt] {
+        &self.binding_subjects
     }
 }
 
@@ -192,6 +221,48 @@ async fn render(
             role,
         }));
     }
+    // Binding targets: the endpoints that exist (names are what bindings
+    // store), then the terminology scope when the section is installed.
+    let mut binding_targets: Vec<helios_ui_chrome::ds::Opt> = ctx
+        .state
+        .manager
+        .as_ref()
+        .map(|m| {
+            m.registry
+                .snapshot()
+                .endpoints()
+                .iter()
+                .map(|e| {
+                    helios_ui_chrome::ds::Opt::new(
+                        e.name(),
+                        format!("{} ({})", e.spec.display_name, e.name()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if crate::terminology_console::scope_bindings().is_some() {
+        binding_targets.push(helios_ui_chrome::ds::Opt::new(
+            crate::terminology_console::TERMINOLOGY_SCOPE,
+            i18n.t("console-bindings-terminology"),
+        ));
+    }
+    let binding_subjects: Vec<helios_ui_chrome::ds::Opt> = users
+        .iter()
+        .map(|u| {
+            // The stored form of a local subject is lowercase.
+            let subject = local_subject(&u.username);
+            helios_ui_chrome::ds::Opt::new(subject.clone(), subject)
+        })
+        .collect();
+    let access_of = |username: &str| -> Vec<(String, String)> {
+        let subject = local_subject(username);
+        bindings
+            .iter()
+            .filter(|b| b.subject == subject)
+            .map(|b| (b.endpoint.clone(), b.role.as_str().to_string()))
+            .collect()
+    };
     let current = ctx.resolved.as_ref().map(|r| r.key.clone());
     let sessions = match c.list_sessions().await {
         Ok(list) => list
@@ -260,6 +331,7 @@ async fn render(
         users: users
             .into_iter()
             .map(|u| UserRow {
+                access: access_of(&u.username),
                 display: u.display_name.clone().unwrap_or_default(),
                 role: u.role.as_str().into(),
                 disabled: u.disabled,
@@ -274,6 +346,8 @@ async fn render(
             .collect(),
         bindings,
         bindings_error,
+        binding_targets,
+        binding_subjects,
         sessions,
         local_mode: c.mode() == ConsoleAuthMode::Local,
         min_password_length: c.settings().local.min_password_length,
@@ -315,6 +389,14 @@ macro_rules! ctx {
             filter: ListFilter::default(),
         }
     }};
+}
+
+/// A role value the form should never send (a forged or stale form).
+fn unknown_role() -> ConsoleError {
+    ConsoleError::Invalid(vec![helios_admin_auth::console::settings::SettingsError {
+        field: "role",
+        message: "unknown role (system roles: user, auditor, system-admin)".into(),
+    }])
 }
 
 fn form(body: &[u8]) -> HashMap<String, String> {
@@ -377,7 +459,16 @@ pub(crate) async fn create(
         username: f.get("username").cloned().unwrap_or_default(),
         display_name: f.get("displayName").cloned(),
         email: f.get("email").cloned(),
-        role: f.get("role").and_then(|r| ConsoleRole::parse(r)),
+        role: match f.get("role") {
+            // An unknown value is refused, not silently replaced.
+            Some(r) => match SystemRole::parse(r) {
+                Some(role) => Some(role),
+                None => {
+                    return outcome(&ctx, Err(unknown_role()), None).await;
+                }
+            },
+            None => None,
+        },
         password: f.get("password").cloned().filter(|p| !p.is_empty()),
     };
     match ctx.console.create_user(&actor(&ctx), new).await {
@@ -402,8 +493,17 @@ pub(crate) async fn update(
     let ctx = ctx!(state, locale, rv, rt, console, resolved, csrf);
     let f = form(&body);
     let revision = f.get("revision").and_then(|r| r.parse().ok()).unwrap_or(0);
+    let role = match f.get("role") {
+        Some(r) => match SystemRole::parse(r) {
+            Some(role) => Some(role),
+            None => {
+                return outcome(&ctx, Err(unknown_role()), None).await;
+            }
+        },
+        None => None,
+    };
     let patch = UserPatch {
-        role: f.get("role").and_then(|r| ConsoleRole::parse(r)),
+        role,
         disabled: Some(f.get("disabled").is_some_and(|v| v == "true")),
         ..Default::default()
     };
@@ -461,7 +561,7 @@ pub(crate) async fn delete(
         .map(|_| "console-users-deleted".to_string());
     if result.is_ok()
         && let (Some(store), Some(name)) = (crate::terminology_console::scope_bindings(), username)
-        && let Err(e) = store.remove(&format!("local:{name}")).await
+        && let Err(e) = store.remove(&local_subject(&name)).await
     {
         tracing::warn!(error = %e, "removing the terminology binding of a deleted user failed");
     }
@@ -503,10 +603,7 @@ pub(crate) async fn bind(
 ) -> Response {
     let ctx = ctx!(state, locale, rv, rt, console, resolved, csrf);
     let f = form(&body);
-    let subject = f
-        .get("subject")
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
+    let subject = normalized_subject(f.get("subject").map(String::as_str).unwrap_or_default());
     let endpoint = f
         .get("endpoint")
         .map(|s| s.trim().to_string())
@@ -518,7 +615,12 @@ pub(crate) async fn bind(
         && let Some(store) = crate::terminology_console::scope_bindings()
     {
         let result = match store.set(&subject, role, &actor(&ctx)).await {
-            Ok(()) => Ok("console-bindings-saved".to_string()),
+            Ok(()) => {
+                ctx.console
+                    .scope_binding_changed(&actor(&ctx), &subject, &endpoint, Some(role))
+                    .await;
+                Ok("console-bindings-saved".to_string())
+            }
             Err(e) => Err(ConsoleError::Unavailable(e)),
         };
         return outcome(&ctx, result, None).await;
@@ -530,6 +632,17 @@ pub(crate) async fn bind(
         .map_err(ConsoleError::from)
         .map(|_| "console-bindings-saved".to_string());
     outcome(&ctx, result, None).await
+}
+
+/// A binding subject as stored: trimmed, and a local account's username
+/// lowercased ([`local_subject`]), so `local:Alice` and `local:alice` are one
+/// subject (sessions resolve bindings by the lowercase form).
+fn normalized_subject(raw: &str) -> String {
+    let raw = raw.trim();
+    match raw.strip_prefix("local:") {
+        Some(username) => local_subject(username),
+        None => raw.to_string(),
+    }
 }
 
 /// `POST /ui/settings/bindings/delete` (form: `subject`, `endpoint`).
@@ -546,13 +659,21 @@ pub(crate) async fn unbind(
 ) -> Response {
     let ctx = ctx!(state, locale, rv, rt, console, resolved, csrf);
     let f = form(&body);
-    let subject = f.get("subject").cloned().unwrap_or_default();
-    let endpoint = f.get("endpoint").cloned().unwrap_or_default();
+    let subject = normalized_subject(f.get("subject").map(String::as_str).unwrap_or_default());
+    let endpoint = f
+        .get("endpoint")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
     if endpoint == crate::terminology_console::TERMINOLOGY_SCOPE
         && let Some(store) = crate::terminology_console::scope_bindings()
     {
         let result = match store.remove(&subject).await {
-            Ok(()) => Ok("console-bindings-saved".to_string()),
+            Ok(()) => {
+                ctx.console
+                    .scope_binding_changed(&actor(&ctx), &subject, &endpoint, None)
+                    .await;
+                Ok("console-bindings-saved".to_string())
+            }
             Err(e) => Err(ConsoleError::Unavailable(e)),
         };
         return outcome(&ctx, result, None).await;
@@ -564,4 +685,21 @@ pub(crate) async fn unbind(
         .map_err(ConsoleError::from)
         .map(|_| "console-bindings-saved".to_string());
     outcome(&ctx, result, None).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalized_subject;
+
+    /// Bindings are stored under the lowercase local subject sessions
+    /// resolve them by; other subjects are kept as given (trimmed).
+    #[test]
+    fn binding_subjects_are_normalized() {
+        assert_eq!(normalized_subject(" local:Alice "), "local:alice");
+        assert_eq!(normalized_subject("local:bob"), "local:bob");
+        assert_eq!(
+            normalized_subject("oidc:https://idp.example|Sub-1"),
+            "oidc:https://idp.example|Sub-1"
+        );
+    }
 }

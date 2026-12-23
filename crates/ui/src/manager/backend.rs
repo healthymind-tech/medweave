@@ -95,6 +95,12 @@ impl BackendError {
     /// duplicate becomes an error on its field; everything else is a form-level
     /// error under the empty key.
     pub fn field_errors(&self) -> BTreeMap<String, String> {
+        self.field_errors_for(|_| false)
+    }
+
+    /// [`Self::field_errors`] naming the endpoint that holds a duplicate value
+    /// only when `sees` admits it (a hidden endpoint's name never shows).
+    pub fn field_errors_for(&self, sees: impl Fn(&str) -> bool) -> BTreeMap<String, String> {
         let mut out = BTreeMap::new();
         match self {
             BackendError::Invalid(errs) => {
@@ -108,10 +114,12 @@ impl BackendError {
                 }
             }
             BackendError::Duplicate { field, value, by } => {
-                out.insert(
-                    field.clone(),
-                    format!("{value:?} is already used by endpoint {by}"),
-                );
+                let message = if !by.is_empty() && sees(by) {
+                    format!("{value:?} is already used by endpoint {by}")
+                } else {
+                    format!("{value:?} is already used by another endpoint")
+                };
+                out.insert(field.clone(), message);
             }
             BackendError::Forbidden(m) | BackendError::Unavailable(m) => {
                 out.insert(String::new(), m.clone());
@@ -499,6 +507,17 @@ pub trait ManagerBackend: Send + Sync {
     /// Health strip of the overview.
     async fn health(&self) -> ServerHealth {
         ServerHealth::default()
+    }
+
+    /// `GET /admin/audit`: one page (newest first) of the administration
+    /// trail, as `(events, next cursor)`. The caller enforces the access
+    /// rule (auditor and up).
+    async fn admin_audit(
+        &self,
+        _count: u32,
+        _cursor: Option<String>,
+    ) -> Result<(Vec<serde_json::Value>, Option<String>), BackendError> {
+        Err(BackendError::NotImplemented)
     }
 
     /// `GET /admin/sync/jobs` (package P6), each with its newest run. Empty

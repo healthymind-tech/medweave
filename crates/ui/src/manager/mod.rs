@@ -149,15 +149,59 @@ pub(crate) fn role_of(
     endpoint: Option<&Endpoint>,
 ) -> ConsoleRole {
     if let Some(principal) = parts.get::<ConsolePrincipal>() {
-        return match endpoint {
+        // What the page may offer; the console gate has already decided
+        // whether the request may be served at all. No role (a `user` off
+        // any endpoint) shows the least: viewer.
+        let role = match endpoint {
             Some(e) => principal.role_for(e.name()),
-            None => principal.role,
+            None => principal.role.implied_server_role(),
         };
+        return role.unwrap_or(ConsoleRole::Viewer);
     }
     if gate_open || admin_signed_in {
         ConsoleRole::Admin
     } else {
         ConsoleRole::Viewer
+    }
+}
+
+/// The console gate's own verdict on a `GET` of `href` (a console
+/// address; `/ui/e/{ep}/data/X` is the data page `/ui/X` on `ep`, as the
+/// dispatcher makes it): `principal`'s roles, else `fallback` (no console
+/// sign-in: the administrator gate's role) for every rule.
+pub(crate) fn gate_allows(
+    principal: Option<&ConsolePrincipal>,
+    fallback: ConsoleRole,
+    href: &str,
+) -> bool {
+    use helios_admin_auth::console::access::{Requirement, scoped_requirement};
+    let href = href.split(['?', '#']).next().unwrap_or(href);
+    let (path, scoped) = match scope::split_endpoint_path(href) {
+        Some((ep, rest)) => match rest.strip_prefix("/data") {
+            Some("") | Some("/") => ("/ui/dashboard".to_string(), Some(ep)),
+            Some(data) if data.starts_with('/') => (format!("/ui{data}"), Some(ep)),
+            _ => (href.to_string(), Some(ep)),
+        },
+        None => (href.to_string(), None),
+    };
+    let Some(req) = scoped_requirement(&axum::http::Method::GET, &path, scoped) else {
+        return true;
+    };
+    match principal {
+        Some(p) => match req {
+            Requirement::Public | Requirement::Console => true,
+            Requirement::SignedIn => p.via != helios_endpoints::console::ConsoleVia::Anonymous,
+            Requirement::System(r) => p.role >= r,
+            Requirement::EndpointRole(ep, r) => p.has_on(&ep, r),
+        },
+        None => match req {
+            Requirement::Public | Requirement::Console | Requirement::SignedIn => true,
+            Requirement::System(helios_endpoints::SystemRole::SystemAdmin) => {
+                fallback == ConsoleRole::Admin
+            }
+            Requirement::System(_) => true,
+            Requirement::EndpointRole(_, r) => fallback >= r,
+        },
     }
 }
 
@@ -211,8 +255,8 @@ impl EndpointChip {
 }
 
 /// The roles of a request for the sidebar and the terminology section:
-/// global, on one endpoint, and terminology (max of global and the
-/// `terminology` binding, design §7.2).
+/// system, on one endpoint, and terminology (the higher of the implied role
+/// and the `terminology` binding, design §7.2).
 pub(crate) fn nav_roles(
     parts: &axum::http::Extensions,
     gate_open: bool,
@@ -220,21 +264,18 @@ pub(crate) fn nav_roles(
     endpoint: Option<&str>,
 ) -> nav::NavRoles {
     if let Some(principal) = parts.get::<ConsolePrincipal>() {
-        let terminology = principal
-            .endpoint_roles
-            .get(TERMINOLOGY_BINDING)
-            .copied()
-            .map_or(principal.role, |b| b.max(principal.role));
+        let implied = principal.role.implied_server_role();
         return nav::NavRoles {
-            global: principal.role,
-            endpoint: endpoint.map_or(principal.role, |e| principal.role_for(e)),
-            terminology,
+            system: principal.role,
+            global: implied,
+            endpoint: endpoint.map_or(implied, |e| principal.role_for(e)),
+            terminology: principal.role_for(TERMINOLOGY_BINDING),
         };
     }
-    nav::NavRoles::uniform(if gate_open || admin_signed_in {
-        ConsoleRole::Admin
+    nav::NavRoles::of_system(if gate_open || admin_signed_in {
+        helios_endpoints::SystemRole::SystemAdmin
     } else {
-        ConsoleRole::Viewer
+        helios_endpoints::SystemRole::Auditor
     })
 }
 
@@ -259,7 +300,7 @@ pub(crate) struct ManagerChrome {
     pub nav_endpoint: Option<EndpointChip>,
     /// The endpoint in scope.
     pub endpoint: Option<EndpointChip>,
-    /// Every endpoint, for the switcher.
+    /// The endpoints the requester can see, for the switcher.
     pub endpoints: Vec<EndpointChip>,
     /// The requester's role.
     pub role: ConsoleRole,
@@ -273,6 +314,8 @@ impl ManagerChrome {
         nav_ctx: &crate::NavCtx,
     ) -> Self {
         let snapshot = runtime.registry.snapshot();
+        // `nav_ctx.endpoint` was chosen among the visible endpoints only
+        // (`resolve_prefs`).
         let nav_endpoint = match scope {
             Some(s) => Some(EndpointChip::new(&s.endpoint)),
             None => nav_ctx
@@ -282,15 +325,21 @@ impl ManagerChrome {
                 .map(|e| EndpointChip::new(e)),
         };
         let ep_name = nav_endpoint.as_ref().map(|c| c.name.clone());
-        let role_key = nav::nav_role(nav_ctx.roles.global.max(nav_ctx.roles.terminology));
+        let key_extra = format!("{}|{}", nav_ctx.key_extra, nav_ctx.roles.key());
         Self {
             nav: nav::build(ep_name.as_deref(), nav_ctx.roles),
-            nav_key: nav::nav_key(ep_name.as_deref(), role_key, nav_ctx.key_extra),
+            nav_key: nav::nav_key(ep_name.as_deref(), nav_ctx.roles.key_role(), &key_extra),
             nav_endpoint,
             endpoint: scope.map(|s| EndpointChip::new(&s.endpoint)),
             endpoints: snapshot
                 .endpoints()
                 .iter()
+                .filter(|e| {
+                    nav_ctx
+                        .visible
+                        .as_ref()
+                        .is_none_or(|v| v.contains(e.name()))
+                })
                 .map(|e| EndpointChip::new(e))
                 .collect(),
             role,

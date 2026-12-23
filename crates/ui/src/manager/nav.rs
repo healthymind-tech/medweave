@@ -17,7 +17,9 @@
 //! );
 //! ```
 
-use helios_endpoints::ConsoleRole;
+use axum::http::Method;
+use helios_admin_auth::console::access::{Requirement, scoped_requirement};
+use helios_endpoints::{ConsoleRole, SystemRole};
 
 pub use helios_ui_chrome::nav::{
     NavBlock, NavGroup, NavItem, NavLink, NavRole, NavScope, NavSection, nav_key, register, tabs,
@@ -252,6 +254,14 @@ fn builtin() -> Vec<NavItem> {
         ),
         item(
             Settings,
+            "admin-log",
+            "mgr-nav-admin-log",
+            "/ui/admin-log",
+            "activity",
+            30,
+        ),
+        item(
+            Settings,
             "account",
             "mgr-nav-account",
             "/ui/account",
@@ -293,7 +303,7 @@ fn builtin() -> Vec<NavItem> {
             "ep-config" | "ep-security" | "ep-validation" | "ep-terminology" => {
                 Some(("ep-settings", "mgr-nav-group-settings", "sliders"))
             }
-            "settings-auth" | "settings-users" | "tenants" => {
+            "settings-auth" | "settings-users" | "tenants" | "admin-log" => {
                 Some(("console-settings", "mgr-nav-group-console", "users"))
             }
             _ => None,
@@ -323,41 +333,103 @@ pub(crate) fn all_items() -> Vec<NavItem> {
     items
 }
 
-/// The roles that decide what the sidebar of one request shows.
+/// The roles that decide what the sidebar of one request shows. `None`
+/// is no role at all (a `user` without a binding): the entries that need
+/// one are hidden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NavRoles {
-    /// Global console role (server sections, settings).
-    pub global: ConsoleRole,
-    /// Role on the sidebar's endpoint (per-endpoint sections).
-    pub endpoint: ConsoleRole,
-    /// Terminology role: max(global, `terminology` binding).
-    pub terminology: ConsoleRole,
+    /// System role (server administration, user management).
+    pub system: SystemRole,
+    /// The server role the system role implies on every endpoint
+    /// (auditor: viewer, system-admin: admin, user: none).
+    pub global: Option<ConsoleRole>,
+    /// Effective role on the sidebar's endpoint (per-endpoint sections).
+    pub endpoint: Option<ConsoleRole>,
+    /// Terminology role: the higher of the implied one and the
+    /// `terminology` binding.
+    pub terminology: Option<ConsoleRole>,
 }
 
 impl NavRoles {
-    /// One role for everything.
-    pub fn uniform(role: ConsoleRole) -> Self {
+    /// The roles a system role gives without any binding.
+    pub fn of_system(system: SystemRole) -> Self {
+        let implied = system.implied_server_role();
         Self {
-            global: role,
-            endpoint: role,
-            terminology: role,
+            system,
+            global: implied,
+            endpoint: implied,
+            terminology: implied,
         }
     }
 
-    fn allows(&self, item: &NavItem) -> bool {
-        let role = match (item.scope, item.section.per_endpoint()) {
-            (NavScope::Terminology, _) => self.terminology,
-            (NavScope::Console, true) => self.endpoint,
-            (NavScope::Console, false) => self.global,
+    /// The highest role anywhere (the sidebar's cache key).
+    pub fn key_role(&self) -> NavRole {
+        nav_role(
+            [self.global, self.endpoint, self.terminology]
+                .into_iter()
+                .flatten()
+                .max()
+                .unwrap_or(ConsoleRole::Viewer),
+        )
+    }
+
+    /// The part of the sidebar's cache key the roles decide.
+    pub fn key(&self) -> String {
+        let r = |r: Option<ConsoleRole>| r.map_or("-", |r| r.as_str());
+        format!(
+            "{}.{}.{}",
+            self.system.as_str(),
+            r(self.endpoint),
+            r(self.terminology)
+        )
+    }
+
+    /// Whether the entry is shown: the console gate's own rule for its
+    /// address (so the sidebar never offers a page the gate refuses), and
+    /// the entry's minimum role.
+    fn allows(&self, item: &NavItem, endpoint: Option<&str>) -> bool {
+        if item.scope == NavScope::Terminology {
+            return self
+                .terminology
+                .is_some_and(|t| nav_role(t) >= item.min_role);
+        }
+        let href = match endpoint {
+            Some(ep) => item.href.replace("{ep}", ep),
+            None => item.href.to_string(),
         };
-        nav_role(role) >= item.min_role
+        // `/ui/e/{ep}/data/X` is the data page `/ui/X` on that endpoint
+        // (what the dispatcher makes of it before the gate sees it).
+        let (path, scoped) = match crate::manager::scope::split_endpoint_path(&href) {
+            Some((ep, rest)) => match rest.strip_prefix("/data") {
+                Some("") | Some("/") => ("/ui/dashboard".to_string(), Some(ep.to_string())),
+                Some(data) if data.starts_with('/') => (format!("/ui{data}"), Some(ep.to_string())),
+                _ => (href.clone(), Some(ep.to_string())),
+            },
+            None => (href.clone(), None),
+        };
+        let role = match (item.scope, item.section.per_endpoint()) {
+            (NavScope::Console, true) => self.endpoint,
+            _ => self.global,
+        };
+        let min_ok = |r: Option<ConsoleRole>| r.is_some_and(|r| nav_role(r) >= item.min_role);
+        match scoped_requirement(&Method::GET, &path, scoped.as_deref()) {
+            Some(Requirement::Public | Requirement::SignedIn | Requirement::Console) => {
+                item.min_role == NavRole::Viewer || min_ok(role)
+            }
+            Some(Requirement::System(need)) => self.system >= need && min_ok(self.global),
+            Some(Requirement::EndpointRole(_, need)) => {
+                self.endpoint.is_some_and(|e| e >= need) && min_ok(self.endpoint)
+            }
+            // Outside `/ui`: the entry's own minimum.
+            None => min_ok(role),
+        }
     }
 }
 
 /// The sidebar for a request: per-endpoint sections only with an endpoint,
-/// entries above the role hidden, registered entries merged in.
+/// entries the requester may not open hidden, registered entries merged in.
 pub fn build(endpoint: Option<&str>, roles: NavRoles) -> Vec<NavGroup> {
-    helios_ui_chrome::nav::build(builtin(), endpoint, |i| roles.allows(i))
+    helios_ui_chrome::nav::build(builtin(), endpoint, |i| roles.allows(i, endpoint))
 }
 
 #[cfg(test)]
@@ -366,9 +438,9 @@ mod tests {
 
     #[test]
     fn endpoint_sections_need_an_endpoint() {
-        let without = build(None, NavRoles::uniform(ConsoleRole::Admin));
+        let without = build(None, NavRoles::of_system(SystemRole::SystemAdmin));
         assert!(without.iter().all(|g| !g.section.per_endpoint()));
-        let with = build(Some("twcore"), NavRoles::uniform(ConsoleRole::Admin));
+        let with = build(Some("twcore"), NavRoles::of_system(SystemRole::SystemAdmin));
         let data = with
             .iter()
             .find(|g| g.section == NavSection::EndpointData)
@@ -388,7 +460,7 @@ mod tests {
 
     #[test]
     fn roles_hide_entries_and_registration_merges() {
-        let viewer = build(None, NavRoles::uniform(ConsoleRole::Viewer));
+        let viewer = build(None, NavRoles::of_system(SystemRole::Auditor));
         assert!(
             viewer
                 .iter()
@@ -406,14 +478,42 @@ mod tests {
             .min_role(NavRole::Admin)
             .order(1),
         );
-        let admin = build(None, NavRoles::uniform(ConsoleRole::Admin));
+        // A user without a binding: no endpoint sections, no settings.
+        let user = build(Some("twcore"), NavRoles::of_system(SystemRole::User));
+        assert!(
+            user.iter().all(|g| !g.section.per_endpoint()),
+            "{:?}",
+            user.iter().map(|g| g.section).collect::<Vec<_>>()
+        );
+        assert!(user.iter().all(|g| g.section != NavSection::Settings));
+        // A server admin of twcore: its settings, not server settings or
+        // the server-wide import/export pages.
+        let server_admin = NavRoles {
+            endpoint: Some(ConsoleRole::Admin),
+            ..NavRoles::of_system(SystemRole::User)
+        };
+        let links: Vec<String> = build(Some("twcore"), server_admin)
+            .iter()
+            .flat_map(|g| g.links.iter().map(|l| l.href.clone()))
+            .collect();
+        assert!(
+            links.contains(&"/ui/e/twcore/config".to_string()),
+            "{links:?}"
+        );
+        assert!(links.contains(&"/ui/e/twcore/data/resources".to_string()));
+        assert!(
+            !links
+                .iter()
+                .any(|l| l.contains("bulk-import") || l.starts_with("/ui/settings"))
+        );
+        let admin = build(None, NavRoles::of_system(SystemRole::SystemAdmin));
         let settings = admin
             .iter()
             .find(|g| g.section == NavSection::Settings)
             .unwrap();
         assert_eq!(settings.links[0].id, "test-settings-extra");
         assert!(
-            build(None, NavRoles::uniform(ConsoleRole::Viewer))
+            build(None, NavRoles::of_system(SystemRole::Auditor))
                 .iter()
                 .flat_map(|g| &g.links)
                 .all(|l| l.id != "test-settings-extra")

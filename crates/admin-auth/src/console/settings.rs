@@ -11,7 +11,8 @@
 use std::collections::BTreeSet;
 
 use helios_endpoints::console::{
-    ConsoleAuthMode, ConsoleAuthSettings, ConsoleRole, OidcClientSettings, RoleMapping,
+    ConsoleAuthMode, ConsoleAuthSettings, OidcClientSettings, RoleMapping, SystemRole,
+    default_oidc_default_role,
 };
 
 use crate::settings::{Secret, normalize_origin};
@@ -65,7 +66,7 @@ pub struct EnvBootstrap {
     /// Pinned field paths ([`field`]).
     pub pinned: BTreeSet<&'static str>,
     mode: Option<ConsoleAuthMode>,
-    anonymous_role: Option<Option<ConsoleRole>>,
+    anonymous_role: Option<Option<SystemRole>>,
     issuer: Option<String>,
     client_id: Option<String>,
     /// `HFS_CONSOLE_OIDC_CLIENT_SECRET(_FILE)` — never stored in the DB.
@@ -75,7 +76,7 @@ pub struct EnvBootstrap {
     admin_values: Option<Vec<String>>,
     editor_values: Option<Vec<String>>,
     viewer_values: Option<Vec<String>>,
-    default_role: Option<Option<ConsoleRole>>,
+    default_role: Option<Option<SystemRole>>,
     session_idle: Option<u32>,
     session_absolute: Option<u32>,
     break_glass: Option<bool>,
@@ -100,10 +101,34 @@ fn list(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn parse_role_opt(raw: &str) -> Result<Option<ConsoleRole>, ()> {
-    match raw.trim().to_ascii_lowercase().as_str() {
+/// A system role from the environment: `none` (no role: refused),
+/// `user`, `auditor`, `system-admin`, or a pre-phase-1 global role mapped
+/// without escalation (`viewer`/`editor` → `auditor`, `admin` →
+/// `system-admin`; a warning names the legacy value).
+fn parse_role_opt(
+    name: &str,
+    raw: &str,
+    warnings: &mut Vec<String>,
+) -> Result<Option<SystemRole>, ()> {
+    let v = raw.trim().to_ascii_lowercase();
+    match v.as_str() {
         "" | "none" | "null" => Ok(None),
-        other => ConsoleRole::parse(other).map(Some).ok_or(()),
+        other => {
+            let role = SystemRole::parse_legacy(other).ok_or(())?;
+            if SystemRole::parse(other).is_none() {
+                warnings.push(format!(
+                    "{name}={raw:?} is a former global role; read as {} (system roles: user, \
+                     auditor, system-admin{})",
+                    role.as_str(),
+                    if other == "editor" {
+                        "; there is no global editor any more, grant edit per endpoint"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+            Ok(Some(role))
+        }
     }
 }
 
@@ -138,13 +163,13 @@ impl EnvBootstrap {
             }
         }
         if let Some(r) = var("HFS_CONSOLE_ANONYMOUS_ROLE") {
-            match parse_role_opt(&r) {
+            match parse_role_opt("HFS_CONSOLE_ANONYMOUS_ROLE", &r, &mut warnings) {
                 Ok(role) => {
                     env.anonymous_role = Some(role);
                     env.pinned.insert(field::ANONYMOUS_ROLE);
                 }
                 Err(()) => warnings.push(format!(
-                    "HFS_CONSOLE_ANONYMOUS_ROLE={r:?} is not viewer|editor|admin|none; ignored"
+                    "HFS_CONSOLE_ANONYMOUS_ROLE={r:?} is not user|auditor|system-admin|none; ignored"
                 )),
             }
         }
@@ -230,14 +255,33 @@ impl EnvBootstrap {
             }
         }
         if let Some(r) = var("HFS_CONSOLE_OIDC_DEFAULT_ROLE") {
-            match parse_role_opt(&r) {
+            match parse_role_opt("HFS_CONSOLE_OIDC_DEFAULT_ROLE", &r, &mut warnings) {
+                // Every identity-provider user a system-admin: never from a
+                // default (fail closed; map a claim value instead).
+                // Every identity-provider user a system-admin: never from a
+                // default. Fail closed: refused (map an admin claim value).
+                Ok(Some(SystemRole::SystemAdmin)) => {
+                    warnings.push(format!(
+                        "HFS_CONSOLE_OIDC_DEFAULT_ROLE={r:?} would make every signed-in user a \
+                         system-admin; unmatched users are refused instead (map an admin claim \
+                         value)"
+                    ));
+                    env.default_role = Some(None);
+                    env.pinned.insert(field::OIDC_DEFAULT_ROLE);
+                }
                 Ok(role) => {
                     env.default_role = Some(role);
                     env.pinned.insert(field::OIDC_DEFAULT_ROLE);
                 }
-                Err(()) => warnings.push(format!(
-                    "HFS_CONSOLE_OIDC_DEFAULT_ROLE={r:?} is not viewer|editor|admin|none; ignored"
-                )),
+                // A typo must not open the console: refused.
+                Err(()) => {
+                    warnings.push(format!(
+                        "HFS_CONSOLE_OIDC_DEFAULT_ROLE={r:?} is not user|auditor|none; unmatched \
+                         users are refused"
+                    ));
+                    env.default_role = Some(None);
+                    env.pinned.insert(field::OIDC_DEFAULT_ROLE);
+                }
             }
         }
         macro_rules! num {
@@ -405,7 +449,7 @@ impl EnvBootstrap {
                 end_session_endpoint: None,
                 role_claim: "roles".into(),
                 role_mapping: RoleMapping::default(),
-                default_role: None,
+                default_role: default_oidc_default_role(),
             });
             if let Some(v) = &self.issuer {
                 o.issuer = v.clone();
@@ -565,10 +609,16 @@ pub fn validate(s: &ConsoleAuthSettings, allow_anonymous_admin: bool) -> Vec<Set
             message: message.to_string(),
         })
     };
-    if s.anonymous_role == Some(ConsoleRole::Admin) && !allow_anonymous_admin {
+    if s.anonymous_role == Some(SystemRole::SystemAdmin) && !allow_anonymous_admin {
         err(
             field::ANONYMOUS_ROLE,
-            "anonymous visitors cannot be admins (HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN is for development only)",
+            "anonymous visitors cannot be system-admins (HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN is for development only)",
+        );
+    }
+    if s.oidc.as_ref().and_then(|o| o.default_role) == Some(SystemRole::SystemAdmin) {
+        err(
+            field::OIDC_DEFAULT_ROLE,
+            "the default role cannot be system-admin (every signed-in user would administer the server); map an admin claim value instead",
         );
     }
     if s.mode == ConsoleAuthMode::Oidc {
@@ -679,7 +729,7 @@ mod tests {
             ("HFS_CONSOLE_OIDC_CLIENT_SECRET", "s3cret"),
             ("HFS_CONSOLE_OIDC_ROLE_CLAIM", "realm_access.roles"),
             ("HFS_CONSOLE_OIDC_ADMIN_VALUES", "hfs-admin, ops"),
-            ("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "viewer"),
+            ("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "auditor"),
             ("HFS_CONSOLE_SESSION_IDLE_MINUTES", "30"),
             ("HFS_CONSOLE_BREAK_GLASS", "false"),
             ("HFS_CONSOLE_LOCKOUT_FAILURES", "nope"),
@@ -701,7 +751,7 @@ mod tests {
         let o = s.oidc.clone().unwrap();
         assert_eq!(o.client_id, "hfs-web");
         assert_eq!(o.role_mapping.admin, vec!["hfs-admin", "ops"]);
-        assert_eq!(o.default_role, Some(ConsoleRole::Viewer));
+        assert_eq!(o.default_role, Some(SystemRole::Auditor));
         assert_eq!(e.client_secret.as_ref().unwrap().expose(), "s3cret");
         // Saving the effective value is fine; changing a pinned one is not.
         assert!(e.pinned_changes(&s).is_empty());
@@ -710,6 +760,68 @@ mod tests {
         changed.local.lockout_minutes = 3; // not pinned
         assert_eq!(e.pinned_changes(&changed), vec![field::MODE]);
         assert!(validate(&s, false).is_empty(), "{:?}", validate(&s, false));
+    }
+
+    /// `HFS_CONSOLE_OIDC_DEFAULT_ROLE`: unset → refused (fail closed);
+    /// `user` only when set; legacy values mapped down with a warning;
+    /// `system-admin`/`admin` and invalid values → refused with a warning.
+    #[test]
+    fn oidc_default_role_from_the_environment() {
+        let oidc = |pairs: &[(&str, &str)]| {
+            let mut all = vec![
+                ("HFS_CONSOLE_OIDC_ISSUER", "https://idp.example/r"),
+                ("HFS_CONSOLE_OIDC_CLIENT_ID", "c"),
+            ];
+            all.extend_from_slice(pairs);
+            let e = env(&all);
+            (e.apply(None).oidc.unwrap().default_role, e.warnings.clone())
+        };
+        assert_eq!(oidc(&[]).0, None, "unset: unmatched users are refused");
+        assert_eq!(oidc(&[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "none")]).0, None);
+        assert_eq!(
+            oidc(&[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "user")]).0,
+            Some(SystemRole::User)
+        );
+        let (role, warnings) = oidc(&[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "editor")]);
+        assert_eq!(role, Some(SystemRole::Auditor));
+        assert!(warnings[0].contains("former global role"), "{warnings:?}");
+        for admin in ["admin", "system-admin"] {
+            let (role, warnings) = oidc(&[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", admin)]);
+            assert_eq!(role, None, "{admin}");
+            assert!(
+                warnings.iter().any(|w| w.contains("refused")),
+                "{warnings:?}"
+            );
+        }
+        let (role, warnings) = oidc(&[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "root")]);
+        assert_eq!(role, None, "an invalid value refuses");
+        assert_eq!(warnings.len(), 1);
+        // The environment refusal also overrides a stored `user` default.
+        let mut stored = env(&[
+            ("HFS_CONSOLE_OIDC_ISSUER", "https://i"),
+            ("HFS_CONSOLE_OIDC_CLIENT_ID", "c"),
+        ])
+        .apply(None);
+        stored.oidc.as_mut().unwrap().default_role = Some(SystemRole::User);
+        let e = env(&[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "bogus")]);
+        assert_eq!(e.apply(Some(&stored)).oidc.unwrap().default_role, None);
+        // A stored system-admin default is refused on save.
+        let mut s = env(&[]).apply(None);
+        s.oidc = Some(
+            env(&[
+                ("HFS_CONSOLE_OIDC_ISSUER", "https://i"),
+                ("HFS_CONSOLE_OIDC_CLIENT_ID", "c"),
+            ])
+            .apply(None)
+            .oidc
+            .unwrap(),
+        );
+        s.oidc.as_mut().unwrap().default_role = Some(SystemRole::SystemAdmin);
+        assert!(
+            validate(&s, true)
+                .iter()
+                .any(|e| e.field == field::OIDC_DEFAULT_ROLE)
+        );
     }
 
     #[test]
@@ -734,7 +846,7 @@ mod tests {
     fn validation_catches_bad_values() {
         let mut s = ConsoleAuthSettings {
             mode: ConsoleAuthMode::Oidc,
-            anonymous_role: Some(ConsoleRole::Admin),
+            anonymous_role: Some(SystemRole::SystemAdmin),
             session_idle_minutes: 1,
             allowed_origins: vec!["https://ok.example".into(), "not an origin".into()],
             ..Default::default()
@@ -750,7 +862,7 @@ mod tests {
         ] {
             assert!(fields.contains(&f), "{f} in {fields:?}");
         }
-        s.anonymous_role = Some(ConsoleRole::Admin);
+        s.anonymous_role = Some(SystemRole::SystemAdmin);
         assert!(
             !validate(&s, true)
                 .iter()

@@ -265,10 +265,13 @@ impl ManagerBackend for DataBackend {
             }
             self.purge(&tenant);
         }
-        let spec = EndpointSpec::named(
+        let mut spec = EndpointSpec::named(
             EndpointName::parse(&request.name).map_err(|_| BackendError::NotFound)?,
             request.name.clone(),
         );
+        // As the sync duplicate: no code, the store derives one (a fresh
+        // `{name}-N` when a deleted endpoint retired the name's code).
+        spec.code = None;
         self.inner.create(spec, SecretChanges::new(), actor).await?;
         self.duplicates.lock().unwrap().push(request.clone());
         Ok(DuplicateOutcome {

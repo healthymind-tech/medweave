@@ -35,10 +35,8 @@ use std::time::Duration;
 
 use askama::Template;
 use axum::extract::{Query, State};
-use axum::http::{HeaderValue, Method, header};
+use axum::http::{HeaderValue, header};
 use axum::response::Response;
-use helios_admin_auth::console::access::{Requirement, requirement};
-use helios_endpoints::console::ConsoleVia;
 use helios_endpoints::{ConsolePrincipal, ConsoleRole};
 use serde::Deserialize;
 
@@ -1267,33 +1265,40 @@ struct Access<'a> {
     principal: Option<&'a ConsolePrincipal>,
     /// Role without a console principal (admin-password gate, open console).
     fallback: ConsoleRole,
-    terminology: ConsoleRole,
+    terminology: Option<ConsoleRole>,
 }
 
 impl Access<'_> {
-    fn global(&self) -> ConsoleRole {
-        self.principal.map_or(self.fallback, |p| p.role)
+    /// The server role the requester holds on every endpoint (`None`: a
+    /// `user`, who holds roles only through bindings).
+    fn global(&self) -> Option<ConsoleRole> {
+        match self.principal {
+            Some(p) => p.role.implied_server_role(),
+            None => Some(self.fallback),
+        }
     }
 
-    fn on(&self, endpoint: &str) -> ConsoleRole {
-        self.principal
-            .map_or(self.fallback, |p| p.role_for(endpoint))
+    /// The effective role on `endpoint` (`None`: hidden).
+    fn on(&self, endpoint: &str) -> Option<ConsoleRole> {
+        match self.principal {
+            Some(p) => p.role_for(endpoint),
+            None => Some(self.fallback),
+        }
     }
 
-    fn signed_in(&self) -> bool {
-        self.principal
-            .is_some_and(|p| p.via != ConsoleVia::Anonymous)
+    /// Whether the requester's server-wide role reaches `need`.
+    fn global_at_least(&self, need: NavRole) -> bool {
+        self.global().is_some_and(|g| nav_role(g) >= need)
+    }
+
+    /// Whether the requester's role on `endpoint` reaches `need`.
+    fn on_at_least(&self, endpoint: &str, need: NavRole) -> bool {
+        self.on(endpoint).is_some_and(|r| nav_role(r) >= need)
     }
 
     /// The console guard's own verdict on a `GET` of `href`.
     fn can_open(&self, href: &str) -> bool {
-        let path = href.split(['?', '#']).next().unwrap_or(href);
-        match requirement(&Method::GET, path) {
-            None | Some(Requirement::Public) => true,
-            Some(Requirement::SignedIn) => self.signed_in(),
-            Some(Requirement::Role(r)) => self.global() >= r,
-            Some(Requirement::EndpointRole(ep, r)) => self.on(&ep) >= r,
-        }
+        crate::manager::gate_allows(self.principal, self.fallback, href)
     }
 
     /// The sidebar's verdict on a nav entry (on `endpoint` for per-endpoint
@@ -1304,7 +1309,7 @@ impl Access<'_> {
             (NavScope::Console, true) => endpoint.map_or(self.global(), |e| self.on(e)),
             (NavScope::Console, false) => self.global(),
         };
-        nav_role(role) >= item.min_role
+        role.is_some_and(|r| nav_role(r) >= item.min_role)
     }
 }
 
@@ -1755,7 +1760,7 @@ impl Builder<'_> {
             }
             match page.scope {
                 PageScope::Server => {
-                    if nav_role(self.access.global()) < page.min_role
+                    if !self.access.global_at_least(page.min_role)
                         || !self.access.can_open(page.href)
                     {
                         continue;
@@ -1784,7 +1789,7 @@ impl Builder<'_> {
                     } in eps
                     {
                         let href = page.href.replace("{ep}", &name);
-                        if nav_role(self.access.on(&name)) < page.min_role
+                        if !self.access.on_at_least(&name, page.min_role)
                             || !self.access.can_open(&href)
                         {
                             continue;
@@ -1804,7 +1809,7 @@ impl Builder<'_> {
                     }
                 }
                 PageScope::Realm => {
-                    if nav_role(self.access.global()) < page.min_role {
+                    if !self.access.global_at_least(page.min_role) {
                         continue;
                     }
                     let section = self.t(NavSection::AuthorizationServers.label_key());
@@ -2046,7 +2051,7 @@ async fn data_groups(
 
     let idp = async {
         let mut out = Vec::new();
-        if !local || nav_role(access.global()) < NavRole::Admin {
+        if !local || !access.global_at_least(NavRole::Admin) {
             return out;
         }
         let Some(c) = helios_idp_admin::service::global() else {
@@ -2171,7 +2176,7 @@ async fn data_groups(
             return out;
         };
         if part == DataPart::Local
-            || nav_role(access.terminology) < NavRole::Viewer
+            || access.terminology.is_none()
             || q_trim.chars().count() < 3
             || resource_ref(q_trim).is_some()
         {
@@ -2434,7 +2439,7 @@ async fn context(state: &WebState, access: &Access<'_>, rt: &RequestTenant) -> C
         endpoints.sort_by_key(|e| !e.current);
     }
     let mut realms = Vec::new();
-    if nav_role(access.global()) >= NavRole::Admin
+    if access.global_at_least(NavRole::Admin)
         && let Some(c) = helios_idp_admin::service::global()
     {
         let list = timed(async { c.realms().await.unwrap_or_default() }).await;
@@ -2750,7 +2755,7 @@ mod tests {
         Access {
             principal: None,
             fallback: ConsoleRole::Admin,
-            terminology: ConsoleRole::Admin,
+            terminology: Some(ConsoleRole::Admin),
         }
     }
 
@@ -2875,7 +2880,7 @@ mod tests {
         let viewer = Access {
             principal: None,
             fallback: ConsoleRole::Viewer,
-            terminology: ConsoleRole::Viewer,
+            terminology: Some(ConsoleRole::Viewer),
         };
         for q in ["users", "session", "tenant", "new endpoint", "password"] {
             let groups = build_with(&en, &en, &viewer, q);

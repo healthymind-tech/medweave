@@ -97,7 +97,11 @@ impl SyncAuditor for AuditSinkAuditor {
             success,
             description,
         );
-        self.state.sink.record(event).await;
+        // Sync jobs name both of their endpoints: the administration trail.
+        self.state
+            .sink
+            .record_in(Some(helios_audit::ADMIN_AUDIT_TENANT), event)
+            .await;
     }
 }
 

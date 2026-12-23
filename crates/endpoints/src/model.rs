@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::name::{EndpointName, EndpointPath};
+use crate::name::{EndpointCode, EndpointName, EndpointPath};
 use crate::secret::SealedSecret;
 
 /// FHIR release an endpoint speaks by default (requests may still negotiate
@@ -143,6 +143,17 @@ pub enum AuthMode {
     WriteProtect,
     /// Everything but discovery, `/metadata` and health needs a token.
     Full,
+}
+
+impl AuthMode {
+    /// The JSON value (`off`, `write-protect`, `full`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AuthMode::Off => "off",
+            AuthMode::WriteProtect => "write-protect",
+            AuthMode::Full => "full",
+        }
+    }
 }
 
 /// Whether `patient/` scopes may read shared reference types outside the
@@ -471,6 +482,12 @@ pub enum ConsoleAccess {
 pub struct EndpointSpec {
     /// Immutable identifier (must equal the stored one on update).
     pub name: EndpointName,
+    /// Immutable group code ([`EndpointCode`]): what identity-provider
+    /// groups refer to. `None` only in a create request (the store then
+    /// derives it from the name) and in an update request (the stored code
+    /// is kept); every stored endpoint has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<EndpointCode>,
     /// URL segment under the FHIR base; root only for the default endpoint.
     pub path: EndpointPath,
     /// Human name for the console.
@@ -524,6 +541,7 @@ impl EndpointSpec {
     /// section inherited from the environment — so behaviour is unchanged.
     pub fn default_endpoint(default_tenant: &str, fhir_version: FhirRelease) -> Self {
         Self {
+            code: Some(EndpointCode::from_name(&EndpointName::default_endpoint())),
             name: EndpointName::default_endpoint(),
             path: EndpointPath::root(),
             display_name: "Default".to_string(),
@@ -551,6 +569,7 @@ impl EndpointSpec {
         let path = EndpointPath::parse(name.as_str()).expect("a valid name is a valid path");
         let tenant_id = name.as_str().to_string();
         Self {
+            code: Some(EndpointCode::from_name(&name)),
             name,
             path,
             display_name: display_name.into(),
@@ -573,6 +592,15 @@ impl EndpointSpec {
     /// Whether this is the default endpoint.
     pub fn is_default(&self) -> bool {
         self.name.is_default()
+    }
+
+    /// The group code: the stored one, else (a request that has not been
+    /// through the store yet) the code the store would derive — the name.
+    pub fn code(&self) -> &str {
+        self.code
+            .as_ref()
+            .map(EndpointCode::as_str)
+            .unwrap_or_else(|| self.name.as_str())
     }
 
     /// Structural checks that need no other endpoint (uniqueness is the
@@ -739,6 +767,22 @@ impl Endpoint {
     /// Tenant shortcut.
     pub fn tenant_id(&self) -> &str {
         self.spec.storage.tenant_id()
+    }
+
+    /// Group code shortcut ([`EndpointSpec::code`]).
+    pub fn code(&self) -> &str {
+        self.spec.code()
+    }
+
+    /// Whether the endpoint's FHIR API has no authentication at all (auth
+    /// mode `off`): hiding it in the console does **not** protect its data,
+    /// anyone who knows the address can read and write it. `None` (inherit
+    /// `HFS_AUTH_*`) is not reported here; the caller knows the server's.
+    pub fn fhir_auth_off(&self) -> bool {
+        self.spec
+            .auth
+            .as_ref()
+            .is_some_and(|a| a.mode == AuthMode::Off)
     }
 
     /// Server-relative prefix (`""` or `"/{path}"`).

@@ -39,6 +39,7 @@ export const ROUTES: [PageType, string][] = [
   ["list", "/ui/e/default/data/cql"],
   ["list", "/ui/e/default/data/sql/export"],
   ["list", "/ui/sync"],
+  ["list", "/ui/admin-log"],
   ["list", "/ui/settings/users"],
   ["list", "/ui/idp"],
   ["list", "/ui/idp/main/clients"],

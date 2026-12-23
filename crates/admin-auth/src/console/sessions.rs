@@ -7,7 +7,7 @@
 //! every instance of a cluster resolves them and they survive restarts.
 
 use async_trait::async_trait;
-use helios_endpoints::console::{ConsoleRole, ConsoleVia};
+use helios_endpoints::console::{ConsoleVia, SystemRole};
 use serde::{Deserialize, Serialize};
 
 /// `login_sessions.kind` of a console session.
@@ -56,8 +56,10 @@ pub struct ConsoleSession {
     pub subject: String,
     /// For the account menu.
     pub display_name: String,
-    /// Global role at sign-in (refreshed when the account changes).
-    pub role: ConsoleRole,
+    /// System role at sign-in (refreshed when the account changes). A
+    /// session written before system roles existed holds `viewer`/`editor`/
+    /// `admin`, read as [`SystemRole::parse_legacy`] maps them.
+    pub role: SystemRole,
     /// How the user signed in.
     pub via: ConsoleVia,
     /// Local account id (for re-reading the account).

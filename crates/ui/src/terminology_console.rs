@@ -375,7 +375,20 @@ async fn section(
     }
     let i18n = I18n::new(locale);
     let active = active_page(&path);
-    let have = rt.nav.roles.terminology;
+    // No terminology role at all (a `user` without a terminology binding):
+    // nothing in the section, whatever the page.
+    let Some(have) = rt.nav.roles.terminology else {
+        let page = DeniedPage {
+            status: current_status(&state, rv.0, &rt),
+            i18n,
+            active_page: active,
+            need: role_str(helios_endpoints::ConsoleRole::Viewer),
+            have: "-",
+        };
+        let mut response = crate::render(page);
+        *response.status_mut() = StatusCode::FORBIDDEN;
+        return response;
+    };
     // The browser admin API (uploads, job progress) is an import tool.
     let classified = if path.starts_with("/ui/terminology/api/") {
         Some(TerminologyAction::Import)
