@@ -284,7 +284,7 @@ pub async fn audit_middleware(
         &parties,
     );
 
-    let tenant = captured.tenant.clone();
+    let tenant = trail_tenant(&path, captured.tenant.as_deref());
     let endpoint_extension = captured.endpoint.as_deref().and_then(endpoint_extension);
     for mut event in events {
         if let Some(ext) = &endpoint_extension {
@@ -461,6 +461,24 @@ fn endpoint_extension(name: &str) -> Option<crate::fhir_model::Extension> {
             crate::helpers::fhir_string(name),
         )),
     })
+}
+
+/// The tenant a request's audit event is stored in.
+///
+/// Requests to the admin API (`/admin`, `/admin/...`) and console requests
+/// (`/ui/...`) that resolved no endpoint tenant go to the administration
+/// trail ([`crate::ADMIN_AUDIT_TENANT`]): their paths name endpoints,
+/// accounts and tenants, and the default tenant's viewers must not read
+/// them. Every other request keeps the tenant it resolved (or none).
+pub fn trail_tenant(path: &str, resolved: Option<&str>) -> Option<String> {
+    let under = |prefix: &str| {
+        path.strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    if under("/admin") || (resolved.is_none() && under("/ui")) {
+        return Some(crate::ADMIN_AUDIT_TENANT.to_string());
+    }
+    resolved.map(str::to_string)
 }
 
 /// The request path without its tenant prefix (or the FHIR endpoint prefix
@@ -693,6 +711,76 @@ mod tests {
 
     async fn call(app: Router, req: axum::http::Request<Body>) -> Response {
         app.oneshot(req).await.unwrap()
+    }
+
+    /// Admin API writes (which resolve no tenant) and console requests
+    /// without an endpoint tenant go to the administration trail, never the
+    /// default tenant whose viewers would read the endpoint names in them.
+    #[tokio::test]
+    async fn admin_and_console_requests_go_to_the_admin_trail() {
+        let sink = Arc::new(Collect::default());
+        let state = Arc::new(AuditMiddlewareState::new(
+            sink.clone(),
+            AuditConfig::default(),
+        ));
+        let app = Router::new()
+            .route(
+                "/admin/endpoints/{name}",
+                axum::routing::patch(|| async { "{}" }),
+            )
+            .route("/admin/endpoints/{name}/$enable", post(|| async { "{}" }))
+            .route("/ui/endpoints/{name}", post(|| async { "ok" }))
+            .route(
+                "/ui/e/{name}/Patient",
+                post(|| async {
+                    crate::context::set_tenant("lab", false);
+                    "ok"
+                }),
+            )
+            .route("/administrators", post(|| async { "{}" }))
+            .layer(axum::middleware::from_fn_with_state(
+                state,
+                audit_middleware,
+            ));
+        for (method, uri) in [
+            ("PATCH", "/admin/endpoints/secretward"),
+            ("POST", "/admin/endpoints/secretward/$enable"),
+            ("POST", "/ui/endpoints/secretward"),
+            ("POST", "/ui/e/lab/Patient"),
+            ("POST", "/administrators"),
+        ] {
+            call(
+                app.clone(),
+                axum::http::Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        }
+        let tenants: Vec<Option<String>> = sink.json().into_iter().map(|(t, _)| t).collect();
+        let trail = Some(crate::ADMIN_AUDIT_TENANT.to_string());
+        assert_eq!(
+            tenants,
+            vec![
+                trail.clone(),
+                trail.clone(),
+                trail,
+                Some("lab".into()),
+                // Not an admin path: no tenant (the sink's default).
+                None,
+            ]
+        );
+        assert_eq!(
+            trail_tenant("/admin", None).as_deref(),
+            Some(crate::ADMIN_AUDIT_TENANT)
+        );
+        assert_eq!(
+            trail_tenant("/admin/tenants/x", Some("acme")).as_deref(),
+            Some(crate::ADMIN_AUDIT_TENANT)
+        );
+        assert_eq!(trail_tenant("/Patient", None), None);
     }
 
     #[tokio::test]
