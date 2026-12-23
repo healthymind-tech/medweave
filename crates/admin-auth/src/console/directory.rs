@@ -102,6 +102,18 @@ fn audit_subject(identity: &OidcIdentity) -> String {
     helios_endpoints::console::oidc_subject(&identity.issuer, &identity.sub)
 }
 
+/// The name the trail shows next to the subject (`Name (oidc:…)`): the
+/// identity provider's display name, else the e-mail, else the subject
+/// (which the trail then shows alone).
+fn audit_display(identity: &OidcIdentity) -> String {
+    identity
+        .display_name
+        .clone()
+        .or_else(|| identity.email.clone())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| audit_subject(identity))
+}
+
 impl ConsoleAuth {
     /// Decides an OIDC sign-in against the directory (module docs).
     /// `mapped` is what the role claim mapping gives the token
@@ -140,6 +152,7 @@ impl ConsoleAuth {
                             ConsoleAuditAction::Update,
                             "console OIDC user linked",
                         )
+                        .display(audit_display(identity))
                         .via("oidc")
                         .entity(ENTITY, linked.id.clone())
                         .detail("email", linked.email.clone().unwrap_or_default())
@@ -254,6 +267,7 @@ impl ConsoleAuth {
             ConsoleAuditAction::Execute,
             "console OIDC user not linked",
         )
+        .display(audit_display(identity))
         .via("oidc")
         .failed()
         .detail("reason", reason)

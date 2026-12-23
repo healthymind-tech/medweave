@@ -454,8 +454,12 @@ also kept in `agent.who.identifier`, and the log appends it to the name of
 events recorded before this change. Role-binding and account changes carry a readable
 action in `subtype` (system `urn:helios:console:admin-action`):
 `role-binding-set`, `role-binding-removed`, `user-created`, `user-updated`
-(role or status changes), `user-deleted`, `user-password-reset`. Before,
-a binding change showed as a bare "Update Endpoint/…" with no **Who**.
+(role or status changes), `user-deleted`, `user-password-reset`, and for
+the OIDC user directory `oidc-user-preprovisioned`, `oidc-user-linked`,
+`oidc-user-not-linked`, `oidc-user-updated`, `oidc-user-disabled`,
+`oidc-user-enabled`, `oidc-user-deleted`. Linking and link refusals name
+the person signing in (`Pat Lee (oidc:{iss}|{sub})`). Before, a binding
+change showed as a bare "Update Endpoint/…" with no **Who**.
 
 The trail also takes:
 
