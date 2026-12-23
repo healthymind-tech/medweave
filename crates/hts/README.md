@@ -55,6 +55,10 @@ All six standard [FHIR Terminology Service](http://hl7.org/fhir/terminology-serv
 | [ICD-10-PCS](https://www.cms.gov/medicare/coding-billing/icd-10-codes) | [U.S. CMS](https://www.cms.gov) | 🔑 Download required | Public domain (US federal government work) - download the yearly `icd10pcs_tables_and_index` or `icd10pcs_order` ZIP from CMS; `hts import --format icd10-pcs` |
 | [ICD-9-CM](https://www.cms.gov/medicare/coding-billing/icd-10-codes/icd-9-cm-diagnosis-procedure-codes-abbreviated-and-full-code-titles) | [U.S. NCHS / CMS](https://www.cms.gov) | ✅ Bundled | Public domain - retired 2015, legacy data only |
 | [UCUM](https://ucum.org) | [Regenstrief Institute](https://www.regenstrief.org) | ✅ Bundled | Free, permissive - also in the THO package |
+| [ISO 4217 currencies](https://www.iso.org/iso-4217-currency-codes.html) | [ISO](https://www.iso.org) / [SIX](https://www.six-group.com) (maintenance agency) | ⚙️ Built in | Public code lists - see [Built-in code systems](#built-in-code-systems) |
+| [ISO 3166 countries](https://www.iso.org/iso-3166-country-codes.html) | [ISO](https://www.iso.org) | ⚙️ Built in | Public code lists - see [Built-in code systems](#built-in-code-systems) |
+| [IANA time zones](https://www.iana.org/time-zones) | [IANA](https://www.iana.org) | ⚙️ Built in | Public domain |
+| [BCP 47 language tags](https://www.rfc-editor.org/info/bcp47), [BCP 13 media types](https://www.rfc-editor.org/info/bcp13) | [IETF](https://www.ietf.org) / [IANA](https://www.iana.org) | ⚙️ Built in (grammar) | Public registries - judged by grammar plus the IANA registries shipped in the binary |
 | [NCI Thesaurus (NCIt)](https://evs.nci.nih.gov) | [U.S. National Cancer Institute](https://www.cancer.gov) | ✅ Bundled | Public domain |
 | [MeSH](https://www.nlm.nih.gov/mesh/) | [U.S. National Library of Medicine](https://www.nlm.nih.gov) | ✅ Bundled | Public domain |
 | [DICOM](https://www.dicomstandard.org) | [NEMA](https://www.nema.org) | ✅ Bundled | Free, publicly available |
@@ -74,7 +78,7 @@ All six standard [FHIR Terminology Service](http://hl7.org/fhir/terminology-serv
 | [CPT](https://www.ama-assn.org/practice-management/cpt) | [AMA](https://www.ama-assn.org) | 🚧 Not yet | Proprietary - paid AMA license required. [Contact AMA for licensing](https://www.ama-assn.org/practice-management/cpt/cpt-licensing-frequently-asked-questions-faqs). |
 | [MedDRA](https://www.meddra.org) | [MSSO](https://www.meddra.org) | 🚧 Not yet | Proprietary - paid MSSO license required. [Contact MedDRA](https://www.meddra.org). |
 
-**Legend:** ✅ Bundled - shipped inside every HTS release archive and Docker image under `terminology-data/`; no registration required. 🔑 License required - freely available, but registration or terms acceptance required; not shipped by HTS. 🚧 Not yet - importer not yet implemented; open an issue.
+**Legend:** ⚙️ Built in - compiled into the `hts` binary and answered with no import at all. ✅ Bundled - shipped inside every HTS release archive and Docker image under `terminology-data/`; no registration required. 🔑 License required - freely available, but registration or terms acceptance required; not shipped by HTS. 🚧 Not yet - importer not yet implemented; open an issue.
 
 - `hts import <dir>` imports every bundled file in one command (auto-detects format per file)
 - Automatic format detection - no `--format` flag needed for most files
@@ -981,6 +985,25 @@ When HTS is set but a search expansion fails, HFS answers according to the reque
 HTS is the engine - terminology data is not bundled. Each terminology has its own license, and you must obtain the data from its issuing authority before importing it.
 
 > **Note:** HTS has no licensing cost. The data you load is governed by each terminology's own license - make sure you've accepted the relevant terms before importing.
+
+---
+
+### Built-in code systems
+
+FHIR core binds some elements with **required** strength to external code systems that no FHIR package carries (`Money.currency` to all of ISO 4217). HTS answers those out of the box, with no import and no licence:
+
+| Code system | URL | How | Version |
+|---|---|---|---|
+| ISO 4217 currencies | `urn:iso:std:iso:4217` | stored CodeSystem, written at startup | ISO 4217 list one publication date |
+| ISO 3166 countries | `urn:iso:std:iso:3166` | stored CodeSystem, written at startup (alpha-2, alpha-3, numeric, user-assigned and withdrawn codes, as tx.fhir.org serves it) | `2018` |
+| IANA time zones | `https://www.iana.org/time-zones` | stored CodeSystem, written at startup | tzdata release |
+| UCUM | `http://unitsofmeasure.org` | grammar (any valid unit expression) | |
+| BCP 47 language tags | `urn:ietf:bcp:47` | grammar + IANA language subtag registry | |
+| BCP 13 media types | `urn:ietf:bcp:13` | grammar (`type/subtype`, registered or not) | |
+
+The stored ones are written on every writable start (`hts run`, and `hfs` with embedded terminology) before the bootstrap directory, and again only when an upgrade changes their tables (ledger row `builtin:code-systems` in `bootstrap_imports`). They then behave like any imported code system: `$validate-code`, `$lookup`, `$expand` (with `filter`, and the ISO 4217 `decimals` property and the `status` property), supplements, and `GET /CodeSystem?url=…` reporting `content: complete`. A CodeSystem you import with the same URL and a newer `version` takes over unversioned requests; one deleted through the API stays deleted until the tables change. The tables are under `src/data/` and are regenerated from their public sources by `scripts/gen-builtin-systems.py` (each file's header names its source and date).
+
+Not built in: anything that needs a licence (SNOMED CT, LOINC, RxNorm, CPT …), and the R5 `color-rgb` code system (a `#RRGGBB` grammar bound only by R5 `DeviceMetric.color`).
 
 ---
 

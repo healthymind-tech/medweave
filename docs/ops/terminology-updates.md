@@ -45,6 +45,29 @@ Which row answers an unversioned request is decided by one shared ORDER BY
 
 Pinned requests (`system=…&version=…`, `url|version`) resolve the exact row.
 
+### 1.1 Built-in code systems
+
+FHIR core binds these with **required** strength (ISO 4217 through
+`Money.currency`) and no FHIR package carries their content, so HTS ships them
+(`crates/hts/src/builtin_systems.rs`) and writes them to the store as ordinary
+`content: complete` CodeSystems on every writable start (`hts run`, embedded
+`hfs`; not `HFS_TERMINOLOGY_READONLY=true`), before the bootstrap directory.
+The `bootstrap_imports` row `builtin:code-systems` holds the hash of what was
+written; nothing is rewritten until an HTS upgrade changes the tables.
+
+| Code system | Canonical URL | `CodeSystem.version` | Source of the table |
+|---|---|---|---|
+| ISO 4217 currencies | `urn:iso:std:iso:4217` | list-one publication date (`2026-09-17`) | ISO 4217 lists one and three from SIX (the maintenance agency); displays as tx.fhir.org gives them, the ISO name as a designation; withdrawn codes tx.fhir.org still knows (`HRK`, `BGN` …) are `retired` |
+| ISO 3166 countries | `urn:iso:std:iso:3166` | `2018` | tx.fhir.org's content as recorded by the HL7 tx-ecosystem suite: alpha-2, alpha-3, numeric, user-assigned (`User-assigned`) and withdrawn (`inactive`) codes |
+| IANA time zones | `https://www.iana.org/time-zones` | tzdata release (`2026b`) | zone and link names of `tzdata.zi` (public domain) |
+
+The grammar-based systems of the same bindings (UCUM, BCP 13 media types,
+BCP 47 language tags) are judged by their grammar in code and need no row.
+To load a newer table before an HTS upgrade, import a CodeSystem with the same
+URL and a newer `version` like any other bundle: the newer version answers
+unversioned requests. Maintainers regenerate the tables with
+`crates/hts/scripts/gen-builtin-systems.py` (its docstring lists the sources).
+
 ## 2. Pre-flight (every update)
 
 ```bash
