@@ -1506,21 +1506,33 @@ async fn oidc_sessions_follow_a_changed_role_mapping() {
     assert!(rt.resolve(&sh).await.is_none());
 }
 
-/// No mapped claim value: the default role decides — `user` when unset
-/// (signed in, no endpoint until bound to one), refused with `none`.
+/// No mapped claim value: the default role decides — refused when unset,
+/// `none`, invalid or an administrator role (fail closed); `user` only when
+/// set explicitly (signed in, no endpoint until bound to one).
 #[tokio::test(flavor = "multi_thread")]
-async fn oidc_without_a_matching_role_defaults_to_user_unless_none() {
+async fn oidc_without_a_matching_role_is_refused_unless_user_is_set() {
     let idp_state = Arc::new(IdpState::default());
     let idp = mock_idp(idp_state.clone()).await;
-    let rt = oidc_rt(&idp, &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "none")]).await;
-    let (pending, url) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
-    let (code, st) = authorize(&idp_state, &url, &["staff"]);
-    assert!(matches!(
-        rt.complete_oidc(&with_cookie(&pending), None, Some(&code), Some(&st), None)
-            .await,
-        OidcOutcome::NoAccess { .. }
-    ));
-    let rt = oidc_rt(&idp, &[]).await;
+    for refused in [
+        &[][..],
+        &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "none")][..],
+        &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "bogus")][..],
+        &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "admin")][..],
+        &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "system-admin")][..],
+    ] {
+        let rt = oidc_rt(&idp, refused).await;
+        let (pending, url) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
+        let (code, st) = authorize(&idp_state, &url, &["staff"]);
+        assert!(
+            matches!(
+                rt.complete_oidc(&with_cookie(&pending), None, Some(&code), Some(&st), None)
+                    .await,
+                OidcOutcome::NoAccess { .. }
+            ),
+            "{refused:?}"
+        );
+    }
+    let rt = oidc_rt(&idp, &[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "user")]).await;
     let (pending, url) = rt.begin_oidc(&site_headers(), "/ui", None).await.unwrap();
     let (code, st) = authorize(&idp_state, &url, &["staff"]);
     let cookies = match rt
@@ -2188,4 +2200,234 @@ async fn auto_mode_reads_the_host_cookie_without_https_evidence() {
         StatusCode::OK,
         "a plain-HTTP request still does"
     );
+}
+
+/// Stores that fail on demand (a database restart, a rolling upgrade whose
+/// new schema the old instance cannot read): every call errors while `down`.
+#[derive(Default)]
+struct Flaky {
+    accounts: memory::MemoryConsoleStore,
+    sessions: MemorySessionStore,
+    accounts_down: std::sync::atomic::AtomicBool,
+    sessions_down: std::sync::atomic::AtomicBool,
+}
+
+impl Flaky {
+    fn accounts_up(&self) -> Result<(), helios_endpoints::console::ConsoleStoreError> {
+        if self.accounts_down.load(std::sync::atomic::Ordering::SeqCst) {
+            Err(helios_endpoints::console::ConsoleStoreError::Unavailable(
+                "down".into(),
+            ))
+        } else {
+            Ok(())
+        }
+    }
+    fn sessions_up(&self) -> Result<(), String> {
+        if self.sessions_down.load(std::sync::atomic::Ordering::SeqCst) {
+            Err("down".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+struct FlakyAccounts(Arc<Flaky>);
+struct FlakySessions(Arc<Flaky>);
+
+#[async_trait::async_trait]
+impl ConsoleStore for FlakyAccounts {
+    async fn settings(
+        &self,
+    ) -> Result<
+        Option<(helios_endpoints::console::ConsoleAuthSettings, u64)>,
+        helios_endpoints::console::ConsoleStoreError,
+    > {
+        self.0.accounts_up()?;
+        self.0.accounts.settings().await
+    }
+    async fn save_settings(
+        &self,
+        s: &helios_endpoints::console::ConsoleAuthSettings,
+        rev: u64,
+        actor: &str,
+    ) -> Result<u64, helios_endpoints::console::ConsoleStoreError> {
+        self.0.accounts_up()?;
+        self.0.accounts.save_settings(s, rev, actor).await
+    }
+    async fn list_users(
+        &self,
+    ) -> Result<
+        Vec<helios_endpoints::console::ConsoleUser>,
+        helios_endpoints::console::ConsoleStoreError,
+    > {
+        self.0.accounts_up()?;
+        self.0.accounts.list_users().await
+    }
+    async fn user_by_name(
+        &self,
+        n: &str,
+    ) -> Result<
+        Option<helios_endpoints::console::ConsoleUser>,
+        helios_endpoints::console::ConsoleStoreError,
+    > {
+        self.0.accounts_up()?;
+        self.0.accounts.user_by_name(n).await
+    }
+    async fn user_by_id(
+        &self,
+        id: &str,
+    ) -> Result<
+        Option<helios_endpoints::console::ConsoleUser>,
+        helios_endpoints::console::ConsoleStoreError,
+    > {
+        self.0.accounts_up()?;
+        self.0.accounts.user_by_id(id).await
+    }
+    async fn create_user(
+        &self,
+        u: helios_endpoints::console::ConsoleUser,
+    ) -> Result<helios_endpoints::console::ConsoleUser, helios_endpoints::console::ConsoleStoreError>
+    {
+        self.0.accounts_up()?;
+        self.0.accounts.create_user(u).await
+    }
+    async fn update_user(
+        &self,
+        u: helios_endpoints::console::ConsoleUser,
+        rev: u64,
+    ) -> Result<helios_endpoints::console::ConsoleUser, helios_endpoints::console::ConsoleStoreError>
+    {
+        self.0.accounts_up()?;
+        self.0.accounts.update_user(u, rev).await
+    }
+    async fn delete_user(
+        &self,
+        id: &str,
+    ) -> Result<(), helios_endpoints::console::ConsoleStoreError> {
+        self.0.accounts_up()?;
+        self.0.accounts.delete_user(id).await
+    }
+    async fn record_login(
+        &self,
+        id: &str,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), helios_endpoints::console::ConsoleStoreError> {
+        self.0.accounts_up()?;
+        self.0.accounts.record_login(id, at).await
+    }
+    async fn endpoint_roles(
+        &self,
+        subject: &str,
+    ) -> Result<
+        std::collections::BTreeMap<String, ConsoleRole>,
+        helios_endpoints::console::ConsoleStoreError,
+    > {
+        self.0.accounts_up()?;
+        self.0.accounts.endpoint_roles(subject).await
+    }
+}
+
+#[async_trait::async_trait]
+impl ConsoleSessionStore for FlakySessions {
+    async fn put(
+        &self,
+        key: &str,
+        kind: &str,
+        data: &serde_json::Value,
+        expires_unix: i64,
+    ) -> Result<(), String> {
+        self.0.sessions_up()?;
+        self.0.sessions.put(key, kind, data, expires_unix).await
+    }
+    async fn get(&self, key: &str, kind: &str) -> Result<Option<serde_json::Value>, String> {
+        self.0.sessions_up()?;
+        self.0.sessions.get(key, kind).await
+    }
+    async fn delete(&self, key: &str, kind: &str) -> Result<bool, String> {
+        self.0.sessions_up()?;
+        self.0.sessions.delete(key, kind).await
+    }
+    async fn delete_subject(&self, subject: &str) -> Result<u64, String> {
+        self.0.sessions_up()?;
+        self.0.sessions.delete_subject(subject).await
+    }
+    async fn list(&self, kind: &str) -> Result<Vec<(String, serde_json::Value)>, String> {
+        self.0.sessions_up()?;
+        self.0.sessions.list(kind).await
+    }
+}
+
+/// A store outage no longer keeps cached sessions valid indefinitely: they
+/// resolve from the instance's cache for the grace period after their last
+/// successful check, then are refused until the store answers; an instance
+/// with nothing cached (a fresh instance of a rolling upgrade) refuses at
+/// once. Covers both the session store and the account store failing.
+#[tokio::test]
+async fn store_outage_denies_after_the_grace_period() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let flaky = Arc::new(Flaky::default());
+    let grace = Duration::from_millis(300);
+    let make = || {
+        let flaky = flaky.clone();
+        async move {
+            ConsoleAuth::new(
+                env(&[("HFS_CONSOLE_AUTH_MODE", "local")]),
+                Arc::new(FlakyAccounts(flaky.clone())),
+                Arc::new(FlakySessions(flaky)),
+                Arc::new(crate::store::testing::MemoryStore::default()),
+                AdminGate::Open,
+                ConsoleOptions {
+                    store_outage_grace: grace,
+                    ..opts()
+                },
+            )
+            .await
+        }
+    };
+    let old = make().await;
+    add_user(&old, "bob", SystemRole::Auditor, "tidy-Lantern-41-orbit").await;
+    let set = sign_in(&old, "bob", "tidy-Lantern-41-orbit").await;
+    let mut h = HeaderMap::new();
+    h.insert(
+        header::COOKIE,
+        HeaderValue::from_str(&cookie_header(&set)).unwrap(),
+    );
+    assert!(old.resolve(&h).await.is_some());
+
+    for (what, flag) in [
+        ("session store", &flaky.sessions_down),
+        ("account store", &flaky.accounts_down),
+    ] {
+        // Last successful check, then the store goes down.
+        assert!(old.resolve(&h).await.is_some(), "{what}: up");
+        flag.store(true, SeqCst);
+        assert!(
+            old.resolve(&h).await.is_some(),
+            "{what}: within the grace period the cached session holds"
+        );
+        // A new instance (rolling upgrade) has nothing cached: refused.
+        let fresh = make().await;
+        assert!(
+            fresh.resolve(&h).await.is_none(),
+            "{what}: nothing cached, refused"
+        );
+        tokio::time::sleep(grace + Duration::from_millis(50)).await;
+        assert!(
+            old.resolve(&h).await.is_none(),
+            "{what}: past the grace period, refused"
+        );
+        assert!(
+            old.resolve(&h).await.is_none(),
+            "{what}: the grace does not renew itself"
+        );
+        flag.store(false, SeqCst);
+        assert!(
+            old.resolve(&h).await.is_some(),
+            "{what}: back once the store answers"
+        );
+        assert!(
+            fresh.resolve(&h).await.is_some(),
+            "{what}: the new instance too"
+        );
+    }
 }

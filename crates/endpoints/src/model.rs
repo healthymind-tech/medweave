@@ -145,6 +145,17 @@ pub enum AuthMode {
     Full,
 }
 
+impl AuthMode {
+    /// The JSON value (`off`, `write-protect`, `full`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AuthMode::Off => "off",
+            AuthMode::WriteProtect => "write-protect",
+            AuthMode::Full => "full",
+        }
+    }
+}
+
 /// Whether `patient/` scopes may read shared reference types outside the
 /// Patient compartment (`HFS_AUTH_PATIENT_NON_COMPARTMENT`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

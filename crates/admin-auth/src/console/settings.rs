@@ -258,17 +258,30 @@ impl EnvBootstrap {
             match parse_role_opt("HFS_CONSOLE_OIDC_DEFAULT_ROLE", &r, &mut warnings) {
                 // Every identity-provider user a system-admin: never from a
                 // default (fail closed; map a claim value instead).
-                Ok(Some(SystemRole::SystemAdmin)) => warnings.push(format!(
-                    "HFS_CONSOLE_OIDC_DEFAULT_ROLE={r:?} would make every signed-in user a \
-                     system-admin; ignored (map an admin claim value instead)"
-                )),
+                // Every identity-provider user a system-admin: never from a
+                // default. Fail closed: refused (map an admin claim value).
+                Ok(Some(SystemRole::SystemAdmin)) => {
+                    warnings.push(format!(
+                        "HFS_CONSOLE_OIDC_DEFAULT_ROLE={r:?} would make every signed-in user a \
+                         system-admin; unmatched users are refused instead (map an admin claim \
+                         value)"
+                    ));
+                    env.default_role = Some(None);
+                    env.pinned.insert(field::OIDC_DEFAULT_ROLE);
+                }
                 Ok(role) => {
                     env.default_role = Some(role);
                     env.pinned.insert(field::OIDC_DEFAULT_ROLE);
                 }
-                Err(()) => warnings.push(format!(
-                    "HFS_CONSOLE_OIDC_DEFAULT_ROLE={r:?} is not user|auditor|none; ignored"
-                )),
+                // A typo must not open the console: refused.
+                Err(()) => {
+                    warnings.push(format!(
+                        "HFS_CONSOLE_OIDC_DEFAULT_ROLE={r:?} is not user|auditor|none; unmatched \
+                         users are refused"
+                    ));
+                    env.default_role = Some(None);
+                    env.pinned.insert(field::OIDC_DEFAULT_ROLE);
+                }
             }
         }
         macro_rules! num {
@@ -749,9 +762,9 @@ mod tests {
         assert!(validate(&s, false).is_empty(), "{:?}", validate(&s, false));
     }
 
-    /// `HFS_CONSOLE_OIDC_DEFAULT_ROLE`: unset → `user` (signed in, no
-    /// endpoint); `none` → refused; legacy values mapped down with a
-    /// warning; `system-admin` ignored.
+    /// `HFS_CONSOLE_OIDC_DEFAULT_ROLE`: unset → refused (fail closed);
+    /// `user` only when set; legacy values mapped down with a warning;
+    /// `system-admin`/`admin` and invalid values → refused with a warning.
     #[test]
     fn oidc_default_role_from_the_environment() {
         let oidc = |pairs: &[(&str, &str)]| {
@@ -763,7 +776,7 @@ mod tests {
             let e = env(&all);
             (e.apply(None).oidc.unwrap().default_role, e.warnings.clone())
         };
-        assert_eq!(oidc(&[]).0, Some(SystemRole::User));
+        assert_eq!(oidc(&[]).0, None, "unset: unmatched users are refused");
         assert_eq!(oidc(&[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "none")]).0, None);
         assert_eq!(
             oidc(&[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "user")]).0,
@@ -774,15 +787,24 @@ mod tests {
         assert!(warnings[0].contains("former global role"), "{warnings:?}");
         for admin in ["admin", "system-admin"] {
             let (role, warnings) = oidc(&[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", admin)]);
-            assert_eq!(role, Some(SystemRole::User), "{admin}");
+            assert_eq!(role, None, "{admin}");
             assert!(
-                warnings.iter().any(|w| w.contains("ignored")),
+                warnings.iter().any(|w| w.contains("refused")),
                 "{warnings:?}"
             );
         }
         let (role, warnings) = oidc(&[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "root")]);
-        assert_eq!(role, Some(SystemRole::User));
+        assert_eq!(role, None, "an invalid value refuses");
         assert_eq!(warnings.len(), 1);
+        // The environment refusal also overrides a stored `user` default.
+        let mut stored = env(&[
+            ("HFS_CONSOLE_OIDC_ISSUER", "https://i"),
+            ("HFS_CONSOLE_OIDC_CLIENT_ID", "c"),
+        ])
+        .apply(None);
+        stored.oidc.as_mut().unwrap().default_role = Some(SystemRole::User);
+        let e = env(&[("HFS_CONSOLE_OIDC_DEFAULT_ROLE", "bogus")]);
+        assert_eq!(e.apply(Some(&stored)).oidc.unwrap().default_role, None);
         // A stored system-admin default is refused on save.
         let mut s = env(&[]).apply(None);
         s.oidc = Some(

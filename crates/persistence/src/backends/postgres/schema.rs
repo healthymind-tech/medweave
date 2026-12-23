@@ -5913,14 +5913,48 @@ ALTER TABLE hfs_console_users
 UPDATE hfs_endpoints
    SET spec = jsonb_set(spec, '{code}', to_jsonb(name))
  WHERE status <> 'deleted' AND NOT (spec ? 'code');
+-- Codes are never reused, even after a deletion: the index covers deleted
+-- rows. Endpoints deleted before this migration have no code (NULL).
 CREATE UNIQUE INDEX IF NOT EXISTS uq_hfs_endpoints_code
-    ON hfs_endpoints ((spec->>'code')) WHERE status <> 'deleted';
+    ON hfs_endpoints ((spec->>'code'));
+"#;
+
+/// Legacy role bindings that **lowered** a console role (before hm-0070 a
+/// binding replaced the global role on its endpoint, so an `admin` bound as
+/// `viewer` on one endpoint was a viewer there). System roles are not
+/// lowered by bindings, so these accounts gain rights: each is listed for a
+/// manual review. Local accounts whose global role was `admin` are certain;
+/// OIDC subjects (no stored role: the role mapping decides) are listed as
+/// possible.
+const FORK_CONSOLE_LOWERING_BINDINGS_SQL: &str = r#"
+SELECT b.subject, e.name, b.role,
+       EXISTS (SELECT 1 FROM hfs_console_users u
+                WHERE u.role = 'admin' AND 'local:' || lower(u.username) = b.subject) AS certain
+  FROM hfs_console_role_bindings b
+  JOIN hfs_endpoints e ON e.id = b.endpoint_id
+ WHERE e.status <> 'deleted'
+   AND b.role IN ('viewer', 'editor')
+   AND (b.subject NOT LIKE 'local:%'
+        OR EXISTS (SELECT 1 FROM hfs_console_users u
+                    WHERE u.role = 'admin' AND 'local:' || lower(u.username) = b.subject))
+ ORDER BY b.subject, e.name
 "#;
 
 /// Fork migration `hm-0070-console-system-roles` ([`FORK_CONSOLE_SYSTEM_ROLES_SQL`]),
-/// in one transaction. The accounts downgraded from `editor` are logged at
-/// `WARN` and listed in `hm_schema_migrations.note`, so an operator can
-/// grant them per-endpoint edit rights again.
+/// in one transaction. Logged at `WARN` and listed in
+/// `hm_schema_migrations.note` for a manual review:
+///
+/// * the accounts downgraded from `editor` (an operator grants them
+///   per-endpoint edit rights again);
+/// * the former global admins whose binding used to lower their role on an
+///   endpoint ([`FORK_CONSOLE_LOWERING_BINDINGS_SQL`]): they stay
+///   `system-admin` (every endpoint, full rights), which is more than they
+///   had there; OIDC subjects with such a binding are listed as possible
+///   cases (the role mapping decides their system role).
+///
+/// The console settings JSON (the OIDC role mapping and default role) is not
+/// rewritten: it is read leniently (`viewer`/`editor` mean `auditor`, `admin`
+/// means `system-admin` in the mapping) every time it is loaded.
 async fn fork_console_system_roles(client: &mut deadpool_postgres::Client) -> StorageResult<()> {
     let fail = |e: tokio_postgres::Error| {
         pg_error(format!(
@@ -5938,10 +5972,18 @@ async fn fork_console_system_roles(client: &mut deadpool_postgres::Client) -> St
         .iter()
         .map(|r| r.get(0))
         .collect();
+    // (subject, endpoint, bound role, certain)
+    let lowering: Vec<(String, String, String, bool)> = tx
+        .query(FORK_CONSOLE_LOWERING_BINDINGS_SQL, &[])
+        .await
+        .map_err(fail)?
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        .collect();
     tx.batch_execute(FORK_CONSOLE_SYSTEM_ROLES_SQL)
         .await
         .map_err(fail)?;
-    let note = if editors.is_empty() {
+    let mut note = if editors.is_empty() {
         "console roles: admin->system-admin, viewer->auditor; no editor accounts".to_string()
     } else {
         format!(
@@ -5950,6 +5992,28 @@ async fn fork_console_system_roles(client: &mut deadpool_postgres::Client) -> St
             editors.join(", ")
         )
     };
+    let describe = |certain: bool| {
+        lowering
+            .iter()
+            .filter(|l| l.3 == certain)
+            .map(|(s, e, r, _)| format!("{s} ({r} on {e})"))
+            .collect::<Vec<_>>()
+    };
+    let (certain, possible) = (describe(true), describe(false));
+    if !certain.is_empty() {
+        note.push_str(&format!(
+            "; REVIEW former admins whose binding lowered their role, now system-admin on every \
+             endpoint: {}",
+            certain.join(", ")
+        ));
+    }
+    if !possible.is_empty() {
+        note.push_str(&format!(
+            "; REVIEW OIDC subjects whose binding lowered their role if the role mapping makes \
+             them system-admin: {}",
+            possible.join(", ")
+        ));
+    }
     tx.execute(
         "INSERT INTO hm_schema_migrations (name, note) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET note = EXCLUDED.note",
@@ -5965,6 +6029,24 @@ async fn fork_console_system_roles(client: &mut deadpool_postgres::Client) -> St
              (read-only on every endpoint); grant edit per endpoint with a role binding \
              (Settings > Users)"
         );
+    }
+    for (subject, endpoint, role, certain) in &lowering {
+        if *certain {
+            tracing::warn!(
+                %subject, %endpoint, bound_role = %role,
+                "console upgrade: this former admin was limited to {role} on endpoint {endpoint} \
+                 by a role binding; system roles are not lowered by bindings, so the account is \
+                 now system-admin with full rights on every endpoint. Review it: change its \
+                 system role to user and keep the bindings it should have (Settings > Users)"
+            );
+        } else {
+            tracing::warn!(
+                %subject, %endpoint, bound_role = %role,
+                "console upgrade: this OIDC subject was bound as {role} on endpoint {endpoint}; \
+                 if the OIDC role mapping makes it system-admin it now has full rights on every \
+                 endpoint. Review the mapping (Settings > Sign-in)"
+            );
+        }
     }
     Ok(())
 }

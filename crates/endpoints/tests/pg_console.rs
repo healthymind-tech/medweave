@@ -252,7 +252,12 @@ async fn postgres_integration_console_system_roles_upgrade() {
                  INSERT INTO hfs_endpoints (id, name, path, tenant_id, status, managed_by, spec)
                  VALUES ('e1','lab','lab','lab','enabled','ui','{}'::jsonb),
                         ('e2','old','old','old','deleted','ui','{}'::jsonb),
-                        ('e3','ward','ward','ward','enabled','ui','{\"code\":\"ward-7\"}'::jsonb);",
+                        ('e3','ward','ward','ward','enabled','ui','{\"code\":\"ward-7\"}'::jsonb);
+                 INSERT INTO hfs_console_settings (id, settings, revision)
+                 VALUES (1, '{\"mode\":\"oidc\",\"oidc\":{\"issuer\":\"https://idp.example\",
+                     \"clientId\":\"hfs-web\",\"roleMapping\":{\"admin\":[\"a\"],
+                     \"editor\":[\"e\"],\"viewer\":[\"v\"]},\"defaultRole\":\"admin\"}}'::jsonb, 1)
+                 ON CONFLICT (id) DO UPDATE SET settings = EXCLUDED.settings;",
             )
             .await
             .expect("legacy rows");
@@ -260,6 +265,22 @@ async fn postgres_integration_console_system_roles_upgrade() {
     let store = PgConsoleStore::new(pool.clone());
     store
         .set_role_binding("local:eddie", "lab", ConsoleRole::Editor, "t")
+        .await
+        .unwrap();
+    // A former global admin limited to viewer on `lab` by a binding (it
+    // stays system-admin: listed for review), and an OIDC subject bound
+    // below admin (possible case).
+    store
+        .set_role_binding("local:ada", "lab", ConsoleRole::Viewer, "t")
+        .await
+        .unwrap();
+    store
+        .set_role_binding(
+            "oidc:https://idp.example#u-9",
+            "ward",
+            ConsoleRole::Editor,
+            "t",
+        )
         .await
         .unwrap();
     // Unknown stored values fail closed (the store refuses to read them).
@@ -306,9 +327,47 @@ async fn postgres_integration_console_system_roles_upgrade() {
         .await
         .unwrap()
         .get(0);
+    let note = note.unwrap();
+    assert!(note.contains("eddie"), "downgraded accounts listed: {note}");
     assert!(
-        note.unwrap().contains("eddie"),
-        "downgraded accounts listed"
+        note.contains("REVIEW former admins") && note.contains("local:ada (viewer on lab)"),
+        "an admin whose binding lowered its role is listed: {note}"
+    );
+    assert!(
+        note.contains("REVIEW OIDC subjects") && note.contains("u-9 (editor on ward)"),
+        "OIDC subjects bound below admin are listed: {note}"
+    );
+    assert_eq!(
+        role("ada").await.role,
+        SystemRole::SystemAdmin,
+        "kept as system-admin (no silent demotion)"
+    );
+    // The settings JSON is not rewritten; it reads without escalation: the
+    // mapping keeps its keys, a legacy `admin` default refuses.
+    let raw: serde_json::Value = client
+        .query_one(
+            "SELECT settings FROM hfs_console_settings WHERE id = 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(raw["oidc"]["defaultRole"], "admin", "stored JSON untouched");
+    let (settings, _) = store.settings().await.unwrap().unwrap();
+    let oidc = settings.oidc.unwrap();
+    assert_eq!(oidc.default_role, None, "legacy admin default refuses");
+    assert_eq!(
+        oidc.role_mapping.resolve(&["e".into()], oidc.default_role),
+        Some(SystemRole::Auditor),
+        "a legacy editor claim maps to auditor"
+    );
+    assert_eq!(
+        oidc.role_mapping.resolve(&["a".into()], oidc.default_role),
+        Some(SystemRole::SystemAdmin)
+    );
+    assert_eq!(
+        oidc.role_mapping.resolve(&["x".into()], oidc.default_role),
+        None
     );
     let codes: Vec<(String, Option<String>)> = client
         .query(

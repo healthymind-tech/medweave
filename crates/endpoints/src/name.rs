@@ -189,7 +189,8 @@ impl<'de> Deserialize<'de> for EndpointName {
 ///
 /// Grammar: the name grammar (`^[a-z][a-z0-9-]{0,62}$`, no trailing `-`)
 /// without the reserved list — a code is never a URL segment. Unique among
-/// the endpoints that are not deleted; it cannot change after creation.
+/// every endpoint, deleted ones included (a code is never reused); it cannot
+/// change after creation.
 /// Endpoints created before codes existed got their name as code (fork
 /// migration `hm-0070-console-system-roles`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -205,6 +206,22 @@ impl EndpointCode {
     /// The code an endpoint created without one gets: its name.
     pub fn from_name(name: &EndpointName) -> Self {
         Self(name.as_str().to_string())
+    }
+
+    /// The first of `{base}-2`, `{base}-3`, … that `taken` does not hold (the
+    /// base shortened when needed to stay within 63 characters): the code a
+    /// new endpoint gets when its name's code was retired by a deleted
+    /// endpoint.
+    pub fn next_free(base: &EndpointCode, taken: impl Fn(&str) -> bool) -> Self {
+        (2u32..)
+            .find_map(|n| {
+                let suffix = format!("-{n}");
+                let keep = base.0.len().min(63 - suffix.len());
+                let stem = base.0[..keep].trim_end_matches('-');
+                let candidate = format!("{stem}{suffix}");
+                (!taken(&candidate)).then_some(Self(candidate))
+            })
+            .expect("an unbounded range always finds a free code")
     }
 
     /// The code as a string.

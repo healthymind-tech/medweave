@@ -167,7 +167,17 @@ pub struct ConsoleOptions {
     pub recheck: Duration,
     /// Whether the stores are shared and durable (PostgreSQL).
     pub persistent: bool,
+    /// How long after its last successful check a session still resolves
+    /// from this instance's cache while the session or account store fails
+    /// (a database restart, a rolling upgrade). After that the session is
+    /// refused until the store answers again: a disabled account or a
+    /// revoked session must not stay valid for the length of an outage.
+    /// Default [`STORE_OUTAGE_GRACE`].
+    pub store_outage_grace: Duration,
 }
+
+/// Default [`ConsoleOptions::store_outage_grace`]: 60 s.
+pub const STORE_OUTAGE_GRACE: Duration = Duration::from_secs(60);
 
 impl Default for ConsoleOptions {
     fn default() -> Self {
@@ -180,6 +190,7 @@ impl Default for ConsoleOptions {
             key_ring: None,
             recheck: Duration::from_secs(10),
             persistent: false,
+            store_outage_grace: STORE_OUTAGE_GRACE,
         }
     }
 }
@@ -365,6 +376,16 @@ struct Snapshot {
     effective: ConsoleAuthSettings,
     revision: u64,
     loaded: Instant,
+}
+
+/// Outcome of [`ConsoleAuth::revalidate`].
+enum Revalidated {
+    /// Still valid (possibly updated).
+    Valid,
+    /// Ended (account gone or disabled, IdP refused…).
+    Ended,
+    /// The account store failed: [`ConsoleAuth::within_outage_grace`].
+    StoreUnavailable,
 }
 
 struct Cached {
@@ -836,21 +857,16 @@ impl ConsoleAuth {
                         return None;
                     }
                     Err(e) => {
-                        // Availability first: keep what this instance knows.
                         tracing::warn!(error = %e, "console session store unavailable");
-                        let cache = self.cache_lock();
-                        let c = cache.get(&key)?;
-                        return Some(Resolved {
-                            principal: Self::principal_of(&c.session, &c.endpoint_roles),
-                            session: c.session.clone(),
-                            key,
-                        });
+                        return self.within_outage_grace(key);
                     }
                 };
                 let mut session: ConsoleSession = serde_json::from_value(doc).ok()?;
                 let cached_touch = self.cache_lock().get(&key).map(|c| c.touched);
-                if !self.revalidate(&key, &mut session).await {
-                    return None;
+                match self.revalidate(&key, &mut session).await {
+                    Revalidated::Valid => {}
+                    Revalidated::Ended => return None,
+                    Revalidated::StoreUnavailable => return self.within_outage_grace(key),
                 }
                 let roles = if session.via == ConsoleVia::BreakGlass {
                     BTreeMap::new()
@@ -916,14 +932,41 @@ impl ConsoleAuth {
         })
     }
 
+    /// While a store fails: the session as this instance last verified it,
+    /// for [`ConsoleOptions::store_outage_grace`] after that check; then
+    /// (and with nothing cached, e.g. a fresh instance of a rolling upgrade)
+    /// refused. The cache entry is not refreshed, so the grace never renews
+    /// itself.
+    fn within_outage_grace(&self, key: String) -> Option<Resolved> {
+        let cache = self.cache_lock();
+        let Some(c) = cache.get(&key) else {
+            tracing::warn!("console store unavailable and the session is not cached here; refused");
+            return None;
+        };
+        if c.checked.elapsed() >= self.options.store_outage_grace {
+            tracing::warn!(
+                subject = %c.session.subject,
+                grace_secs = self.options.store_outage_grace.as_secs(),
+                "console store unavailable past the grace period; session refused until it answers"
+            );
+            return None;
+        }
+        Some(Resolved {
+            principal: Self::principal_of(&c.session, &c.endpoint_roles),
+            session: c.session.clone(),
+            key,
+        })
+    }
+
     /// Re-reads what a session depends on: the local account, the IdP
-    /// tokens. `false` = the session ended.
-    async fn revalidate(&self, key: &str, session: &mut ConsoleSession) -> bool {
+    /// tokens.
+    async fn revalidate(&self, key: &str, session: &mut ConsoleSession) -> Revalidated {
+        use Revalidated::{Ended, StoreUnavailable, Valid};
         match session.via {
             ConsoleVia::Local => {
                 let Some(id) = session.user_id.clone() else {
                     self.end_session(key).await;
-                    return false;
+                    return Ended;
                 };
                 match self.store.user_by_id(&id).await {
                     Ok(Some(u)) if !u.disabled => {
@@ -934,19 +977,22 @@ impl ConsoleAuth {
                             session.user_revision = u.revision;
                             let _ = self.put_session(key, session).await;
                         }
-                        true
+                        Valid
                     }
                     Ok(_) => {
                         self.end_session(key).await;
-                        false
+                        Ended
                     }
-                    // Store down: keep the session as it was.
-                    Err(_) => true,
+                    // Store down: the outage grace decides.
+                    Err(e) => {
+                        tracing::warn!(error = %e, "console account store unavailable");
+                        StoreUnavailable
+                    }
                 }
             }
             ConsoleVia::Oidc => {
                 let Some(mut tokens) = session.oidc.clone() else {
-                    return true;
+                    return Valid;
                 };
                 // A changed role mapping takes effect now (no IdP round trip):
                 // the role is re-mapped from the claim values the session was
@@ -968,14 +1014,14 @@ impl ConsoleAuth {
                                     None => {
                                         tracing::info!(subject = %session.subject, "console OIDC role mapping changed: no role maps any more; session ended");
                                         self.end_session(key).await;
-                                        return false;
+                                        return Ended;
                                     }
                                 }
                             }
                             Some(_) => {
                                 tracing::info!(subject = %session.subject, "console OIDC role claim changed; session ended");
                                 self.end_session(key).await;
-                                return false;
+                                return Ended;
                             }
                         }
                         tokens.mapping_fp = Some(fp);
@@ -984,15 +1030,15 @@ impl ConsoleAuth {
                     }
                 }
                 if tokens.access_expires_unix > unix_now() + 30 {
-                    return true;
+                    return Valid;
                 }
                 let Some(refresh) = tokens.refresh_token.clone() else {
                     // Nothing to refresh with: the console lifetimes rule.
-                    return true;
+                    return Valid;
                 };
                 let runtime = match self.oidc_runtime().await {
                     Ok(r) => r,
-                    Err(_) => return true,
+                    Err(_) => return Valid,
                 };
                 match runtime.client.refresh(&refresh).await {
                     Ok(t) => {
@@ -1003,7 +1049,7 @@ impl ConsoleAuth {
                         };
                         let Some(role) = role else {
                             self.end_session(key).await;
-                            return false;
+                            return Ended;
                         };
                         session.role = role;
                         let fresh = !(t.id_claims.is_null() && t.access_claims.is_null());
@@ -1024,16 +1070,16 @@ impl ConsoleAuth {
                             access_expires_unix: unix_now() + t.expires_in.unwrap_or(300) as i64,
                         });
                         let _ = self.put_session(key, session).await;
-                        true
+                        Valid
                     }
                     Err(e) => {
                         tracing::info!(error = %e, subject = %session.subject, "console OIDC refresh failed; session ended");
                         self.end_session(key).await;
-                        false
+                        Ended
                     }
                 }
             }
-            _ => true,
+            _ => Valid,
         }
     }
 
@@ -1834,6 +1880,38 @@ impl ConsoleAuth {
         )
         .await;
         Ok(())
+    }
+
+    /// Records a scope role binding (the Terminology section's, hm-0012)
+    /// that the caller has just written to its own store (`role` `None` =
+    /// removed): the subject's cached sessions are dropped and the change is
+    /// audited like an endpoint binding.
+    pub async fn scope_binding_changed(
+        &self,
+        actor: &str,
+        subject: &str,
+        scope: &str,
+        role: Option<ConsoleRole>,
+    ) {
+        self.invalidate_subject(subject);
+        let (action, what) = match role {
+            Some(_) => (ConsoleAuditAction::Update, "console role binding set"),
+            None => (ConsoleAuditAction::Delete, "console role binding removed"),
+        };
+        tracing::info!(
+            actor,
+            subject,
+            scope,
+            role = role.map(|r| r.as_str()),
+            "{what}"
+        );
+        let mut event = ConsoleAuditEvent::new(actor, action, what)
+            .entity("Scope", scope)
+            .detail("subject", subject);
+        if let Some(r) = role {
+            event = event.detail("role", r.as_str());
+        }
+        self.audit(event).await;
     }
 
     /// Live sessions `(key, session)`, newest first.

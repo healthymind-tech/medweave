@@ -104,8 +104,10 @@ pub enum StoreError {
         /// The stored revision.
         current: u64,
     },
-    /// `409`: a unique field is taken.
-    #[error("{field} {value:?} is already used by endpoint {by}")]
+    /// `409`: a unique field is taken. The message never names the other
+    /// endpoint (`by` may be hidden from the caller); surfaces that know the
+    /// caller may see it add the name themselves.
+    #[error("{field} {value:?} is already used by another endpoint")]
     Duplicate {
         /// `name`, `path` or `storage.tenantId`.
         field: &'static str,
@@ -255,6 +257,52 @@ pub fn check_write(
     Ok(())
 }
 
+/// For a create whose code was **defaulted** from the name (`explicit`
+/// false): when a deleted endpoint retired that code, the next free
+/// `{name}-N` instead ([`crate::name::EndpointCode::next_free`]), so a name
+/// can come back without reusing the old code. `all` is every endpoint,
+/// deleted ones included. An explicit code is left for
+/// [`check_code_not_retired`] to refuse.
+pub fn avoid_retired_code(spec: &mut EndpointSpec, explicit: bool, all: &[&Endpoint]) {
+    if explicit {
+        return;
+    }
+    let retired = |code: &str| {
+        all.iter().any(|e| {
+            e.spec.status == EndpointStatus::Deleted && e.spec.code.is_some() && e.code() == code
+        })
+    };
+    if !retired(spec.code()) {
+        return;
+    }
+    let taken = |code: &str| {
+        all.iter()
+            .any(|e| e.spec.code.is_some() && e.code() == code)
+    };
+    let base = crate::name::EndpointCode::from_name(&spec.name);
+    spec.code = Some(crate::name::EndpointCode::next_free(&base, taken));
+}
+
+/// Refuses a new endpoint whose group code a **deleted** endpoint held:
+/// codes are never reused, so an identity-provider group or an old role
+/// binding that names one can never come to mean another endpoint.
+/// `retired` holds the deleted endpoints (or at least their codes).
+pub fn check_code_not_retired(
+    spec: &EndpointSpec,
+    retired: &[&Endpoint],
+) -> Result<(), StoreError> {
+    match retired.iter().find(|e| {
+        e.spec.status == EndpointStatus::Deleted && e.spec.code.is_some() && e.code() == spec.code()
+    }) {
+        Some(e) => Err(StoreError::Duplicate {
+            field: "code",
+            value: spec.code().to_string(),
+            by: e.name().into(),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// Completes a write's group code before [`check_write`]: a create without
 /// one gets its name ([`EndpointCode::from_name`]); an update without one
 /// keeps the stored code (`replacing`). An explicit code is left alone, so
@@ -360,8 +408,13 @@ impl EndpointStore for MemoryEndpointStore {
 
     async fn create(&self, mut spec: EndpointSpec, actor: &Actor) -> Result<Endpoint, StoreError> {
         let mut g = self.inner.lock().expect("store lock");
+        let explicit = spec.code.is_some();
         fill_code(&mut spec, None);
+        let all: Vec<&Endpoint> = g.endpoints.iter().collect();
+        avoid_retired_code(&mut spec, explicit, &all);
         check_write(&spec, &g.live(), None, actor)?;
+        let all: Vec<&Endpoint> = g.endpoints.iter().collect();
+        check_code_not_retired(&spec, &all)?;
         let now = Utc::now();
         let e = Endpoint {
             id: uuid::Uuid::new_v4().to_string(),
@@ -501,6 +554,107 @@ pub mod conformance {
         lifecycle(store).await;
     }
 
+    /// Makes endpoint writes visible to the console store under test (the
+    /// memory store reads the registry, which reloads asynchronously).
+    #[async_trait]
+    pub trait Refresh: Sync {
+        /// Called after every endpoint write.
+        async fn refresh(&self);
+    }
+
+    /// No refresh needed (the PostgreSQL console store reads `hfs_endpoints`).
+    pub struct NoRefresh;
+
+    #[async_trait]
+    impl Refresh for NoRefresh {
+        async fn refresh(&self) {}
+    }
+
+    /// Role bindings follow their endpoint, identically in every console
+    /// store: a binding needs a live endpoint; it goes with the endpoint's
+    /// deletion; a new endpoint under the old name (with a new code, codes
+    /// are never reused) starts without it. Runs on an **empty** endpoint
+    /// store and console store.
+    pub async fn bindings_follow_endpoints(
+        endpoints: &dyn EndpointStore,
+        console: &dyn crate::console::ConsoleStore,
+        refresh: &dyn Refresh,
+    ) {
+        use crate::console::{ConsoleRole, ConsoleStoreError};
+        let named = |n: &str| EndpointSpec::named(EndpointName::parse(n).unwrap(), n);
+        let ward = endpoints.create(named("ward"), &admin()).await.unwrap();
+        refresh.refresh().await;
+        console
+            .set_role_binding("local:bob", "ward", ConsoleRole::Editor, "local:alice")
+            .await
+            .unwrap();
+        assert_eq!(
+            console
+                .set_role_binding("local:bob", "nosuch", ConsoleRole::Viewer, "local:alice")
+                .await,
+            Err(ConsoleStoreError::NotFound),
+            "a binding needs an existing endpoint"
+        );
+        assert_eq!(
+            console
+                .endpoint_roles("local:bob")
+                .await
+                .unwrap()
+                .get("ward"),
+            Some(&ConsoleRole::Editor)
+        );
+
+        endpoints
+            .set_status("ward", ward.revision, EndpointStatus::Deleted, &admin())
+            .await
+            .unwrap();
+        refresh.refresh().await;
+        assert!(
+            console
+                .endpoint_roles("local:bob")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            console
+                .list_role_bindings()
+                .await
+                .unwrap()
+                .iter()
+                .all(|b| b.endpoint != "ward")
+        );
+        assert_eq!(
+            console
+                .set_role_binding("local:bob", "ward", ConsoleRole::Viewer, "local:alice")
+                .await,
+            Err(ConsoleStoreError::NotFound),
+            "a deleted endpoint takes no bindings"
+        );
+
+        // The code is retired with the endpoint (an explicit reuse is
+        // refused) ...
+        assert!(matches!(
+            endpoints.create(named("ward"), &admin()).await.unwrap_err(),
+            StoreError::Duplicate { field: "code", .. }
+        ));
+        // ... and the name's next endpoint (code defaulted: `ward-2`) does
+        // not inherit the binding.
+        let mut next = named("ward");
+        next.code = None;
+        let next = endpoints.create(next, &admin()).await.unwrap();
+        assert_eq!(next.code(), "ward-2");
+        refresh.refresh().await;
+        assert!(
+            console
+                .endpoint_roles("local:bob")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(console.list_role_bindings().await.unwrap().is_empty());
+    }
+
     async fn lifecycle(store: &dyn EndpointStore) {
         let e0 = store.epoch().await.unwrap();
         let d = ensure_default_endpoint(store, "default", FhirRelease::R4)
@@ -617,14 +771,19 @@ pub mod conformance {
         assert!(store.get("twcore").await.unwrap().is_none());
         assert_eq!(store.list(false).await.unwrap().len(), 1);
         assert_eq!(store.list(true).await.unwrap().len(), 2);
-        let again = store
-            .create(
-                EndpointSpec::named(EndpointName::parse("twcore").unwrap(), "TW Core"),
-                &admin(),
-            )
-            .await
-            .unwrap();
+        // ... but never the group code: an explicit reuse is refused, a
+        // defaulted one becomes the next free `{name}-N`.
+        let mut reused = EndpointSpec::named(EndpointName::parse("twcore").unwrap(), "TW Core");
+        reused.code = Some(crate::name::EndpointCode::parse("twcore").unwrap());
+        assert!(matches!(
+            store.create(reused, &admin()).await.unwrap_err(),
+            StoreError::Duplicate { field: "code", .. }
+        ));
+        let mut defaulted = EndpointSpec::named(EndpointName::parse("twcore").unwrap(), "TW Core");
+        defaulted.code = None;
+        let again = store.create(defaulted, &admin()).await.unwrap();
         assert_ne!(again.id, tw.id);
+        assert_eq!(again.code(), "twcore-2");
 
         // History, newest first, secrets redacted.
         let h = store.history(&tw.id, 10).await.unwrap();

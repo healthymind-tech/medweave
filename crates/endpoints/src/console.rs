@@ -232,7 +232,7 @@ pub struct RoleMapping {
 
 impl RoleMapping {
     /// The highest system role any of `values` maps to, else `default`
-    /// (`None` = the user is refused).
+    /// clamped below system-admin (`None` = the user is refused).
     pub fn resolve(&self, values: &[String], default: Option<SystemRole>) -> Option<SystemRole> {
         let has = |list: &Vec<String>| values.iter().any(|v| list.contains(v));
         if has(&self.admin) {
@@ -240,7 +240,9 @@ impl RoleMapping {
         } else if has(&self.editor) || has(&self.viewer) {
             Some(SystemRole::Auditor)
         } else {
-            default
+            // A default never makes anyone a system-admin, whatever is
+            // stored (fail closed: refused instead).
+            default.filter(|r| *r < SystemRole::SystemAdmin)
         }
     }
 }
@@ -298,17 +300,40 @@ pub struct OidcClientSettings {
     #[serde(default)]
     pub role_mapping: RoleMapping,
     /// System role of a signed-in user no mapping matches; `None` = refused
-    /// ("you have no access to this console"). Default `user`: the user
-    /// signs in but sees no endpoint until bound to one
-    /// (`HFS_CONSOLE_OIDC_DEFAULT_ROLE`). Settings saved by older versions
-    /// with an explicit `null` keep refusing.
-    #[serde(default = "default_oidc_default_role")]
+    /// ("you have no access to this console"). Default: refused (fail
+    /// closed, also for settings written by older versions without the
+    /// field); `user` only when configured (`HFS_CONSOLE_OIDC_DEFAULT_ROLE=user`
+    /// or the sign-in settings page). Never `system-admin`: a stored
+    /// `system-admin` or legacy `admin` default reads as refused
+    /// ([`read_default_role`]) and [`RoleMapping::resolve`] clamps it too.
+    #[serde(
+        default = "default_oidc_default_role",
+        deserialize_with = "read_default_role"
+    )]
     pub default_role: Option<SystemRole>,
 }
 
-/// The default of [`OidcClientSettings::default_role`]: `user`.
+/// The default of [`OidcClientSettings::default_role`]: `None` (an
+/// unmatched identity-provider user is refused).
 pub fn default_oidc_default_role() -> Option<SystemRole> {
-    Some(SystemRole::User)
+    None
+}
+
+/// Reads a stored [`OidcClientSettings::default_role`] without ever
+/// escalating: `null`, an unknown value, `system-admin` and the legacy
+/// `admin` all mean **refused** (a legacy `defaultRole: "admin"` made every
+/// identity-provider user an administrator; mapping it to the next role
+/// down, `auditor`, would still open every endpoint's data to every such
+/// user, so refusing is the safe reading — map an admin claim value
+/// instead). `viewer`/`editor` read as `auditor`, as everywhere else.
+pub fn read_default_role<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<SystemRole>, D::Error> {
+    let raw = Option::<String>::deserialize(d)?;
+    Ok(raw
+        .as_deref()
+        .and_then(SystemRole::parse_legacy)
+        .filter(|r| *r < SystemRole::SystemAdmin))
 }
 
 fn default_oidc_scopes() -> String {
@@ -713,21 +738,34 @@ mod tests {
     }
 
     #[test]
-    fn oidc_default_role_is_user_but_a_stored_null_keeps_refusing() {
+    fn oidc_default_role_fails_closed_and_never_escalates() {
+        let read = |v: serde_json::Value| {
+            let mut o = serde_json::json!({"issuer": "https://i", "clientId": "c"});
+            o["defaultRole"] = v;
+            serde_json::from_value::<OidcClientSettings>(o)
+                .unwrap()
+                .default_role
+        };
+        // Absent (settings of older versions, env-only setups): refused.
         let o: OidcClientSettings =
             serde_json::from_value(serde_json::json!({"issuer": "https://i", "clientId": "c"}))
                 .unwrap();
-        assert_eq!(o.default_role, Some(SystemRole::User));
-        let o: OidcClientSettings = serde_json::from_value(
-            serde_json::json!({"issuer": "https://i", "clientId": "c", "defaultRole": null}),
-        )
-        .unwrap();
         assert_eq!(o.default_role, None);
-        let o: OidcClientSettings = serde_json::from_value(
-            serde_json::json!({"issuer": "https://i", "clientId": "c", "defaultRole": "viewer"}),
-        )
-        .unwrap();
-        assert_eq!(o.default_role, Some(SystemRole::Auditor));
+        assert_eq!(read(serde_json::Value::Null), None);
+        assert_eq!(read("user".into()), Some(SystemRole::User));
+        assert_eq!(read("viewer".into()), Some(SystemRole::Auditor));
+        assert_eq!(read("editor".into()), Some(SystemRole::Auditor));
+        // A default never yields system-admin: legacy `admin` is refused.
+        assert_eq!(read("admin".into()), None);
+        assert_eq!(read("system-admin".into()), None);
+        assert_eq!(read("root".into()), None);
+        // ... and the mapping clamps whatever it is handed.
+        let m = RoleMapping::default();
+        assert_eq!(m.resolve(&[], Some(SystemRole::SystemAdmin)), None);
+        assert_eq!(
+            m.resolve(&[], Some(SystemRole::Auditor)),
+            Some(SystemRole::Auditor)
+        );
     }
 
     #[test]

@@ -130,7 +130,7 @@ pub const ADMIN_PAGES: &[&str] = &[
 
 /// Server-wide pages over every endpoint: an auditor reads them, a
 /// system-admin changes them.
-pub const AUDITOR_PAGES: &[&str] = &["/ui/sync", "/ui/status", "/ui/tenant"];
+pub const AUDITOR_PAGES: &[&str] = &["/ui/sync", "/ui/status", "/ui/tenant", "/ui/admin-log"];
 
 /// Endpoint data pages, reached as `/ui/e/{ep}/data/…` (the dispatcher
 /// rewrites them to these paths and scopes them, [`ScopedEndpoint`]).
@@ -366,6 +366,10 @@ pub fn admin_api_requirement(method: &Method, path: &str) -> ApiNeed {
     }
     if path == "/admin/endpoints" && read {
         return ApiNeed::System(SystemRole::User);
+    }
+    // The administration trail: auditors read it, nobody writes it.
+    if path == "/admin/audit" && read {
+        return ApiNeed::System(SystemRole::Auditor);
     }
     let named = path
         .strip_prefix("/admin/endpoints/")
