@@ -18,7 +18,8 @@ records to keep.
 | SNOMED CT International | monthly (1st of the month) | quarterly is enough unless a clinical project needs a new concept | ~1.4 GB per version; keep at most two versions, drop the older after a month |
 | THO / bundled terminologies (in the HTS image) | with HTS image upgrades | with the next upgrade | `bootstrap_imports` re-imports changed bundled files at startup |
 | UCUM | rarely | with HTS upgrades | built into HTS |
-| CVX, ISO 4217 | CDC monthly / ISO irregular | yearly | `eval/scripts/p25-z/cvx_codesystem.py`, `iso4217_codesystem.py` |
+| CVX | CDC monthly | yearly | `eval/scripts/p25-z/cvx_codesystem.py` |
+| ISO 4217 currencies, ISO 3166 countries, IANA time zones | ISO irregular (SIX publishes list one) / IANA several times a year | with HTS upgrades | built into HTS; a maintainer regenerates the tables with `crates/hts/scripts/gen-builtin-systems.py` ([terminology-updates.md §1.1](terminology-updates.md#11-built-in-code-systems)) |
 
 Suggested yearly plan:
 
