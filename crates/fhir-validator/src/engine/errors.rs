@@ -109,6 +109,12 @@ pub enum ErrorKind {
     /// validator Validation_VAL_Profile_OutOfOrder). Only the XML reader
     /// ([`crate::xml::read_xml`]) reports it: JSON has no element order.
     ElementOrder,
+    /// A terminology check could not be performed because the terminology
+    /// service was unreachable, refused the request (a misrouted or
+    /// unauthorised call: `421`, `401`, `403`, no endpoint at the address)
+    /// or answered with a server error. Says nothing about the data: an
+    /// outage, reported with the `HFS_VALIDATION_TERMINOLOGY_FAIL` severity.
+    TerminologyUnavailable,
 }
 
 /// Issue severity. Internal only — deliberately not serialized, so the
@@ -508,6 +514,20 @@ pub(crate) fn msg_observation_subject() -> String {
 /// [helios] the terminology service could not be reached / errored.
 pub(crate) fn msg_terminology_unavailable(value_set: &str, detail: &str) -> String {
     format!("terminology validation against '{value_set}' could not be performed: {detail}")
+}
+
+/// [helios] code-system checks of `count` coded values could not be
+/// performed because the terminology service could not be reached /
+/// errored (reported under `HFS_VALIDATION_TERMINOLOGY_FAIL=closed`).
+pub(crate) fn msg_terminology_codes_unavailable(count: usize, detail: &str) -> String {
+    let codes = if count == 1 {
+        "1 coded value".to_string()
+    } else {
+        format!("{count} coded values")
+    };
+    format!(
+        "terminology validation of {codes} could not be performed, the terminology server is unavailable: {detail}"
+    )
 }
 
 /// [helios] constraint evaluation itself failed (parse error, non-boolean
