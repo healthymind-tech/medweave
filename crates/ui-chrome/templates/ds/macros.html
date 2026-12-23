@@ -503,13 +503,14 @@
     field_checkbox(label, name, checked=false, hint="", disabled=false, id="", value="on")
                    `value` for repeatable checkboxes sharing one name
 -#}
-{% macro field_input(label, name, value="", kind="text", hint="", error="", required=false, placeholder="", disabled=false, mono=false, id="", autocomplete="off", short=false) %}
+{% macro field_input(label, name, value="", kind="text", hint="", error="", required=false, placeholder="", disabled=false, mono=false, id="", autocomplete="off", short=false, list="") %}
 {%- let fid = helios_ui_chrome::ds::field_id(id, name) -%}
 <div class="ds-field{% if !error.is_empty() %} ds-field--error{% endif %}">
   <label class="ds-field__label" for="{{ fid }}">{{ label }}{% if required %} <span class="ds-field__req" aria-hidden="true">*</span>{% endif %}</label>
   <input class="ds-field__control{% if mono %} ds-mono{% endif %}{% if short %} ds-field__control--short{% endif %}" id="{{ fid }}" name="{{ name }}" type="{{ kind }}" value="{{ value }}" autocomplete="{{ autocomplete }}"
     {%- if required %} required aria-required="true"{% endif %}
     {%- if !placeholder.is_empty() %} placeholder="{{ placeholder }}"{% endif %}
+    {%- if !list.is_empty() %} list="{{ list }}"{% endif %}
     {%- if disabled %} disabled{% endif %}
     {%- if !error.is_empty() %} aria-invalid="true"{% endif %}
     {%- if !error.is_empty() || !hint.is_empty() %} aria-describedby="{% if !hint.is_empty() %}{{ fid }}-hint{% endif %}{% if !error.is_empty() && !hint.is_empty() %} {% endif %}{% if !error.is_empty() %}{{ fid }}-err{% endif %}"{% endif %}>

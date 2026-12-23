@@ -656,3 +656,20 @@ mgr-cs-status-active = Activa
 mgr-cs-status-disabled = Desactivada
 mgr-account-lede = Con qué cuenta ha iniciado sesión, su rol en cada endpoint y su contraseña.
 mgr-dash-stored-sub = en el tenant de este endpoint
+
+# Roles en dos ejes (fase 1).
+mgr-role-user = Usuario
+mgr-role-auditor = Auditor
+mgr-role-system-admin = Administrador del sistema
+mgr-auth-off-badge = API FHIR abierta
+mgr-auth-off-warning = La autenticación FHIR está desactivada: cualquiera que alcance este servidor puede leer y escribir los datos de este endpoint. Los roles de la consola solo rigen la consola.
+mgr-field-code = Código
+mgr-field-code-hint = Código de grupo: fijado al crear, los grupos del proveedor de identidad lo referencian
+mgr-field-code-new-hint = El código de grupo que referenciarán los grupos del proveedor de identidad. Minúsculas, dígitos y guiones. No se puede cambiar tras la creación; vacío usa el nombre.
+mgr-hidden-endpoint = otro endpoint
+mgr-access-title = Quién tiene acceso
+mgr-access-lede = Cuentas asignadas a este endpoint y cuentas cuyo rol de sistema alcanza todos los endpoints.
+mgr-access-manage = Gestionar asignaciones
+mgr-access-error = No se pudo leer el almacén de cuentas; la lista puede estar incompleta.
+mgr-access-empty = Nadie está asignado a este endpoint.
+mgr-access-server-wide = todos los endpoints

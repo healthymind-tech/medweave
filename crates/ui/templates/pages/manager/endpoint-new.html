@@ -68,6 +68,9 @@
         </div>
       {% endcall %}
       {% call ds::grid(2) %}
+        {% call ds::field_input(i18n.t("mgr-field-code"), "code", nv.code, hint=i18n.t("mgr-field-code-new-hint"), error=self.err("code"), placeholder=i18n.t("mgr-field-path-same"), mono=true, id="f-code") %}{% endcall %}
+      {% endcall %}
+      {% call ds::grid(2) %}
         {% call ds::field_textarea(i18n.t("mgr-field-description"), "description", nv.description, rows=2) %}{% endcall %}
         {% call ds::field_textarea(i18n.t("mgr-field-labels"), "labels", nv.labels, rows=2, hint=i18n.t("mgr-field-labels-hint"), error=self.err("labels"), placeholder="env=test", mono=true) %}{% endcall %}
       {% endcall %}

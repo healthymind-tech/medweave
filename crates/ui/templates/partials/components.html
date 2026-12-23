@@ -250,12 +250,16 @@
       {%- if can_admin %}
       {%- if head.is_default || head.env_managed %}
       {#- One action only: a plain button, not a one-item ⋮ menu (G2-46). -#}
+      {%- if head.system_admin %}
       <a class="ds-btn ds-btn--ghost" href="/ui/e/{{ head.name }}/duplicate">{% call icon("duplicate") %}{% endcall %}<span>{{ i18n.t("mgr-action-duplicate") }}</span></a>
+      {%- endif %}
       {%- else %}
       <details class="menu menu--actions">
         <summary class="ds-btn ds-btn--ghost ds-btn--icon" aria-label="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}" title="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}">{% call icon("dots-vertical") %}{% endcall %}</summary>
         <div class="menu__panel">
+          {%- if head.system_admin %}
           <a class="menu__option" href="/ui/e/{{ head.name }}/duplicate">{% call icon("duplicate") %}{% endcall %}<span class="menu__option-text">{{ i18n.t("mgr-action-duplicate") }}</span></a>
+          {%- endif %}
           <form method="post" action="/ui/e/{{ head.name }}/status" class="ds-inline-form">
             {% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
             <input type="hidden" name="revision" value="{{ head.revision }}">
@@ -282,9 +286,11 @@
   <span class="ds-state ds-state--{{ head.status.tone }}"><span class="ds-dot ds-dot--{{ head.status.tone }}" aria-hidden="true"></span>{{ i18n.t(head.status.key) }}</span>
   <span class="ds-copy-inline" title="{{ head.base_url }}"><code class="ds-copy-inline__value">{{ head.base_url }}</code><button type="button" class="ds-copy-inline__btn" data-copy="{{ head.base_url }}" aria-label="{{ i18n.t("mgr-copy-base-url") }}" title="{{ i18n.t("mgr-copy-base-url") }}">{% call icon("copy") %}{% endcall %}</button></span>
   <span title="{{ i18n.t("mgr-field-fhir-version") }}">FHIR {{ head.fhir_version }}</span>
+  <span title="{{ i18n.t("mgr-field-code-hint") }}">{{ i18n.t("mgr-field-code") }} <code class="ds-mono">{{ head.code }}</code></span>
   <span>{{ i18n.t(head.auth.key) }}{% if head.auth.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
   <span>{{ i18n.t(head.validation.key) }}{% if head.validation.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
   {% if head.env_managed %}<span class="ds-state ds-state--warn">{% call icon("lock") %}{% endcall %}{{ i18n.t("mgr-env-managed") }}</span>{% endif %}
+  {% if head.auth_off %}<span class="ds-state ds-state--warn" title="{{ i18n.t("mgr-auth-off-warning") }}">{% call icon("alert") %}{% endcall %}{{ i18n.t("mgr-auth-off-badge") }}</span>{% endif %}
   <span class="ds-page-meta__muted">r{{ head.revision }}&nbsp;·&nbsp;{{ i18n.t_arg("mgr-updated-at", "at", head.updated.clone()) }}{% if !head.updated_by.is_empty() %}&nbsp;·&nbsp;{{ head.updated_by }}{% endif %}</span>
 </div>
 {% endmacro %}
@@ -307,12 +313,16 @@
       {%- if can_admin %}
       {%- if head.is_default || head.env_managed %}
       {#- One action only: a plain button, not a one-item ⋮ menu (G2-46). -#}
+      {%- if head.system_admin %}
       <a class="ds-btn ds-btn--ghost" href="/ui/e/{{ head.name }}/duplicate">{% call icon("duplicate") %}{% endcall %}<span>{{ i18n.t("mgr-action-duplicate") }}</span></a>
+      {%- endif %}
       {%- else %}
       <details class="menu menu--actions">
         <summary class="ds-btn ds-btn--ghost ds-btn--icon" aria-label="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}" title="{{ i18n.t_arg("mgr-more-actions", "endpoint", head.display_name.clone()) }}">{% call icon("dots-vertical") %}{% endcall %}</summary>
         <div class="menu__panel">
+          {%- if head.system_admin %}
           <a class="menu__option" href="/ui/e/{{ head.name }}/duplicate">{% call icon("duplicate") %}{% endcall %}<span class="menu__option-text">{{ i18n.t("mgr-action-duplicate") }}</span></a>
+          {%- endif %}
           <form method="post" action="/ui/e/{{ head.name }}/status" class="ds-inline-form">
             {% if let Some(token) = status.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
             <input type="hidden" name="revision" value="{{ head.revision }}">
@@ -335,9 +345,11 @@
   <span class="ds-state ds-state--{{ head.status.tone }}"><span class="ds-dot ds-dot--{{ head.status.tone }}" aria-hidden="true"></span>{{ i18n.t(head.status.key) }}</span>
   <span class="ds-copy-inline" title="{{ head.base_url }}"><code class="ds-copy-inline__value">{{ head.base_url }}</code><button type="button" class="ds-copy-inline__btn" data-copy="{{ head.base_url }}" aria-label="{{ i18n.t("mgr-copy-base-url") }}" title="{{ i18n.t("mgr-copy-base-url") }}">{% call icon("copy") %}{% endcall %}</button></span>
   <span title="{{ i18n.t("mgr-field-fhir-version") }}">FHIR {{ head.fhir_version }}</span>
+  <span title="{{ i18n.t("mgr-field-code-hint") }}">{{ i18n.t("mgr-field-code") }} <code class="ds-mono">{{ head.code }}</code></span>
   <span>{{ i18n.t(head.auth.key) }}{% if head.auth.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
   <span>{{ i18n.t(head.validation.key) }}{% if head.validation.inherited %}<span class="ds-meta-line__inh">{{ i18n.t("mgr-inherited-short") }}</span>{% endif %}</span>
   {% if head.env_managed %}<span class="ds-state ds-state--warn">{% call icon("lock") %}{% endcall %}{{ i18n.t("mgr-env-managed") }}</span>{% endif %}
+  {% if head.auth_off %}<span class="ds-state ds-state--warn" title="{{ i18n.t("mgr-auth-off-warning") }}">{% call icon("alert") %}{% endcall %}{{ i18n.t("mgr-auth-off-badge") }}</span>{% endif %}
   <span class="ds-page-meta__muted">r{{ head.revision }}&nbsp;·&nbsp;{{ i18n.t_arg("mgr-updated-at", "at", head.updated.clone()) }}{% if !head.updated_by.is_empty() %}&nbsp;·&nbsp;{{ head.updated_by }}{% endif %}</span>
 </div>
 {% endmacro %}

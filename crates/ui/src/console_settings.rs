@@ -19,7 +19,7 @@ use helios_admin_auth::console::settings::field;
 use helios_admin_auth::console::{ConsoleAuth, ConsoleError, OidcSwitchCheck, Resolved};
 use helios_endpoints::SecretInput;
 use helios_endpoints::console::{
-    ConsoleAuthMode, ConsoleAuthSettings, ConsoleRole, OidcClientSettings, RoleMapping,
+    ConsoleAuthMode, ConsoleAuthSettings, OidcClientSettings, RoleMapping, SystemRole,
 };
 use serde::Deserialize;
 
@@ -112,19 +112,20 @@ impl SettingsAuthPage {
             .collect()
     }
 
+    /// System roles an anonymous visitor (mode `none`) may get: never
+    /// system-admin from this page.
     fn anonymous_roles(&self) -> Vec<helios_ui_chrome::ds::Opt> {
-        self.role_options(&["none", "viewer", "editor"], &self.form.anonymous_role)
+        self.role_options(&["none", "user", "auditor"], &self.form.anonymous_role)
     }
 
+    /// System roles for an identity-provider user no mapping matches:
+    /// never system-admin (every such user would administer the server).
     fn default_roles(&self) -> Vec<helios_ui_chrome::ds::Opt> {
-        self.role_options(
-            &["none", "viewer", "editor", "admin"],
-            &self.form.default_role,
-        )
+        self.role_options(&["none", "user", "auditor"], &self.form.default_role)
     }
 }
 
-fn role_str(r: Option<ConsoleRole>) -> String {
+fn role_str(r: Option<SystemRole>) -> String {
     r.map(|r| r.as_str().to_string())
         .unwrap_or_else(|| "none".into())
 }
@@ -352,8 +353,10 @@ fn list(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn parse_role(raw: Option<&String>) -> Option<ConsoleRole> {
-    raw.and_then(|r| ConsoleRole::parse(r.trim()))
+/// A system role from the form; anything else (including `none`) is no
+/// role, which refuses.
+fn parse_role(raw: Option<&String>) -> Option<SystemRole> {
+    raw.and_then(|r| SystemRole::parse(r.trim()))
 }
 
 /// Builds the proposed settings from the form; pinned (disabled, so
@@ -372,7 +375,7 @@ pub(crate) fn settings_from_form(
         };
     }
     if let Some(r) = form.get(field::ANONYMOUS_ROLE) {
-        s.anonymous_role = ConsoleRole::parse(r);
+        s.anonymous_role = SystemRole::parse(r);
     }
     // A checkbox is absent when unchecked; it is also absent when pinned
     // (disabled), so only read it when the form carried the mode radio
@@ -398,7 +401,7 @@ pub(crate) fn settings_from_form(
             end_session_endpoint: None,
             role_claim: "roles".into(),
             role_mapping: RoleMapping::default(),
-            default_role: None,
+            default_role: helios_endpoints::console::default_oidc_default_role(),
         });
         if let Some(v) = issuer {
             o.issuer = v;
@@ -592,7 +595,7 @@ mod tests {
                 ("oidc.scopes", "openid profile"),
                 ("oidc.roleClaim", "realm_access.roles"),
                 ("oidc.roleMapping.admin", "hfs-admin, ops"),
-                ("oidc.defaultRole", "viewer"),
+                ("oidc.defaultRole", "auditor"),
                 ("oidc.clientSecret", "s3"),
                 ("sessionIdleMinutes", "60"),
                 ("allowedOrigins", "https://a.example, https://b.example"),
@@ -606,7 +609,7 @@ mod tests {
         let o = s.oidc.unwrap();
         assert_eq!(o.issuer, "https://idp.example/realms/r");
         assert_eq!(o.role_mapping.admin, vec!["hfs-admin", "ops"]);
-        assert_eq!(o.default_role, Some(ConsoleRole::Viewer));
+        assert_eq!(o.default_role, Some(SystemRole::Auditor));
         assert_eq!(s.session_idle_minutes, 60);
         assert_eq!(s.allowed_origins.len(), 2);
         assert_eq!(secret, SecretInput::Set("s3".into()));

@@ -102,17 +102,54 @@ async fn run_auth(
         .await
 }
 
+/// Leaves out of an auth verification the endpoints the requester cannot
+/// see: the `audience-shared` step names the other endpoints accepting the
+/// same tokens (a hidden one is counted, not named).
+pub(crate) fn redact_report(report: &mut VerifyReport, i18n: &I18n, sees: impl Fn(&str) -> bool) {
+    for step in report
+        .steps
+        .iter_mut()
+        .filter(|s| s.id == "audience-shared")
+    {
+        let Some(other) = step.params.get("other").cloned() else {
+            continue;
+        };
+        let names: Vec<&str> = other.split(", ").collect();
+        if names.iter().all(|n| sees(n)) {
+            continue;
+        }
+        let mut shown: Vec<String> = names
+            .iter()
+            .filter(|n| sees(n))
+            .map(|n| n.to_string())
+            .collect();
+        shown.push(i18n.t("mgr-hidden-endpoint"));
+        let other = shown.join(", ");
+        step.detail = format!(
+            "Endpoint {other} has the same issuer and its audience does not tell them apart: a token for one is accepted by the other."
+        );
+        step.params.insert("other".into(), other);
+    }
+}
+
 /// `POST /ui/e/{ep}/security/verify`.
 async fn security(
     State(state): State<WebState>,
     locale: RequestLocale,
+    rt: crate::RequestTenant,
     Path(ep): Path<String>,
     body: Bytes,
 ) -> Response {
     let form = Form::parse(&body);
     let inherit = form.checked("auth_inherit");
-    let result = run_auth(&state, Some(&ep), &form, inherit).await;
-    answer(I18n::new(locale), result, verify::AUTH_FIELDS)
+    let i18n = I18n::new(locale);
+    let result = run_auth(&state, Some(&ep), &form, inherit)
+        .await
+        .map(|mut r| {
+            redact_report(&mut r, &i18n, |n| rt.nav.sees(n));
+            r
+        });
+    answer(i18n, result, verify::AUTH_FIELDS)
 }
 
 /// `POST /ui/endpoints/verify-auth` (wizard step 3).

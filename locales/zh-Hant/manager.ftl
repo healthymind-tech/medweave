@@ -625,3 +625,20 @@ mgr-cs-status-active = 啟用
 mgr-cs-status-disabled = 已停用
 mgr-account-lede = 您目前登入的帳號、在各端點的角色，以及密碼。
 mgr-dash-stored-sub = 此端點的租戶
+
+# 兩軸角色（第一階段）。
+mgr-role-user = 一般使用者
+mgr-role-auditor = 稽核員
+mgr-role-system-admin = 系統管理員
+mgr-auth-off-badge = FHIR API 未保護
+mgr-auth-off-warning = FHIR 身分驗證已關閉：任何能連到此伺服器的人都能讀寫此端點的資料。主控台角色只管控主控台。
+mgr-field-code = 代碼
+mgr-field-code-hint = 群組代碼：建立時固定，身分提供者的群組會引用它
+mgr-field-code-new-hint = 身分提供者群組將引用的群組代碼。限小寫字母、數字與連字號。建立後無法變更；留空則使用名稱。
+mgr-hidden-endpoint = 另一個端點
+mgr-access-title = 誰可以存取
+mgr-access-lede = 被指派到此端點的帳號，以及系統角色涵蓋所有端點的帳號。
+mgr-access-manage = 管理指派
+mgr-access-error = 無法讀取帳號資料；清單可能不完整。
+mgr-access-empty = 沒有人被指派到此端點。
+mgr-access-server-wide = 所有端點

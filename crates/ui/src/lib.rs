@@ -397,15 +397,26 @@ pub(crate) struct NavCtx {
     pub(crate) endpoint: Option<String>,
     /// Extra component of the nav key (terminology mode).
     pub(crate) key_extra: &'static str,
+    /// The endpoints the requester may see; `None` = every endpoint (no
+    /// console sign-in, an auditor, a system-admin).
+    pub(crate) visible: Option<std::collections::BTreeSet<String>>,
 }
 
 impl Default for NavCtx {
     fn default() -> Self {
         Self {
-            roles: manager::nav::NavRoles::uniform(helios_endpoints::ConsoleRole::Viewer),
+            roles: manager::nav::NavRoles::of_system(helios_endpoints::SystemRole::User),
             endpoint: None,
             key_extra: "",
+            visible: Some(Default::default()),
         }
+    }
+}
+
+impl NavCtx {
+    /// Whether the requester may see endpoint `name`.
+    pub(crate) fn sees(&self, name: &str) -> bool {
+        self.visible.as_ref().is_none_or(|v| v.contains(name))
     }
 }
 
@@ -563,12 +574,38 @@ async fn resolve_prefs(
         .extensions()
         .get::<manager::CsrfToken>()
         .map(|t| t.0.clone());
+    // The endpoints this request may know about: a console user without a
+    // server-wide role sees only those they hold a role on.
+    let visible: Option<std::collections::BTreeSet<String>> = match (
+        request
+            .extensions()
+            .get::<helios_endpoints::ConsolePrincipal>(),
+        &state.manager,
+    ) {
+        (Some(p), Some(runtime)) if !p.sees_every_endpoint() => Some(
+            runtime
+                .registry
+                .snapshot()
+                .endpoints()
+                .iter()
+                .filter(|e| p.can_see(e.name()))
+                .map(|e| e.name().to_string())
+                .collect(),
+        ),
+        (Some(p), None) if !p.sees_every_endpoint() => Some(Default::default()),
+        _ => None,
+    };
+    let sees = |name: &str| visible.as_ref().is_none_or(|v| v.contains(name));
     let nav_endpoint = match (&scope, &state.manager) {
         (Some(scope), _) => Some(scope.endpoint.name().to_string()),
         (None, Some(runtime)) => {
             let snapshot = runtime.registry.snapshot();
             let remembered = cookie_value(request.headers(), manager::NAV_ENDPOINT_COOKIE);
-            let endpoints = snapshot.endpoints();
+            let endpoints: Vec<_> = snapshot
+                .endpoints()
+                .iter()
+                .filter(|e| sees(e.name()))
+                .collect();
             remembered
                 .and_then(|name| endpoints.iter().find(|e| e.name() == name))
                 .or_else(|| endpoints.iter().find(|e| e.spec.path.is_root()))
@@ -591,12 +628,13 @@ async fn resolve_prefs(
             .get::<helios_endpoints::ConsolePrincipal>(),
     ) && let Some(bound) = store.role(&principal.subject).await
     {
-        roles.terminology = roles.terminology.max(bound);
+        roles.terminology = roles.terminology.max(Some(bound));
     }
     let nav = NavCtx {
         roles,
         endpoint: nav_endpoint,
         key_extra: terminology_console::nav_key_extra(),
+        visible,
     };
     let return_to = navigation::origin_in_query(request.uri().query());
     let mut tenant = RequestTenant {

@@ -1,7 +1,10 @@
-//! Settings → Users (`/ui/settings/users`, admin; package P3): built-in
-//! accounts, per-endpoint role bindings and live console sessions. Every
-//! action goes through [`ConsoleAuth`] — the same rules as the admin REST
-//! API (`/admin/console/users`, `/bindings`, `/sessions`).
+//! Settings → Users (`/ui/settings/users`, system-admin; package P3):
+//! built-in accounts and their system role (`user`, `auditor`,
+//! `system-admin`), the servers each user is assigned to with a server role
+//! (`viewer`, `editor`, `admin`: role bindings), and live console sessions.
+//! Every action goes through [`ConsoleAuth`] — the same rules as the admin
+//! REST API (`/admin/console/users`, `/bindings`, `/sessions`) — and is
+//! audited there.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,7 +15,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use helios_admin_auth::console::{ConsoleAuth, ConsoleError, NewUser, Resolved, UserPatch};
-use helios_endpoints::console::{ConsoleAuthMode, ConsoleRole, RoleBinding};
+use helios_endpoints::console::{ConsoleAuthMode, ConsoleRole, RoleBinding, SystemRole};
 
 use crate::account::{error_text, via_label};
 use crate::csrf::CsrfField;
@@ -26,6 +29,8 @@ pub(crate) struct UserRow {
     pub(crate) disabled: bool,
     pub(crate) revision: u64,
     pub(crate) last_login: String,
+    /// The servers the account is assigned to (`endpoint (role)`).
+    pub(crate) access: Vec<(String, String)>,
 }
 
 pub(crate) struct SessionRow {
@@ -49,6 +54,10 @@ struct UsersPage {
     users: Vec<UserRow>,
     bindings: Vec<RoleBinding>,
     bindings_error: Option<String>,
+    /// What a binding can name: the endpoints, then the terminology scope.
+    binding_targets: Vec<helios_ui_chrome::ds::Opt>,
+    /// The built-in accounts, as binding subjects (`local:{username}`).
+    binding_subjects: Vec<helios_ui_chrome::ds::Opt>,
     sessions: Vec<SessionRow>,
     local_mode: bool,
     min_password_length: u8,
@@ -136,13 +145,31 @@ impl UsersPage {
         }
     }
 
+    /// Server roles (a binding on one endpoint).
     fn role_options(&self, selected: &str) -> Vec<helios_ui_chrome::ds::Opt> {
-        ["viewer", "editor", "admin"]
+        [ConsoleRole::Viewer, ConsoleRole::Editor, ConsoleRole::Admin]
             .iter()
             .map(|r| {
-                helios_ui_chrome::ds::Opt::new(*r, self.role_label(r)).selected(*r == selected)
+                helios_ui_chrome::ds::Opt::new(r.as_str(), self.role_label(r.as_str()))
+                    .selected(r.as_str() == selected)
             })
             .collect()
+    }
+
+    /// System roles (an account).
+    fn system_role_options(&self, selected: &str) -> Vec<helios_ui_chrome::ds::Opt> {
+        SystemRole::ALL
+            .iter()
+            .map(|r| {
+                helios_ui_chrome::ds::Opt::new(r.as_str(), self.role_label(r.as_str()))
+                    .selected(r.as_str() == selected)
+            })
+            .collect()
+    }
+
+    /// The subject datalist's id-safe options.
+    fn subject_options(&self) -> &[helios_ui_chrome::ds::Opt] {
+        &self.binding_subjects
     }
 }
 
@@ -192,6 +219,47 @@ async fn render(
             role,
         }));
     }
+    // Binding targets: the endpoints that exist (names are what bindings
+    // store), then the terminology scope when the section is installed.
+    let mut binding_targets: Vec<helios_ui_chrome::ds::Opt> = ctx
+        .state
+        .manager
+        .as_ref()
+        .map(|m| {
+            m.registry
+                .snapshot()
+                .endpoints()
+                .iter()
+                .map(|e| {
+                    helios_ui_chrome::ds::Opt::new(
+                        e.name(),
+                        format!("{} ({})", e.spec.display_name, e.name()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if crate::terminology_console::scope_bindings().is_some() {
+        binding_targets.push(helios_ui_chrome::ds::Opt::new(
+            crate::terminology_console::TERMINOLOGY_SCOPE,
+            i18n.t("console-bindings-terminology"),
+        ));
+    }
+    let binding_subjects: Vec<helios_ui_chrome::ds::Opt> = users
+        .iter()
+        .map(|u| {
+            let subject = format!("local:{}", u.username);
+            helios_ui_chrome::ds::Opt::new(subject.clone(), subject)
+        })
+        .collect();
+    let access_of = |username: &str| -> Vec<(String, String)> {
+        let subject = format!("local:{username}");
+        bindings
+            .iter()
+            .filter(|b| b.subject == subject)
+            .map(|b| (b.endpoint.clone(), b.role.as_str().to_string()))
+            .collect()
+    };
     let current = ctx.resolved.as_ref().map(|r| r.key.clone());
     let sessions = match c.list_sessions().await {
         Ok(list) => list
@@ -260,6 +328,7 @@ async fn render(
         users: users
             .into_iter()
             .map(|u| UserRow {
+                access: access_of(&u.username),
                 display: u.display_name.clone().unwrap_or_default(),
                 role: u.role.as_str().into(),
                 disabled: u.disabled,
@@ -274,6 +343,8 @@ async fn render(
             .collect(),
         bindings,
         bindings_error,
+        binding_targets,
+        binding_subjects,
         sessions,
         local_mode: c.mode() == ConsoleAuthMode::Local,
         min_password_length: c.settings().local.min_password_length,
@@ -315,6 +386,14 @@ macro_rules! ctx {
             filter: ListFilter::default(),
         }
     }};
+}
+
+/// A role value the form should never send (a forged or stale form).
+fn unknown_role() -> ConsoleError {
+    ConsoleError::Invalid(vec![helios_admin_auth::console::settings::SettingsError {
+        field: "role",
+        message: "unknown role (system roles: user, auditor, system-admin)".into(),
+    }])
 }
 
 fn form(body: &[u8]) -> HashMap<String, String> {
@@ -377,7 +456,16 @@ pub(crate) async fn create(
         username: f.get("username").cloned().unwrap_or_default(),
         display_name: f.get("displayName").cloned(),
         email: f.get("email").cloned(),
-        role: f.get("role").and_then(|r| ConsoleRole::parse(r)),
+        role: match f.get("role") {
+            // An unknown value is refused, not silently replaced.
+            Some(r) => match SystemRole::parse(r) {
+                Some(role) => Some(role),
+                None => {
+                    return outcome(&ctx, Err(unknown_role()), None).await;
+                }
+            },
+            None => None,
+        },
         password: f.get("password").cloned().filter(|p| !p.is_empty()),
     };
     match ctx.console.create_user(&actor(&ctx), new).await {
@@ -402,8 +490,17 @@ pub(crate) async fn update(
     let ctx = ctx!(state, locale, rv, rt, console, resolved, csrf);
     let f = form(&body);
     let revision = f.get("revision").and_then(|r| r.parse().ok()).unwrap_or(0);
+    let role = match f.get("role") {
+        Some(r) => match SystemRole::parse(r) {
+            Some(role) => Some(role),
+            None => {
+                return outcome(&ctx, Err(unknown_role()), None).await;
+            }
+        },
+        None => None,
+    };
     let patch = UserPatch {
-        role: f.get("role").and_then(|r| ConsoleRole::parse(r)),
+        role,
         disabled: Some(f.get("disabled").is_some_and(|v| v == "true")),
         ..Default::default()
     };

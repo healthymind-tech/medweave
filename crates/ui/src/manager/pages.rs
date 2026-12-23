@@ -113,11 +113,23 @@ pub(crate) struct EpHeader {
     pub tenant: String,
     pub updated: String,
     pub updated_by: String,
+    /// The immutable group code (identity-provider groups refer to it).
+    pub code: String,
+    /// The FHIR API checks no credential (auth `off`, or inherited while
+    /// the server's auth is off): console roles do not protect it.
+    pub auth_off: bool,
+    /// The requester administers the server: duplicate and delete are
+    /// offered (a server admin manages the endpoint, never creates or
+    /// deletes one).
+    pub system_admin: bool,
 }
 
 impl EpHeader {
     pub(super) fn new(e: &Endpoint, server_base: &str, env: &EnvDefaults) -> Self {
         Self {
+            code: e.code().to_string(),
+            auth_off: e.spec.auth.as_ref().map_or(env.auth_mode, |a| a.mode) == AuthMode::Off,
+            system_admin: false,
             name: e.name().to_string(),
             display_name: e.spec.display_name.clone(),
             description: e.spec.description.clone().unwrap_or_default(),
@@ -142,6 +154,11 @@ pub(super) struct Ctx {
     pub(super) status: Status,
     pub(super) i18n: I18n,
     pub(super) role: ConsoleRole,
+    /// The requester administers the server (system-admin, or the
+    /// administrator without console sign-in).
+    pub(super) system_admin: bool,
+    /// The endpoints the requester may see (`None`: all).
+    pub(super) visible: Option<std::collections::BTreeSet<String>>,
     pub(super) runtime: Arc<ManagerRuntime>,
     pub(super) env: EnvDefaults,
     pub(super) server_base: String,
@@ -157,6 +174,8 @@ pub(super) fn ctx(
         status: current_status(state, rv.0, rt),
         i18n: I18n::new(locale),
         role: rt.role,
+        system_admin: rt.nav.roles.system == helios_endpoints::SystemRole::SystemAdmin,
+        visible: rt.nav.visible.clone(),
         runtime: runtime(state).clone(),
         env: env_defaults(),
         server_base: state.public_base_url.clone(),
@@ -164,8 +183,75 @@ pub(super) fn ctx(
 }
 
 impl Ctx {
+    /// Admin on the endpoint in scope (its settings, status, packages).
     pub(super) fn can_admin(&self) -> bool {
         self.role >= ConsoleRole::Admin && self.runtime.backend.writable()
+    }
+
+    /// Server administration: create, duplicate and delete endpoints,
+    /// provisioning actions, leftover data.
+    pub(super) fn can_admin_server(&self) -> bool {
+        self.system_admin && self.runtime.backend.writable()
+    }
+
+    /// Whether the requester may know endpoint `name` exists.
+    pub(super) fn sees(&self, name: &str) -> bool {
+        self.visible.as_ref().is_none_or(|v| v.contains(name))
+    }
+
+    /// Whether the requester may know every endpoint.
+    pub(super) fn sees_all(&self) -> bool {
+        self.visible.is_none()
+    }
+
+    /// [`view::sync_rows`] with the endpoints this requester cannot see
+    /// left unnamed (a sync job names both of its ends).
+    pub(super) fn sync_rows(
+        &self,
+        name: &str,
+        jobs: &[super::backend::SyncJobView],
+    ) -> Vec<view::SyncRow> {
+        let mut rows = view::sync_rows(name, jobs);
+        if self.sees_all() {
+            return rows;
+        }
+        let hidden = |peer: &helios_endpoints::sync::SyncPeer| matches!(peer, helios_endpoints::sync::SyncPeer::Endpoint { name } if !self.sees(name));
+        for row in &mut rows {
+            if let Some(j) = jobs.iter().find(|j| j.job.id == row.id) {
+                if hidden(&j.job.spec.source) {
+                    row.source = self.i18n.t("mgr-hidden-endpoint");
+                }
+                if hidden(&j.job.spec.target) {
+                    row.target = self.i18n.t("mgr-hidden-endpoint");
+                }
+            }
+        }
+        rows
+    }
+
+    /// [`forms::notices`] without the names of endpoints this requester
+    /// cannot see (the shared-audience warning then names none).
+    pub(super) fn notices(&self, notices: Vec<forms::Notice>) -> Vec<forms::Notice> {
+        notices
+            .into_iter()
+            .map(|mut n| {
+                if !n.other.is_empty() && !self.sees(&n.other) {
+                    n.other = String::new();
+                    if n.key == "mgr-warn-shared-audience-named" {
+                        n.key = "mgr-warn-shared-audience";
+                    }
+                }
+                n
+            })
+            .collect()
+    }
+
+    /// The endpoint head, with what this requester may do.
+    pub(super) fn head(&self, e: &Endpoint) -> EpHeader {
+        EpHeader {
+            system_admin: self.can_admin_server(),
+            ..EpHeader::new(e, &self.server_base, &self.env)
+        }
     }
 }
 
@@ -463,11 +549,16 @@ pub(crate) async fn overview(
 ) -> Response {
     let c = ctx(&state, locale, rv, &rt);
     let backend = c.runtime.backend.clone();
-    let endpoints = match backend.list().await {
+    let all = match backend.list().await {
         Ok(list) => list,
         Err(e) => return unavailable(c, &e),
     };
-    let jobs = view::actionable_jobs(sync_jobs_of(&backend).await.unwrap_or_default(), &endpoints);
+    // Sync state names both ends of a job: worked out on every endpoint,
+    // shown on the visible ones only.
+    let jobs = view::actionable_jobs(sync_jobs_of(&backend).await.unwrap_or_default(), &all);
+    // Only the endpoints this requester holds a role on; the others do not
+    // exist for them (no card, no count, no health figure about them).
+    let endpoints: Vec<Endpoint> = all.into_iter().filter(|e| c.sees(e.name())).collect();
     let health = backend.health().await;
     // Counts and stats for every endpoint concurrently: one slow tenant must
     // not serialize the page.
@@ -487,9 +578,10 @@ pub(crate) async fn overview(
         let (counts, stats) = task.await.unwrap_or((None, None));
         let mut card = EndpointCard::new(e, &c.server_base, &c.env, counts, stats, &jobs, now);
         if e.spec.status == EndpointStatus::Provisioning {
-            card.provisioning = super::provisioning::view_of(e.name(), "card", c.can_admin())
-                .await
-                .map(|(_, v)| v);
+            card.provisioning =
+                super::provisioning::view_of(e.name(), "card", c.can_admin_server())
+                    .await
+                    .map(|(_, v)| v);
             if card.provisioning.is_some() {
                 // The bar says it; the copy job's "sync running" badge would repeat it.
                 card.sync = None;
@@ -531,8 +623,13 @@ pub(crate) async fn overview(
                 .t_arg("mgr-leftover-purge-failed", "tenant", t.clone())
         })
         .unwrap_or_default();
-    let leftovers = super::lifecycle::leftover_rows(backend.as_ref(), &c.i18n).await;
-    let can_admin = c.can_admin();
+    // Leftover data of deleted endpoints: server administration.
+    let leftovers = if c.system_admin {
+        super::lifecycle::leftover_rows(backend.as_ref(), &c.i18n).await
+    } else {
+        Vec::new()
+    };
+    let can_admin = c.can_admin_server();
     render(OverviewPage {
         status: c.status,
         i18n: c.i18n,
@@ -628,6 +725,48 @@ struct HomePage {
     reindex_pending: Option<helios_observability::dashboard::ReindexPending>,
     data_href: String,
     provisioning: Option<super::provisioning::ProvView>,
+    /// Who holds a role on the endpoint (system-admins see it).
+    access: Option<EndpointAccess>,
+}
+
+/// Who may use one endpoint: the accounts bound to it, besides the system
+/// roles that reach every endpoint.
+pub(crate) struct EndpointAccess {
+    /// `(subject, server role)`, by subject.
+    pub bindings: Vec<(String, &'static str)>,
+    /// Accounts with a server-wide role: `(username, system role)`.
+    pub server_wide: Vec<(String, &'static str)>,
+    /// The store could not be read.
+    pub error: bool,
+}
+
+/// The bindings on `endpoint` and the accounts whose system role reaches
+/// every endpoint (auditors read, system-admins administer).
+async fn endpoint_access(
+    console: &helios_admin_auth::console::ConsoleAuth,
+    endpoint: &str,
+) -> EndpointAccess {
+    let bindings = console.store().list_role_bindings().await;
+    let users = console.list_users().await;
+    let error = bindings.is_err() || users.is_err();
+    let mut bindings: Vec<(String, &'static str)> = bindings
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|b| b.endpoint == endpoint)
+        .map(|b| (b.subject, b.role.as_str()))
+        .collect();
+    bindings.sort();
+    let server_wide = users
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|u| !u.disabled && u.role >= helios_endpoints::SystemRole::Auditor)
+        .map(|u| (u.username, u.role.as_str()))
+        .collect();
+    EndpointAccess {
+        bindings,
+        server_wide,
+        error,
+    }
 }
 
 impl HomePage {
@@ -1088,12 +1227,18 @@ pub(crate) async fn home(
     locale: RequestLocale,
     rv: RequestVersion,
     rt: RequestTenant,
+    console: Option<axum::Extension<Arc<helios_admin_auth::console::ConsoleAuth>>>,
     Path(ep): Path<String>,
 ) -> Response {
     let c = ctx(&state, locale, rv, &rt);
     let (c, e) = match load(c, &ep).await {
         Ok(x) => x,
         Err(r) => return r,
+    };
+    // Who may use this endpoint (system-admins only: it names accounts).
+    let access = match (&console, c.system_admin) {
+        (Some(console), true) => Some(endpoint_access(&console.0, &ep).await),
+        _ => None,
     };
     let backend = c.runtime.backend.clone();
     let scope = scope_for(&rt, &c.runtime, &e);
@@ -1189,13 +1334,14 @@ pub(crate) async fn home(
         Err(_) => (Vec::new(), true),
     };
     let can_admin = c.can_admin();
-    let provisioning = super::provisioning::view_of(&ep, "page", can_admin)
+    let provisioning = super::provisioning::view_of(&ep, "page", c.can_admin_server())
         .await
         .filter(|(s, _)| super::provisioning::ProvView::worth_showing(s, Utc::now()))
         .map(|(_, v)| v);
     render(HomePage {
+        access,
         provisioning,
-        head: EpHeader::new(&e, &c.server_base, &c.env),
+        head: c.head(&e),
         resources: total_resources,
         // The same set as the total and the top types (G2-27).
         types: known.map(|_| available.len()),
@@ -1206,9 +1352,9 @@ pub(crate) async fn home(
         revisions,
         audit,
         audit_error,
-        sync_rows: view::sync_rows(&ep, &jobs),
+        sync_rows: c.sync_rows(&ep, &jobs),
         sync_available: sync_on(backend.as_ref()),
-        notices: forms::notices(&e.spec, &other_specs, c.env.auth_mode),
+        notices: c.notices(forms::notices(&e.spec, &other_specs, c.env.auth_mode)),
         reindex_pending: snap.as_ref().and_then(|s| s.reindex_pending),
         data_href: format!("/ui/e/{ep}/data"),
         can_admin,
@@ -1553,12 +1699,13 @@ async fn verify_before_save(
     if auth.mode == helios_endpoints::AuthMode::Off {
         return None;
     }
-    let report = c
+    let mut report = c
         .runtime
         .backend
         .verify_auth(endpoint, auth, None)
         .await
         .ok()?;
+    super::verify_pages::redact_report(&mut report, &c.i18n, |n| c.sees(n));
     if auth.jwks_url.as_deref().is_none_or(|u| u.trim().is_empty())
         && let Some(jwks) = report.suggestions.get("jwksUrl")
     {
@@ -1596,7 +1743,7 @@ fn section_response_full(
         StatusCode::OK
     };
     let mut response = render(SectionPage {
-        head: EpHeader::new(e, &c.server_base, &c.env),
+        head: c.head(e),
         section: section.slug(),
         v: FormValues::from_spec(spec).with_inherited(&c.env),
         errors,
@@ -1607,7 +1754,8 @@ fn section_response_full(
         conflict,
         revision: e.revision,
         // Each warning on the section it is about (UX-15), not on all four.
-        notices: forms::notices(spec, &other_specs, c.env.auth_mode)
+        notices: c
+            .notices(forms::notices(spec, &other_specs, c.env.auth_mode))
             .into_iter()
             .filter(|n| forms::warning_section(n.key) == section)
             .collect(),
@@ -1939,10 +2087,11 @@ pub(crate) async fn sync_page(
         sync_jobs_of(&c.runtime.backend).await.unwrap_or_default(),
         &live,
     );
-    let can_admin = c.can_admin();
+    // A new sync job is server administration (`/ui/sync/new`).
+    let can_admin = c.can_admin_server();
     render(SyncPage {
-        head: EpHeader::new(&e, &c.server_base, &c.env),
-        sync_rows: view::sync_rows(&ep, &jobs),
+        head: c.head(&e),
+        sync_rows: c.sync_rows(&ep, &jobs),
         available: sync_on(c.runtime.backend.as_ref()),
         can_admin,
         status: c.status,
@@ -2057,7 +2206,7 @@ pub(crate) async fn audit_page(
         href
     };
     render(AuditPage {
-        head: EpHeader::new(&e, &c.server_base, &c.env),
+        head: c.head(&e),
         more_href: link((count * 2).min(500), show_console, failed_only),
         has_more: fetched >= fetch && count < 500,
         all_href: link(count, show_console, false),
@@ -2120,7 +2269,7 @@ pub(crate) async fn history_page(
         Err(err) => (Vec::new(), format!("{err:?}")),
     };
     render(HistoryPage {
-        head: EpHeader::new(&e, &c.server_base, &c.env),
+        head: c.head(&e),
         rows,
         error,
         status: c.status,
@@ -2154,6 +2303,8 @@ pub(crate) struct NewValues {
     pub display_name: String,
     pub name: String,
     pub path: String,
+    /// The group code (empty: the name).
+    pub code: String,
     pub description: String,
     pub fhir_version: String,
     pub data_source: String,
@@ -2179,6 +2330,7 @@ impl NewValues {
             display_name: String::new(),
             name: String::new(),
             path: String::new(),
+            code: String::new(),
             description: String::new(),
             fhir_version: default_version.to_string(),
             data_source: "empty".into(),
@@ -2213,6 +2365,7 @@ impl NewValues {
         v.display_name = form.get("display_name").into();
         v.name = form.get("name").into();
         v.path = form.get("path").into();
+        v.code = form.get("code").into();
         v.description = form.get("description").into();
         if !form.get("fhir_version").is_empty() {
             v.fhir_version = form.get("fhir_version").into();
@@ -2485,7 +2638,7 @@ pub(crate) async fn new_page(
     Query(q): Query<NewQuery>,
 ) -> Response {
     let c = ctx(&state, locale, rv, &rt);
-    if !c.can_admin() {
+    if !c.can_admin_server() {
         return forbidden(c);
     }
     let mut nv = NewValues::empty(default_version_label(&state));
@@ -2505,7 +2658,7 @@ pub(crate) async fn create(
     body: Bytes,
 ) -> Response {
     let c = ctx(&state, locale, rv, &rt);
-    if !c.can_admin() {
+    if !c.can_admin_server() {
         return forbidden(c);
     }
     let mut form = Form::parse(&body);
@@ -2851,7 +3004,7 @@ pub(crate) async fn duplicate_page(
         Ok(x) => x,
         Err(r) => return r,
     };
-    let can_admin = c.can_admin();
+    let can_admin = c.can_admin_server();
     let base = if e.spec.is_default() {
         "default-copy".to_string()
     } else {
@@ -2867,7 +3020,7 @@ pub(crate) async fn duplicate_page(
         auth: false, // unchecked: a copied audience makes tokens interchangeable (G2-21)
         keep_in_sync: false,
         leftover: None,
-        head: EpHeader::new(&e, &c.server_base, &c.env),
+        head: c.head(&e),
         suggested_display: c
             .i18n
             .t_arg("mgr-copy-of", "name", e.spec.display_name.clone()),
@@ -2894,7 +3047,7 @@ pub(crate) async fn duplicate(
         Ok(x) => x,
         Err(r) => return r,
     };
-    if !c.can_admin() {
+    if !c.can_admin_server() {
         return forbidden(c);
     }
     let form = Form::parse(&body);
@@ -2979,7 +3132,7 @@ pub(crate) async fn duplicate(
         Ok(_) => FieldErrors::new(),
         Err(errs) => errs,
     };
-    let can_admin = c.can_admin();
+    let can_admin = c.can_admin_server();
     let data_choice = match form.get("duplicate_data") {
         v @ ("current" | "history") => v.to_string(),
         _ => "none".to_string(),
@@ -2990,7 +3143,7 @@ pub(crate) async fn duplicate(
         auth: form.checked("duplicate_auth"),
         keep_in_sync: form.checked("duplicate_keep_in_sync"),
         leftover,
-        head: EpHeader::new(&e, &c.server_base, &c.env),
+        head: c.head(&e),
         suggested: form.get("name").to_string(),
         suggested_display: form.get("display_name").to_string(),
         errors,
@@ -3059,7 +3212,7 @@ struct AboutPage {
     i18n: I18n,
     active_page: &'static str,
     licenses: &'static [License],
-    endpoints: usize,
+    endpoints: Option<usize>,
     default_version: &'static str,
 }
 
@@ -3068,10 +3221,22 @@ pub(crate) async fn about(
     locale: RequestLocale,
     rv: RequestVersion,
     rt: RequestTenant,
+    console: Option<axum::Extension<Arc<helios_admin_auth::console::ConsoleAuth>>>,
+    principal: Option<axum::Extension<helios_endpoints::ConsolePrincipal>>,
 ) -> Response {
+    // A public page: the count of the endpoints the visitor may see, none
+    // before console sign-in.
     let endpoints = match &state.manager {
-        Some(m) => m.registry.snapshot().endpoints().len(),
-        None => 1,
+        Some(_) if console.is_some() && principal.is_none() => None,
+        Some(m) => Some(
+            m.registry
+                .snapshot()
+                .endpoints()
+                .iter()
+                .filter(|e| rt.nav.sees(e.name()))
+                .count(),
+        ),
+        None => Some(1),
     };
     render(AboutPage {
         status: current_status(&state, rv.0, &rt),

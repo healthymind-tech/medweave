@@ -133,6 +133,29 @@
 {% endblock %}
 
 {% block after %}
+{% if let Some(a) = access %}
+{% let access_cols = [helios_ui_chrome::ds::Col::new(i18n.t("console-bindings-subject")), helios_ui_chrome::ds::Col::new(i18n.t("console-users-role"))] %}
+{% call ds::card(id="access", flush=true) %}
+  {% call ds::card_head(i18n.t("mgr-access-title"), i18n.t("mgr-access-lede"), id="access-title") %}
+    {% call ds::link_button(i18n.t("mgr-access-manage"), "/ui/settings/users#users-bindings", variant="ghost") %}{% endcall %}
+  {% endcall %}
+  {% if a.error %}{% call ds::card_body() %}{% call ds::alert("danger", "", i18n.t("mgr-access-error")) %}{% endcall %}{% endcall %}{% endif %}
+  {% call ds::table(access_cols, i18n.t("mgr-access-title"), true, true, a.bindings.is_empty() && a.server_wide.is_empty(), i18n.t("mgr-access-empty")) %}
+    {% for (subject, role) in a.bindings %}
+    <tr data-access-subject="{{ subject }}">
+      <td class="ds-mono" data-label="{{ i18n.t("console-bindings-subject") }}">{{ subject }}</td>
+      <td data-label="{{ i18n.t("console-users-role") }}">{% call ds::badge("accent", i18n.t(format!("mgr-role-{}", role).as_str())) %}{% endcall %}</td>
+    </tr>
+    {% endfor %}
+    {% for (user, role) in a.server_wide %}
+    <tr data-access-subject="local:{{ user }}">
+      <td class="ds-mono" data-label="{{ i18n.t("console-bindings-subject") }}">local:{{ user }}</td>
+      <td data-label="{{ i18n.t("console-users-role") }}">{% call ds::badge("muted", i18n.t(format!("mgr-role-{}", role).as_str())) %}{% endcall %} <span class="ds-cell-sub">{{ i18n.t("mgr-access-server-wide") }}</span></td>
+    </tr>
+    {% endfor %}
+  {% endcall %}
+{% endcall %}
+{% endif %}
 {% call ds::card(id="sync", flush=true) %}
   {% call ds::card_head(i18n.t("mgr-nav-sync"), id="sync-title") %}
     {% call ds::link_button(i18n.t("mgr-action-view-all"), format!("/ui/e/{}/sync", self.head.name), variant="ghost") %}{% endcall %}

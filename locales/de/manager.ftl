@@ -656,3 +656,20 @@ mgr-cs-status-active = Aktiv
 mgr-cs-status-disabled = Deaktiviert
 mgr-account-lede = Mit welchem Konto Sie angemeldet sind, Ihre Rolle je Endpunkt und Ihr Passwort.
 mgr-dash-stored-sub = im Mandanten dieses Endpunkts
+
+# Zweiachsige Rollen (Phase 1).
+mgr-role-user = Benutzer
+mgr-role-auditor = Prüfer
+mgr-role-system-admin = Systemadministrator
+mgr-auth-off-badge = FHIR-API offen
+mgr-auth-off-warning = Die FHIR-Authentifizierung ist aus: Jeder, der diesen Server erreicht, kann die Daten dieses Endpunkts lesen und schreiben. Konsolenrollen gelten nur für die Konsole.
+mgr-field-code = Code
+mgr-field-code-hint = Gruppencode: bei der Erstellung festgelegt, Gruppen des Identitätsanbieters verweisen darauf
+mgr-field-code-new-hint = Der Gruppencode, auf den Gruppen des Identitätsanbieters verweisen. Kleinbuchstaben, Ziffern und Bindestriche. Nach der Erstellung nicht änderbar; leer verwendet den Namen.
+mgr-hidden-endpoint = ein anderer Endpunkt
+mgr-access-title = Wer hat Zugriff
+mgr-access-lede = Diesem Endpunkt zugewiesene Konten und Konten, deren Systemrolle jeden Endpunkt erreicht.
+mgr-access-manage = Zuweisungen verwalten
+mgr-access-error = Der Kontospeicher konnte nicht gelesen werden; die Liste ist möglicherweise unvollständig.
+mgr-access-empty = Niemand ist diesem Endpunkt zugewiesen.
+mgr-access-server-wide = jeder Endpunkt

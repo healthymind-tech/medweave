@@ -729,15 +729,54 @@ async fn console_gate(console: Arc<ConsoleAuth>, request: Request, next: Next) -
     match console_guard::gate(&console, request).await {
         GateOutcome::Pass(request, info) => {
             let mut request = *request;
+            // A data request inherited from a page of an endpoint that does
+            // not exist (scope::dispatch): never served on another endpoint.
+            let missing = request
+                .extensions()
+                .get::<helios_admin_auth::console::access::MissingEndpoint>()
+                .is_some()
+                && matches!(
+                    helios_admin_auth::console::access::classify(
+                        request.method(),
+                        request.uri().path()
+                    ),
+                    Some(helios_admin_auth::console::access::Rule::Data(_))
+                );
+            if missing {
+                let principal = info.resolved.as_ref().map(|r| r.principal.clone());
+                return denied_dispatch(
+                    &console,
+                    headers,
+                    "kind=notfound",
+                    principal,
+                    info.resolved,
+                    htmx,
+                )
+                .await;
+            }
             if let Some(resolved) = &info.resolved {
                 stamp_session(&mut request, resolved);
             }
             next.run(request).await
         }
         GateOutcome::Forbidden { principal, need } => {
-            let query = format!("kind=role&need={}", need.as_str());
+            let query = format!("kind=role&need={need}");
             let resolved = console.resolve(&headers).await;
             denied_dispatch(&console, headers, &query, Some(principal), resolved, htmx).await
+        }
+        // An endpoint this user holds no role on: the page an unknown
+        // endpoint gets, so nothing tells the two apart.
+        GateOutcome::NotFound { principal, .. } => {
+            let resolved = console.resolve(&headers).await;
+            denied_dispatch(
+                &console,
+                headers,
+                "kind=notfound",
+                Some(principal),
+                resolved,
+                htmx,
+            )
+            .await
         }
         GateOutcome::Csrf(_) => {
             let resolved = console.resolve(&headers).await;
@@ -756,6 +795,15 @@ async fn denied_dispatch(
     resolved: Option<Resolved>,
     htmx: bool,
 ) -> Response {
+    let status = if query == "kind=notfound" {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::FORBIDDEN
+    };
+    if htmx && status == StatusCode::NOT_FOUND {
+        // Nothing to show in place of a fragment of a missing endpoint.
+        return no_store(StatusCode::NOT_FOUND.into_response());
+    }
     if htmx {
         // A fragment request cannot show a page; tell htmx to go there.
         let mut r = StatusCode::FORBIDDEN.into_response();
@@ -798,7 +846,7 @@ async fn denied_dispatch(
         Ok(r) => r,
         Err(never) => match never {},
     };
-    *response.status_mut() = StatusCode::FORBIDDEN;
+    *response.status_mut() = status;
     no_store(response)
 }
 
@@ -879,7 +927,20 @@ async fn denied(
     Query(q): Query<DeniedQuery>,
 ) -> Response {
     let i18n = I18n::new(locale);
+    let mut status = StatusCode::FORBIDDEN;
     let mut page = match q.kind.as_deref() {
+        Some("notfound") => {
+            status = StatusCode::NOT_FOUND;
+            let mut p = ConsoleMessagePage::new(
+                i18n,
+                Some(&headers),
+                "warn",
+                i18n.t("console-notfound-title"),
+                i18n.t("console-notfound-text"),
+            );
+            p.back_label = i18n.t("auth-back-to-console");
+            p
+        }
         Some("csrf") => {
             let mut p = ConsoleMessagePage::new(
                 i18n,
@@ -901,8 +962,23 @@ async fn denied(
                 // line instead of a role demand the reader may already
                 // meet (G1-38).
                 match q.need {
-                    Some(need) => i18n.t_arg("console-forbidden-text", "role", need),
-                    None => i18n.t("console-forbidden-direct"),
+                    // Only the known role names are looked up (the query is
+                    // the visitor's to edit); anything else reads neutrally.
+                    Some(need)
+                        if [
+                            "user",
+                            "auditor",
+                            "system-admin",
+                            "viewer",
+                            "editor",
+                            "admin",
+                        ]
+                        .contains(&need.as_str()) =>
+                    {
+                        let label = i18n.t(&format!("mgr-role-{need}"));
+                        i18n.t_arg("console-forbidden-text", "role", label)
+                    }
+                    _ => i18n.t("console-forbidden-direct"),
                 },
             );
             p.hint = resolved.as_ref().map(|r| {
@@ -911,7 +987,7 @@ async fn denied(
                     "user",
                     r.principal.display_name.clone(),
                     "role",
-                    r.principal.role.as_str(),
+                    i18n.t(&format!("mgr-role-{}", r.principal.role.as_str())),
                 )
             });
             p.back_label = i18n.t("auth-back-to-console");
@@ -921,7 +997,7 @@ async fn denied(
     page.back_href = Some("/ui".into());
     page.show_sign_out = resolved.is_some();
     page.csrf_html = csrf.html();
-    message_page(StatusCode::FORBIDDEN, page)
+    message_page(status, page)
 }
 
 /// `GET /ui/logout` — the sign-out confirmation (a sign-out is a `POST`;
@@ -1749,7 +1825,7 @@ mod console_tests {
     use helios_admin_auth::console::access::{Requirement, requirement};
     use helios_admin_auth::console::testing::{env, runtime, session};
     use helios_admin_auth::console::{ConsoleAuth, ConsoleOptions, NewUser};
-    use helios_endpoints::console::{ConsoleRole, ConsoleVia};
+    use helios_endpoints::console::{ConsoleVia, SystemRole};
     use tower::ServiceExt;
 
     const BG: &str = "break-glass-password-1";
@@ -1858,34 +1934,67 @@ mod console_tests {
         (pairs.join("; "), csrf)
     }
 
-    /// Every concrete `/ui` route registered in `lib.rs` (and the console's
-    /// own), path parameters filled with `x`.
+    /// Every concrete `/ui` route registered anywhere in the console's
+    /// sources (`crates/ui/src/**` and the hfs wiring in
+    /// `crates/hfs/src/**`), path parameters filled with `x`. Read from disk
+    /// so a route added in any module is covered without editing this list.
     fn all_ui_routes() -> Vec<String> {
-        let mut src = String::from(include_str!("lib.rs"));
-        src.push_str(include_str!("login.rs"));
-        let mut routes: Vec<String> = Vec::new();
-        for (i, _) in src.match_indices(".route(") {
-            let rest = &src[i + 7..];
-            let rest = rest.trim_start();
-            let Some(rest) = rest.strip_prefix('"') else {
-                continue;
+        ui_routes(true)
+    }
+
+    /// The routes the test app mounts (this crate's own).
+    fn mounted_ui_routes() -> Vec<String> {
+        ui_routes(false)
+    }
+
+    fn ui_routes(with_hfs: bool) -> Vec<String> {
+        fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
             };
-            let Some(end) = rest.find('"') else { continue };
-            let path = &rest[..end];
-            if !path.starts_with("/ui") {
-                continue;
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    rs_files(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
             }
-            let filled: String = path
-                .split('/')
-                .map(|seg| if seg.starts_with('{') { "x" } else { seg })
-                .collect::<Vec<_>>()
-                .join("/");
-            if !routes.contains(&filled) {
-                routes.push(filled);
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rs_files(&root.join("src"), &mut files);
+        if with_hfs {
+            rs_files(&root.join("../hfs/src"), &mut files);
+        }
+        assert!(files.len() > 20, "sources not found under {root:?}");
+        let mut routes: Vec<String> = Vec::new();
+        for file in files {
+            let src = std::fs::read_to_string(&file).unwrap_or_default();
+            for (i, _) in src.match_indices(".route(") {
+                let rest = src[i + 7..].trim_start();
+                let Some(rest) = rest.strip_prefix('"') else {
+                    continue;
+                };
+                let Some(end) = rest.find('"') else { continue };
+                let path = &rest[..end];
+                if !path.starts_with("/ui") {
+                    continue;
+                }
+                let filled: String = path
+                    .split('/')
+                    .map(|seg| if seg.starts_with('{') { "x" } else { seg })
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if !routes.contains(&filled) {
+                    routes.push(filled);
+                }
             }
         }
         for p in ["/ui/admin/login", "/ui/admin/logout"] {
-            routes.push(p.into());
+            if !routes.iter().any(|r| r == p) {
+                routes.push(p.into());
+            }
         }
         routes
     }
@@ -1899,26 +2008,63 @@ mod console_tests {
         r.status == StatusCode::FORBIDDEN && r.body.contains("console-message")
     }
 
+    fn console_not_found(r: &Reply) -> bool {
+        r.status == StatusCode::NOT_FOUND && r.body.contains("console-message")
+    }
+
     #[test]
     fn route_inventory_is_complete_enough() {
         let routes = all_ui_routes();
-        assert!(routes.len() > 60, "{}", routes.len());
+        assert!(routes.len() > 120, "{}", routes.len());
         for p in [
             "/ui",
             "/ui/resources",
             "/ui/packages",
             "/ui/settings/users",
             "/ui/login/local",
+            "/ui/e/x/x",
+            "/ui/e/x/delete",
+            "/ui/sync",
+            "/ui/activity",
         ] {
             assert!(routes.iter().any(|r| r == p), "{p}");
         }
     }
 
+    /// Every registered `/ui` route matches an explicit access rule: a new
+    /// route that matches none falls to the closed default (system-admin)
+    /// and fails here until it is classified in
+    /// `helios_admin_auth::console::access`.
+    #[test]
+    fn every_registered_ui_route_has_an_explicit_access_rule() {
+        use helios_admin_auth::console::access::{Rule, classify};
+        let mut missing = Vec::new();
+        for path in all_ui_routes() {
+            // The console's catch-all (unknown pages answer 404).
+            if path == "/ui/x" && !all_ui_routes().contains(&"/ui/x".to_string()) {
+                continue;
+            }
+            for method in [Method::GET, Method::POST, Method::PUT, Method::DELETE] {
+                if classify(&method, &path) == Some(Rule::Unclassified) {
+                    missing.push(format!("{method} {path}"));
+                }
+            }
+        }
+        // `/ui/{*rest}` (the not-found page) is the one route with no rule.
+        missing.retain(|m| !m.ends_with(" /ui/x"));
+        assert!(
+            missing.is_empty(),
+            "routes without an access rule (add them to console::access): {missing:#?}"
+        );
+    }
+
     /// The gate matrix: every route × GET (and POST for the writing ones) ×
-    /// {anonymous, viewer, editor, admin} × {none, local, oidc}.
+    /// {anonymous, user (no assignment), auditor, system-admin} × {none,
+    /// local, oidc}. An endpoint the principal holds no role on is a 404
+    /// (as an unknown endpoint), never a 403.
     #[tokio::test(flavor = "multi_thread")]
     async fn every_ui_route_is_gated_by_role_in_every_mode() {
-        let routes = all_ui_routes();
+        let routes = mounted_ui_routes();
         for mode in ["none", "local", "oidc"] {
             let mut pairs = vec![("HFS_CONSOLE_AUTH_MODE", mode)];
             if mode == "oidc" {
@@ -1933,11 +2079,11 @@ mod console_tests {
                 "oidc" => ConsoleVia::Oidc,
                 _ => ConsoleVia::BreakGlass,
             };
-            let mut principals: Vec<(&str, Option<ConsoleRole>, String, String)> =
+            let mut principals: Vec<(&str, Option<SystemRole>, String, String)> =
                 vec![("anonymous", None, String::new(), String::new())];
-            for role in [ConsoleRole::Viewer, ConsoleRole::Editor, ConsoleRole::Admin] {
+            for role in SystemRole::ALL {
                 // In mode none only the break-glass administrator signs in.
-                if mode == "none" && role != ConsoleRole::Admin {
+                if mode == "none" && role != SystemRole::SystemAdmin {
                     continue;
                 }
                 let user_id = if via == ConsoleVia::Local {
@@ -1955,7 +2101,6 @@ mod console_tests {
                         .unwrap();
                     let mut u2 = u.clone();
                     u2.must_change_password = false;
-                    u2.password_hash = None;
                     let u2 = rt.store().update_user(u2, u.revision).await.unwrap();
                     Some(u2.id)
                 } else {
@@ -1984,11 +2129,18 @@ mod console_tests {
                     }
                     for (who, role, cookie, csrf) in &principals {
                         let effective = role.or(anonymous_role);
-                        let allowed = match &req {
-                            Requirement::Public => true,
-                            Requirement::SignedIn => role.is_some(),
-                            Requirement::Role(r) | Requirement::EndpointRole(_, r) => {
-                                effective.is_some_and(|e| e >= *r)
+                        // `None`: refused as not found (no role there).
+                        let allowed: Option<bool> = match &req {
+                            Requirement::Public => Some(true),
+                            Requirement::SignedIn => Some(role.is_some()),
+                            Requirement::Console => Some(effective.is_some()),
+                            Requirement::System(r) => Some(effective.is_some_and(|e| e >= *r)),
+                            Requirement::EndpointRole(_, r) => {
+                                match effective.and_then(|e| e.implied_server_role()) {
+                                    Some(have) => Some(have >= *r),
+                                    None if role.is_some() => None,
+                                    None => Some(false),
+                                }
                             }
                         };
                         let r = call(&app, method.clone(), path, cookie, csrf, None).await;
@@ -1996,18 +2148,24 @@ mod console_tests {
                             "mode={mode} who={who} {method} {path} -> {} {}",
                             r.status, r.location
                         );
-                        if allowed {
-                            assert!(
-                                !signed_in_redirect(&r) && !console_forbidden(&r),
+                        match allowed {
+                            Some(true) => assert!(
+                                !signed_in_redirect(&r)
+                                    && !console_forbidden(&r)
+                                    && !console_not_found(&r),
                                 "allowed but refused: {ctx}"
-                            );
-                        } else if role.is_none() {
-                            assert!(
+                            ),
+                            _ if role.is_none() => assert!(
                                 signed_in_redirect(&r),
                                 "anonymous not sent to sign-in: {ctx}"
-                            );
-                        } else {
-                            assert!(console_forbidden(&r), "role too low not refused: {ctx}");
+                            ),
+                            Some(false) => {
+                                assert!(console_forbidden(&r), "role too low not refused: {ctx}")
+                            }
+                            None => assert!(
+                                console_not_found(&r),
+                                "unassigned endpoint not answered 404: {ctx}"
+                            ),
                         }
                     }
                 }
@@ -2081,7 +2239,7 @@ mod console_tests {
             "/ui/settings/users",
             &cookie,
             "",
-            Some(&format!("_csrf={csrf}&username=ed&role=editor")),
+            Some(&format!("_csrf={csrf}&username=ed&role=user")),
         )
         .await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
@@ -2130,7 +2288,7 @@ mod console_tests {
                 "t",
                 NewUser {
                     username: "newbie".into(),
-                    role: Some(ConsoleRole::Viewer),
+                    role: Some(SystemRole::Auditor),
                     ..Default::default()
                 },
             )
@@ -2276,7 +2434,7 @@ mod console_tests {
     }
 
     /// A live local-account session (`via` local needs an existing user).
-    async fn local_session(rt: &ConsoleAuth, name: &str, role: ConsoleRole) -> (String, String) {
+    async fn local_session(rt: &ConsoleAuth, name: &str, role: SystemRole) -> (String, String) {
         let (u, _) = rt
             .create_user(
                 "t",
@@ -2442,7 +2600,7 @@ mod console_tests {
         )
         .await;
         assert!(r.body.contains(r#"data-theme="dark""#), "{}", r.body);
-        let (cookie, _) = local_session(&rt, "viewer-1", ConsoleRole::Viewer).await;
+        let (cookie, _) = local_session(&rt, "viewer-1", SystemRole::Auditor).await;
         let r = call_h(
             &app,
             "/ui/settings/users",
@@ -2519,7 +2677,7 @@ mod console_tests {
         )
         .await;
         let app = app(rt.clone());
-        local_session(&rt, "bob", ConsoleRole::Viewer).await;
+        local_session(&rt, "bob", SystemRole::Auditor).await;
         let mut last = None;
         for _ in 0..4 {
             last = Some(
@@ -2577,12 +2735,17 @@ mod console_tests {
     async fn message_pages_role_csrf_callback_failure_and_no_access() {
         let (rt, _) = runtime(env(&[("HFS_CONSOLE_AUTH_MODE", "local")]), Some(BG), opts()).await;
         let app = app(rt.clone());
-        let (cookie, _) = local_session(&rt, "viewer-1", ConsoleRole::Viewer).await;
+        let (cookie, _) = local_session(&rt, "viewer-1", SystemRole::Auditor).await;
         let r = call(&app, Method::GET, "/ui/settings/users", &cookie, "", None).await;
         assert!(console_forbidden(&r));
         assert_standalone(&r.body);
         assert!(r.body.contains("auth-status--lock"));
-        assert!(r.body.contains("This page needs the admin role"));
+        assert!(
+            r.body
+                .contains("This page needs the System administrator role"),
+            "{}",
+            r.body
+        );
         assert!(
             r.body.contains("You are signed in as viewer-1"),
             "{}",
@@ -2647,7 +2810,7 @@ mod console_tests {
     async fn sign_out_confirmation_page() {
         let (rt, _) = runtime(env(&[("HFS_CONSOLE_AUTH_MODE", "local")]), Some(BG), opts()).await;
         let app = app(rt.clone());
-        let (cookie, csrf) = local_session(&rt, "ops", ConsoleRole::Admin).await;
+        let (cookie, csrf) = local_session(&rt, "ops", SystemRole::SystemAdmin).await;
         let r = call(&app, Method::GET, "/ui/logout", &cookie, "", None).await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
         assert_standalone(&r.body);
@@ -2681,7 +2844,7 @@ mod console_tests {
                 "t",
                 NewUser {
                     username: "newbie".into(),
-                    role: Some(ConsoleRole::Editor),
+                    role: Some(SystemRole::User),
                     ..Default::default()
                 },
             )

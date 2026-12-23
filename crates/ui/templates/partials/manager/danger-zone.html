@@ -20,6 +20,7 @@
       {% endif %}
     </form>
   </div>
+  {% if head.system_admin %}
   <div class="ds-danger-row">
     <div class="ds-danger-row__text">
       <h3 class="ds-danger-row__title">{{ i18n.t("mgr-action-delete") }}</h3>
@@ -27,4 +28,5 @@
     </div>
     <a class="ds-btn ds-btn--danger" href="/ui/e/{{ head.name }}/delete" hx-boost="false" data-dialog-href aria-haspopup="dialog">{% call ui::icon("trash") %}{% endcall %}<span>{{ i18n.t("mgr-action-delete") }}…</span></a>
   </div>
+  {% endif %}
 {% endcall %}

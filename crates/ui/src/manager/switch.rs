@@ -552,18 +552,18 @@ mod tests {
     }
 
     use super::*;
-    use helios_endpoints::ConsoleRole;
+    use helios_endpoints::SystemRole;
 
-    fn pages(ep: &str, role: ConsoleRole) -> Vec<Reachable> {
+    fn pages(ep: &str, role: SystemRole) -> Vec<Reachable> {
         reachable(&super::super::nav::build(
             Some(ep),
-            super::super::nav::NavRoles::uniform(role),
+            super::super::nav::NavRoles::of_system(role),
         ))
     }
 
     #[test]
     fn the_same_list_page_keeps_its_endpoint_independent_query() {
-        let p = pages("b", ConsoleRole::Admin);
+        let p = pages("b", SystemRole::SystemAdmin);
         let m = map_route("/ui/e/a/data/resources?type=Patient&q=smith", "b", &p);
         assert_eq!(m.href, "/ui/e/b/data/resources?type=Patient&q=smith");
         assert!(!m.fell_back);
@@ -574,7 +574,7 @@ mod tests {
 
     #[test]
     fn a_resource_stays_open_where_it_exists_and_opens_its_list_where_not() {
-        let p = pages("b", ConsoleRole::Admin);
+        let p = pages("b", SystemRole::SystemAdmin);
         let m = map_route("/ui/e/a/data/editor?type=Patient&id=123", "b", &p);
         assert_eq!(m.href, "/ui/e/b/data/editor?type=Patient&id=123");
         let check = m.resource.clone().unwrap();
@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn the_resources_query_is_checked_for_the_resource_it_names() {
-        let p = pages("b", ConsoleRole::Admin);
+        let p = pages("b", SystemRole::SystemAdmin);
         // A search keeps its query; only the type is checked.
         let m = map_route(
             "/ui/e/a/data/resources?type=Observation&url=%2FObservation%3Fstatus%3Dfinal",
@@ -663,7 +663,7 @@ mod tests {
 
     #[test]
     fn a_type_with_no_data_opens_its_empty_list_and_an_unsupported_one_the_overview() {
-        let p = pages("b", ConsoleRole::Admin);
+        let p = pages("b", SystemRole::SystemAdmin);
         let m = map_route("/ui/e/a/data/resources?type=Medication", "b", &p);
         assert_eq!(
             settle(m.clone(), Some(Verdict::Empty)),
@@ -697,7 +697,7 @@ mod tests {
     /// endpoint the operator came from.
     #[test]
     fn an_old_unscoped_data_address_maps_to_the_target_endpoint() {
-        let p = pages("b", ConsoleRole::Admin);
+        let p = pages("b", SystemRole::SystemAdmin);
         let m = map_route("/ui/resources?type=NamingSystem", "b", &p);
         assert_eq!(m.href, "/ui/e/b/data/resources?type=NamingSystem");
         assert_eq!(
@@ -720,7 +720,7 @@ mod tests {
 
     #[test]
     fn ids_of_other_pages_are_dropped_for_their_list() {
-        let p = pages("b", ConsoleRole::Admin);
+        let p = pages("b", SystemRole::SystemAdmin);
         for (from, to) in [
             (
                 "/ui/e/a/data/validation-scan?scan=abc&type=Patient",
@@ -742,7 +742,7 @@ mod tests {
 
     #[test]
     fn a_page_the_target_lacks_falls_back_to_its_nearest_parent() {
-        let p = pages("b", ConsoleRole::Admin);
+        let p = pages("b", SystemRole::SystemAdmin);
         let m = map_route("/ui/e/a/no-such-section/deeper", "b", &p);
         assert_eq!(m.href, "/ui/e/b");
         assert!(m.fell_back);
@@ -752,7 +752,7 @@ mod tests {
     fn a_page_the_role_cannot_open_falls_back() {
         // What a viewer reaches on `b`: the sidebar without the admin-only
         // pages (modelled here: everything but Security).
-        let viewer: Vec<Reachable> = pages("b", ConsoleRole::Admin)
+        let viewer: Vec<Reachable> = pages("b", SystemRole::SystemAdmin)
             .into_iter()
             .filter(|r| !r.prefix.ends_with("/security"))
             .collect();
@@ -771,7 +771,7 @@ mod tests {
 
     #[test]
     fn pages_outside_an_endpoint_stay_put() {
-        let p = pages("b", ConsoleRole::Admin);
+        let p = pages("b", SystemRole::SystemAdmin);
         assert_eq!(
             map_route("/ui/terminology/code-systems?name=x", "b", &p).href,
             "/ui/terminology/code-systems?name=x"

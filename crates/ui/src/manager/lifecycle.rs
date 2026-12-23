@@ -165,12 +165,12 @@ pub(crate) async fn delete_page(
         Ok(x) => x,
         Err(r) => return r,
     };
-    if !locked_key(&c, &e).is_empty() || e.spec.is_default() || !c.can_admin() {
+    if !locked_key(&c, &e).is_empty() || e.spec.is_default() || !c.can_admin_server() {
         return forbidden(c);
     }
     let usage = c.runtime.backend.tenant_usage(&ep).await;
     let d = DeleteView::new(&e, usage, None);
-    let head = EpHeader::new(&e, &c.server_base, &c.env);
+    let head = c.head(&e);
     if hx {
         return render(DeleteFragment {
             status: c.status,
@@ -217,7 +217,7 @@ pub(crate) async fn delete(
         Ok(x) => x,
         Err(r) => return r,
     };
-    if !locked_key(&c, &e).is_empty() || e.spec.is_default() || !c.can_admin() {
+    if !locked_key(&c, &e).is_empty() || e.spec.is_default() || !c.can_admin_server() {
         return forbidden(c);
     }
     let backend = c.runtime.backend.clone();
@@ -274,7 +274,7 @@ pub(crate) async fn delete(
             }
         }
     }
-    let head = EpHeader::new(&e, &c.server_base, &c.env);
+    let head = c.head(&e);
     let mut r = render(DeletePage {
         status: c.status,
         i18n: c.i18n,
@@ -347,7 +347,7 @@ pub(crate) async fn purge_leftover(
     axum::Form(form): axum::Form<PurgeForm>,
 ) -> Response {
     let c = ctx(&state, locale, rv, &rt);
-    if !c.can_admin() {
+    if !c.can_admin_server() {
         return forbidden(c);
     }
     if form.confirm.trim() != tenant {
