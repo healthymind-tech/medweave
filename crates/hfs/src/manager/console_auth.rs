@@ -162,6 +162,11 @@ async fn build_runtime(
                 .unwrap_or(10_000),
         ),
         persistent: false,
+        store_outage_grace: std::env::var("HFS_CONSOLE_STORE_OUTAGE_GRACE_SECONDS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .map(Duration::from_secs)
+            .unwrap_or(helios_admin_auth::console::STORE_OUTAGE_GRACE),
     };
 
     #[cfg(feature = "postgres")]
@@ -206,9 +211,18 @@ async fn build_runtime(
         public_url = %origin,
         "console sign-in: memory stores (settings, accounts and sessions last until restart)"
     );
+    // Bindings follow the endpoint registry (as the PostgreSQL store's
+    // follow `hfs_endpoints`): unknown or deleted endpoints are refused, a
+    // deleted endpoint's bindings go with it.
+    let accounts = match crate::idp::REGISTRY.get() {
+        Some(registry) => MemoryConsoleStore::with_directory(Arc::new(
+            helios_admin_auth::console::memory::RegistryDirectory(Arc::clone(registry)),
+        )),
+        None => MemoryConsoleStore::new(),
+    };
     Ok(ConsoleAuth::new(
         env,
-        Arc::new(MemoryConsoleStore::new()),
+        Arc::new(accounts),
         Arc::new(MemorySessionStore::default()),
         Arc::new(helios_admin_auth::store::testing::MemoryStore::default()),
         break_glass,
@@ -299,26 +313,26 @@ pub fn layer(app: axum::Router, console: Option<&Arc<ConsoleAuth>>) -> axum::Rou
 
 /// Console actions as FHIR `AuditEvent`s (design §5.2): same shape as the
 /// endpoint admin API's events (DICOM 110100 "Application Activity", agent =
-/// the console subject with a `via` detail), recorded in the **default**
-/// tenant; `entity.what` is the object (`ConsoleUser/{name}`,
+/// the console subject with a `via` detail), recorded in the administration
+/// trail's tenant ([`helios_audit::ADMIN_AUDIT_TENANT`]); `entity.what` is the object (`ConsoleUser/{name}`,
 /// `Endpoint/{name}` for role bindings, `ConsoleSettings/console`).
 pub struct ConsoleAudit {
     sink: Arc<dyn helios_audit::AuditSink>,
     source: String,
-    default_tenant: String,
 }
 
 impl ConsoleAudit {
-    /// Events into `sink`, observer `source`, tenant `default_tenant`.
+    /// Events into `sink`, observer `source`, in the administration trail.
+    /// `_default_tenant` is no longer used (console events used to land in
+    /// the default tenant, readable by its endpoint's viewers).
     pub fn new(
         sink: Arc<dyn helios_audit::AuditSink>,
         source: impl Into<String>,
-        default_tenant: impl Into<String>,
+        _default_tenant: impl Into<String>,
     ) -> Self {
         Self {
             sink,
             source: source.into(),
-            default_tenant: default_tenant.into(),
         }
     }
 
@@ -349,7 +363,9 @@ impl ConsoleAudit {
         for (k, v) in &event.details {
             b = b.detail(k, v.clone());
         }
-        b.tenant(self.default_tenant.clone()).build()
+        // The administration trail's tenant, never the default one (whose
+        // viewers would read every account, binding and endpoint name).
+        b.tenant(helios_audit::ADMIN_AUDIT_TENANT).build()
     }
 }
 
@@ -357,7 +373,9 @@ impl ConsoleAudit {
 impl helios_admin_auth::console::ConsoleAuditHook for ConsoleAudit {
     async fn record(&self, event: helios_admin_auth::console::ConsoleAuditEvent) {
         let built = self.build_event(&event);
-        self.sink.record_in(Some(&self.default_tenant), built).await;
+        self.sink
+            .record_in(Some(helios_audit::ADMIN_AUDIT_TENANT), built)
+            .await;
     }
 }
 
@@ -468,8 +486,43 @@ mod tests {
         }
     }
 
+    /// Console events land in the administration trail, never the default
+    /// tenant (whose endpoint viewers would read accounts and bindings).
+    #[tokio::test]
+    async fn console_events_go_to_the_admin_audit_tenant() {
+        use helios_admin_auth::console::{ConsoleAuditAction, ConsoleAuditEvent, ConsoleAuditHook};
+        #[derive(Default)]
+        struct Capture(std::sync::Mutex<Vec<Option<String>>>);
+        #[async_trait::async_trait]
+        impl helios_audit::AuditSink for Capture {
+            async fn record(&self, event: helios_audit::AuditEvent) {
+                self.record_in(None, event).await;
+            }
+            async fn record_in(&self, tenant: Option<&str>, _event: helios_audit::AuditEvent) {
+                self.0.lock().unwrap().push(tenant.map(str::to_string));
+            }
+            async fn flush(&self) {}
+            fn name(&self) -> &str {
+                "capture"
+            }
+        }
+        let sink = Arc::new(Capture::default());
+        let audit = ConsoleAudit::new(sink.clone(), "Device/hfs", "default");
+        audit
+            .record(ConsoleAuditEvent::new(
+                "local:root",
+                ConsoleAuditAction::Create,
+                "console user created",
+            ))
+            .await;
+        assert_eq!(
+            *sink.0.lock().unwrap(),
+            vec![Some(helios_audit::ADMIN_AUDIT_TENANT.to_string())]
+        );
+    }
+
     #[test]
-    fn console_events_are_admin_audit_events_in_the_default_tenant() {
+    fn console_events_are_admin_audit_events() {
         use helios_admin_auth::console::{ConsoleAuditAction, ConsoleAuditEvent};
         let audit = ConsoleAudit::new(Arc::new(helios_audit::NullSink), "Device/hfs", "default");
         let ok = audit.build_event(

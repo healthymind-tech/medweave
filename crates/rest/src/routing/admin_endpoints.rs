@@ -94,6 +94,7 @@ pub const ROUTES: &[(&str, &str)] = &[
         "/admin/endpoints/{name}/validation-scans/{id}/export",
     ),
     ("POST", "/admin/secrets/$rewrap"),
+    ("GET", "/admin/audit"),
 ];
 
 /// The endpoint admin routes of the application (`build_app`): mounted only
@@ -208,6 +209,7 @@ pub fn routes(state: AdminEndpointsState) -> Router {
             post(h::purge_and_retry_handler),
         )
         .route("/admin/endpoints/{name}/audit", get(h::audit_handler))
+        .route("/admin/audit", get(h::admin_audit_handler))
         .route(
             "/admin/endpoints/{name}/packages",
             get(p::list_handler)
@@ -365,6 +367,7 @@ mod access_rule_tests {
     fn expected(method: &str, path: &str) -> Option<&'static str> {
         Some(match (method, path) {
             ("GET", "/admin/endpoints") => "system:user (filtered)",
+            ("GET", "/admin/audit") => "system:auditor",
             ("POST", "/admin/endpoints")
             | ("POST", "/admin/endpoints/$verify-auth")
             | ("POST", "/admin/endpoints/$verify-terminology")

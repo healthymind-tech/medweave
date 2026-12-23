@@ -78,6 +78,15 @@ pub mod sinks;
 pub mod store;
 
 // Re-exports for convenience
+/// The tenant of the server's administration trail: console sign-in and
+/// account changes, endpoint administration (create, update, delete, purge),
+/// sync jobs. No endpoint can be bound to it (endpoint tenants never start
+/// with `_`) and the REST tenant door refuses it from every source (header,
+/// token claim, URL prefix), so no FHIR API reads it; system-admins and
+/// auditors read it through the console (`/ui/admin-log`) and
+/// `GET /admin/audit`.
+pub const ADMIN_AUDIT_TENANT: &str = "_hfs.admin-audit";
+
 pub use agent::AuditAgent;
 pub use balp::AuditAction;
 pub use builder::AuditEventBuilder;

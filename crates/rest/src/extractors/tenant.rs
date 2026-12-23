@@ -232,7 +232,12 @@ where
 /// the most likely non-attack cause is a deployment that was reading the audit
 /// trail through `X-Tenant-ID: __system__` and now needs to be repointed.
 fn reject_reserved_tenant(id: &str, source: TenantSource) -> Result<(), RestError> {
-    if !helios_persistence::tenant::TenantId::is_reserved(id) {
+    // The administration trail's tenant is served by the console only
+    // (`helios_audit::ADMIN_AUDIT_TENANT`): it names every endpoint, account
+    // and binding, so no FHIR request may select it.
+    if !helios_persistence::tenant::TenantId::is_reserved(id)
+        && id != helios_audit::ADMIN_AUDIT_TENANT
+    {
         return Ok(());
     }
     tracing::warn!(
@@ -944,6 +949,38 @@ mod tests {
                     .expect_err("reserved id must be refused");
                 assert_eq!(status(&err), StatusCode::FORBIDDEN, "reserved id {id}");
             }
+        }
+
+        /// The administration trail's tenant is refused from every source:
+        /// header, URL prefix (and token claims share the same check).
+        #[tokio::test]
+        async fn test_admin_audit_tenant_is_forbidden() {
+            let id = helios_audit::ADMIN_AUDIT_TENANT;
+            let state = make_state(false, "test-tenant");
+            let mut parts = make_parts(Some(id), None);
+            let err = TenantExtractor::from_request_parts(&mut parts, &state)
+                .await
+                .expect_err("the admin audit tenant must be refused by header");
+            assert_eq!(status(&err), StatusCode::FORBIDDEN);
+            let state = AppState::new(
+                Arc::new(SqliteBackend::in_memory().expect("in-memory sqlite backend")),
+                ServerConfig {
+                    multitenancy: MultitenancyConfig {
+                        routing_mode: TenantRoutingMode::UrlPath,
+                        ..Default::default()
+                    },
+                    default_tenant: "test-tenant".to_string(),
+                    ..ServerConfig::for_testing()
+                },
+            );
+            let mut parts = make_parts(None, None);
+            parts
+                .extensions
+                .insert(crate::middleware::ExtractedTenantFromUrl(id.to_string()));
+            let err = TenantExtractor::from_request_parts(&mut parts, &state)
+                .await
+                .expect_err("the admin audit tenant must be refused by URL prefix");
+            assert_eq!(status(&err), StatusCode::FORBIDDEN);
         }
 
         /// An ordinary id that merely *looks* internal is still a valid tenant:

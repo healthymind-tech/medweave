@@ -131,6 +131,17 @@ pub fn visibility(extensions: &Extensions) -> Visibility {
     }
 }
 
+/// Whether the admitted caller may open an endpoint's FHIR API to anonymous
+/// callers (auth `off` or `write-protect`, [`super::service::opens_fhir_access`]):
+/// a system-admin console session, or a caller with no console session (the
+/// administrator credential, an admin token). A server admin of the endpoint
+/// may not: that decision exposes data beyond the endpoint's console roles.
+pub fn may_open_fhir_access(extensions: &Extensions) -> bool {
+    extensions
+        .get::<ConsolePrincipal>()
+        .is_none_or(|p| p.role == helios_endpoints::console::SystemRole::SystemAdmin)
+}
+
 /// The pre-P3 authorizer: administrator credential or admin-scoped token.
 #[derive(Clone)]
 pub struct AdminCredentialAuthorizer {

@@ -226,35 +226,64 @@ pub async fn init_with(
     );
     warn_auth_off(
         ctx.registry.snapshot().endpoints(),
-        helios_auth::AuthConfig::from_env().enabled,
+        helios_auth::AuthConfig::from_env().effective_mode(),
     );
     Ok(Some(ctx))
 }
 
-/// The endpoints whose FHIR API checks no credential: auth mode `off`, or
-/// inheriting the server's auth while `HFS_AUTH_ENABLED` is off.
-pub fn auth_off_endpoints(
+/// The endpoints whose FHIR API is open to anonymous callers, as
+/// `(name, writes open too)`: auth mode `off` (reads and writes) or
+/// `write-protect` (reads), set on the endpoint or inherited from the
+/// server's effective mode (`HFS_AUTH_MODE`, legacy `HFS_AUTH_ENABLED`).
+pub fn open_endpoints(
     endpoints: &[Arc<helios_endpoints::Endpoint>],
-    server_auth_enabled: bool,
-) -> Vec<String> {
+    server_mode: helios_auth::AuthMode,
+) -> Vec<(String, bool)> {
+    use helios_endpoints::model::AuthMode as Ep;
+    let server = match server_mode {
+        helios_auth::AuthMode::Off => Ep::Off,
+        helios_auth::AuthMode::WriteProtect => Ep::WriteProtect,
+        helios_auth::AuthMode::Full => Ep::Full,
+    };
     endpoints
         .iter()
-        .filter(|e| e.fhir_auth_off() || (e.spec.auth.is_none() && !server_auth_enabled))
-        .map(|e| e.name().to_string())
+        .filter_map(|e| match e.spec.auth.as_ref().map_or(server, |a| a.mode) {
+            Ep::Off => Some((e.name().to_string(), true)),
+            Ep::WriteProtect => Some((e.name().to_string(), false)),
+            Ep::Full => None,
+        })
         .collect()
 }
 
 /// Logs a warning naming every endpoint whose FHIR API is open
-/// ([`auth_off_endpoints`]). Console access rules do not protect such an
+/// ([`open_endpoints`]). Console access rules do not protect such an
 /// endpoint: hiding it in the console is not access control, anyone who
-/// can reach the server can read and write its data.
-fn warn_auth_off(endpoints: &[Arc<helios_endpoints::Endpoint>], server_auth_enabled: bool) {
-    let open = auth_off_endpoints(endpoints, server_auth_enabled);
-    if !open.is_empty() {
+/// can reach the server can read (and with auth `off` write) its data.
+fn warn_auth_off(
+    endpoints: &[Arc<helios_endpoints::Endpoint>],
+    server_mode: helios_auth::AuthMode,
+) {
+    let open = open_endpoints(endpoints, server_mode);
+    let names = |writes: bool| {
+        open.iter()
+            .filter(|(_, w)| *w == writes)
+            .map(|(n, _)| n.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let (off, reads) = (names(true), names(false));
+    if !off.is_empty() {
         warn!(
-            endpoints = %open.join(", "),
+            endpoints = %off,
             "FHIR authentication is off on these endpoints: their FHIR API admits every caller, \
              whatever console roles say (console roles only govern the console)"
+        );
+    }
+    if !reads.is_empty() {
+        warn!(
+            endpoints = %reads,
+            "FHIR authentication is write-protect on these endpoints: anyone can read their data \
+             without a credential, whatever console roles say (set auth to full to protect reads)"
         );
     }
 }
@@ -289,6 +318,54 @@ pub fn attach(manager: Option<ManagerContext>, app: axum::Router) -> axum::Route
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `write-protect` (reads open) counts as open next to `off`, set on the
+    /// endpoint or inherited from the server's effective mode.
+    #[test]
+    fn open_endpoints_include_write_protect_and_inherited_modes() {
+        use helios_endpoints::model::AuthMode as M;
+        let ep = |name: &str, mode: Option<M>| {
+            let mut spec = helios_endpoints::EndpointSpec::named(
+                helios_endpoints::EndpointName::parse(name).unwrap(),
+                name,
+            );
+            spec.auth = mode.map(|mode| helios_endpoints::EndpointAuth {
+                mode,
+                ..Default::default()
+            });
+            Arc::new(helios_endpoints::Endpoint {
+                id: name.into(),
+                revision: 1,
+                spec,
+                created_at: chrono::Utc::now(),
+                updated_at: chrono::Utc::now(),
+                created_by: None,
+                updated_by: None,
+            })
+        };
+        let all = [
+            ep("off", Some(M::Off)),
+            ep("wp", Some(M::WriteProtect)),
+            ep("full", Some(M::Full)),
+            ep("inherit", None),
+        ];
+        assert_eq!(
+            open_endpoints(&all, helios_auth::AuthMode::Full),
+            vec![("off".to_string(), true), ("wp".to_string(), false)]
+        );
+        assert_eq!(
+            open_endpoints(&all, helios_auth::AuthMode::WriteProtect),
+            vec![
+                ("off".to_string(), true),
+                ("wp".to_string(), false),
+                ("inherit".to_string(), false)
+            ]
+        );
+        assert_eq!(
+            open_endpoints(&all, helios_auth::AuthMode::Off).last(),
+            Some(&("inherit".to_string(), true))
+        );
+    }
 
     #[tokio::test]
     async fn off_builds_nothing_on_memory() {

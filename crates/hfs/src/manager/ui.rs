@@ -220,6 +220,18 @@ fn inputs(changes: SecretChanges) -> SecretInputs {
 
 #[async_trait]
 impl ManagerBackend for AdminApiBackend {
+    async fn admin_audit(
+        &self,
+        count: u32,
+        cursor: Option<String>,
+    ) -> Result<(Vec<serde_json::Value>, Option<String>), BackendError> {
+        self.admin()
+            .admin_audit(count, cursor)
+            .await
+            .map(|p| (p.events, p.next))
+            .map_err(map)
+    }
+
     async fn list(&self) -> Result<Vec<Endpoint>, BackendError> {
         self.admin().list_endpoints(false).await.map_err(map)
     }
@@ -688,7 +700,10 @@ mod tests {
             1,
             "the console write reached the published sink"
         );
-        assert_eq!(events[0].0.as_deref(), Some("default"));
+        assert_eq!(
+            events[0].0.as_deref(),
+            Some(helios_audit::ADMIN_AUDIT_TENANT)
+        );
         assert!(events[0].1.to_string().contains("Endpoint/lab"));
         // It went to the published store, not the fallback's.
         assert!(store.get("lab").await.unwrap().is_some());

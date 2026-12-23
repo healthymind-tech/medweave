@@ -178,12 +178,33 @@ fn status_given(obj: &Map<String, Value>) -> bool {
     obj.get("status").is_some_and(|v| !v.is_null())
 }
 
+/// `403` when a caller who is not a system-admin would open the endpoint's
+/// FHIR API to anonymous callers (auth `off` or `write-protect`).
+fn guard_fhir_access(
+    extensions: &axum::http::Extensions,
+    current: &helios_endpoints::EndpointSpec,
+    next: &helios_endpoints::EndpointSpec,
+) -> ApiResult<()> {
+    if super::authz::may_open_fhir_access(extensions)
+        || super::service::opens_fhir_access(current, next, super::service::server_auth_mode())
+            .is_none()
+    {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::FORBIDDEN,
+        "forbidden",
+        AdminEndpointsState::OPEN_FHIR_ACCESS_NEEDS_SYSTEM_ADMIN,
+    ))
+}
+
 /// `PUT /admin/endpoints/{name}`
 pub async fn put_handler(
     State(state): State<AdminEndpointsState>,
     Extension(actor): Extension<Actor>,
     Path(name): Path<String>,
     headers: HeaderMap,
+    request_extensions: axum::http::Extensions,
     body: Bytes,
 ) -> ApiResult<Response> {
     let current = load(&state, &name).await?;
@@ -194,6 +215,7 @@ pub async fn put_handler(
     if !given {
         input.spec.status = current.spec.status;
     }
+    guard_fhir_access(&request_extensions, &current.spec, &input.spec)?;
     let w = state
         .update_endpoint(
             &name,
@@ -213,6 +235,7 @@ pub async fn patch_handler(
     Extension(actor): Extension<Actor>,
     Path(name): Path<String>,
     headers: HeaderMap,
+    request_extensions: axum::http::Extensions,
     body: Bytes,
 ) -> ApiResult<Response> {
     if let Some(ct) = headers
@@ -231,6 +254,7 @@ pub async fn patch_handler(
     let current = load(&state, &name).await?;
     let expected = expected_revision(&headers, current.revision, true)?;
     let input = spec_input::parse_patch(spec_input::json_object(&body)?, &current.spec)?;
+    guard_fhir_access(&request_extensions, &current.spec, &input.spec)?;
     let w = state
         .update_endpoint(
             &name,
@@ -392,7 +416,9 @@ pub struct DuplicateQuery {
 }
 
 /// `GET /admin/endpoints/{name}/tenant`: what the endpoint's tenant holds and
-/// which other live endpoints use it (whether a delete may purge it).
+/// which other live endpoints use it (whether a delete may purge it). For a
+/// caller who cannot see every endpoint, hidden endpoints and sync jobs are
+/// left out and `purgeAllowed` is omitted (it would reveal a hidden sharer).
 pub async fn tenant_usage_handler(
     State(state): State<AdminEndpointsState>,
     Path(name): Path<String>,
@@ -408,7 +434,11 @@ pub async fn tenant_usage_handler(
         usage.sync_jobs.clear();
     }
     let mut body = json!(usage);
-    body["purgeAllowed"] = json!(allowed);
+    // `purgeAllowed` says whether any other endpoint shares the tenant, so a
+    // caller who cannot see every endpoint does not get it.
+    if visibility.sees_all() {
+        body["purgeAllowed"] = json!(allowed);
+    }
     Ok(Json(body).into_response())
 }
 
@@ -629,6 +659,43 @@ pub async fn audit_handler(
         links.push(json!({
             "relation": "next",
             "url": format!("admin/endpoints/{name}/audit?_count={count}&cursor={enc}"),
+        }));
+    }
+    let entries: Vec<Value> = page
+        .events
+        .into_iter()
+        .map(|r| json!({"resource": r, "search": {"mode": "match"}}))
+        .collect();
+    Ok((
+        [(header::CONTENT_TYPE, "application/fhir+json")],
+        Json(json!({
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "link": links,
+            "entry": entries,
+        })),
+    )
+        .into_response())
+}
+
+/// `GET /admin/audit` — the administration trail (console accounts and
+/// sign-ins, endpoint administration, sync jobs), newest first. Auditors and
+/// system-admins only (the access rule); no FHIR endpoint serves it.
+pub async fn admin_audit_handler(
+    State(state): State<AdminEndpointsState>,
+    Query(q): Query<AuditQuery>,
+) -> ApiResult<Response> {
+    let count = q.count.unwrap_or(50).clamp(1, 200);
+    let page = state.admin_audit(count, q.cursor).await?;
+    let mut links = vec![json!({
+        "relation": "self",
+        "url": format!("admin/audit?_count={count}"),
+    })];
+    if let Some(next) = &page.next {
+        let enc: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
+        links.push(json!({
+            "relation": "next",
+            "url": format!("admin/audit?_count={count}&cursor={enc}"),
         }));
     }
     let entries: Vec<Value> = page

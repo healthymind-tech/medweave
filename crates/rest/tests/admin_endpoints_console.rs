@@ -313,3 +313,82 @@ async fn console_roles_on_the_admin_api() {
     .await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
 }
+
+/// A console user never learns about an endpoint it cannot see from the
+/// admin API's side channels: a duplicate-field `409` does not name the
+/// holder, `GET …/tenant` leaves out `purgeAllowed`, and the administration
+/// trail (`GET /admin/audit`) is for auditors and system-admins only.
+#[tokio::test]
+async fn hidden_endpoints_do_not_leak_through_the_admin_api() {
+    let rt = console().await;
+    let h = harness(rt.clone()).await;
+    assert_eq!(
+        h.create(json!({"name": "lab"})).await.0,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        h.create(json!({"name": "secretward", "path": "sw"}))
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    rt.store()
+        .set_role_binding("local:eddy", "lab", ConsoleRole::Admin, "test")
+        .await
+        .unwrap();
+    let eddy = who(&rt, "eddy", SystemRole::User).await;
+
+    // The path `sw` is taken by the hidden `secretward`.
+    let (s, o) = call(
+        &h,
+        Some(&eddy),
+        Method::PATCH,
+        "/admin/endpoints/lab",
+        Some(json!({"path": "sw"})),
+        true,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{o}");
+    assert!(
+        !o.to_string().contains("secretward"),
+        "the holder is not named: {o}"
+    );
+    assert!(o.to_string().contains("another endpoint"), "{o}");
+
+    // `purgeAllowed` would tell whether a hidden endpoint shares the tenant.
+    let (s, o) = call(
+        &h,
+        Some(&eddy),
+        Method::GET,
+        "/admin/endpoints/lab/tenant",
+        None,
+        false,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    assert!(o.get("purgeAllowed").is_none(), "{o}");
+    let ada = who(&rt, "ada", SystemRole::SystemAdmin).await;
+    let (s, o) = call(
+        &h,
+        Some(&ada),
+        Method::GET,
+        "/admin/endpoints/lab/tenant",
+        None,
+        false,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    assert_eq!(o["purgeAllowed"], true, "{o}");
+
+    // The administration trail: a user is refused, auditors and
+    // system-admins read it (501 here: the harness keeps no searchable
+    // audit store, which is past the access rule).
+    let (s, o) = call(&h, Some(&eddy), Method::GET, "/admin/audit", None, false).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{o}");
+    let vera = who(&rt, "vera", SystemRole::Auditor).await;
+    for w in [&vera, &ada] {
+        let (s, o) = call(&h, Some(w), Method::GET, "/admin/audit", None, false).await;
+        assert_ne!(s, StatusCode::FORBIDDEN, "{o}");
+        assert_ne!(s, StatusCode::UNAUTHORIZED, "{o}");
+    }
+}

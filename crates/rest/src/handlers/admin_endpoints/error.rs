@@ -384,7 +384,9 @@ impl From<StoreError> for ApiError {
                 issues: vec![Issue::field(
                     "duplicate",
                     field,
-                    format!("{field} {value:?} is already used by endpoint {by}"),
+                    // Never the other endpoint's name: the caller may not see
+                    // it (a hidden endpoint must not leak through a 409).
+                    format!("{field} {value:?} is already used by another endpoint"),
                 )],
                 duplicate: Some(Box::new((field.to_string(), value.clone(), by.clone()))),
                 ..Self::new(StatusCode::CONFLICT, "duplicate", "")

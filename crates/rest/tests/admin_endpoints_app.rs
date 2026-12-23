@@ -269,7 +269,11 @@ async fn console_writes_share_the_api_service_and_its_audit_trail() {
         .unwrap();
     let console_event = admin_events(&sink).last().cloned().unwrap();
 
-    assert_eq!(api_event.0.as_deref(), Some("default"));
+    assert_eq!(
+        api_event.0.as_deref(),
+        Some(helios_audit::ADMIN_AUDIT_TENANT),
+        "the administration trail, not the default tenant"
+    );
     assert_eq!(console_event.0, api_event.0, "same tenant");
     assert_eq!(shape(&console_event.1), shape(&api_event.1));
     assert!(console_event.1.to_string().contains("Endpoint/lab"));

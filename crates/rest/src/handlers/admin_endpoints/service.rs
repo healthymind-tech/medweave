@@ -284,6 +284,11 @@ impl AdminEndpointsState {
         })
     }
 
+    /// The message of the refusal when a caller who is not a system-admin
+    /// tries to open an endpoint's FHIR API ([`opens_fhir_access`]).
+    pub const OPEN_FHIR_ACCESS_NEEDS_SYSTEM_ADMIN: &'static str = "setting an endpoint's FHIR authentication to off or write-protect (anonymous access) \
+         needs the system-admin role";
+
     /// Replaces the spec of `name` if its revision is `expected` (`409` with
     /// the current revision otherwise). `spec.status` must equal the current
     /// status (status changes go through [`Self::set_endpoint_status`] and
@@ -320,10 +325,21 @@ impl AdminEndpointsState {
             outbound::check_spec(&i.outbound, i.resolver.as_ref(), &spec, Some(&current.spec))
                 .await?;
         secrets::apply(&mut spec, &current.id, &inputs, i.key_ring.as_deref())?;
+        let opened = opens_fhir_access(&current.spec, &spec, server_auth_mode());
         let updated = i
             .store
             .update(current.name(), expected, spec, actor)
             .await?;
+        if let Some(mode) = opened {
+            tracing::warn!(
+                endpoint = %updated.name(),
+                subject = %actor.subject,
+                mode = mode.as_str(),
+                "endpoint FHIR API opened to anonymous callers (auth {}): console roles do not \
+                 protect its data",
+                mode.as_str()
+            );
+        }
         self.reload().await;
         self.record(
             actor,
@@ -337,18 +353,22 @@ impl AdminEndpointsState {
                     expected,
                     updated.revision
                 ),
-                details: vec![
-                    ("revision", updated.revision.to_string()),
-                    ("change", change.to_string()),
-                    (
-                        "secrets",
-                        inputs
-                            .iter()
-                            .map(|(k, v)| format!("{k}:{}", secret_verb(v)))
-                            .collect::<Vec<_>>()
-                            .join(","),
-                    ),
-                ],
+                details: opened
+                    .map(|m| ("fhir-access-opened", m.as_str().to_string()))
+                    .into_iter()
+                    .chain([
+                        ("revision", updated.revision.to_string()),
+                        ("change", change.to_string()),
+                        (
+                            "secrets",
+                            inputs
+                                .iter()
+                                .map(|(k, v)| format!("{k}:{}", secret_verb(v)))
+                                .collect::<Vec<_>>()
+                                .join(","),
+                        ),
+                    ])
+                    .collect(),
             },
         )
         .await;
@@ -961,6 +981,23 @@ impl AdminEndpointsState {
             .await
     }
 
+    /// One page (newest first) of the administration trail
+    /// ([`helios_audit::ADMIN_AUDIT_TENANT`]): console sign-in and accounts,
+    /// endpoint administration, sync jobs. The access rule (auditor and up)
+    /// is the caller's.
+    pub async fn admin_audit(&self, count: u32, cursor: Option<String>) -> ApiResult<AuditPage> {
+        let search = self.inner().audit_search.as_ref().ok_or_else(|| {
+            ApiError::not_implemented("audit search is not available in this server")
+        })?;
+        search
+            .search(
+                helios_audit::ADMIN_AUDIT_TENANT,
+                count.clamp(1, 200),
+                cursor,
+            )
+            .await
+    }
+
     /// Re-seals every endpoint secret (and those of the registered
     /// participants) under the active key.
     pub async fn rewrap_secrets(&self, actor: &Actor) -> ApiResult<RewrapOutcome> {
@@ -1071,6 +1108,38 @@ pub fn redact_endpoint_names(report: &mut VerifyReport, sees: impl Fn(&str) -> b
         );
         step.params.insert("other".into(), other);
     }
+}
+
+/// The server's effective FHIR auth mode (`HFS_AUTH_MODE`, legacy
+/// `HFS_AUTH_ENABLED`), as endpoints without an auth section inherit it.
+pub fn server_auth_mode() -> helios_endpoints::model::AuthMode {
+    use helios_endpoints::model::AuthMode as Ep;
+    match helios_auth::AuthConfig::from_env().effective_mode() {
+        helios_auth::AuthMode::Off => Ep::Off,
+        helios_auth::AuthMode::WriteProtect => Ep::WriteProtect,
+        helios_auth::AuthMode::Full => Ep::Full,
+    }
+}
+
+/// `Some(mode)` when the edit `current` → `next` makes the endpoint's FHIR
+/// API more open to anonymous callers (`full` → `write-protect` → `off`),
+/// counting an inherited section as the server's mode `server`; the new
+/// effective mode. Only a system-admin (or the administrator credential)
+/// may make such an edit, and it is audited and logged.
+pub fn opens_fhir_access(
+    current: &EndpointSpec,
+    next: &EndpointSpec,
+    server: helios_endpoints::model::AuthMode,
+) -> Option<helios_endpoints::model::AuthMode> {
+    use helios_endpoints::model::AuthMode as Ep;
+    let openness = |m: Ep| match m {
+        Ep::Full => 0,
+        Ep::WriteProtect => 1,
+        Ep::Off => 2,
+    };
+    let mode = |s: &EndpointSpec| s.auth.as_ref().map_or(server, |a| a.mode);
+    let (before, after) = (mode(current), mode(next));
+    (openness(after) > openness(before)).then_some(after)
 }
 
 #[cfg(test)]
@@ -1309,5 +1378,44 @@ mod tests {
         );
         assert_eq!(s.epoch().await.unwrap(), 1);
         assert_eq!(s.list_endpoints(false).await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn opening_fhir_access_is_detected_with_inheritance() {
+        use helios_endpoints::model::AuthMode as M;
+        let mut full = EndpointSpec::named(EndpointName::parse("lab").unwrap(), "Lab");
+        full.auth = Some(helios_endpoints::EndpointAuth {
+            mode: M::Full,
+            ..Default::default()
+        });
+        let with = |m: Option<M>| {
+            let mut s = full.clone();
+            s.auth = m.map(|mode| helios_endpoints::EndpointAuth {
+                mode,
+                ..Default::default()
+            });
+            s
+        };
+        assert_eq!(
+            opens_fhir_access(&full, &with(Some(M::Off)), M::Full),
+            Some(M::Off)
+        );
+        assert_eq!(
+            opens_fhir_access(&full, &with(Some(M::WriteProtect)), M::Full),
+            Some(M::WriteProtect)
+        );
+        // Inheriting an open server opens it; a closed one does not.
+        assert_eq!(opens_fhir_access(&full, &with(None), M::Off), Some(M::Off));
+        assert_eq!(opens_fhir_access(&full, &with(None), M::Full), None);
+        // Closing, or staying as open, is not opening.
+        assert_eq!(opens_fhir_access(&with(Some(M::Off)), &full, M::Off), None);
+        assert_eq!(
+            opens_fhir_access(&with(Some(M::Off)), &with(Some(M::Off)), M::Full),
+            None
+        );
+        assert_eq!(
+            opens_fhir_access(&with(Some(M::Off)), &with(Some(M::WriteProtect)), M::Full),
+            None
+        );
     }
 }
