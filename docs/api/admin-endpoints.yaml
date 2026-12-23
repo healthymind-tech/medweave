@@ -15,7 +15,11 @@ info:
     credential (`Authorization: Basic admin:<password>`, a bearer password, or
     the console's admin session cookie — cookie writes must be same-site), a
     bearer JWT holding `HFS_ADMIN_TOKEN_SCOPE` (default `system/*.cruds`), or —
-    once console sign-in is installed — a console session with role `admin`.
+    once console sign-in is installed — a console session, decided by its
+    system role and per-endpoint bindings (an endpoint the caller holds no
+    role on answers `404`; cookie writes need a same-site `Origin` and the
+    session's `X-CSRF-Token`), whatever `HFS_AUTH_MODE` is. An
+    `Authorization` header always wins over the cookie.
     Unauthenticated calls answer `401` (development override:
     `HFS_CONSOLE_ALLOW_ANONYMOUS_ADMIN=true`).
 

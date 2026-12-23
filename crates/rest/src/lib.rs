@@ -1523,9 +1523,13 @@ where
             .route_layer(axum::middleware::from_fn(
                 middleware::audit::capture_principal,
             ))
+            // `admin_auth_middleware`: bearer tokens and the administrator
+            // credential as on every tier, plus a console sign-in session
+            // decided by the console's admin API rule (roles, bindings,
+            // CSRF on writes).
             .route_layer(axum::middleware::from_fn_with_state(
                 auth.clone(),
-                middleware::auth::auth_middleware,
+                middleware::auth::admin_auth_middleware,
             ))
     } else {
         admin_console
