@@ -9,7 +9,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helios_endpoints::console::{
     ConsoleAuthSettings, ConsoleRole, ConsoleStore, ConsoleStoreError, ConsoleUser, OidcIdentity,
-    OidcUser, RoleBinding, SystemRole, normalize_email, oidc_subject, pending_subject,
+    OidcUser, RoleBinding, SystemRole, email_is_non_ascii, normalize_email, oidc_subject,
+    pending_subject,
 };
 
 #[derive(Default)]
@@ -111,6 +112,14 @@ impl MemoryConsoleStore {
     /// before the first binding is written.
     pub fn attach_directory(&self, directory: Arc<dyn EndpointDirectory>) {
         let _ = self.directory.set(directory);
+    }
+
+    /// Inserts a directory entry as is, bypassing every check: only for
+    /// tests that need a state the store refuses to create (two live
+    /// pending entries for one e-mail, left by an older build).
+    #[cfg(test)]
+    pub(crate) fn insert_oidc_user_unchecked(&self, user: OidcUser) {
+        self.lock().oidc.push(user);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -405,6 +414,11 @@ impl ConsoleStore for MemoryConsoleStore {
             .map(str::trim)
             .unwrap_or_default()
             .to_string();
+        if email_is_non_ascii(&email) {
+            return Err(ConsoleStoreError::Forbidden(
+                "a pre-provisioned e-mail must be ASCII".into(),
+            ));
+        }
         let Some(norm) = normalize_email(&email) else {
             return Err(ConsoleStoreError::Forbidden(
                 "a pending OIDC user needs an e-mail".into(),
@@ -416,17 +430,22 @@ impl ConsoleStore for MemoryConsoleStore {
             ));
         }
         let mut inner = self.lock();
-        if inner
-            .oidc
-            .iter()
-            .any(|u| !u.is_pending() && u.email_norm().as_deref() == Some(norm.as_str()))
-        {
+        // Under the lock: a verified linked entry, or a live pending one,
+        // with this e-mail (two concurrent creates cannot both pass).
+        let now = Utc::now();
+        if inner.oidc.iter().any(|u| {
+            u.email_norm().as_deref() == Some(norm.as_str())
+                && if u.is_pending() {
+                    !u.is_expired(now)
+                } else {
+                    u.email_verified
+                }
+        }) {
             return Err(ConsoleStoreError::DuplicateEmail(email));
         }
         if user.id.is_empty() {
             user.id = uuid::Uuid::new_v4().to_string();
         }
-        let now = Utc::now();
         user.issuer = None;
         user.sub = None;
         user.email = Some(email);
@@ -456,7 +475,7 @@ impl ConsoleStore for MemoryConsoleStore {
         let Some(u) = inner
             .oidc
             .iter_mut()
-            .find(|u| u.id == id && u.is_pending() && !u.is_expired(at))
+            .find(|u| u.id == id && u.is_pending() && !u.disabled && !u.is_expired(at))
         else {
             return Ok(None);
         };

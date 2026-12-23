@@ -1914,6 +1914,57 @@ impl ConsoleAuth {
         Ok(())
     }
 
+    /// Refuses a role-binding subject that names nobody, so an assignment
+    /// cannot wait for whoever later takes the name: `local:{username}` of
+    /// an existing account, `pending:{id}` of a pre-provisioned entry still
+    /// pending, or `oidc:{iss}|{sub}` of a directory entry whose issuer is
+    /// the configured console issuer. Removing a binding is never checked
+    /// (stale ones must stay removable).
+    pub async fn check_binding_subject(&self, subject: &str) -> Result<(), ConsoleStoreError> {
+        let bad = |why: &str| {
+            Err(ConsoleStoreError::Forbidden(format!(
+                "binding subject {subject:?}: {why}"
+            )))
+        };
+        if let Some(name) = subject.strip_prefix("local:") {
+            if name.trim().is_empty() {
+                return bad("no username");
+            }
+            return match self.store.user_by_name(name).await? {
+                Some(_) => Ok(()),
+                None => bad("no such local account"),
+            };
+        }
+        if let Some(id) = subject.strip_prefix("pending:") {
+            if id.trim().is_empty() {
+                return bad("no pre-provisioned entry id");
+            }
+            return match self.store.oidc_user_by_id(id).await? {
+                Some(u) if u.is_pending() => Ok(()),
+                _ => bad("no such pre-provisioned user"),
+            };
+        }
+        if let Some(rest) = subject.strip_prefix("oidc:") {
+            let Some((iss, sub)) = rest
+                .split_once('|')
+                .filter(|(i, s)| !i.is_empty() && !s.is_empty())
+            else {
+                return bad("not oidc:{issuer}|{sub}");
+            };
+            let Some(configured) = self.settings().oidc.map(|o| o.issuer) else {
+                return bad("OIDC sign-in is not configured");
+            };
+            if !directory::same_issuer(iss, &configured) {
+                return bad("not the configured console issuer");
+            }
+            return match self.store.oidc_user_by_subject(iss, sub).await? {
+                Some(_) => Ok(()),
+                None => bad("no such OIDC user (pre-provision them by e-mail instead)"),
+            };
+        }
+        bad("expected local:{username}, oidc:{issuer}|{sub} or pending:{id}")
+    }
+
     /// Sets a per-endpoint role binding (audited; the subject's cached
     /// sessions pick it up on their next request).
     pub async fn set_binding(
@@ -1923,6 +1974,7 @@ impl ConsoleAuth {
         endpoint: &str,
         role: ConsoleRole,
     ) -> Result<(), ConsoleStoreError> {
+        self.check_binding_subject(subject).await?;
         self.store
             .set_role_binding(subject, endpoint, role, actor)
             .await?;
@@ -2015,6 +2067,20 @@ impl ConsoleAuth {
             .collect();
         v.sort_by_key(|(_, s)| std::cmp::Reverse(s.last_seen_unix));
         Ok(v)
+    }
+
+    /// OIDC sessions that began before the user directory (fork migration
+    /// hm-0071): they carry no directory id, so their revalidation uses
+    /// the role mapping alone — a disable or delete in the directory does
+    /// not reach them. Startup logs the count at `WARN`; operators revoke
+    /// them (Settings → Users → Sessions) after upgrading.
+    pub async fn legacy_oidc_sessions(&self) -> Result<usize, ConsoleError> {
+        Ok(self
+            .list_sessions()
+            .await?
+            .iter()
+            .filter(|(_, s)| s.via == ConsoleVia::Oidc && s.user_id.is_none())
+            .count())
     }
 
     /// Ends one session by key.

@@ -2743,16 +2743,24 @@ async fn oidc_pre_provisioning_refusals_fall_back_to_the_role_mapping() {
     assert_eq!(reasons(&hook).len(), 2);
     assert!(reasons(&hook)[0].contains("did not verify"));
 
-    // Two pending entries for one e-mail (a race the creation check cannot
-    // exclude): neither links.
+    // Two live pending entries for one e-mail (the store refuses to create
+    // the second; an older build could have left them): neither links.
     let a = store
         .create_pending_oidc_user(pending_entry("twin@example.org", chrono::Duration::days(1)))
         .await
         .unwrap();
-    let b = store
-        .create_pending_oidc_user(pending_entry("TWIN@example.org", chrono::Duration::days(1)))
-        .await
-        .unwrap();
+    assert!(matches!(
+        store
+            .create_pending_oidc_user(pending_entry("TWIN@example.org", chrono::Duration::days(1)))
+            .await,
+        Err(helios_endpoints::console::ConsoleStoreError::DuplicateEmail(_))
+    ));
+    let b = helios_endpoints::console::OidcUser {
+        id: "twin-b".into(),
+        email: Some("TWIN@example.org".into()),
+        ..a.clone()
+    };
+    store.insert_oidc_user_unchecked(b.clone());
     assert!(matches!(
         oidc_sign_in_as(
             &rt,
@@ -2840,6 +2848,309 @@ async fn oidc_pre_provisioning_refusals_fall_back_to_the_role_mapping() {
             .unwrap()
             .is_pending()
     );
+}
+
+/// Security review of phase 2: a lookalike (non-ASCII) e-mail never links
+/// or pre-provisions; an unverified linked e-mail does not block
+/// pre-provisioning; concurrent creates make one pending entry; a disabled
+/// pending entry is not linked.
+#[tokio::test(flavor = "multi_thread")]
+async fn oidc_pre_provisioning_review_regressions() {
+    let idp_state = Arc::new(IdpState::default());
+    let idp = mock_idp(idp_state.clone()).await;
+    let (rt, store) = oidc_rt_store(&idp, &[]).await;
+    let hook = Arc::new(audit::MemoryAuditHook::default());
+    rt.set_audit_hook(hook.clone());
+    let events = |d: &str| -> Vec<ConsoleAuditEvent> {
+        hook.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.description == d)
+            .cloned()
+            .collect()
+    };
+    let reason = |e: &ConsoleAuditEvent| -> String {
+        e.details
+            .iter()
+            .find(|(k, _)| *k == "reason")
+            .map(|d| d.1.clone())
+            .unwrap_or_default()
+    };
+
+    // 1. KELVIN SIGN + "ate" lowercases to "kate" under Unicode rules: it
+    //    must not link Kate's system-admin entry.
+    let kate = rt
+        .create_pending_oidc_user(
+            "local:root",
+            pending_of("kate@example.org", SystemRole::SystemAdmin),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("mallory-1", "\u{212A}ate@example.org", true)
+        )
+        .await,
+        OidcOutcome::NoAccess { .. }
+    ));
+    assert!(
+        store
+            .oidc_user_by_id(&kate.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_pending()
+    );
+    let refused = events("console OIDC user not linked");
+    assert!(
+        reason(refused.last().unwrap()).contains("non-ASCII"),
+        "{refused:?}"
+    );
+    assert!(!refused.last().unwrap().success);
+    // With a role from the mapping the lookalike signs in — as itself, with
+    // the mapped role only, still not linked.
+    let h = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &["hfs-editor"],
+            person("mallory-1", "\u{212A}ate@example.org", true),
+        )
+        .await,
+    );
+    let p = rt.resolve(&h).await.unwrap().principal;
+    assert_eq!(p.subject, format!("oidc:{idp}|mallory-1"));
+    assert_ne!(p.role, SystemRole::SystemAdmin);
+    assert!(
+        store
+            .oidc_user_by_id(&kate.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_pending()
+    );
+    // A non-ASCII address cannot be pre-provisioned; the refusal is audited.
+    assert!(matches!(
+        rt.create_pending_oidc_user(
+            "local:root",
+            pending_of("k\u{0430}te@example.org", SystemRole::User)
+        )
+        .await,
+        Err(ConsoleError::Invalid(_))
+    ));
+    let pre = events("console OIDC user pre-provisioning refused");
+    assert_eq!(pre.len(), 1, "{pre:?}");
+    assert!(!pre[0].success && reason(&pre[0]).contains("non-ASCII"));
+
+    // 2. Someone signing in with an unverified address does not block the
+    //    address's owner from being pre-provisioned.
+    let _ = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &["hfs-editor"],
+            person("squat-1", "lee@example.org", false),
+        )
+        .await,
+    );
+    rt.create_pending_oidc_user(
+        "local:root",
+        pending_of("lee@example.org", SystemRole::User),
+    )
+    .await
+    .expect("an unverified linked e-mail does not block");
+    // A verified one still does.
+    let _ = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &["hfs-editor"],
+            person("vic-1", "vic@example.org", true),
+        )
+        .await,
+    );
+    assert!(matches!(
+        rt.create_pending_oidc_user(
+            "local:root",
+            pending_of("VIC@example.org", SystemRole::User)
+        )
+        .await,
+        Err(ConsoleError::DuplicateEmail(_))
+    ));
+
+    // 3. Concurrent creates for one address: exactly one entry.
+    let mut tasks = Vec::new();
+    for _ in 0..8 {
+        let rt = rt.clone();
+        tasks.push(tokio::spawn(async move {
+            rt.create_pending_oidc_user(
+                "local:root",
+                pending_of("race@example.org", SystemRole::User),
+            )
+            .await
+        }));
+    }
+    let mut ok = 0;
+    for t in tasks {
+        match t.await.unwrap() {
+            Ok(_) => ok += 1,
+            Err(ConsoleError::DuplicateEmail(_)) => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+    assert_eq!(ok, 1);
+    assert_eq!(
+        store
+            .oidc_users_by_email("race@example.org")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 4. A disabled pending entry is not linked.
+    let dan = rt
+        .create_pending_oidc_user(
+            "local:root",
+            pending_of("dan@example.org", SystemRole::User),
+        )
+        .await
+        .unwrap();
+    rt.update_oidc_user(
+        "local:root",
+        &dan.id,
+        OidcUserPatch {
+            disabled: Some(true),
+            ..Default::default()
+        },
+        dan.revision,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("dan-1", "dan@example.org", true)
+        )
+        .await,
+        OidcOutcome::NoAccess { .. }
+    ));
+    let dan_now = store.oidc_user_by_id(&dan.id).await.unwrap().unwrap();
+    assert!(dan_now.is_pending() && dan_now.disabled);
+    assert!(reason(events("console OIDC user not linked").last().unwrap()).contains("disabled"));
+}
+
+/// Security review of phase 2: role bindings name somebody — an existing
+/// local account, a still-pending entry, or a directory user of the
+/// configured issuer — and pre-upgrade OIDC sessions (no directory id) are
+/// counted for the startup warning.
+#[tokio::test(flavor = "multi_thread")]
+async fn binding_subjects_must_exist_and_legacy_sessions_are_counted() {
+    let idp_state = Arc::new(IdpState::default());
+    let idp = mock_idp(idp_state.clone()).await;
+    let (rt, _store) = oidc_rt_store(&idp, &[]).await;
+    let refused = |r: Result<(), helios_endpoints::console::ConsoleStoreError>| {
+        assert!(
+            matches!(
+                r,
+                Err(helios_endpoints::console::ConsoleStoreError::Forbidden(_))
+            ),
+            "{r:?}"
+        );
+    };
+    for subject in [
+        "",
+        "local:",
+        "local:nobody",
+        "pending:",
+        "pending:no-such-id",
+        "oidc:",
+        "oidc:|x",
+        &format!("oidc:{idp}|"),
+        &format!("oidc:{idp}|ghost"),
+        "oidc:https://other.example/realms/r|pat-1",
+        "token:https://idp|svc",
+        "bob",
+    ] {
+        refused(
+            rt.set_binding("local:root", subject, "lab", ConsoleRole::Viewer)
+                .await,
+        );
+    }
+    // Existing subjects are accepted.
+    rt.create_user(
+        "t",
+        NewUser {
+            username: "bob".into(),
+            role: Some(SystemRole::User),
+            password: Some("tidy-Lantern-41-orbit".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    rt.set_binding("local:root", "local:bob", "lab", ConsoleRole::Viewer)
+        .await
+        .expect("an existing local account");
+    let p = rt
+        .create_pending_oidc_user(
+            "local:root",
+            pending_of("pat@example.org", SystemRole::User),
+        )
+        .await
+        .unwrap();
+    rt.set_binding("local:root", &p.subject(), "lab", ConsoleRole::Editor)
+        .await
+        .expect("a pending entry");
+    let h = session_of(
+        oidc_sign_in_as(
+            &rt,
+            &idp_state,
+            &[],
+            person("pat-1", "pat@example.org", true),
+        )
+        .await,
+    );
+    // Linked: the pending subject names nobody any more; the OIDC one does.
+    refused(
+        rt.set_binding("local:root", &p.subject(), "lab", ConsoleRole::Viewer)
+            .await,
+    );
+    rt.set_binding(
+        "local:root",
+        &format!("oidc:{idp}|pat-1"),
+        "lab",
+        ConsoleRole::Viewer,
+    )
+    .await
+    .expect("a directory user of the configured issuer");
+    // The same person spelled with another issuer form is another subject,
+    // a binding no session would ever use: refused.
+    refused(
+        rt.set_binding(
+            "local:root",
+            &format!("oidc:{idp}/|pat-1"),
+            "lab",
+            ConsoleRole::Editor,
+        )
+        .await,
+    );
+    // Removing never checks (stale bindings stay removable).
+    let _ = rt.remove_binding("local:root", "local:nobody", "lab").await;
+
+    // Item 6: a session from before the directory has no directory id.
+    assert_eq!(rt.legacy_oidc_sessions().await.unwrap(), 0);
+    let r = rt.resolve(&h).await.unwrap();
+    let mut s = r.session.clone();
+    s.user_id = None;
+    rt.put_session(&r.key, &s).await.unwrap();
+    assert_eq!(rt.legacy_oidc_sessions().await.unwrap(), 1);
 }
 
 /// After linking, the identity provider's e-mail never moves access: the

@@ -191,7 +191,7 @@ async fn build_runtime(
             (Ok(sessions), Ok(lockout)) => {
                 options.persistent = true;
                 info!(public_url = %origin, "console sign-in: PostgreSQL stores");
-                return Ok(ConsoleAuth::new(
+                let console = ConsoleAuth::new(
                     env,
                     Arc::new(helios_endpoints::pg_console::PgConsoleStore::new(pool)),
                     Arc::new(sessions),
@@ -199,7 +199,18 @@ async fn build_runtime(
                     break_glass,
                     options,
                 )
-                .await);
+                .await;
+                // Sessions from before the OIDC user directory (hm-0071)
+                // are not checked against it: say how many are left.
+                if let Ok(n @ 1..) = console.legacy_oidc_sessions().await {
+                    warn!(
+                        sessions = n,
+                        "console sign-in: {n} OIDC session(s) began before the user directory \
+                         (hm-0071) and are not checked against it (disable/delete does not reach \
+                         them); revoke them under Settings > Users > Sessions"
+                    );
+                }
+                return Ok(console);
             }
             // Fail closed: memory stores would keep accounts, role bindings
             // and sessions per process, so a disabled user or a revoked

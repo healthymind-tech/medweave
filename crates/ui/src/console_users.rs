@@ -831,6 +831,9 @@ pub(crate) async fn bind(
     if endpoint == crate::terminology_console::TERMINOLOGY_SCOPE
         && let Some(store) = crate::terminology_console::scope_bindings()
     {
+        if let Err(e) = ctx.console.check_binding_subject(&subject).await {
+            return outcome(&ctx, Err(e.into()), None).await;
+        }
         let result = match store.set(&subject, role, &actor(&ctx)).await {
             Ok(()) => {
                 ctx.console

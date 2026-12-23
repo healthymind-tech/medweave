@@ -556,11 +556,21 @@ pub fn pending_subject(id: &str) -> String {
     format!("pending:{id}")
 }
 
-/// The form e-mails are compared in (pre-provisioning only): trimmed and
-/// lowercased. `None` for an empty value.
+/// The form e-mails are compared in (pre-provisioning only): trimmed, with
+/// ASCII letters lowercased. `None` for an empty value **or one with any
+/// non-ASCII character**: Unicode case folding maps lookalikes onto ASCII
+/// (`\u{212A}ate` — KELVIN SIGN — lowercases to `kate`), so such an e-mail
+/// never matches, is never linked and cannot be pre-provisioned.
 pub fn normalize_email(email: &str) -> Option<String> {
-    let e = email.trim().to_lowercase();
-    (!e.is_empty()).then_some(e)
+    let e = email.trim();
+    (!e.is_empty() && e.is_ascii()).then(|| e.to_ascii_lowercase())
+}
+
+/// `true` when `email` (trimmed) is not empty but carries a non-ASCII
+/// character, which [`normalize_email`] refuses.
+pub fn email_is_non_ascii(email: &str) -> bool {
+    let e = email.trim();
+    !e.is_empty() && !e.is_ascii()
 }
 
 /// The effective system role of an OIDC user: the higher of the role
@@ -816,8 +826,11 @@ pub trait ConsoleStore: Send + Sync {
 
     /// Creates a **pending** entry (no issuer/sub; `email` and
     /// `pending_expires_at` set; id, revision and timestamps assigned by the
-    /// store). [`ConsoleStoreError::DuplicateEmail`] when a **linked** entry
-    /// already has that e-mail (checked atomically with the insert).
+    /// store). [`ConsoleStoreError::DuplicateEmail`] when a linked entry with a
+    /// **verified** e-mail, or a pending entry that has not expired, already
+    /// has that e-mail (checked atomically with the insert, under the
+    /// store's lock). [`ConsoleStoreError::Forbidden`] for a non-ASCII
+    /// e-mail ([`normalize_email`]).
     async fn create_pending_oidc_user(
         &self,
         _user: OidcUser,
@@ -826,7 +839,7 @@ pub trait ConsoleStore: Send + Sync {
     }
 
     /// Turns pending entry `id` into the user `identity` signed in as, once:
-    /// only while it is still pending and not expired at `at`, and only when
+    /// only while it is still pending, enabled and not expired at `at`, and only when
     /// `(issuer, sub)` is not linked to another entry yet. Its role bindings
     /// (stored under [`pending_subject`]) move to the OIDC subject in the
     /// same transaction. `Ok(None)` when any of that no longer holds (another
@@ -1146,6 +1159,85 @@ pub mod conformance {
             .expect("free again");
         let list = store.list_oidc_users().await.unwrap();
         assert_eq!(list.len(), 3, "{list:?}");
+
+        // A live pending entry blocks a second one for the same e-mail
+        // (checked under the store's lock, so two concurrent creates cannot
+        // both pass); an expired one does not.
+        assert!(matches!(
+            store
+                .create_pending_oidc_user(pending("ANN.NEW@example.org", SystemRole::User, days))
+                .await,
+            Err(ConsoleStoreError::DuplicateEmail(_))
+        ));
+        store
+            .create_pending_oidc_user(pending("old@example.org", SystemRole::User, days))
+            .await
+            .expect("an expired entry does not block");
+        // Only a *verified* linked e-mail blocks pre-provisioning: anyone
+        // can claim an unverified one at the identity provider.
+        let eve = OidcIdentity {
+            email_verified: false,
+            ..identity("s-9", "eve@example.org")
+        };
+        store.record_oidc_sign_in(&eve, now).await.unwrap();
+        let eve_pending = store
+            .create_pending_oidc_user(pending("eve@example.org", SystemRole::User, days))
+            .await
+            .expect("an unverified linked e-mail does not block");
+        // A disabled pending entry is never linked.
+        let mut off = eve_pending.clone();
+        off.disabled = true;
+        store
+            .update_oidc_user(off, eve_pending.revision)
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .link_pending_oidc_user(&eve_pending.id, &identity("s-10", "eve@example.org"), now)
+                .await
+                .unwrap(),
+            None,
+            "disabled entries do not link"
+        );
+
+        // Non-ASCII e-mails: never normalized, never pre-provisioned, never
+        // matched (KELVIN SIGN + "ate" must not reach "kate").
+        assert_eq!(normalize_email("\u{212A}ate@example.org"), None);
+        assert_eq!(
+            normalize_email(" Kate@Example.ORG "),
+            Some("kate@example.org".into())
+        );
+        assert!(email_is_non_ascii("k\u{0430}te@example.org"));
+        assert!(matches!(
+            store
+                .create_pending_oidc_user(pending(
+                    "\u{212A}ate@example.org",
+                    SystemRole::SystemAdmin,
+                    days
+                ))
+                .await,
+            Err(ConsoleStoreError::Forbidden(_))
+        ));
+        let kate = store
+            .create_pending_oidc_user(pending("kate@example.org", SystemRole::SystemAdmin, days))
+            .await
+            .unwrap();
+        let kelvin = store
+            .record_oidc_sign_in(&identity("s-11", "\u{212A}ate@example.org"), now)
+            .await
+            .unwrap();
+        assert_eq!(kelvin.email_norm(), None);
+        assert_eq!(
+            store
+                .oidc_users_by_email("kate@example.org")
+                .await
+                .unwrap()
+                .iter()
+                .map(|u| u.id.clone())
+                .collect::<Vec<_>>(),
+            vec![kate.id.clone()],
+            "the lookalike is not found under kate's e-mail"
+        );
     }
 }
 

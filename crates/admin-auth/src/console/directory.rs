@@ -10,10 +10,12 @@
 //!    says.
 //! 2. Otherwise, a **pending** entry is linked (once) when *all* hold: the
 //!    token's issuer is the configured console issuer, `email_verified` is
-//!    `true`, the e-mail matches case-insensitively after trimming, and
-//!    exactly one pending entry that has not expired matches. When pending
-//!    entries match but one of these fails (wrong issuer, unverified
-//!    e-mail, more than one match, all expired), nothing is linked: the
+//!    `true`, the e-mail is ASCII and matches ignoring ASCII case after
+//!    trimming, and exactly one enabled pending entry that has not expired
+//!    matches. When pending entries match but one of these fails (wrong
+//!    issuer, unverified e-mail, more than one match, all expired or
+//!    disabled), or the e-mail has a non-ASCII character (lookalikes such
+//!    as KELVIN SIGN fold onto ASCII addresses), nothing is linked: the
 //!    refusal is audited and logged at `WARN`, and the sign-in continues as
 //!    if there were no pending entry.
 //! 3. Otherwise the role claim mapping (and the default role) decides; a
@@ -28,7 +30,8 @@ use std::time::Duration;
 
 use chrono::Utc;
 use helios_endpoints::console::{
-    OidcIdentity, OidcUser, SystemRole, effective_oidc_role, normalize_email, pending_subject,
+    OidcIdentity, OidcUser, SystemRole, effective_oidc_role, email_is_non_ascii, normalize_email,
+    pending_subject,
 };
 
 use super::{ConsoleAuditAction, ConsoleAuditEvent, ConsoleAuth, ConsoleError, clean, invalid};
@@ -94,7 +97,7 @@ pub fn email_verified(claims: &serde_json::Value) -> bool {
 }
 
 /// Issuers compare without a trailing slash.
-fn same_issuer(a: &str, b: &str) -> bool {
+pub(crate) fn same_issuer(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
 
@@ -226,6 +229,32 @@ impl ConsoleAuth {
         identity: &OidcIdentity,
         configured_issuer: &str,
     ) -> Result<Option<OidcUser>, ConsoleStoreError> {
+        if let Some(raw) = identity.email.as_deref().filter(|e| email_is_non_ascii(e)) {
+            // Never matched (lookalikes fold onto ASCII addresses): refused
+            // whatever is pre-provisioned, and said so.
+            let reason = "the e-mail contains non-ASCII characters";
+            tracing::warn!(
+                subject = %audit_subject(identity),
+                email = %raw,
+                reason,
+                "console OIDC sign-in: pre-provisioned user not linked; the role mapping decides"
+            );
+            self.audit(
+                ConsoleAuditEvent::new(
+                    audit_subject(identity),
+                    ConsoleAuditAction::Execute,
+                    "console OIDC user not linked",
+                )
+                .display(audit_display(identity))
+                .via("oidc")
+                .failed()
+                .detail("reason", reason)
+                .detail("email", raw.trim())
+                .detail("matches", "0"),
+            )
+            .await;
+            return Ok(None);
+        }
         let Some(email) = identity.email.as_deref().and_then(normalize_email) else {
             return Ok(None);
         };
@@ -240,13 +269,17 @@ impl ConsoleAuth {
         if pending.is_empty() {
             return Ok(None);
         }
-        let live: Vec<&OidcUser> = pending.iter().filter(|u| !u.is_expired(now)).collect();
+        let unexpired: Vec<&OidcUser> = pending.iter().filter(|u| !u.is_expired(now)).collect();
+        // A disabled pending entry is never linked.
+        let live: Vec<&OidcUser> = unexpired.iter().copied().filter(|u| !u.disabled).collect();
         let refusal = if !same_issuer(&identity.issuer, configured_issuer) {
             Some("the token's issuer is not the configured console issuer")
         } else if !identity.email_verified {
             Some("the identity provider did not verify the e-mail")
-        } else if live.is_empty() {
+        } else if unexpired.is_empty() {
             Some("the pre-provisioned entry expired")
+        } else if live.is_empty() {
+            Some("the pre-provisioned entry is disabled")
         } else if live.len() > 1 {
             Some("more than one pre-provisioned entry matches the e-mail")
         } else {
@@ -295,7 +328,27 @@ impl ConsoleAuth {
         new: NewPendingOidcUser,
     ) -> Result<OidcUser, ConsoleError> {
         let email = new.email.trim().to_string();
-        let Some(norm) = normalize_email(&email) else {
+        if email_is_non_ascii(&email) {
+            // Lookalike characters fold onto other addresses: refused, and
+            // audited as a refusal.
+            tracing::warn!(actor, email = %email, "console OIDC pre-provisioning refused: non-ASCII e-mail");
+            self.audit(
+                ConsoleAuditEvent::new(
+                    actor,
+                    ConsoleAuditAction::Create,
+                    "console OIDC user pre-provisioning refused",
+                )
+                .failed()
+                .detail("reason", "the e-mail contains non-ASCII characters")
+                .detail("email", email.clone()),
+            )
+            .await;
+            return Err(invalid(
+                "email",
+                "the e-mail must contain ASCII characters only",
+            ));
+        }
+        let Some(_norm) = normalize_email(&email) else {
             return Err(invalid("email", "an e-mail address is required"));
         };
         let valid = email.len() <= 254
@@ -307,17 +360,8 @@ impl ConsoleAuth {
             return Err(invalid("email", "not an e-mail address"));
         }
         let now = Utc::now();
-        // Best effort (a race can still create two; linking then refuses
-        // the ambiguous match).
-        if self
-            .store
-            .oidc_users_by_email(&norm)
-            .await?
-            .iter()
-            .any(|u| u.is_pending() && !u.is_expired(now))
-        {
-            return Err(ConsoleError::DuplicateEmail(email));
-        }
+        // A verified linked e-mail or a live pending entry → the store
+        // refuses (DuplicateEmail), atomically with the insert.
         let ttl = new.expires_in.unwrap_or(self.options.oidc_pending_ttl);
         let expires =
             now + chrono::Duration::from_std(ttl).unwrap_or_else(|_| chrono::Duration::days(30));

@@ -22,7 +22,8 @@ use chrono::{DateTime, Utc};
 
 use crate::console::{
     ConsoleAuthSettings, ConsoleRole, ConsoleStore, ConsoleStoreError, ConsoleUser, OidcIdentity,
-    OidcUser, RoleBinding, SystemRole, normalize_email, oidc_subject, pending_subject,
+    OidcUser, RoleBinding, SystemRole, email_is_non_ascii, normalize_email, oidc_subject,
+    pending_subject,
 };
 
 /// Serializes last-admin checks across instances ("HMCONADM").
@@ -625,6 +626,11 @@ impl ConsoleStore for PgConsoleStore {
         user: OidcUser,
     ) -> Result<OidcUser, ConsoleStoreError> {
         let email = user.email.as_deref().map(str::trim).unwrap_or_default();
+        if email_is_non_ascii(email) {
+            return Err(ConsoleStoreError::Forbidden(
+                "a pre-provisioned e-mail must be ASCII".into(),
+            ));
+        }
         let Some(norm) = normalize_email(email) else {
             return Err(ConsoleStoreError::Forbidden(
                 "a pending OIDC user needs an e-mail".into(),
@@ -645,14 +651,20 @@ impl ConsoleStore for PgConsoleStore {
         tx.execute("SELECT pg_advisory_xact_lock($1)", &[&OIDC_LOCK])
             .await
             .map_err(unavailable)?;
-        let linked = tx
+        // Under the lock: a verified linked entry, or a live pending one,
+        // with this e-mail (two concurrent creates cannot both pass).
+        let taken = tx
             .query_opt(
-                "SELECT 1 FROM hfs_console_oidc_users WHERE email_norm = $1 AND sub IS NOT NULL",
+                "SELECT 1 FROM hfs_console_oidc_users
+                  WHERE email_norm = $1
+                    AND ((sub IS NOT NULL AND email_verified)
+                         OR (sub IS NULL AND pending_expires_at > NOW()))
+                  LIMIT 1",
                 &[&norm],
             )
             .await
             .map_err(unavailable)?;
-        if linked.is_some() {
+        if taken.is_some() {
             return Err(ConsoleStoreError::DuplicateEmail(email.to_string()));
         }
         let row = tx
@@ -713,7 +725,7 @@ impl ConsoleStore for PgConsoleStore {
                         email_verified = $6, display_name = COALESCE(display_name, $7),
                         pending_expires_at = NULL, first_login_at = $8, last_login_at = $8,
                         revision = revision + 1, updated_at = NOW()
-                      WHERE id = $1 AND sub IS NULL AND pending_expires_at > $8
+                      WHERE id = $1 AND sub IS NULL AND NOT disabled AND pending_expires_at > $8
                       RETURNING {OIDC_COLUMNS}"
                 ),
                 &[

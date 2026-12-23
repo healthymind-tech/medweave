@@ -482,6 +482,60 @@ async fn postgres_integration_console_oidc_directory() {
     let store = PgConsoleStore::new(pool.clone());
     helios_endpoints::console::conformance::oidc_directory(&store, "lab").await;
 
+    // Concurrent pre-provisioning of one e-mail (separate connections):
+    // the duplicate check runs under the advisory lock, so exactly one
+    // pending entry is created.
+    let mut tasks = Vec::new();
+    for i in 0..8 {
+        let store = PgConsoleStore::new(pool.clone());
+        tasks.push(tokio::spawn(async move {
+            let now = Utc::now();
+            store
+                .create_pending_oidc_user(OidcUser {
+                    id: String::new(),
+                    issuer: None,
+                    sub: None,
+                    email: Some(
+                        if i % 2 == 0 {
+                            "race@example.org"
+                        } else {
+                            "RACE@example.org"
+                        }
+                        .into(),
+                    ),
+                    email_verified: false,
+                    display_name: None,
+                    role: Some(SystemRole::User),
+                    disabled: false,
+                    pending_expires_at: Some(now + chrono::Duration::days(1)),
+                    first_login_at: None,
+                    last_login_at: None,
+                    created_by: None,
+                    revision: 0,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await
+        }));
+    }
+    let mut created = 0;
+    for t in tasks {
+        match t.await.unwrap() {
+            Ok(_) => created += 1,
+            Err(ConsoleStoreError::DuplicateEmail(_)) => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+    assert_eq!(created, 1, "one pending entry per e-mail");
+    assert_eq!(
+        store
+            .oidc_users_by_email("race@example.org")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
     // A pending entry's terminology-scope binding moves with its endpoint
     // bindings when the hm-0012 table exists.
     let client = pool.get().await.unwrap();
