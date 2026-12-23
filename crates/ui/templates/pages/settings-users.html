@@ -125,7 +125,7 @@
       {% call ds::field_input(i18n.t("console-users-email"), "email", "", kind="email", required=true, hint=i18n.t("console-oidc-email-hint"), id="oc-email") %}{% endcall %}
       {% call ds::field_input(i18n.t("console-users-name"), "displayName", "", id="oc-displayName") %}{% endcall %}
       {% call ds::field_select(i18n.t("console-users-system-role"), "role", self.system_role_options("user"), hint=i18n.t("console-users-system-role-hint"), id="oc-role") %}{% endcall %}
-      {% call ds::field_input(i18n.t("console-oidc-days"), "days", pending_days.to_string(), kind="number", hint=i18n.t("console-oidc-days-hint"), id="oc-days", short=true) %}{% endcall %}
+      {% call ds::field_input(i18n.t("console-oidc-days"), "days", pending_days.to_string(), kind="number", hint=i18n.t("console-oidc-days-hint"), id="oc-days") %}{% endcall %}
     {% endcall %}
     {% call ds::cluster("sm", "end") %}{% call ds::button(i18n.t("console-oidc-create"), "primary", "submit", "plus") %}{% endcall %}{% endcall %}
   </form>
