@@ -5889,7 +5889,7 @@ DECLARE c RECORD;
 BEGIN
     FOR c IN
         SELECT conname FROM pg_constraint
-         WHERE conrelid = 'hfs_console_users'::regclass
+         WHERE conrelid = to_regclass(format('%I.%I', current_schema(), 'hfs_console_users'))
            AND contype = 'c'
            AND pg_get_constraintdef(oid) LIKE '%role%'
     LOOP
@@ -8757,7 +8757,7 @@ mod postgres_integration_migrations {
         let c0 = epoch("console").await;
         client
             .execute(
-                "INSERT INTO hfs_console_users (id, username, role) VALUES ('u1', 'Alice', 'admin')",
+                "INSERT INTO hfs_console_users (id, username, role) VALUES ('u1', 'Alice', 'system-admin')",
                 &[],
             )
             .await
@@ -8765,7 +8765,7 @@ mod postgres_integration_migrations {
         assert!(
             client
                 .execute(
-                    "INSERT INTO hfs_console_users (id, username, role) VALUES ('u2', 'alice', 'viewer')",
+                    "INSERT INTO hfs_console_users (id, username, role) VALUES ('u2', 'alice', 'auditor')",
                     &[],
                 )
                 .await
