@@ -593,6 +593,11 @@ fn merge_rows(
         if matches!(jobs.get(&rec.id), Some(Provisioning::InFlight { .. })) {
             continue;
         }
+        // Reserved ids (the system tenant, the administration trail) are
+        // never listed: the page would offer to delete them.
+        if TenantId::is_reserved(&rec.id) {
+            continue;
+        }
         seen.insert(rec.id.clone());
         let count = if registered_after_snapshot(rec, view) {
             // The snapshot cannot speak for a tenant registered after it:
@@ -619,9 +624,10 @@ fn merge_rows(
     }
     // Data-only tenants (hold data but were never registered, or were
     // deregistered with their data kept), in id order. The inventory never
-    // holds the system tenant; the filter is a second guard.
+    // holds the system tenant; the filter is a second guard, and it also
+    // hides the administration trail's tenant, which does hold data.
     for id in view.discovered.keys() {
-        if id == SYSTEM_TENANT || seen.contains(id) {
+        if id == SYSTEM_TENANT || TenantId::is_reserved(id) || seen.contains(id) {
             continue;
         }
         rows.push(TenantRow {
@@ -1190,6 +1196,56 @@ pub fn register_tenant_purge_output(store: Arc<dyn ExportOutputStore>) {
     }
 }
 
+/// A tenant delete (with or without purge) asked of the Tenants page, for the
+/// administration trail. Reported for every request that names a tenant,
+/// refused ones included (a reserved id, the default tenant), so an attempt
+/// to erase the trail is itself on record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TenantRemoval {
+    /// The tenant named by the request.
+    pub tenant: String,
+    /// Whether its data was to be purged (`?purge=true`).
+    pub purge: bool,
+    /// Whether the registry entry was removed.
+    pub deregistered: bool,
+    /// Why nothing (or not everything) was done, if so.
+    pub error: Option<String>,
+    /// The signed-in console subject, when known.
+    pub actor: Option<String>,
+}
+
+type RemovalRecorder = Arc<
+    dyn Fn(TenantRemoval) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+        + Send
+        + Sync,
+>;
+
+static REMOVAL_RECORDER: RwLock<Option<RemovalRecorder>> = RwLock::new(None);
+
+/// Installs what records a tenant delete or purge from this page (the server
+/// writes it to the administration trail). Process-wide; the last call wins.
+pub fn set_tenant_removal_recorder<F, Fut>(recorder: F)
+where
+    F: Fn(TenantRemoval) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let boxed: RemovalRecorder = Arc::new(move |removal: TenantRemoval| {
+        Box::pin(recorder(removal))
+            as std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+    });
+    match REMOVAL_RECORDER.write() {
+        Ok(mut guard) => *guard = Some(boxed),
+        Err(poisoned) => *poisoned.into_inner() = Some(boxed),
+    }
+}
+
+async fn record_removal(removal: TenantRemoval) {
+    let recorder = REMOVAL_RECORDER.read().ok().and_then(|g| g.clone());
+    if let Some(recorder) = recorder {
+        recorder(removal).await;
+    }
+}
+
 /// The bulk export job stores a tenant purge must empty as well as the
 /// primary: on a MongoDB or S3 primary the jobs live in a SQLite sidecar
 /// that `purge_tenant_data` does not reach.
@@ -1270,10 +1326,18 @@ fn purge_output_stores() -> Vec<Arc<dyn ExportOutputStore>> {
 pub async fn delete(
     State(state): State<WebState>,
     locale: RequestLocale,
+    principal: Option<axum::Extension<helios_endpoints::ConsolePrincipal>>,
     Path(id): Path<String>,
     Query(query): Query<DeleteQuery>,
 ) -> Response {
     let i18n = I18n::new(locale);
+    let removal = |deregistered: bool, error: Option<String>| TenantRemoval {
+        tenant: id.clone(),
+        purge: query.purge,
+        deregistered,
+        error,
+        actor: principal.as_ref().map(|p| p.subject.clone()),
+    };
     let Some(storage) = state.tenants.as_ref() else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1299,6 +1363,7 @@ pub async fn delete(
     // here; the storage-layer guard in `helios-persistence` backs this up
     // regardless of how the route is reached.
     if let Err(message) = validate_id(&i18n, &id) {
+        record_removal(removal(false, Some(format!("refused: {message}")))).await;
         return load(Some(message)).await;
     }
 
@@ -1306,6 +1371,11 @@ pub async fn delete(
     // deregistering it from the console is refused like a reserved id (the
     // page offers no Delete for it either — UI/UX review §3.8).
     if id == state.default_tenant {
+        record_removal(removal(
+            false,
+            Some("refused: the default tenant cannot be deleted".into()),
+        ))
+        .await;
         return load(Some(i18n.t_arg(
             "tenants-error-delete-default",
             "id",
@@ -1422,6 +1492,7 @@ pub async fn delete(
         }
     }
 
+    record_removal(removal(deregistered, purge_error.clone())).await;
     load(purge_error).await
 }
 
@@ -1954,6 +2025,7 @@ mod inventory_hook_tests {
         let response = delete(
             State(state.clone()),
             RequestLocale::default(),
+            None,
             Path("acme".to_string()),
             Query(DeleteQuery {
                 purge,

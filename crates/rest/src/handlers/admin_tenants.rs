@@ -32,7 +32,7 @@ use helios_auth::Principal;
 use helios_persistence::core::{
     ErasedScope, ResourceStorage, WriteEvent, WriteObserver, delete_tenant_outputs_everywhere,
 };
-use helios_persistence::tenant::{SYSTEM_TENANT, TenantContext, TenantId, TenantPermissions};
+use helios_persistence::tenant::{TenantContext, TenantId, TenantPermissions};
 use serde::Deserialize;
 use serde_json::json;
 use tracing::debug;
@@ -197,7 +197,7 @@ where
             // registered.
             let mut discovered: Vec<(&str, u64)> = counts
                 .iter()
-                .filter(|(id, _)| **id != SYSTEM_TENANT && !seen.contains(*id))
+                .filter(|(id, _)| !TenantId::is_reserved(id) && !seen.contains(*id))
                 .map(|(id, n)| (*id, *n))
                 .collect();
             discovered.sort_by(|a, b| a.0.cmp(b.0));
@@ -230,7 +230,7 @@ where
                 registered.iter().map(|rec| rec.id.as_str()).collect();
             for id in inventory
                 .holding()
-                .filter(|id| *id != SYSTEM_TENANT && !registered_ids.contains(id))
+                .filter(|id| !TenantId::is_reserved(id) && !registered_ids.contains(id))
             {
                 tenants.push(json!({
                     "id": id,
@@ -506,6 +506,13 @@ async fn audit<S>(
         }
         // After the principal: an administrator's token may be bound to its
         // own tenant, but the event describes the tenant that was changed.
-        sink.record(builder.tenant(tenant).build()).await;
+        // The administration trail, never the changed tenant's own (or the
+        // default) tenant: deleting or purging a tenant must not erase or
+        // hide its own record.
+        sink.record_in(
+            Some(helios_audit::ADMIN_AUDIT_TENANT),
+            builder.tenant(tenant).build(),
+        )
+        .await;
     }
 }

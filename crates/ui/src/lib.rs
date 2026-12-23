@@ -109,8 +109,8 @@ pub use framing::set_frame_ancestors;
 pub use helios_ui_chrome::framing::{FrameAncestors, InvalidFrameAncestor};
 pub use login::{LoginRuntime, SignedIn, set_interactive_login};
 pub use tenants::{
-    TenantPurgeHook, register_tenant_purge_export_jobs, register_tenant_purge_hook,
-    register_tenant_purge_output,
+    TenantPurgeHook, TenantRemoval, register_tenant_purge_export_jobs, register_tenant_purge_hook,
+    register_tenant_purge_output, set_tenant_removal_recorder,
 };
 
 #[doc(hidden)]

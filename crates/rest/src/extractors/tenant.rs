@@ -232,12 +232,11 @@ where
 /// the most likely non-attack cause is a deployment that was reading the audit
 /// trail through `X-Tenant-ID: __system__` and now needs to be repointed.
 fn reject_reserved_tenant(id: &str, source: TenantSource) -> Result<(), RestError> {
-    // The administration trail's tenant is served by the console only
-    // (`helios_audit::ADMIN_AUDIT_TENANT`): it names every endpoint, account
-    // and binding, so no FHIR request may select it.
-    if !helios_persistence::tenant::TenantId::is_reserved(id)
-        && id != helios_audit::ADMIN_AUDIT_TENANT
-    {
+    // Reserved ids include the administration trail's tenant
+    // (`helios_audit::ADMIN_AUDIT_TENANT`), served by the console only: it
+    // names every endpoint, account and binding, so no FHIR request may
+    // select it.
+    if !helios_persistence::tenant::TenantId::is_reserved(id) {
         return Ok(());
     }
     tracing::warn!(
