@@ -363,6 +363,93 @@ pub trait AuditSearch: Send + Sync {
     ) -> Result<AuditPage, ApiError>;
 }
 
+/// [`AuditSearch`] over the dedicated audit store (`HFS_AUDIT_STORE=table`,
+/// the default with `HFS_AUDIT_BACKEND=database` on PostgreSQL): the events
+/// are rows of `audit_event`, not resources, so a storage search finds none
+/// of them. Events written as resources before the audit tables existed are
+/// still read through `legacy` when the table holds none for the tenant.
+pub struct ReaderAuditSearch {
+    reader: Arc<dyn helios_audit::store::AuditEventReader>,
+    legacy: Option<Arc<dyn AuditSearch>>,
+}
+
+/// A table cursor: `t:{recorded}|{id}` (anything else is a legacy cursor).
+const TABLE_CURSOR: &str = "t:";
+
+impl ReaderAuditSearch {
+    /// Over `reader`, falling back to `legacy` for pre-table events.
+    pub fn new(
+        reader: Arc<dyn helios_audit::store::AuditEventReader>,
+        legacy: Option<Arc<dyn AuditSearch>>,
+    ) -> Self {
+        Self { reader, legacy }
+    }
+}
+
+#[async_trait]
+impl AuditSearch for ReaderAuditSearch {
+    async fn search(
+        &self,
+        tenant: &str,
+        count: u32,
+        cursor: Option<String>,
+    ) -> Result<AuditPage, ApiError> {
+        let after = match cursor.as_deref() {
+            None => None,
+            Some(c) => match c.strip_prefix(TABLE_CURSOR) {
+                Some(rest) => {
+                    let (recorded, id) = rest
+                        .split_once('|')
+                        .ok_or_else(|| ApiError::bad_request("bad cursor"))?;
+                    let recorded = DateTime::parse_from_rfc3339(recorded)
+                        .map_err(|_| ApiError::bad_request("bad cursor"))?
+                        .with_timezone(&Utc);
+                    Some((recorded, id.to_string()))
+                }
+                // A legacy page's cursor continues in the legacy store.
+                None => {
+                    return match &self.legacy {
+                        Some(legacy) => legacy.search(tenant, count, cursor).await,
+                        None => Err(ApiError::bad_request("bad cursor")),
+                    };
+                }
+            },
+        };
+        let limit = count.max(1) as usize;
+        let query = helios_audit::store::AuditQuery {
+            limit: limit + 1,
+            ascending: false,
+            after: after.clone(),
+            ..Default::default()
+        };
+        let mut rows = self
+            .reader
+            .search(tenant, &query)
+            .await
+            .map_err(storage_error)?;
+        if rows.is_empty()
+            && after.is_none()
+            && let Some(legacy) = &self.legacy
+        {
+            return legacy.search(tenant, count, None).await;
+        }
+        let next = (rows.len() > limit).then(|| {
+            rows.truncate(limit);
+            let last = rows.last().expect("a full page has a last row");
+            format!(
+                "{TABLE_CURSOR}{}|{}",
+                last.recorded
+                    .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+                last.id
+            )
+        });
+        Ok(AuditPage {
+            events: rows.into_iter().map(|r| r.event).collect(),
+            next,
+        })
+    }
+}
+
 /// [`AuditSearch`] over a search-capable storage.
 pub struct StorageAuditSearch<S> {
     storage: Arc<S>,
@@ -434,6 +521,126 @@ mod tests {
             created_by: None,
             updated_by: None,
         }
+    }
+
+    /// The dedicated audit store, newest first, keyset-paged, confined to a
+    /// tenant (as `PgAuditTable`).
+    struct Table(Vec<(String, helios_audit::store::StoredAuditEvent)>);
+
+    #[async_trait]
+    impl helios_audit::store::AuditEventReader for Table {
+        async fn search(
+            &self,
+            tenant: &str,
+            query: &helios_audit::store::AuditQuery,
+        ) -> Result<Vec<helios_audit::store::StoredAuditEvent>, helios_audit::store::AuditReadError>
+        {
+            let mut rows: Vec<_> = self
+                .0
+                .iter()
+                .filter(|(t, _)| t == tenant)
+                .map(|(_, e)| e.clone())
+                .filter(|e| {
+                    query
+                        .after
+                        .as_ref()
+                        .is_none_or(|(r, id)| (e.recorded, &e.id) < (*r, id))
+                })
+                .collect();
+            rows.sort_by(|a, b| (b.recorded, &b.id).cmp(&(a.recorded, &a.id)));
+            rows.truncate(query.limit);
+            Ok(rows)
+        }
+        async fn count(
+            &self,
+            _: &str,
+            _: &helios_audit::store::AuditQuery,
+        ) -> Result<u64, helios_audit::store::AuditReadError> {
+            Ok(0)
+        }
+        async fn read(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<
+            Option<helios_audit::store::StoredAuditEvent>,
+            helios_audit::store::AuditReadError,
+        > {
+            Ok(None)
+        }
+    }
+
+    struct Legacy;
+
+    #[async_trait]
+    impl AuditSearch for Legacy {
+        async fn search(
+            &self,
+            tenant: &str,
+            _: u32,
+            cursor: Option<String>,
+        ) -> Result<AuditPage, ApiError> {
+            Ok(AuditPage {
+                events: vec![serde_json::json!({"legacy": tenant, "cursor": cursor})],
+                next: None,
+            })
+        }
+    }
+
+    /// With `HFS_AUDIT_STORE=table` the admin trail and endpoint audit pages
+    /// read the audit table (a storage search finds no rows there), page
+    /// through it, stay in their tenant, and fall back to the resource store
+    /// only for a tenant whose events predate the table.
+    #[tokio::test]
+    async fn the_table_store_serves_audit_pages() {
+        let at = |s: i64| chrono::DateTime::<Utc>::from_timestamp(1_800_000_000 + s, 0).unwrap();
+        let ev = |tenant: &str, n: i64| {
+            (
+                tenant.to_string(),
+                helios_audit::store::StoredAuditEvent::new(
+                    format!("e{n}"),
+                    at(n),
+                    serde_json::json!({"n": n}),
+                ),
+            )
+        };
+        let table = Table(vec![
+            ev("_hfs.admin-audit", 1),
+            ev("_hfs.admin-audit", 2),
+            ev("_hfs.admin-audit", 3),
+            ev("lab", 4),
+        ]);
+        let search = ReaderAuditSearch::new(Arc::new(table), Some(Arc::new(Legacy)));
+        let n = |p: &AuditPage| -> Vec<i64> {
+            p.events.iter().map(|e| e["n"].as_i64().unwrap()).collect()
+        };
+
+        let first = search.search("_hfs.admin-audit", 2, None).await.unwrap();
+        assert_eq!(n(&first), [3, 2], "newest first");
+        let next = first.next.clone().expect("a second page");
+        let second = search
+            .search("_hfs.admin-audit", 2, Some(next))
+            .await
+            .unwrap();
+        assert_eq!(n(&second), [1]);
+        assert!(second.next.is_none());
+
+        let lab = search.search("lab", 10, None).await.unwrap();
+        assert_eq!(n(&lab), [4], "confined to the tenant");
+
+        let old = search.search("old", 10, None).await.unwrap();
+        assert_eq!(old.events[0]["legacy"], "old", "pre-table events");
+        let legacy_page = search
+            .search("old", 10, Some("opaque".into()))
+            .await
+            .unwrap();
+        assert_eq!(legacy_page.events[0]["cursor"], "opaque");
+        assert!(
+            search
+                .search("lab", 10, Some("t:not-a-date|x".into()))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

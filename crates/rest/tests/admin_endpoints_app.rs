@@ -284,3 +284,100 @@ async fn console_writes_share_the_api_service_and_its_audit_trail() {
     assert!(admin.endpoint_stats("lab", 600).await.is_ok());
     assert!(admin.endpoint_audit("lab", 10, None).await.is_ok());
 }
+
+/// The dedicated audit store (the PostgreSQL default with
+/// `HFS_AUDIT_BACKEND=database`) holds rows, not resources: the admin trail
+/// (`GET /admin/audit`) and an endpoint's audit page read them from it, each
+/// in its own tenant. Both came back empty when they searched the resource
+/// storage instead.
+#[tokio::test]
+async fn audit_pages_read_the_dedicated_audit_store() {
+    struct Table;
+    #[async_trait::async_trait]
+    impl helios_audit::store::AuditEventReader for Table {
+        async fn search(
+            &self,
+            tenant: &str,
+            _: &helios_audit::store::AuditQuery,
+        ) -> Result<Vec<helios_audit::store::StoredAuditEvent>, helios_audit::store::AuditReadError>
+        {
+            Ok(vec![helios_audit::store::StoredAuditEvent::new(
+                format!("in-{tenant}"),
+                chrono::Utc::now(),
+                json!({"resourceType": "AuditEvent", "outcomeDesc": format!("row of {tenant}")}),
+            )])
+        }
+        async fn count(
+            &self,
+            _: &str,
+            _: &helios_audit::store::AuditQuery,
+        ) -> Result<u64, helios_audit::store::AuditReadError> {
+            Ok(1)
+        }
+        async fn read(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<
+            Option<helios_audit::store::StoredAuditEvent>,
+            helios_audit::store::AuditReadError,
+        > {
+            Ok(None)
+        }
+    }
+
+    let backend = Arc::new(SqliteBackend::in_memory().unwrap());
+    backend.init_schema().unwrap();
+    let store = Arc::new(MemoryEndpointStore::new());
+    ensure_default_endpoint(store.as_ref(), "default", FhirRelease::R4)
+        .await
+        .unwrap();
+    let registry = Arc::new(EndpointRegistry::load(store.as_ref()).await.unwrap());
+    let runtime = EndpointRuntime::new(registry, store as Arc<dyn EndpointStore>);
+    let audit = Arc::new(
+        helios_audit::AuditMiddlewareState::new(
+            Arc::new(suite::CaptureSink::default()),
+            helios_audit::AuditConfig::default(),
+        )
+        .with_reader(Arc::new(Table)),
+    );
+    let app = helios_rest::create_app_with_auth_bulk_settings_and_ops(
+        backend,
+        ServerConfig {
+            base_url: "https://hfs.example/fhir".to_string(),
+            default_tenant: "default".to_string(),
+            seed_conformance: false,
+            ..ServerConfig::for_testing()
+        },
+        helios_auth::AuthConfig::default(),
+        None,
+        Some(audit),
+        None,
+        None,
+        None,
+        OperationsBundle {
+            endpoints: Some(runtime),
+            ..Default::default()
+        },
+    )
+    .layer(axum::middleware::from_fn(
+        |mut req: axum::extract::Request, next: axum::middleware::Next| async move {
+            req.extensions_mut()
+                .insert(helios_admin_auth::AdminUser("admin".into()));
+            next.run(req).await
+        },
+    ));
+    let s = TestServer::new(app).unwrap();
+
+    let trail: Value = s.get("/admin/audit").await.json();
+    assert_eq!(
+        trail["entry"][0]["resource"]["outcomeDesc"],
+        format!("row of {}", helios_audit::ADMIN_AUDIT_TENANT),
+        "{trail}"
+    );
+    let own: Value = s.get("/admin/endpoints/default/audit").await.json();
+    assert_eq!(
+        own["entry"][0]["resource"]["outcomeDesc"], "row of default",
+        "{own}"
+    );
+}

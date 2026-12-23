@@ -128,23 +128,40 @@ where
         state.config().default_fhir_version,
         Some(packages.package_store()),
     );
-    let admin =
+    let builder =
         AdminEndpointsState::builder(Arc::clone(&runtime.store), Arc::clone(&runtime.registry))
             .env_defaults(None)
             .packages(Arc::clone(packages), package_upload_limit)
             .storage(
                 state.storage_arc(),
                 Some(Arc::clone(state.write_observer())),
-            )
-            .audit(
-                state.audit_sink().cloned(),
-                state.audit_source_observer(),
-                state.default_tenant(),
-            )
-            .server_base(state.base_url())
-            .duplicate(Arc::new(crate::handlers::admin_sync::SyncDuplicate))
-            .rewrap_participant(Arc::new(crate::handlers::admin_sync::SyncRewrap))
-            .build();
+            );
+    // With the dedicated audit store the events are table rows, not
+    // resources: search them there (the admin trail, endpoint audit pages),
+    // the storage search only for events written before the tables existed.
+    let builder = match state.audit_events() {
+        Some(table) => builder.audit_search(Arc::new(
+            crate::handlers::admin_endpoints::hooks::ReaderAuditSearch::new(
+                table.reader(),
+                Some(Arc::new(
+                    crate::handlers::admin_endpoints::hooks::StorageAuditSearch::new(
+                        state.storage_arc(),
+                    ),
+                )),
+            ),
+        )),
+        None => builder,
+    };
+    let admin = builder
+        .audit(
+            state.audit_sink().cloned(),
+            state.audit_source_observer(),
+            state.default_tenant(),
+        )
+        .server_base(state.base_url())
+        .duplicate(Arc::new(crate::handlers::admin_sync::SyncDuplicate))
+        .rewrap_participant(Arc::new(crate::handlers::admin_sync::SyncRewrap))
+        .build();
     // Publish it for the manager console (one state for both, so console
     // writes reach the same audit sink, statistics and audit search); a
     // second app on the same runtime reuses the first one's service.
