@@ -284,7 +284,11 @@ pub async fn audit_middleware(
         &parties,
     );
 
-    let tenant = trail_tenant(&path, captured.tenant.as_deref());
+    let tenant = if state.config.admin_trail {
+        trail_tenant(&path, captured.tenant.as_deref())
+    } else {
+        captured.tenant.clone()
+    };
     let endpoint_extension = captured.endpoint.as_deref().and_then(endpoint_extension);
     for mut event in events {
         if let Some(ext) = &endpoint_extension {
@@ -463,7 +467,8 @@ fn endpoint_extension(name: &str) -> Option<crate::fhir_model::Extension> {
     })
 }
 
-/// The tenant a request's audit event is stored in.
+/// The tenant a request's audit event is stored in when
+/// [`AuditConfig::admin_trail`](crate::config::AuditConfig::admin_trail) is on.
 ///
 /// Requests to the admin API (`/admin`, `/admin/...`) and console requests
 /// (`/ui/...`) that resolved no endpoint tenant go to the administration
@@ -721,7 +726,10 @@ mod tests {
         let sink = Arc::new(Collect::default());
         let state = Arc::new(AuditMiddlewareState::new(
             sink.clone(),
-            AuditConfig::default(),
+            AuditConfig {
+                admin_trail: true,
+                ..AuditConfig::default()
+            },
         ));
         let app = Router::new()
             .route(
